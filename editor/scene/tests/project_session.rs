@@ -19,7 +19,6 @@ struct Fixture {
     scene: AssetId,
     prefab: AssetId,
     model: AssetId,
-    material: AssetId,
     animation: AssetId,
     session: ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
 }
@@ -107,7 +106,6 @@ impl Fixture {
             scene,
             prefab,
             model,
-            material,
             animation,
             session,
         }
@@ -213,10 +211,6 @@ fn scene_prefab_components_transform_and_explorer_share_history() {
                     name("scene.model"),
                     SemanticValue::Text(fixture.model.to_string()),
                 ),
-                (
-                    name("scene.materials"),
-                    SemanticValue::List(vec![SemanticValue::Text(fixture.material.to_string())]),
-                ),
             ]),
             3,
         );
@@ -276,8 +270,8 @@ fn scene_prefab_components_transform_and_explorer_share_history() {
         assert!(edited.components.values().any(|component| {
             matches!(
                 &component.kind,
-                SceneComponentKind::SkinnedMeshRenderer { model, materials, .. }
-                    if *model == fixture.model && materials == &[fixture.material]
+                SceneComponentKind::SkinnedMeshRenderer { model, .. }
+                    if *model == fixture.model
             )
         }));
         assert!(edited.components.values().any(|component| {
@@ -309,7 +303,7 @@ fn scene_prefab_components_transform_and_explorer_share_history() {
         assert!(
             std::str::from_utf8(&saved.bytes)
                 .unwrap()
-                .starts_with("{\n  \"schema_version\":")
+                .starts_with("{\n  ")
         );
         let source: VirtualPath = "project://Content/Scenes/Gameplay.scene".parse().unwrap();
         assert_eq!(
@@ -613,11 +607,16 @@ fn never_saved_scene_copy_stays_a_draft_and_remaps_internal_but_not_external_ref
         .unwrap();
     let adapter = SceneProjectAdapter::new();
     let bytes = adapter
-        .duplicate_document(
+        .duplicate_document_with_identities(
             source,
             destination,
             &adapter.encode(&scene).unwrap(),
-            &[(source, destination), (internal_asset, internal_copy)].into(),
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: std::clone::Clone::clone(
+                    &[(source, destination), (internal_asset, internal_copy)].into(),
+                ),
+                ..Default::default()
+            },
         )
         .unwrap();
     let copied = adapter.decode(&bytes).unwrap();
@@ -712,8 +711,9 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         // Includes current physical lights, Camera and active-state operations.
-        assert_eq!(before.schema.operations.len(), 29);
+        assert_eq!(before.schema.operations.len(), 89);
         for operation in [
+            "scene.controlled_camera_create",
             "scene.entities_delete",
             "scene.entities_clone",
             "scene.fragment_paste",
@@ -728,7 +728,14 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         }
         assert!(f.session.state().working_copies.is_empty());
         let command = f.action(
-            before.snapshot.nodes[0].reference.clone(),
+            before
+                .snapshot
+                .nodes
+                .iter()
+                .find(|node| node.reference == scene_root_ref(f.scene))
+                .unwrap()
+                .reference
+                .clone(),
             "scene.entity_create",
             [(name("scene.name"), SemanticValue::Text("Discovered".into()))].into(),
             0,
@@ -741,7 +748,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         assert_eq!(result.diff.changes, diff);
         let after = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert!(after.dirty);
-        assert_eq!(after.snapshot.nodes.len(), 3);
+        assert_eq!(after.snapshot.nodes.len(), 4);
         let transform = after
             .snapshot
             .nodes
@@ -763,7 +770,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
                 .snapshot
                 .nodes
                 .len(),
-            1
+            2
         );
         f.execute(ProjectCommand::Redo, None).await;
         let mut reopened = ProjectResourceSession::open(
@@ -785,7 +792,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
                 .snapshot
                 .nodes
                 .len(),
-            3
+            4
         );
     });
 }
@@ -803,7 +810,15 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 27);
+        assert_eq!(before.schema.operations.len(), 87);
+        assert!(
+            before
+                .schema
+                .operations
+                .iter()
+                .any(|operation| operation.action.operation.as_str()
+                    == "prefab.controlled_camera_create")
+        );
         assert!(
             !before
                 .schema
@@ -811,7 +826,7 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
                 .iter()
                 .any(|operation| operation.action.operation.as_str() == "prefab.camera_main_set")
         );
-        assert_eq!(before.snapshot.nodes.len(), 3);
+        assert_eq!(before.snapshot.nodes.len(), 4);
         assert_eq!(
             before,
             f.session.query_domain(&f.principal, &query).await.unwrap()
@@ -1052,7 +1067,7 @@ fn scene_reference_type_permission_and_history_checks_protect_dependency_targets
 }
 
 #[test]
-fn deletion_checks_legacy_author_references_even_when_catalog_index_is_missing() {
+fn deletion_checks_current_author_references_even_when_catalog_index_is_missing() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let command = f.action(

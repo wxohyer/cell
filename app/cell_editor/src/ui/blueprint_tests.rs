@@ -148,6 +148,7 @@ fn connect(app: &mut CellEditor, from: NodeId, index: usize, to: NodeId) {
 #[test]
 fn canvas_focus_routes_duplicate_through_the_shared_basic_command() {
     let (_temporary, mut app, _) = fixture();
+    let baseline = nodes(&app);
     let node = create_node(&mut app, NodeTemplate::Float);
     let selected = app.project_controller.blueprint_select_node(Some(node));
     app.apply_project_outcome(selected);
@@ -168,7 +169,8 @@ fn canvas_focus_routes_duplicate_through_the_shared_basic_command() {
     let frame = app.update(&Default::default(), SIZE);
     app.process_frame(frame, SIZE);
     settle(&mut app, None);
-    assert_eq!(nodes(&app).len(), 2);
+    assert_eq!(nodes(&app).len(), baseline.len() + 2);
+    assert!(baseline.iter().all(|id| nodes(&app).contains(id)));
 
     let mut input = input::UiInputCollector::default();
     input.focus_lost();
@@ -198,6 +200,7 @@ fn real_input_config_routes_duplicate_select_all_and_macos_backspace_to_blueprin
     use winit::{event::ElementState, keyboard::KeyCode};
 
     let (_temporary, mut app, _) = fixture();
+    let baseline = nodes(&app);
     let node = create_node(&mut app, NodeTemplate::Float);
     let selected = app.project_controller.blueprint_select_node(Some(node));
     app.apply_project_outcome(selected);
@@ -229,7 +232,7 @@ fn real_input_config_routes_duplicate_select_all_and_macos_backspace_to_blueprin
     ));
     dispatch(&mut app, &mut input);
     settle(&mut app, None);
-    assert_eq!(nodes(&app).len(), 2);
+    assert_eq!(nodes(&app).len(), baseline.len() + 2);
 
     input.handle_input_event(input::InputEvent::keyboard(
         KeyCode::KeyD,
@@ -240,7 +243,10 @@ fn real_input_config_routes_duplicate_select_all_and_macos_backspace_to_blueprin
         ElementState::Pressed,
     ));
     dispatch(&mut app, &mut input);
-    assert_eq!(app.project_controller.blueprint_selected_nodes().len(), 2);
+    assert_eq!(
+        app.project_controller.blueprint_selected_nodes().len(),
+        baseline.len() + 2
+    );
     input.handle_input_event(input::InputEvent::keyboard(
         KeyCode::KeyA,
         ElementState::Released,
@@ -613,12 +619,27 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
 #[test]
 fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() {
     let (temporary, mut editor, asset) = fixture();
-    assert!(nodes(&editor).is_empty());
-    let begin = drag_create(&mut editor, NodeTemplate::BeginPlay);
+    let baseline = nodes(&editor);
+    assert!(!baseline.is_empty());
+    let value = drag_create(&mut editor, NodeTemplate::Boolean);
+    let begin = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|handler| handler.host_event == "blueprint.ready")
+        .unwrap()
+        .entry;
     click(&mut editor, "撤销");
-    assert!(nodes(&editor).is_empty());
+    assert_eq!(nodes(&editor), baseline);
     click(&mut editor, "重做");
-    assert_eq!(nodes(&editor), vec![begin]);
+    let mut with_begin = baseline.clone();
+    with_begin.push(value);
+    assert_eq!(nodes(&editor), with_begin);
     let print = drag_create(&mut editor, NodeTemplate::PrintString);
     property(
         &mut editor,
@@ -633,6 +654,8 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
         SemanticValue::Text("red".into()),
     );
     connect(&mut editor, begin, 0, print);
+    let selected = editor.project_controller.blueprint_select_node(Some(begin));
+    settle(&mut editor, Some(selected));
     click(&mut editor, "试跑当前图");
     wait_application_trial(&mut editor);
     assert!(!editor.application_run_ui.running());
@@ -673,7 +696,9 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
         ));
     settle(&mut reopened, Some(outcome));
     open(&mut reopened, asset);
-    assert_eq!(nodes(&reopened), [begin, print]);
+    let mut expected = baseline.clone();
+    expected.extend([value, print]);
+    assert_eq!(nodes(&reopened), expected);
     assert_eq!(
         reopened
             .project_controller
@@ -684,6 +709,10 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
             .len(),
         1
     );
+    let selected = reopened
+        .project_controller
+        .blueprint_select_node(Some(begin));
+    settle(&mut reopened, Some(selected));
     click(&mut reopened, "试跑当前图");
     wait_application_trial(&mut reopened);
     assert_eq!(message_texts(&reopened), ["Saved author output"]);
@@ -847,7 +876,18 @@ fn real_graph_trial_stop_and_frozen_author_or_document_changes_keep_explicit_tar
     let (_temporary, mut editor, asset) = fixture();
     let other = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
     open(&mut editor, asset);
-    let begin = create_node(&mut editor, NodeTemplate::BeginPlay);
+    let begin = editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|handler| handler.host_event == "blueprint.ready")
+        .unwrap()
+        .entry;
     let delay = create_node(&mut editor, NodeTemplate::Delay);
     let print = create_node(&mut editor, NodeTemplate::PrintString);
     property(
@@ -961,8 +1001,10 @@ fn real_graph_trial_stop_and_frozen_author_or_document_changes_keep_explicit_tar
 #[test]
 fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinates() {
     let (_temporary, mut editor, first) = fixture();
+    let first_baseline = nodes(&editor);
     let second = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
     open(&mut editor, second);
+    let second_baseline = nodes(&editor);
     let key = format!(
         "{}/{second}",
         editor.project_controller.current_project_id().unwrap()
@@ -1032,7 +1074,7 @@ fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinate
     );
     let mut collector = drag_start(&mut editor, NodeTemplate::BeginPlay);
     drag_finish(&mut editor, &mut collector, wrong_point);
-    assert!(nodes(&editor).is_empty());
+    assert_eq!(nodes(&editor), second_baseline);
     assert_eq!(
         editor.project_controller.active_document(),
         Some((second, EditorKind::Blueprint))
@@ -1042,7 +1084,7 @@ fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinate
     let mut collector = drag_start(&mut editor, NodeTemplate::BeginPlay);
     drag_finish(&mut editor, &mut collector, source + Vec2::new(15., 0.));
     assert!(
-        nodes(&editor).is_empty(),
+        nodes(&editor) == second_baseline,
         "library screen coordinates are outside the canvas"
     );
 
@@ -1061,12 +1103,12 @@ fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinate
     );
     assert_eq!(
         nodes(&editor).len(),
-        1,
+        second_baseline.len() + 1,
         "old pressed revision cannot create after a transaction"
     );
     open(&mut editor, first);
     assert!(
-        nodes(&editor).is_empty(),
+        nodes(&editor) == first_baseline,
         "drop must not silently route to the other split document"
     );
 }
@@ -1074,6 +1116,7 @@ fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinate
 #[test]
 fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
     let (_temporary, mut app, _) = fixture();
+    let baseline = nodes(&app);
     let before = app.blueprint_views.canvas_geometry().unwrap();
     let point = (before.bounds.min + before.bounds.max) * 0.5;
     let mut manager = input::InputManager::new();
@@ -1108,7 +1151,7 @@ fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
     assert!((zoomed.scale - panned.scale * 1.2).abs() < 0.001);
     assert!((zoomed.screen_to_document(point).unwrap() - anchored).length() < 0.01);
     assert_eq!(zoomed.context, before.context);
-    assert!(nodes(&app).is_empty());
+    assert_eq!(nodes(&app), baseline);
 }
 
 #[test]

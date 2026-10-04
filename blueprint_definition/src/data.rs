@@ -298,7 +298,7 @@ pub struct BlueprintDefinition {
     pub types: Vec<TypeDeclaration>,
     pub id: DefinitionId,
     pub graphs: Vec<GraphDefinition>,
-    /// Explicit event canvas identity. None preserves the legacy multi-graph wire.
+    /// Unique event canvas. None is valid only when there are no handlers or retained host entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_event_graph: Option<GraphId>,
     #[serde(default)]
@@ -372,6 +372,17 @@ impl BlueprintDefinition {
             {
                 return Err(DefinitionError::Budget);
             }
+        }
+        if self.main_event_graph.is_none()
+            && (!self.handlers.is_empty()
+                || self
+                    .events
+                    .iter()
+                    .any(|e| e.host_event.is_some() || e.entry.is_some()))
+        {
+            return Err(DefinitionError::InvalidDeclaration(
+                "event-bearing definitions require a main event graph".into(),
+            ));
         }
         if let Some(main) = self.main_event_graph {
             if !graphs.contains(&main)

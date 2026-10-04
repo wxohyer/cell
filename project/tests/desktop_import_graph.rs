@@ -3,6 +3,9 @@
 #[path = "support/import_graph.rs"]
 mod graph_support;
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectSession, ImportBudget, ProjectAccessMode, ProjectCommand, ProjectCommandStatus,
@@ -33,6 +36,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     ))
     .unwrap();
     assert_eq!(repository.catalog().project_id, project);
+    crate::current_project_fixture::initialize(&root);
     (temporary, root)
 }
 
@@ -40,6 +44,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
 fn desktop_graph_publishes_once_undoes_redoes_and_reopens_with_all_roles() {
     pollster::block_on(async {
         let (_temporary, root) = fixture();
+        crate::current_project_fixture::initialize(&root);
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();

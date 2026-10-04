@@ -574,7 +574,7 @@ fn actual_ui_slot_adapter_accepts_in_memory_then_saves_and_reopens() {
             8 * 1024 * 1024,
         )
         .unwrap();
-    let layout = ui_editor::UiProjectAdapter::layout_authoring()
+    let layout = ui_editor::UiProjectAdapter::new()
         .decode_layout(&image.document.bytes)
         .unwrap();
     assert_eq!(layout.nodes[&root].name, "Session UI");
@@ -622,7 +622,7 @@ fn actual_ui_slot_adapter_accepts_in_memory_then_saves_and_reopens() {
             8 * 1024 * 1024,
         )
         .unwrap();
-    let layout = ui_editor::UiProjectAdapter::layout_authoring()
+    let layout = ui_editor::UiProjectAdapter::new()
         .decode_layout(&image.document.bytes)
         .unwrap();
     assert_eq!(layout.nodes[&root].name, "Session UI");

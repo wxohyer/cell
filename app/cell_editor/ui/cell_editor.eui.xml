@@ -14,12 +14,12 @@
               <MenuItem key="file.create-checkpoint" icon-ref="cell/actions/save" label="创建检查点"/>
               <MenuItem key="file.set-main-entrypoint" label="将选中资源设为主入口"/>
               <MenuItem key="file.clear-main-entrypoint" label="清空项目主入口"/>
-              <MenuItem key="file.migrate-behavior-format" label="升级内嵌蓝图格式（备份并归档旧历史）"/>
               <MenuItem key="file.import-glb" icon-ref="cell/actions/add" label="导入 GLB…"/>
               <MenuDivider/>
               <MenuItem key="file.new-blueprint" icon-ref="cell/resources/blueprint-scene" label="创建蓝图" extra="Ctrl+Alt+B"/>
               <MenuItem key="file.new-ui" icon-ref="cell/resources/ui-scene" label="创建 UI" extra="Ctrl+Alt+U"/>
               <MenuItem key="file.new-scene" icon-ref="cell/resources/scene-3d" label="创建场景" extra="Ctrl+Alt+S"/>
+      <MenuItem key="file.new-prefab" icon-ref="cell/resources/prefab-3d" label="创建预构建"/>
               <MenuItem key="file.import-images" icon-ref="cell/actions/add" label="导入图片…"/>
               <MenuItem key="file.import-gaussian" icon-ref="cell/actions/add" label="导入高斯模型…"/>
             </SubMenu>

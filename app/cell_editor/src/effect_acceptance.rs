@@ -192,22 +192,6 @@ async fn generate(
     )
     .await?;
     drop(source);
-    let migration_assets = port
-        .current_catalog()?
-        .assets
-        .values()
-        .filter(|a| matches!(a.kind, AssetKind::Scene | AssetKind::Prefab))
-        .map(|a| a.id)
-        .collect();
-    applied(
-        port.execute_command(
-            ProjectCommand::MigrateDomains {
-                assets: migration_assets,
-            },
-            "Migrate new acceptance Scene/Prefab to effects epoch 7".into(),
-        )
-        .await?,
-    )?;
     let effect_assets = import_fixtures(port, &textures, &effects, &models).await?;
 
     let clips = read_animation_clips(port).await?;
@@ -368,7 +352,7 @@ async fn generate(
         let instances = snapshot.effect_instances()?;
         let expected = fixture.engines.max(1);
         if snapshot.author_dirty
-            || snapshot.scene.schema_version != 4
+            || snapshot.scene.schema_version != cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
             || instances.len() != expected
             || (fixture.engines != 0
                 && (snapshot.projection.draws.is_empty() || snapshot.animations.len() != 5))
@@ -431,7 +415,7 @@ async fn generate(
         scene_checks.push(
             json!({"scene":fixture.name,"asset":fixture.asset,"effects":instances.len(),
             "model_draws":snapshot.projection.draws.len(),"animations":snapshot.animations.len(),
-            "schema":snapshot.scene.schema_version,"saved_reopened":"passed",
+            "schema":snapshot.scene.schema_version,"format_generation":snapshot.scene.format_generation,"saved_reopened":"passed",
             "old_source_fx_draws":0,"preserved_plug_meshes":preserved_plug_meshes,
             "native_visual":"pending"}),
         );
@@ -448,6 +432,7 @@ async fn generate(
         return Err("输入 GLB 在验收生成期间发生外部变化".into());
     }
     let manifest = json!({
+        "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.fx-acceptance-report","schema_version":1,
         "project":project_path,"project_id":project,"project_revision":saved_revision.value(),
         "input_source":source_glb,"input_source_sha256":source_hash.hex(),
         "mechanical_source":mechanical_path,"mechanical_preparation":preparation,
@@ -457,7 +442,7 @@ async fn generate(
         "textures":textures.iter().map(|t|json!({"key":t.key,"width":t.image.width(),
             "height":t.image.height(),"source":t.source})).collect::<Vec<_>>(),
         "checks":{"formal_project_lifecycle":"passed","effects_atomic_import":"passed",
-            "explicit_scene_prefab_migration":"passed","save_close_reopen":"passed",
+            "current_baseline_scene_prefab":"passed","save_close_reopen":"passed",
             "input_source_unchanged":"passed","native_visual":"pending","gpu":"pending","web":"pending"}
     });
     write_new(
@@ -471,8 +456,8 @@ async fn generate(
 
 fn register(port: &dyn ProjectSessionPort) -> Result<()> {
     for adapter in [
-        Arc::new(scene_editor::SceneProjectAdapter::new_effects()) as Arc<dyn ProjectDomainAdapter>,
-        Arc::new(scene_editor::PrefabProjectAdapter::new_effects()),
+        Arc::new(scene_editor::SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
@@ -655,7 +640,7 @@ async fn author(port: &dyn ProjectSessionPort, asset: AssetId) -> Result<(SceneD
         )
         .await?;
     Ok((
-        scene_editor::SceneProjectAdapter::new_effects().decode(&document.document.bytes)?,
+        scene_editor::SceneProjectAdapter::new().decode(&document.document.bytes)?,
         document.document.revision,
     ))
 }
@@ -942,7 +927,7 @@ fn envelope(
     emitters: Value,
     surfaces: Value,
 ) -> Value {
-    json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
+    json!({"format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
         "name":name,"profile":"teaching_v1","tick_rate":120,"duration_ticks":duration,
         "play_mode":if periodic {"periodic"} else {"once"},"seed":42,
         "resources":resources,"anchors":anchors,"paths":paths,"emitters":emitters,"surfaces":surfaces,

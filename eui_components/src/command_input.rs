@@ -286,6 +286,7 @@ impl Widget for CommandInput {
             return;
         }
         match &event.kind {
+            UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => {}
             UiEventKind::Text(_) | UiEventKind::Ime(_) => {
                 self.history_cursor = None;
             }

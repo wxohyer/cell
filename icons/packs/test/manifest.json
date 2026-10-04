@@ -1,4 +1,6 @@
 {
+  "format_generation": "cell-baseline-1",
+  "schema_id": "cell.icon_pack",
   "schema_version": 1,
   "namespace": "test",
   "icons": [

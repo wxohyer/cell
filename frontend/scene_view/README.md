@@ -84,3 +84,18 @@ roll）、透视 FOV、正交高度、裁剪范围、轨道中心/距离和逻�
 `RunCameraPlan::from_source` 统一预览入口：未指定主相机时需要显式编辑快照，已有普通
 Camera 同样采用后备视角；显式失效主引用或与冻结来源不匹配的计划返回错误。
 后备视角只属于运行内存，导航修改 observer，不修改作品或历史。
+
+
+## 运行相机控制器
+
+`RuntimeSceneState::install_camera_controller` 只给冻结主 Camera 的启用控制器取得导航权，
+初始化保持作者姿态；重复安装不重置运行状态。`camera_intent` 消费设备无关意图，
+`advance` 在同一运行候选内推进时间、父投影、相机状态、局部 TRS 和临时正交高度；
+失败保留之前的时钟、控制器与完整画面。Renderer 直接消费最终 `projection.cameras`，
+多个 View 使用同一运行实例的姿态。`pause` 和 Cancel 清持续轴、速度及惯性，恢复需新输入。
+`camera_navigation_active` 只为有效持续移动和平滑/惯性尾巴请求后续帧，1e-5阈值清尾后停止刷新；
+未动的控制器、暂停状态和取消后均不请求后台帧。
+同实体 `set_transform` 与启用控制器冲突时明确拒绝；父节点允许组合，奇异或剪切候选拒绝。
+当前 Animator 只采样 Model 节点，不直接驱动 Scene Camera/父实体 TRS；不能据此声称已验收
+Scene 相机父级动画。运行输入的焦点/消费/捕获租约归 Host 的窄 Input Adapter。
+Camera 视锥继续使用共享 helper；选中 Orbit Camera 显示只读 pivot/距离辅助线，不写作者 Mesh。

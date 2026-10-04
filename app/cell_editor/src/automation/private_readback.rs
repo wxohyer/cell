@@ -30,8 +30,8 @@ impl Automation {
         };
         let id = canonical_operation_id(operation);
         let setup = (|| {
-            if incoming.envelope.version != PROTOCOL_VERSION
-                || incoming.envelope.instance != self.instance().instance
+            incoming.envelope.validate()?;
+            if incoming.envelope.instance != self.instance().instance
                 || uuid::Uuid::parse_str(&incoming.envelope.request_id).is_err()
             {
                 return Err(BridgeError::new(
@@ -335,6 +335,8 @@ mod tests {
         (
             super::super::super::native::Incoming {
                 envelope: Envelope {
+                    format_generation: db::CELL_FORMAT_GENERATION.into(),
+                    schema_id: REQUEST_SCHEMA_ID.into(),
                     version: PROTOCOL_VERSION,
                     request_id: uuid::Uuid::new_v4().to_string(),
                     instance: app.instance().instance.clone(),

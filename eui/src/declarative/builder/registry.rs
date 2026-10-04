@@ -561,7 +561,8 @@ impl WidgetFactoryRegistry {
         use BindingProperty::{Checked, Selected, Text, Value};
         use UiActionKind::{
             Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, ContextRequested,
-            Dismissed, Expanded, Highlighted, Moved, Opened, Resized, SelectionChanged, Submitted,
+            Decremented, Dismissed, EditCancelled, EditConfirmed, EditStarted, Expanded,
+            Highlighted, Incremented, Moved, Opened, Resized, SelectionChanged, Submitted,
             ValueChanged,
         };
         use WidgetChildPolicy::{
@@ -950,7 +951,15 @@ impl WidgetFactoryRegistry {
                 "error",
                 "bind"
             ],
-            &[ValueChanged, Submitted],
+            &[
+                EditStarted,
+                ValueChanged,
+                Incremented,
+                Decremented,
+                Submitted,
+                EditConfirmed,
+                EditCancelled
+            ],
             NoChildren
         );
         builtin!(
@@ -1023,7 +1032,15 @@ impl WidgetFactoryRegistry {
             Some(color_picker_binding()),
             build_color_picker,
             choice_properties,
-            &[Opened, Closed, ValueChanged, SelectionChanged],
+            &[
+                Opened,
+                Closed,
+                EditStarted,
+                ValueChanged,
+                Completed,
+                EditConfirmed,
+                EditCancelled
+            ],
             NoChildren
         );
         builtin!(

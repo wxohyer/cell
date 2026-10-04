@@ -27,6 +27,9 @@ mod blueprint_pan_visual;
 mod blueprint_tests;
 #[path = "ui/blueprint_variables.rs"]
 mod blueprint_variables;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/camera_controller_tests.rs"]
+mod camera_controller_tests;
 #[path = "ui/debugger.rs"]
 mod debugger;
 #[path = "ui/debugger_host.rs"]
@@ -55,8 +58,6 @@ mod scene_display_panel;
 mod scene_logic;
 #[path = "ui/scene_parameters.rs"]
 mod scene_parameters;
-#[path = "ui/scene_run.rs"]
-mod scene_run;
 #[path = "ui/shared_event_navigation.rs"]
 mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -192,7 +193,6 @@ pub struct CellEditor {
     platform: PlatformCapabilities,
     project_controller: ProjectController,
     scene_ui: crate::scene_ui::SceneUi,
-    scene_run: scene_run::SceneRunUi,
     scene_create_lease: Option<scene_create::Lease>,
     scene_parameter_draft: Option<scene_parameters::Draft>,
     scene_parameter_blocked: bool,
@@ -506,7 +506,6 @@ impl CellEditor {
             #[cfg(not(target_arch = "wasm32"))]
             automation_lifecycle: Default::default(),
             scene_ui,
-            scene_run: Default::default(),
             scene_create_lease: None,
             scene_parameter_draft: None,
             scene_parameter_blocked: false,
@@ -853,17 +852,7 @@ impl CellEditor {
             };
             self.show_scene_import_message(&outcome.status, kind, outcome.error_code.is_some());
         }
-        if self.scene_run.active() {
-            let invalid = self.scene_run.session.source().and_then(|source| {
-                self.project_controller
-                    .scene_execution_source_is_current(source)
-                    .err()
-            });
-            if let Some(error) = invalid {
-                self.stop_scene_run();
-                self.set_scene_preview_error(Some(error));
-            }
-        }
+
         let import_feedback =
             if self.scene_import_feedback_pending && outcome.scene_import_completed {
                 self.scene_import_feedback_pending = false;
@@ -1011,13 +1000,11 @@ impl CellEditor {
             self.project_controller.ui_snapshot();
         let writable = self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_operation();
-        let save_enabled = writable && snapshot.is_some_and(|s| s.dirty && !s.migration_required);
-        let migrate_enabled = writable && snapshot.is_some_and(|s| s.migration_required);
+        let save_enabled = writable && snapshot.is_some_and(|s| s.dirty);
         let refresh_enabled =
             snapshot.is_some() && !self.project_controller.has_pending_operation();
         for (name, enabled) in [
             ("ui-author-save", save_enabled),
-            ("ui-author-migrate", migrate_enabled),
             ("ui-author-refresh", refresh_enabled),
         ] {
             if let Some(id) = self.declarative.output().id(name) {
@@ -1577,7 +1564,7 @@ impl CellEditor {
         if let Some((project, asset, revision, graph, node)) = self.pending_ui_entry_focus {
             if self.project_controller.current_project_id() != Some(project)
                 || self.project_controller.active_document() != Some((asset, EditorKind::Ui))
-                || self.project_controller.blueprint_graph_target() != graph
+                || self.project_controller.blueprint_graph_target() != Some(graph)
                 || !self
                     .editor_documents
                     .active_ui_views()
@@ -1611,13 +1598,11 @@ impl CellEditor {
             }
         }
         self.sync_blueprint_runtime(0.);
+        self.sync_editor_titlebar();
         self.refresh_scene_drop_target();
     }
 
     fn editor_area_visible(&self) -> bool {
-        if self.scene_run.active() {
-            return false;
-        }
         self.declarative
             .runtime()
             .scene()
@@ -1984,7 +1969,6 @@ impl CellEditor {
                 .map_or_else(crate::scene_ui::status, |_| {
                     crate::scene_ui::status("修改为临时草稿；确认一次写入，取消不改作品")
                 }),
-            "effect-enable" => self.project_controller.scene_enable_effects(),
             "effect-import" => {
                 let context = self.command_context();
                 match self
@@ -2280,9 +2264,7 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
-        if self.scene_run.active() && command != CellEditorCommand::OutputConsole {
-            return false;
-        }
+
         if self.ui_behavior_test_active()
             && !matches!(
                 command,
@@ -2500,9 +2482,7 @@ impl CellEditor {
         if self.project_import_picker.is_pending() {
             return false;
         }
-        if self.scene_run.active() {
-            return command == CellEditorCommand::OutputConsole;
-        }
+
         if matches!(
             command,
             CellEditorCommand::RunProject
@@ -2950,7 +2930,6 @@ impl EuiApplication for CellEditor {
         self.shared_event_navigation
             .tasks
             .set_completion_waker(Some(wake.clone()));
-        self.scene_run.set_host_waker(wake.clone());
         self.display_panel_preferences
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -2984,11 +2963,7 @@ impl EuiApplication for CellEditor {
         let project_changed = self.pump_automation();
         // Resource receipts must be consumed even when the window has no visible frames.
         // A host notification does not advance the independent simulation clock.
-        let run_changed = self.update_scene_run(0.);
-        if run_changed {
-            self.sync_scene_run_toolbar();
-        }
-        project_changed || run_changed
+        project_changed
     }
     fn init() -> Self {
         Self::new()
@@ -3011,10 +2986,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
-        if self.scene_run.active() {
-            self.input_state = EditorInputState::default();
-            return;
-        }
         self.input_state = EditorInputState {
             delete: input.just_triggered("editor.delete"),
             rename: input.just_triggered("editor.rename"),
@@ -3077,13 +3048,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
-        let mut demand = if self.scene_run.active() {
-            eui_winit::FrameDemand {
-                cpu_preparation_pending: self.scene_run.view.cpu_preparation_pending(),
-                budget_deferred: self.scene_run.view.budget_deferred(),
-                ..Default::default()
-            }
-        } else if self.editor_area_visible() {
+        let mut demand = if self.editor_area_visible() {
             self.editor_documents
                 .scene_gpu_frame_demand(&self.declarative)
         } else {
@@ -3092,7 +3057,7 @@ impl EuiApplication for CellEditor {
         let thumbnail = self.asset_thumbnail_host.frame_demand();
         demand.gpu_readback_pending = thumbnail.gpu_readback_pending;
         demand.gpu_readback_generation = self.asset_thumbnail_host.readback_ticket().unwrap_or(0);
-        if !self.scene_run.active() && self.thumbnail_activity.allows_background_work() {
+        if self.thumbnail_activity.allows_background_work() {
             demand.cpu_preparation_pending |= thumbnail.cpu_preparation_pending;
             demand.budget_deferred |= thumbnail.budget_deferred;
         }
@@ -3107,11 +3072,7 @@ impl EuiApplication for CellEditor {
         if self.project_import_picker.is_pending() {
             return true;
         }
-        if self.scene_run.active() {
-            return self.scene_run.needs_frame()
-                || self.run_output.needs_frame()
-                || self.project_controller.needs_background_poll();
-        }
+
         self.shared_event_navigation.tasks.is_pending()
             || self.display_panel_preferences.tasks.is_pending()
             || self.application_run_ui.needs_frame()
@@ -3246,12 +3207,15 @@ impl EuiApplication for CellEditor {
                     })
                     .unwrap_or(false)
             });
+        let overlay_keyboard_owned = self.declarative.runtime().scene().overlay_keyboard_owned();
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
-            let retire_scene_input =
-                (!focused && live.window_focused) || (!run_view_visible && live.surface_visible);
+            let retire_scene_input = (!focused && live.window_focused)
+                || (!run_view_visible && live.surface_visible)
+                || overlay_keyboard_owned;
             live.window_focused = focused;
             live.surface_visible = run_view_visible;
             if retire_scene_input {
+                live.host.scene_host.cancel_camera_navigation();
                 live.scene_presentation.retire_input();
             }
             if !focused || !run_view_visible {
@@ -3294,25 +3258,7 @@ impl EuiApplication for CellEditor {
                 }
             }
         }
-        self.update_scene_run(input.delta_seconds());
-        if self.scene_run.active() {
-            if let Some(outcome) = self.project_controller.poll_async() {
-                self.apply_project_outcome(outcome);
-            }
-            if let Some(result) = self.asset_thumbnail_host.poll() {
-                self.project_controller
-                    .accept_asset_thumbnail_result(result);
-            }
-            self.sync_scene_run_toolbar();
-            let mut frame = self
-                .declarative
-                .runtime_mut()
-                .update_with_input(size, input);
-            if let Some(text) = self.run_output.take_clipboard_text() {
-                frame.clipboard_text = Some(text);
-            }
-            return frame;
-        }
+
         if let Some(demand) = self.editor_documents.active_scene_display_demand() {
             self.project_controller.set_scene_resource_demand(demand);
         }
@@ -3600,7 +3546,7 @@ impl EuiApplication for CellEditor {
                     .is_none()
         });
         let disconnect_cursor = self.blueprint_views.update_disconnect_cursor(point);
-        self.sync_scene_run_toolbar();
+        self.sync_editor_titlebar();
         let mut frame = self
             .declarative
             .runtime_mut()
@@ -3655,6 +3601,12 @@ impl EuiApplication for CellEditor {
         if let Some(text) = self.run_output.take_clipboard_text() {
             frame.clipboard_text = Some(text);
         }
+        if self.declarative.runtime().scene().overlay_keyboard_owned() {
+            if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+                live.host.scene_host.cancel_camera_navigation();
+                live.scene_presentation.retire_input();
+            }
+        }
         self.author_views.merge_platform_frame(&mut frame);
         self.basic_edits.merge_frame(&mut frame);
         self.author_views
@@ -3663,9 +3615,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
-        if let Some(output) = self.scene_run_frame(&frame, size) {
-            return output;
-        }
         self.retire_scene_create_if_stale();
         self.retire_scene_parameter_if_stale();
         self.ui_inspector_rows
@@ -3928,9 +3877,6 @@ impl EuiApplication for CellEditor {
             }
 
             if self.handle_editor_titlebar_action(action) {
-                if self.scene_run.active() {
-                    return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
-                }
                 changed = true;
                 continue;
             }
@@ -4129,7 +4075,6 @@ impl EuiApplication for CellEditor {
                 && command.starts_with("ui-author-")
             {
                 let outcome = match command.as_str() {
-                    "ui-author-migrate" => self.project_controller.ui_migrate_layout(),
                     "ui-author-save" => self.project_controller.ui_save(),
                     "ui-author-refresh" => self.project_controller.ui_refresh(),
                     _ => continue,
@@ -4266,7 +4211,7 @@ impl EuiApplication for CellEditor {
         }
         changed |= self.reconcile_project_settings_tab();
         self.refresh_scene_drop_target();
-        changed |= self.sync_scene_run_toolbar();
+        changed |= self.sync_editor_titlebar();
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
             self.declarative.apply_bindings();
@@ -4311,9 +4256,7 @@ impl EuiApplication for CellEditor {
         self.encode_application_scene(frame);
         self.asset_thumbnail_host
             .set_device_resources(frame.context.device_resources().clone());
-        if self.encode_scene_run(frame) {
-            return;
-        }
+
         if self.editor_area_visible() {
             match self.editor_documents.encode_gpu(&self.declarative, frame) {
                 Ok(true) => self.set_scene_preview_error(None),

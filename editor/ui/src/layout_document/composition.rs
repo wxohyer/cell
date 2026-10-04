@@ -6,6 +6,8 @@ use db::AssetKind;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResourceDocument {
+    format_generation: String,
+    schema_id: String,
     schema_version: u32,
     title: String,
     root: UiNodeId,
@@ -18,7 +20,7 @@ struct ResourceDocument {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ResourceNode {
+pub(crate) struct ResourceNode {
     id: UiNodeId,
     name: String,
     visible: bool,
@@ -183,7 +185,9 @@ impl LayoutDocument {
         budget: LayoutBudget,
     ) -> Result<Vec<u8>, LayoutError> {
         let stored = ResourceDocument {
-            schema_version: 5,
+            format_generation: UI_FORMAT_GENERATION.into(),
+            schema_id: UI_SCHEMA_ID.into(),
+            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             title: self.title.clone(),
             root: self.root,
             stylesheet: self.stylesheet.clone(),
@@ -227,7 +231,11 @@ impl LayoutDocument {
     ) -> Result<Self, LayoutError> {
         let stored: ResourceDocument =
             serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
-        if stored.schema_version != 5 || stored.nodes.len() > budget.max_nodes {
+        if stored.format_generation != UI_FORMAT_GENERATION
+            || stored.schema_id != UI_SCHEMA_ID
+            || stored.schema_version != LAYOUT_DOCUMENT_SCHEMA_VERSION
+            || stored.nodes.len() > budget.max_nodes
+        {
             return Err(error("codec", "unsupported schema or node budget exceeded"));
         }
         let mut nodes = BTreeMap::new();
@@ -268,12 +276,13 @@ impl LayoutDocument {
             }
         }
         let document = Self {
-            schema_version: 5,
+            format_generation: stored.format_generation,
+            schema_id: stored.schema_id,
+            schema_version: stored.schema_version,
             title: stored.title,
             root: stored.root,
             stylesheet: stored.stylesheet,
             nodes,
-            behavior: None,
             attachment: stored.attachment,
             public_slots: stored.public_slots,
         };
@@ -421,7 +430,10 @@ impl LayoutDocument {
                             "single slot requires a real single-content container with its default child",
                         ));
                     }
-                    let child = &self.nodes[&target.children[0].child];
+                    let child = self
+                        .nodes
+                        .get(&target.children[0].child)
+                        .ok_or_else(|| error("public_slots", "default content node missing"))?;
                     if child.resource_instance.is_some()
                         || !matches!(child.tag.as_str(), "AnchorPanel" | "OverlayPanel")
                         || !child.children.is_empty()
@@ -440,13 +452,9 @@ impl LayoutDocument {
                             )
                         };
                     if self
-                        .behavior
+                        .attachment
                         .as_ref()
-                        .is_some_and(|b| bound(&b.slot.targets))
-                        || self
-                            .attachment
-                            .as_ref()
-                            .is_some_and(|a| bound(&a.slot.targets))
+                        .is_some_and(|a| bound(&a.slot.targets))
                     {
                         return Err(error(
                             "public_slots",
@@ -559,11 +567,10 @@ mod tests {
         node
     }
     #[test]
-    fn schema_five_strict_resource_wire_roundtrips_without_expanding_child_asset() {
+    fn current_strict_resource_wire_roundtrips_without_expanding_child_asset() {
         let registry = WidgetFactoryRegistry::default();
         let budget = LayoutBudget::default();
-        let mut doc =
-            LayoutDocument::new_resource_document("Parent", UiLayoutNode::new("OverlayPanel"));
+        let mut doc = LayoutDocument::new("Parent", UiLayoutNode::new("OverlayPanel"));
         let node = resource_node();
         let id = node.id;
         doc.add_node(
@@ -596,7 +603,7 @@ mod tests {
         assert!(
             std::str::from_utf8(&bytes)
                 .unwrap()
-                .starts_with("{\n  \"schema_version\": 5,")
+                .starts_with("{\n  \"format_generation\": \"cell-baseline-1\",")
         );
         assert!(
             doc.encode(
@@ -625,8 +632,7 @@ mod tests {
     fn resource_fragments_preserve_source_and_freshen_instance_identity() {
         let registry = WidgetFactoryRegistry::default();
         let budget = LayoutBudget::default();
-        let mut doc =
-            LayoutDocument::new_resource_document("Parent", UiLayoutNode::new("OverlayPanel"));
+        let mut doc = LayoutDocument::new("Parent", UiLayoutNode::new("OverlayPanel"));
         let n = resource_node();
         let id = n.id;
         doc.add_node(
@@ -646,7 +652,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&payload).unwrap()["schema_version"],
-            2
+            1
         );
         let fragment = LayoutFragment::decode(&payload, &registry, budget).unwrap();
         let root = doc.root;
@@ -656,24 +662,20 @@ mod tests {
         let after = doc.nodes[&pasted[0]].resource_instance.as_ref().unwrap();
         assert_ne!(before.instance, after.instance);
         assert_eq!(before.resource, after.resource);
-        let mut legacy =
-            LayoutDocument::new_behavior_document("Old", UiLayoutNode::new("OverlayPanel"));
-        let baseline = legacy.clone();
-        let root = legacy.root;
+        let mut destination = LayoutDocument::new("Destination", UiLayoutNode::new("OverlayPanel"));
+        let root = destination.root;
         assert!(
-            legacy
+            destination
                 .paste_fragment(&fragment, root, &registry, budget)
-                .is_err()
+                .is_ok()
         );
-        assert_eq!(legacy, baseline);
     }
     #[test]
     fn single_public_slot_retains_real_required_content_and_rejects_private_binding() {
         let registry = WidgetFactoryRegistry::default();
         let budget = LayoutBudget::default();
         let mut ids = SequenceIdGenerator::new(88_000_000);
-        let mut doc =
-            LayoutDocument::new_resource_document("Child", UiLayoutNode::new("OverlayPanel"));
+        let mut doc = LayoutDocument::new("Child", UiLayoutNode::new("OverlayPanel"));
         let frame = UiLayoutNode::new("Frame");
         let target = frame.id;
         let default = UiLayoutNode::new("AnchorPanel");
@@ -697,6 +699,19 @@ mod tests {
         };
         doc.public_slots.insert(slot.id, slot.clone());
         doc.validate_tree(&registry, budget).unwrap();
+        let mut missing_default = doc.clone();
+        missing_default.nodes.remove(&default_id);
+        assert!(missing_default.validate_tree(&registry, budget).is_err());
+        let mut malformed: serde_json::Value =
+            serde_json::from_slice(&doc.encode(&registry, budget).unwrap()).unwrap();
+        malformed["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|n| n["id"] != serde_json::to_value(default_id).unwrap());
+        assert!(
+            LayoutDocument::decode(&serde_json::to_vec(&malformed).unwrap(), &registry, budget)
+                .is_err()
+        );
         let caller = UiLayoutNode::new("Button");
         let edge = ChildLink {
             child: caller.id,
@@ -738,8 +753,7 @@ mod tests {
         let registry = WidgetFactoryRegistry::default();
         let budget = LayoutBudget::default();
         let mut ids = SequenceIdGenerator::new(89_000_000);
-        let mut doc =
-            LayoutDocument::new_resource_document("Parent", UiLayoutNode::new("OverlayPanel"));
+        let mut doc = LayoutDocument::new("Parent", UiLayoutNode::new("OverlayPanel"));
         let n = resource_node();
         let id = n.id;
         doc.add_node(

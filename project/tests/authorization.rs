@@ -1,3 +1,4 @@
+#![cfg(not(target_arch = "wasm32"))]
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
 use cell_project::*;

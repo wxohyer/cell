@@ -53,10 +53,12 @@ impl ProjectDomainAdapter for Adapter {
     }
 }
 async fn head(session: &WebProjectSession) -> Vec<u8> {
-    let storage =
-        WebHybridStorage::open(&format!("cell-project-{}", session.manifest().project_id))
-            .await
-            .unwrap();
+    let storage = WebHybridStorage::open(&format!(
+        "cell-baseline-1-project-{}",
+        session.manifest().project_id
+    ))
+    .await
+    .unwrap();
     storage
         .read_async(
             &"project://.cell/HEAD.json".parse().unwrap(),

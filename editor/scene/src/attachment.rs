@@ -273,13 +273,6 @@ pub(crate) fn enrich_query(
                 declaration,
             );
         }
-    } else if let Some(behavior) = &scene.behavior {
-        blueprint_editor::public_interface::enrich_public_interface_query(
-            snapshot,
-            project.into_raw(),
-            asset.into_raw(),
-            &behavior.definition,
-        );
     }
     // The complete author image belongs in internal Diff, not a public paged query.
     for node in &mut snapshot.nodes {
@@ -299,12 +292,6 @@ pub(crate) fn extract(
     blueprint_definition::BlueprintLibraryDocument<cell_project::ProjectDomainAssetReference>,
     ProjectCommandError,
 > {
-    if scene.schema_version < cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
-        return Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "NeedsMigration: shared behavior extraction requires Scene/Prefab schema 7",
-        ));
-    }
     let attachment = scene
         .attachment
         .as_ref()
@@ -432,16 +419,6 @@ pub(crate) fn extraction_result(
     })
 }
 
-pub(crate) fn remap(
-    source: &cell_3d::document::SceneBehaviorAttachment,
-    destination: AssetId,
-    identities: &cell_project::ProjectDocumentIdentityMap,
-    map_resource: impl Fn(
-        &cell_3d::document::SceneBehaviorResource,
-    ) -> Result<cell_3d::document::SceneBehaviorResource, ProjectCommandError>,
-) -> Result<cell_3d::document::SceneBehaviorAttachment, ProjectCommandError> {
-    remap_with_definition(source, destination, identities, None, map_resource)
-}
 pub(crate) fn remap_with_definition(
     source: &cell_3d::document::SceneBehaviorAttachment,
     destination: AssetId,
@@ -526,10 +503,7 @@ mod tests {
     fn extraction_derives_entity_and_animator_contract_from_actual_local_objects() {
         let mut ids = SequenceIdGenerator::new(9812300);
         let owner = ids.generate();
-        let mut scene = SceneDocument::new("actual host")
-            .migrate_reuse(ids.generate())
-            .unwrap()
-            .unwrap();
+        let mut scene = SceneDocument::new("actual host");
         let entity = scene.create_entity(&mut ids, None, "host").unwrap();
         let animator = scene
             .add_component(
@@ -615,46 +589,4 @@ mod tests {
         };
         assert!(local_kind(&scene, &bad).is_err());
     }
-}
-
-pub(crate) fn remap_legacy(
-    source: &cell_3d::document::SceneEmbeddedBehavior,
-    destination: AssetId,
-    identities: &cell_project::ProjectDocumentIdentityMap,
-) -> Result<cell_3d::document::SceneEmbeddedBehavior, ProjectCommandError> {
-    let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
-    let map = blueprint_definition::BehaviorIdentityMap::for_namespace(
-        destination.into_raw(),
-        &source.definition,
-    )
-    .map_err(|e| invalid(e.to_string()))?;
-    blueprint_editor::behavior::remap_embedded_behavior_with_sources(
-        source,
-        &map,
-        identities,
-        |resource| {
-            let mapped = identities.remap(cell_project::ImportAssetIdentity {
-                asset: resource.asset,
-                revision: resource.revision,
-            })?;
-            Ok(cell_3d::document::SceneBehaviorResource {
-                asset: mapped.asset,
-                revision: mapped.revision,
-                kind: resource.kind.clone(),
-            })
-        },
-        |target| {
-            Ok(match target {
-                SceneBehaviorTarget::Entity { entity } => SceneBehaviorTarget::Entity {
-                    entity: ids.derive(format!("entity/{entity}")),
-                },
-                SceneBehaviorTarget::Component { entity, component } => {
-                    SceneBehaviorTarget::Component {
-                        entity: ids.derive(format!("entity/{entity}")),
-                        component: ids.derive(format!("component/{component}")),
-                    }
-                }
-            })
-        },
-    )
 }

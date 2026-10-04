@@ -984,6 +984,15 @@ fn hierarchy_rename_and_ui_paste_use_project_commands() {
     );
 
     let (_temp, mut blueprint_editor, _) = fixture(ProjectAssetTemplate::Blueprint);
+    let baseline = blueprint_editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .collect::<Vec<_>>();
     let context = blueprint_editor
         .project_controller
         .blueprint_edit_context()
@@ -1012,15 +1021,15 @@ fn hierarchy_rename_and_ui_paste_use_project_commands() {
         },
     });
     settle(&mut blueprint_editor, None);
-    assert_eq!(
-        blueprint_editor
-            .project_controller
-            .blueprint_snapshot()
-            .unwrap()
-            .document
-            .nodes
-            .len(),
-        2
+    let snapshot = blueprint_editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap();
+    assert_eq!(snapshot.document.nodes.len(), baseline.len() + 2);
+    assert!(
+        baseline
+            .iter()
+            .all(|id| snapshot.document.node(*id).is_some())
     );
     blueprint_editor.apply_blueprint_action(BlueprintEditAction {
         context: blueprint_editor

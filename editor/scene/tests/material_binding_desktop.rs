@@ -1,6 +1,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-//! Real filesystem and Desktop/DB reopen coverage for the explicit v2 epoch barrier.
+#[path = "support/current_project.rs"]
+mod current_project;
+
+// Real filesystem and Desktop/DB reopen coverage for the current format baseline.
 
 use std::{
     collections::BTreeMap,
@@ -61,9 +64,10 @@ fn disk_head(root: &Path) -> serde_json::Value {
     .unwrap()
 }
 
-fn assert_epoch_five(root: &Path, revision: ProjectRevision) {
+fn assert_current_head(root: &Path, revision: ProjectRevision) {
     let head = disk_head(root);
-    assert_eq!(head["schema_version"], 5);
+    assert_eq!(head["schema_version"], 1);
+    assert_eq!(head["format_generation"], "cell-baseline-1");
     assert_eq!(head["generation"].as_u64(), Some(revision.value()));
 }
 
@@ -81,7 +85,7 @@ async fn open(root: &Path, mode: ProjectAccessMode) -> DesktopProjectSession {
 
 fn execute(session: &DesktopProjectSession, command: ProjectCommand) -> ProjectCommandResult {
     let result = session
-        .execute_command(command, "Desktop material binding epoch")
+        .execute_command(command, "Desktop material binding current baseline")
         .unwrap();
     assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
     result
@@ -233,9 +237,9 @@ fn decode_prefab(bytes: &[u8]) -> PrefabDocument {
     PrefabProjectAdapter::new().decode(bytes).unwrap()
 }
 
-fn assert_scene_migration(before: &SceneDocument, after: &SceneDocument) {
+fn assert_scene_identity(before: &SceneDocument, after: &SceneDocument) {
     assert_eq!(before.schema_version, 1);
-    assert_eq!(after.schema_version, 2);
+    assert_eq!(after.schema_version, 1);
     // Include full entity/component records, so IDs, ownership, order, and Transform
     // values are all preserved independently for the saved and dirty images.
     assert_eq!(after.name, before.name);
@@ -244,12 +248,13 @@ fn assert_scene_migration(before: &SceneDocument, after: &SceneDocument) {
     assert_eq!(after.components, before.components);
 }
 
-fn assert_prefab_migration(before: &PrefabDocument, after: &PrefabDocument) {
+fn assert_prefab_identity(before: &PrefabDocument, after: &PrefabDocument) {
     assert_eq!(before.schema_version, 1);
-    assert_eq!(after.schema_version, 2);
-    assert_eq!(after.format, before.format);
+    assert_eq!(after.schema_version, 1);
+    assert_eq!(after.format_generation, before.format_generation);
+    assert_eq!(after.schema_id, before.schema_id);
     assert_eq!(after.root, before.root);
-    assert_scene_migration(&before.scene, &after.scene);
+    assert_scene_identity(&before.scene, &after.scene);
 }
 
 fn translation_x(bytes: &[u8], domain: &str) -> f64 {
@@ -258,12 +263,12 @@ fn translation_x(bytes: &[u8], domain: &str) -> f64 {
     } else {
         decode_prefab(bytes).scene
     };
-    assert_eq!(scene.schema_version, 2);
+    assert_eq!(scene.schema_version, 1);
     scene.transform(scene.roots[0]).unwrap().translation[0]
 }
 
 #[test]
-fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop() {
+fn current_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop() {
     pollster::block_on(async {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("MaterialBindings.cell");
@@ -288,7 +293,9 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
         .await
         .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
 
         let writer = open(&root, ProjectAccessMode::Writable).await;
         let scene = create_asset(&writer, "Main.scene", AssetKind::Scene);
@@ -350,69 +357,58 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
                 .translation[0],
             4.
         );
-        assert_eq!(disk_head(&root)["schema_version"], 4);
-        let before_revision = writer.revision();
-        execute(
-            &writer,
-            ProjectCommand::MigrateDomains {
-                assets: vec![scene, prefab],
-            },
-        );
-        let migrated_revision = writer.revision();
-        assert_eq!(migrated_revision.value(), before_revision.value() + 2);
-        assert_epoch_five(&root, migrated_revision);
-
-        let migrated_scene = images(&writer, scene).await;
-        let migrated_prefab = images(&writer, prefab).await;
-        assert_scene_migration(
+        let current_revision = writer.revision();
+        assert_current_head(&root, current_revision);
+        let current_scene = images(&writer, scene).await;
+        let current_prefab = images(&writer, prefab).await;
+        assert_scene_identity(
             &decode_scene(&old_scene.saved.bytes),
-            &decode_scene(&migrated_scene.saved.bytes),
+            &decode_scene(&current_scene.saved.bytes),
         );
-        assert_scene_migration(
+        assert_scene_identity(
             &decode_scene(&old_scene.author.document.bytes),
-            &decode_scene(&migrated_scene.author.document.bytes),
+            &decode_scene(&current_scene.author.document.bytes),
         );
-        assert_prefab_migration(
+        assert_prefab_identity(
             &decode_prefab(&old_prefab.saved.bytes),
-            &decode_prefab(&migrated_prefab.saved.bytes),
+            &decode_prefab(&current_prefab.saved.bytes),
         );
-        assert_prefab_migration(
+        assert_prefab_identity(
             &decode_prefab(&old_prefab.author.document.bytes),
-            &decode_prefab(&migrated_prefab.author.document.bytes),
+            &decode_prefab(&current_prefab.author.document.bytes),
         );
-        for (before, after) in [
-            (&old_scene, &migrated_scene),
-            (&old_prefab, &migrated_prefab),
-        ] {
+        for (before, after) in [(&old_scene, &current_scene), (&old_prefab, &current_prefab)] {
             assert_eq!(
                 after.author.document.revision,
-                before.author.document.revision + 1
+                before.author.document.revision
             );
             assert!(after.author.document.dirty);
-            assert_ne!(after.author.saved_revision, before.author.saved_revision);
+            assert_eq!(after.author.saved_revision, before.author.saved_revision);
         }
-        assert!(!writer.history_state().can_undo);
-        assert!(!writer.history_state().can_redo);
-        let migrated_catalog = writer.current_catalog();
+        let history_before_reopen = writer.history_state();
+        assert!(history_before_reopen.can_undo);
+        let current_catalog = writer.current_catalog();
         // Close the actual owner, including its lease heartbeat, before checking read-only I/O.
         drop(writer);
         let before_read_only = disk_snapshot(&root);
         let reader = open(&root, ProjectAccessMode::ReadOnly).await;
-        assert_eq!(reader.revision(), migrated_revision);
-        assert_eq!(reader.current_catalog(), migrated_catalog);
-        assert_eq!(images(&reader, scene).await, migrated_scene);
-        assert_eq!(images(&reader, prefab).await, migrated_prefab);
+        assert_eq!(reader.revision(), current_revision);
+        assert_eq!(reader.current_catalog(), current_catalog);
+        assert_eq!(images(&reader, scene).await, current_scene);
+        assert_eq!(images(&reader, prefab).await, current_prefab);
         assert_eq!(prefab_root(&reader, prefab).await, prefab_target);
+        // Read-only Desktop exposes no writable history operations; author/saved images
+        // and the entire disk snapshot still have to stay byte-for-byte unchanged.
         assert!(!reader.history_state().can_undo);
         assert!(!reader.history_state().can_redo);
-        assert_epoch_five(&root, migrated_revision);
+        assert_current_head(&root, current_revision);
         assert_eq!(disk_snapshot(&root), before_read_only);
         drop(reader);
         assert_eq!(disk_snapshot(&root), before_read_only);
 
         let writer = open(&root, ProjectAccessMode::Writable).await;
-        assert_eq!(writer.revision(), migrated_revision);
-        assert_eq!(writer.current_catalog(), migrated_catalog);
+        assert_eq!(writer.revision(), current_revision);
+        assert_eq!(writer.current_catalog(), current_catalog);
         assert_eq!(prefab_root(&writer, prefab).await, prefab_target);
         for (asset, target, domain, x) in [
             (scene, scene_target, "scene", 6.),
@@ -425,20 +421,20 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
             assert_eq!(writer.revision().value(), revision.value() + 1);
             assert_eq!(translation_x(&edited.author.document.bytes, domain), x);
             assert_eq!(edited.saved.bytes, before.saved.bytes);
-            assert_epoch_five(&root, writer.revision());
+            assert_current_head(&root, writer.revision());
 
             execute(&writer, ProjectCommand::Undo);
             assert_eq!(
                 images(&writer, asset).await.author.document,
                 before.author.document
             );
-            assert_epoch_five(&root, writer.revision());
+            assert_current_head(&root, writer.revision());
             execute(&writer, ProjectCommand::Redo);
             assert_eq!(
                 images(&writer, asset).await.author.document,
                 edited.author.document
             );
-            assert_epoch_five(&root, writer.revision());
+            assert_current_head(&root, writer.revision());
             save(&writer, asset);
             let saved = images(&writer, asset).await;
             assert!(!saved.author.document.dirty);
@@ -448,7 +444,7 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
             );
             assert_eq!(saved.author.document.bytes.as_slice(), saved.saved.bytes);
             assert_eq!(writer.revision().value(), revision.value() + 4);
-            assert_epoch_five(&root, writer.revision());
+            assert_current_head(&root, writer.revision());
         }
         let final_revision = writer.revision();
         let final_scene = images(&writer, scene).await;
@@ -466,6 +462,6 @@ fn migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop()
         assert_eq!(final_reader.revision(), final_revision);
         assert_eq!(images(&final_reader, scene).await, final_scene);
         assert_eq!(images(&final_reader, prefab).await, final_prefab);
-        assert_epoch_five(&root, final_revision);
+        assert_current_head(&root, final_revision);
     });
 }

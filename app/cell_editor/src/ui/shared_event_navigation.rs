@@ -112,9 +112,7 @@ impl CellEditor {
                     .ok_or(
                         "蓝图库没有与此宿主事件/目标绑定相符的入口；请在实例参数中配置已声明的目标",
                     )?;
-                    let GraphTarget::Definition { graph: id, .. } = graph else {
-                        return Err("来源图身份不完整".into());
-                    };
+                    let GraphTarget::Definition { graph: id, .. } = graph;
                     let data = &library
                         .definition
                         .graphs

@@ -28,7 +28,7 @@
     <Visibility id="settings-notice-visible" state="collapsed" slot-cross-align="stretch">
       <VBox id="settings-notice" padding="22 6" spacing="6">
         <Typography id="settings-notice-text" class="ps-caption" variant="paragraph"/>
-        <HBox spacing="8"><Visibility id="settings-upgrade-visible" state="collapsed"><Button id="settings-upgrade" class="ps-button" text="升级项目格式"/></Visibility><Visibility id="settings-reload-visible" state="collapsed"><Button id="settings-reload" class="ps-button" text="载入文件更改"/></Visibility></HBox>
+        <HBox spacing="8"><Visibility id="settings-reload-visible" state="collapsed"><Button id="settings-reload" class="ps-button" text="载入文件更改"/></Visibility></HBox>
       </VBox>
     </Visibility>
     <ScrollView class="ps-scroll" horizontal-scroll="false" padding="0" slot-grow="1" slot-cross-align="stretch">

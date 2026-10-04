@@ -155,7 +155,7 @@ fn bindings(app: &CellEditor, entity: SceneEntityId) -> Vec<EffectComponent> {
         .collect()
 }
 fn tiny_effect() -> Vec<u8> {
-    serde_json::to_vec(&json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
+    serde_json::to_vec(&json!({"format_generation":"cell-baseline-1","schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
         "name":"Binding Test Flow","profile":"teaching_v1","tick_rate":120,"duration_ticks":120,"play_mode":"periodic","seed":3,
         "resources":[{"id":"image","kind":"texture","source":{"alias":"test.image"}}],
         "anchors":[{"id":"root","preview_transform":{"translation":[0.25,0.5,0.75],"rotation":[0,0,0.6,0.8],"scale":[2,3,4]}}],
@@ -243,9 +243,6 @@ fn textured_glb() -> Vec<u8> {
 }
 fn fixture_with_effect(name: &str) -> (Fixture, db::AssetId) {
     let mut fixture = Fixture::new(name);
-    // Format migration is an explicit existing command, completed before the binding draft.
-    let enabled = fixture.app.project_controller.scene_enable_effects();
-    settle(&mut fixture.app, Some(enabled));
     let old_textures: std::collections::BTreeSet<_> = fixture
         .app
         .project_controller

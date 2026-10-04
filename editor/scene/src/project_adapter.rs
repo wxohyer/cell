@@ -12,55 +12,17 @@ use cell_semantics::{
 use db::{AssetId, AssetKind};
 
 use cell_3d::document::{
-    CameraProjection, LightKind, SceneComponent, SceneComponentId, SceneComponentKind,
-    SceneDocument, SceneEntity, SceneEntityId, SceneTransform, SceneValue,
+    CameraProjection, SceneComponent, SceneComponentId, SceneComponentKind, SceneDocument,
+    SceneEntity, SceneEntityId, SceneTransform, SceneValue,
 };
 
 #[path = "asset_slots.rs"]
 mod asset_slots;
 
 #[derive(Default)]
-pub struct SceneProjectAdapter {
-    main_events: bool,
-    event_outputs: bool,
-    light_camera: bool,
-    parametric: bool,
-    runtime: bool,
-    effects: bool,
-    gaussian: bool,
-    behavior: bool,
-    public_interfaces: bool,
-    reuse: bool,
-}
+pub struct SceneProjectAdapter;
 
 impl SceneProjectAdapter {
-    /// New Scene documents use the versioned author light/camera component format.
-    /// Explicit Scene/Prefab v9 and project epoch16 authoring.
-    pub fn parametric_authoring() -> Self {
-        let mut adapter = Self::light_camera_authoring();
-        adapter.parametric = true;
-        adapter
-    }
-
-    pub fn light_camera_authoring() -> Self {
-        let mut adapter = Self::event_output_authoring();
-        adapter.light_camera = true;
-        adapter
-    }
-    /// Opt in to the event data-output writer barrier; existing documents convert only by command.
-    pub fn event_output_authoring() -> Self {
-        let mut adapter = Self::main_event_authoring();
-        adapter.event_outputs = true;
-        adapter
-    }
-
-    /// Explicit epoch-12 creation and conversion support; legacy constructors remain compatible.
-    pub fn main_event_authoring() -> Self {
-        let mut adapter = Self::reuse_authoring();
-        adapter.main_events = true;
-        adapter
-    }
-
     pub(crate) fn duplicate_with_identity_map(
         &self,
         source: AssetId,
@@ -106,54 +68,27 @@ impl SceneProjectAdapter {
                 )
             })
             .transpose()?;
-        let behavior = scene
-            .behavior
-            .take()
-            .map(|b| crate::attachment::remap_legacy(&b, destination, identities))
-            .transpose()?;
         crate::package_remap::scene_exact_resources(&mut scene, identities)?;
         let bytes = self.encode(&scene)?;
         let bytes =
-            self.duplicate_with_revisions(source, destination, &bytes, &identities.assets, None)?;
+            self.duplicate_local_identities(source, destination, &bytes, &identities.assets)?;
         let mut copied = self.decode(&bytes)?;
         copied.attachment = attachment;
-        copied.behavior = behavior;
         self.encode(&copied)
     }
 
-    pub(crate) fn duplicate_with_revisions(
+    fn duplicate_local_identities(
         &self,
         _source: AssetId,
         destination: AssetId,
         bytes: &[u8],
         assets: &BTreeMap<AssetId, AssetId>,
-        identities: Option<&BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         let mut scene = self.decode(bytes)?;
-        if let Some(attachment) = scene.attachment.take() {
-            let map = cell_project::ProjectDocumentIdentityMap {
-                assets: assets.clone(),
-                ..Default::default()
-            };
-            scene.attachment = Some(crate::attachment::remap(
-                &attachment,
-                destination,
-                &map,
-                |resource| {
-                    let mut reference = cell_3d::asset::AssetRef {
-                        asset: resource.asset,
-                        revision: resource.revision,
-                    };
-                    crate::package_remap::reference(&mut reference, assets, identities)?;
-                    Ok(cell_3d::document::SceneBehaviorResource {
-                        asset: reference.asset,
-                        revision: reference.revision,
-                        kind: resource.kind.clone(),
-                    })
-                },
-            )?);
-        }
-        crate::material_bindings::remap(&mut scene, assets, identities)?;
+        // Exact resource references and the attachment were processed once by the
+        // current full-identity copier. This phase remaps local Entity/Component IDs.
+        debug_assert!(scene.attachment.is_none());
+        crate::material_bindings::remap_local_sources(&mut scene, assets);
         let namespace = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
         let entity_id =
             |id: SceneEntityId| namespace.derive::<SceneEntityId>(format!("entity/{id}"));
@@ -263,7 +198,6 @@ impl SceneProjectAdapter {
             }
             match &mut component.kind {
                 SceneComponentKind::Effect(effect) => {
-                    crate::effect_bindings::remap_resources(effect, assets, identities)?;
                     effect.visit_targets_mut(|target| match target {
                         cell_3d::document::EffectTarget::Scene {
                             scene,
@@ -304,16 +238,9 @@ impl SceneProjectAdapter {
                         }
                     });
                 }
-                SceneComponentKind::MeshRenderer {
-                    model, materials, ..
-                }
-                | SceneComponentKind::SkinnedMeshRenderer {
-                    model, materials, ..
-                } => {
+                SceneComponentKind::MeshRenderer { model, .. }
+                | SceneComponentKind::SkinnedMeshRenderer { model, .. } => {
                     asset_id(model);
-                    for id in materials {
-                        asset_id(id);
-                    }
                 }
                 SceneComponentKind::Animator {
                     controller, clips, ..
@@ -330,7 +257,6 @@ impl SceneProjectAdapter {
                     prefab,
                     instance,
                     local_to_entity,
-                    overrides,
                     ..
                 } => {
                     asset_id(prefab);
@@ -341,9 +267,6 @@ impl SceneProjectAdapter {
                         }
                         *id = entity_id(*id);
                     }
-                    for item in overrides {
-                        value(&mut item.value)?;
-                    }
                 }
                 SceneComponentKind::Custom { properties, .. } => {
                     for item in properties.values_mut() {
@@ -352,134 +275,23 @@ impl SceneProjectAdapter {
                 }
                 SceneComponentKind::Transform(_)
                 | SceneComponentKind::Camera { .. }
-                | SceneComponentKind::PunctualLight { .. }
                 | SceneComponentKind::PointLight(_)
                 | SceneComponentKind::DirectionalLight(_)
                 | SceneComponentKind::SpotLight(_)
-                | SceneComponentKind::AreaLight(_)
-                | SceneComponentKind::Light { .. } => {}
+                | SceneComponentKind::AreaLight(_) => {}
                 _ => {}
             }
             components.insert(component.id, component);
         }
         scene.components = components;
         scene.main_camera = scene.main_camera.map(component_id);
-        if let Some(behavior) = &scene.behavior {
-            let mapping = blueprint_definition::BehaviorIdentityMap::for_namespace(
-                destination.into_raw(),
-                &behavior.definition,
-            )
-            .map_err(adapter_error)?;
-            let mut behavior = mapping.apply(behavior).map_err(adapter_error)?;
-            for resource in behavior.slot.resources.values_mut() {
-                let mut reference = cell_3d::asset::AssetRef {
-                    asset: resource.asset,
-                    revision: resource.revision,
-                };
-                crate::package_remap::reference(&mut reference, assets, identities)?;
-                resource.asset = reference.asset;
-                resource.revision = reference.revision;
-            }
-            for target in behavior.slot.targets.values_mut() {
-                match target {
-                    cell_3d::document::SceneBehaviorTarget::Entity { entity } => {
-                        *entity = entity_id(*entity)
-                    }
-                    cell_3d::document::SceneBehaviorTarget::Component { entity, component } => {
-                        *entity = entity_id(*entity);
-                        *component = component_id(*component);
-                    }
-                }
-            }
-            scene.behavior = Some(behavior);
-        }
         self.encode(&scene)
     }
 
-    /// Opt into schema 6 author behavior; existing adapters retain their migration targets.
-    /// Explicit Scene/Prefab 7 authoring. Older images retain their own codec until migration.
-    pub fn reuse_authoring() -> Self {
-        Self {
-            reuse: true,
-            ..Self::public_interface_authoring()
-        }
-    }
-    pub fn public_interface_authoring() -> Self {
-        Self {
-            public_interfaces: true,
-            ..Self::new_behavior()
-        }
-    }
-    pub fn new_behavior() -> Self {
-        Self {
-            runtime: true,
-            effects: true,
-            gaussian: true,
-            behavior: true,
-            public_interfaces: false,
-            reuse: false,
-            main_events: false,
-            event_outputs: false,
-            light_camera: false,
-            parametric: false,
-        }
-    }
+    /// Current baseline author adapter.
 
     pub fn new() -> Self {
-        Self {
-            runtime: false,
-            effects: false,
-            gaussian: false,
-            behavior: false,
-            public_interfaces: false,
-            reuse: false,
-            main_events: false,
-            event_outputs: false,
-            light_camera: false,
-            parametric: false,
-        }
-    }
-    pub fn new_effects() -> Self {
-        Self {
-            runtime: true,
-            effects: true,
-            gaussian: false,
-            behavior: false,
-            public_interfaces: false,
-            reuse: false,
-            main_events: false,
-            event_outputs: false,
-            light_camera: false,
-            parametric: false,
-        }
-    }
-    pub fn new_runtime() -> Self {
-        Self {
-            runtime: true,
-            effects: false,
-            gaussian: false,
-            behavior: false,
-            public_interfaces: false,
-            reuse: false,
-            main_events: false,
-            event_outputs: false,
-            light_camera: false,
-            parametric: false,
-        }
-    }
-    pub fn new_gaussian() -> Self {
-        Self {
-            runtime: true,
-            effects: true,
-            gaussian: true,
-            behavior: false,
-            public_interfaces: false,
-            reuse: false,
-            main_events: false,
-            event_outputs: false,
-            light_camera: false,
-            parametric: false,
-        }
+        Self
     }
 
     pub fn encode(&self, scene: &SceneDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -506,56 +318,20 @@ impl SceneProjectAdapter {
         if request.operation.as_str().starts_with("behavior.")
             || request.operation.as_str().starts_with("blueprint.")
         {
-            if !self.behavior
-                || scene.schema_version < cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION
-            {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "embedded behavior requires explicit Scene/Prefab schema 6 migration",
-                ));
-            }
-            if scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
-                let host = crate::behavior::SceneBehaviorHost {
-                    asset: Some(asset),
-                    scene,
-                    is_prefab,
-                };
-                let result = blueprint_editor::attachment_authoring::apply_attachment_request_mode(
-                    asset.into_raw(),
-                    revision,
-                    scene.attachment.as_ref(),
-                    request,
-                    resolved,
-                    &host,
-                    self.main_events,
-                )?;
-                scene.attachment = result.attachment;
-                scene.validate().map_err(adapter_error)?;
-                return crate::behavior::validate_host(Some(asset), scene, is_prefab);
-            }
             let host = crate::behavior::SceneBehaviorHost {
                 asset: Some(asset),
                 scene,
                 is_prefab,
             };
-            let result = blueprint_editor::behavior::apply_behavior_request(
+            let result = blueprint_editor::attachment_authoring::apply_attachment_request(
                 asset.into_raw(),
                 revision,
-                scene.behavior.as_ref(),
+                scene.attachment.as_ref(),
                 request,
+                resolved,
                 &host,
             )?;
-            if result
-                .behavior
-                .as_ref()
-                .is_some_and(|behavior| blueprint_editor::uses_reuse_features(&behavior.definition))
-            {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "NeedsMigration: Scene/Prefab 7 is required for reuse author features",
-                ));
-            }
-            scene.behavior = result.behavior;
+            scene.attachment = result.attachment;
             scene.validate().map_err(adapter_error)?;
             return crate::behavior::validate_host(Some(asset), scene, is_prefab);
         }
@@ -611,25 +387,15 @@ impl SceneProjectAdapter {
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let mut snapshot = SemanticSnapshot::new(name("cell.scene"), revision);
         snapshot.nodes.push(scene_root_node(asset, scene));
-        if scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
-            snapshot.nodes[0].properties.insert(
-                name("scene.attachment"),
-                SemanticProperty {
-                    value: author_value(&scene.attachment)?,
-                    mutable: false,
-                    sensitive: false,
-                },
-            );
-        } else if scene.schema_version >= cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION {
-            snapshot.nodes[0].properties.insert(
-                name("scene.behavior"),
-                SemanticProperty {
-                    value: author_value(&scene.behavior)?,
-                    mutable: false,
-                    sensitive: false,
-                },
-            );
-        }
+
+        snapshot.nodes[0].properties.insert(
+            name("scene.attachment"),
+            SemanticProperty {
+                value: author_value(&scene.attachment)?,
+                mutable: false,
+                sensitive: false,
+            },
+        );
         for entity in scene.entities.values() {
             let mut node = entity_node(asset, entity);
             node.properties.insert(
@@ -654,80 +420,82 @@ impl SceneProjectAdapter {
             );
             snapshot.nodes.push(node);
         }
-        if scene.schema_version >= cell_3d::document::SCENE_BEHAVIOR_SCHEMA_VERSION {
-            let host = crate::behavior::SceneBehaviorHost {
-                asset: Some(asset),
-                scene,
-                is_prefab,
-            };
-            let mut behavior =
-                if scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
-                    blueprint_editor::attachment_authoring::shared_attachment_snapshot(
-                        asset.into_raw(),
-                        revision,
-                        scene.attachment.as_ref(),
-                        resolved,
-                        &host,
-                    )?
-                } else {
-                    blueprint_editor::behavior::shared_behavior_snapshot(
-                        asset.into_raw(),
-                        revision,
-                        scene.behavior.as_ref(),
-                        &host,
-                    )?
-                };
-            if let Some(owner) = behavior
-                .nodes
-                .iter_mut()
-                .find(|node| node.reference.kind.as_str() == "behavior.owner")
-            {
-                owner.properties.insert(
-                    name("behavior.host_events"),
-                    SemanticProperty {
-                        value: host.event_catalog(),
-                        mutable: false,
-                        sensitive: false,
-                    },
-                );
-                owner.properties.insert(
-                    name("behavior.local_target_events"),
-                    SemanticProperty {
-                        value: SemanticValue::List(Vec::new()),
-                        mutable: false,
-                        sensitive: false,
-                    },
-                );
-                for action in &mut owner.affordances {
-                    if action.operation.as_str() == "behavior.event_handler_ensure" {
-                        if let Some(parameter) = action
-                            .parameters
-                            .iter_mut()
-                            .find(|parameter| parameter.name.as_str() == "behavior.host_event")
-                        {
-                            parameter.schema.allowed = host
-                                .owner_events()
-                                .iter()
-                                .map(|value| SemanticValue::Text((*value).into()))
-                                .collect();
-                        }
+
+        let host = crate::behavior::SceneBehaviorHost {
+            asset: Some(asset),
+            scene,
+            is_prefab,
+        };
+        let mut behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
+            asset.into_raw(),
+            revision,
+            scene.attachment.as_ref(),
+            resolved,
+            &host,
+        )?;
+        if let Some(owner) = behavior
+            .nodes
+            .iter_mut()
+            .find(|node| node.reference.kind.as_str() == "behavior.owner")
+        {
+            owner.properties.insert(
+                name("behavior.host_events"),
+                SemanticProperty {
+                    value: host.event_catalog(),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            owner.properties.insert(
+                name("behavior.local_target_events"),
+                SemanticProperty {
+                    value: SemanticValue::List(Vec::new()),
+                    mutable: false,
+                    sensitive: false,
+                },
+            );
+            for action in &mut owner.affordances {
+                if action.operation.as_str() == "behavior.event_handler_ensure" {
+                    if let Some(parameter) = action
+                        .parameters
+                        .iter_mut()
+                        .find(|parameter| parameter.name.as_str() == "behavior.host_event")
+                    {
+                        parameter.schema.allowed = host
+                            .owner_events()
+                            .iter()
+                            .map(|value| SemanticValue::Text((*value).into()))
+                            .collect();
                     }
                 }
-                owner.relations.push(SemanticRelation {
-                    kind: name("semantic.contained_by"),
-                    source: owner.reference.clone(),
-                    target: scene_root_ref(asset),
-                    label: None,
-                });
             }
-            if !self.behavior {
-                for node in &mut behavior.nodes {
-                    node.affordances.clear();
-                }
-            }
-            snapshot.nodes.extend(behavior.nodes);
+            owner.relations.push(SemanticRelation {
+                kind: name("semantic.contained_by"),
+                source: owner.reference.clone(),
+                target: scene_root_ref(asset),
+                label: None,
+            });
         }
+
+        snapshot.nodes.extend(behavior.nodes);
+
         snapshot.canonicalize();
+        Ok(snapshot)
+    }
+
+    /// Pure capability projection from a validated current author document. The host supplies the
+    /// exact authorized asset/revision; this projection neither establishes permissions nor writes.
+    pub fn current_authoring_snapshot(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        scene: &SceneDocument,
+        revision: u64,
+        is_prefab: bool,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        scene.validate_metadata().map_err(adapter_error)?;
+        let mut snapshot = self.query_snapshot_for_owner(asset, scene, revision, is_prefab)?;
+        crate::attachment::enrich_query(&mut snapshot, project, asset, scene, None);
         Ok(snapshot)
     }
 
@@ -761,77 +529,53 @@ impl SceneProjectAdapter {
                 .filter(|op| {
                     op.target_kinds.contains(&node.reference.kind)
                         && match op.action.operation.as_str() {
-                            "scene.effect_instantiate" | "scene.effect_add" => {
-                                scene.schema_version >= 4
-                            }
-                            "scene.gaussian_instantiate" => scene.schema_version >= 5,
-                            "scene.effect_set" => {
-                                scene.schema_version >= 4
-                                    && node.kind.as_str() == "scene.component.effect"
-                            }
-                            "scene.parametric_mesh_create" | "scene.curve_create" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-                            }
+                            "scene.effect_instantiate" | "scene.effect_add" => true,
+                            "scene.gaussian_instantiate" => true,
+                            "scene.effect_set" => node.kind.as_str() == "scene.component.effect",
+                            "scene.parametric_mesh_create" | "scene.curve_create" => true,
                             "scene.parametric_mesh_set" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-                                    && node.kind.as_str().starts_with("scene.component.mesh.")
+                                node.kind.as_str().starts_with("scene.component.mesh.")
                             }
                             "scene.curve_closed_set" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-                                    && node.kind.as_str().starts_with("scene.component.curve.")
+                                node.kind.as_str().starts_with("scene.component.curve.")
                                     && node.properties.get(&name("scene.curve_mode")).is_some_and(
                                         |p| p.value == SemanticValue::Text("free".into()),
                                     )
                             }
                             "scene.curve_set" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-                                    && node.kind.as_str().starts_with("scene.component.curve.")
+                                node.kind.as_str().starts_with("scene.component.curve.")
                             }
                             "scene.curve_make_editable" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-                                    && node.kind.as_str().starts_with("scene.component.curve.")
+                                node.kind.as_str().starts_with("scene.component.curve.")
                                     && node.properties.get(&name("scene.curve_mode")).is_some_and(
                                         |p| p.value == SemanticValue::Text("circle".into()),
                                     )
                             }
-                            "scene.light_create" => scene.schema_version >= 3,
-                            "scene.area_light_create" | "scene.camera_create" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                            }
+                            "scene.light_create" => true,
+                            "scene.area_light_create" | "scene.camera_create" | "scene.controlled_camera_create" => true,
                             "scene.light_set" => {
-                                scene.schema_version >= 3
-                                    && matches!(
-                                        node.kind.as_str(),
-                                        "scene.component.punctual_light"
-                                            | "scene.component.point_light"
-                                            | "scene.component.directional_light"
-                                            | "scene.component.spot_light"
-                                    )
+                                matches!(
+                                    node.kind.as_str(),
+                                    "scene.component.punctual_light"
+                                        | "scene.component.point_light"
+                                        | "scene.component.directional_light"
+                                        | "scene.component.spot_light"
+                                )
                             }
                             "scene.area_light_set" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                                    && node.kind.as_str() == "scene.component.area_light"
+                                node.kind.as_str() == "scene.component.area_light"
                             }
-                            "scene.camera_set" => {
-                                scene.schema_version
-                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                                    && node.kind.as_str() == "scene.component.camera"
+                            "scene.camera_set" => node.kind.as_str() == "scene.component.camera",
+                            "scene.camera_main_set" => !is_prefab,
+
+                            "scene.camera_add" => {
+                                target_entity(&node.reference).ok().and_then(|id| scene.entities.get(&id)).is_some_and(|entity| !entity.components.iter().any(|id| matches!(scene.components[id].kind, SceneComponentKind::Camera {..})))
                             }
-                            "scene.camera_main_set" => {
-                                !is_prefab
-                                    && scene.schema_version
-                                        >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
+                            "scene.camera_controller_add" => {
+                                target_entity(&node.reference).ok().and_then(|id| scene.entities.get(&id)).is_some_and(|entity| { let kinds = entity.components.iter().map(|id| &scene.components[id].kind).collect::<Vec<_>>(); kinds.iter().any(|kind| matches!(kind, SceneComponentKind::Camera{..})) && !kinds.iter().any(|kind| cell_3d::camera_controller::CameraControllerConfig::from_component(kind).is_some()) })
                             }
-                            "scene.light_convert_legacy" => {
-                                scene.schema_version >= 3
-                                    && node.kind.as_str() == "scene.component.light"
+                            "scene.camera_controller_set" | "scene.camera_controller_replace" | "scene.camera_controller_remove" => {
+                                target_component(&node.reference).ok().and_then(|id| scene.component(id)).is_some_and(|c| cell_3d::camera_controller::CameraControllerConfig::from_component(&c.kind).is_some())
                             }
                             "scene.component_remove" => {
                                 node.kind.as_str() != "scene.component.transform"
@@ -839,13 +583,8 @@ impl SceneProjectAdapter {
                             "scene.component_property_set" => {
                                 matches!(
                                     node.kind.as_str(),
-                                    "scene.component.animator"
-                                        | "scene.component.camera"
-                                        | "scene.component.light"
-                                        | "scene.component.custom"
-                                ) && !(scene.schema_version
-                                    >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                                    && node.kind.as_str() == "scene.component.camera")
+                                    "scene.component.animator" | "scene.component.custom"
+                                )
                             }
                             "scene.asset_reference_set" => {
                                 node.kind.as_str().starts_with("scene.component.mesh.")
@@ -859,14 +598,13 @@ impl SceneProjectAdapter {
                                     )
                             }
                             "scene.material_binding_set" => {
-                                scene.schema_version >= 2
-                                    && (node.kind.as_str().starts_with("scene.component.mesh.")
-                                        || node.kind.as_str().starts_with("scene.component.curve.")
-                                        || matches!(
-                                            node.kind.as_str(),
-                                            "scene.component.mesh_renderer"
-                                                | "scene.component.prefab_instance"
-                                        ))
+                                node.kind.as_str().starts_with("scene.component.mesh.")
+                                    || node.kind.as_str().starts_with("scene.component.curve.")
+                                    || matches!(
+                                        node.kind.as_str(),
+                                        "scene.component.mesh_renderer"
+                                            | "scene.component.prefab_instance"
+                                    )
                             }
                             _ => true,
                         }
@@ -884,36 +622,6 @@ impl SceneProjectAdapter {
 }
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
-    fn minimum_project_epoch(&self) -> u32 {
-        if self.parametric {
-            return 16;
-        }
-        if self.light_camera {
-            return 15;
-        }
-        if self.event_outputs {
-            return 13;
-        }
-        if self.main_events {
-            return 12;
-        }
-        if self.reuse {
-            11
-        } else if self.public_interfaces {
-            10
-        } else if self.behavior {
-            9
-        } else if self.gaussian {
-            7
-        } else if self.effects {
-            7
-        } else if self.runtime {
-            6
-        } else {
-            2
-        }
-    }
-
     fn validates_relations(&self) -> bool {
         true
     }
@@ -926,81 +634,13 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         let scene = self.decode(bytes)?;
         let a = crate::material_bindings::validate(&scene, descriptors)?;
         let b = crate::effect_bindings::validate(asset, &scene, false, descriptors)?;
-        let behavior = if let Some(behavior) = &scene.behavior {
-            blueprint_editor::public_interface::validate_interface_imports(
-                behavior,
-                descriptors,
-                |r| cell_project::ProjectDomainAssetReference {
-                    asset: r.asset,
-                    pinned_revision: r.revision,
-                    expected_kind: Some(r.kind.clone()),
-                },
-            )?
-        } else {
-            cell_project::ProjectDomainRelationCheck::Complete
-        };
+
         let attachment = crate::attachment::validate_resolved(asset, &scene, false, descriptors)?;
         Ok(blueprint_editor::public_interface::merge_relation_checks([
-            a, b, behavior, attachment,
+            a, b, attachment,
         ]))
     }
-    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        let scene = self.decode(bytes)?;
-        Ok(match scene.schema_version {
-            1 => 2,
-            2 => 5,
-            3 => 6,
-            4 => 7,
-            5 => 7,
-            6 => scene
-                .behavior
-                .as_ref()
-                .map(|behavior| blueprint_editor::required_behavior_epoch(&behavior.definition))
-                .unwrap_or(8),
-            7 => scene
-                .attachment
-                .as_ref()
-                .and_then(|a| a.inline_definition())
-                .map(blueprint_editor::required_behavior_epoch)
-                .unwrap_or(11)
-                .max(11),
-            cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION => 15,
-            cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION => 16,
-            _ => unreachable!("validated schema"),
-        })
-    }
-    fn migrate_document(
-        &self,
-        asset: AssetId,
-        bytes: &[u8],
-    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
-        let before = self.decode(bytes)?;
-        let Some(after) = (if self.parametric {
-            before.migrate_parametric()
-        } else if self.reuse {
-            before.migrate_reuse(crate::behavior::migration_slot(asset, &before))
-        } else if self.behavior {
-            before.migrate_behavior()
-        } else if self.gaussian {
-            before.migrate_gaussian()
-        } else if self.effects {
-            before.migrate_effects()
-        } else if self.runtime {
-            before.migrate_runtime()
-        } else {
-            before.migrate_material_bindings()
-        })
-        .map_err(adapter_error)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(cell_project::ProjectDomainMigration {
-            from_schema: before.schema_version,
-            to_schema: after.schema_version,
-            bytes: self.encode(&after)?,
-            identity_map: crate::material_bindings::identity_map(&before),
-        }))
-    }
+
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();
         let attached = blueprint_editor::attachment_authoring::attachment_operation_schema();
@@ -1015,16 +655,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 schema.operations.push(operation);
             }
         }
-        if !self.behavior {
-            schema.operations.retain(|operation| {
-                !operation.action.operation.as_str().starts_with("behavior.")
-                    && !operation
-                        .action
-                        .operation
-                        .as_str()
-                        .starts_with("blueprint.")
-            });
-        }
+
         Ok(schema)
     }
     fn referenced_assets(
@@ -1042,25 +673,22 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
         let document = self.decode(bytes)?;
         let scene = &document;
-        if scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION {
-            let current = self.query_source_requirements(asset, bytes, descriptors)?;
-            let requested =
-                blueprint_editor::attachment_authoring::requested_attachment_source_requirements(
-                    request,
-                    descriptors,
-                    &crate::behavior::SceneBehaviorHost {
-                        asset: Some(asset),
-                        scene,
-                        is_prefab: false,
-                    },
-                    crate::behavior::project_reference,
-                )?;
-            Ok(blueprint_editor::public_interface::merge_relation_checks([
-                current, requested,
-            ]))
-        } else {
-            Ok(cell_project::ProjectDomainRelationCheck::Complete)
-        }
+
+        let current = self.query_source_requirements(asset, bytes, descriptors)?;
+        let requested =
+            blueprint_editor::attachment_authoring::requested_attachment_source_requirements(
+                request,
+                descriptors,
+                &crate::behavior::SceneBehaviorHost {
+                    asset: Some(asset),
+                    scene,
+                    is_prefab: false,
+                },
+                crate::behavior::project_reference,
+            )?;
+        Ok(blueprint_editor::public_interface::merge_relation_checks([
+            current, requested,
+        ]))
     }
     fn query_source_requirements(
         &self,
@@ -1069,13 +697,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
         let scene = self.decode(bytes)?;
-        if let Some(behavior) = &scene.behavior {
-            return blueprint_editor::public_interface::validate_interface_imports(
-                behavior,
-                descriptors,
-                crate::behavior::project_reference,
-            );
-        }
+
         crate::attachment::validate_resolved(asset, &scene, false, descriptors)
     }
     fn query_snapshot_with_sources(
@@ -1140,27 +762,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
-        if let Some(behavior) = self.decode(bytes)?.behavior {
-            blueprint_editor::public_interface::enrich_public_interface_query(
-                &mut snapshot,
-                project.into_raw(),
-                asset.into_raw(),
-                &behavior.definition,
-            );
-        }
-        Ok(snapshot)
-    }
-    fn query_snapshot(
-        &self,
-        asset: AssetId,
-        bytes: &[u8],
-        revision: u64,
-    ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let scene = self.decode(bytes)?;
-        let mut snapshot = self.query_snapshot_for_owner(asset, &scene, revision, false)?;
-        blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
-        Ok(snapshot)
+        self.query_snapshot_with_sources(project, asset, bytes, revision, &Default::default())
     }
 
     fn domain(&self) -> SemanticName {
@@ -1171,22 +773,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         matches!(kind, AssetKind::Scene)
     }
 
-    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut scene = SceneDocument::new("Scene");
-        if self.reuse {
-            scene = scene
-                .migrate_reuse(crate::behavior::migration_slot(asset, &scene))
-                .map_err(adapter_error)?
-                .unwrap();
-        } else if self.behavior {
-            scene = scene.migrate_behavior().map_err(adapter_error)?.unwrap();
-        }
-        if self.light_camera {
-            scene.schema_version = cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
-        }
-        if self.parametric {
-            scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
-        }
+    fn create_document(&self, _asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        let scene = SceneDocument::new("Scene");
+
         self.encode(&scene)
     }
 
@@ -1212,9 +801,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         let resolved = crate::attachment::borrowed_source(source.as_ref());
         let before =
             self.snapshot_for_owner_with_source(asset, revision, &scene, false, resolved)?;
-        if request.operation.as_str() == "behavior.source_set"
-            && scene.schema_version >= cell_3d::document::SCENE_REUSE_SCHEMA_VERSION
-        {
+        if request.operation.as_str() == "behavior.source_set" {
             let applied =
                 blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
                     asset.into_raw(),
@@ -1252,16 +839,6 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
             reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
                 .map_err(adapter_error)?,
         })
-    }
-
-    fn duplicate_document(
-        &self,
-        source: AssetId,
-        destination: AssetId,
-        bytes: &[u8],
-        assets: &BTreeMap<AssetId, AssetId>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.duplicate_with_revisions(source, destination, bytes, assets, None)
     }
 
     fn duplicate_document_with_identities(
@@ -1330,29 +907,6 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         self.duplicate_with_identity_map(source, context.identity.asset, bytes, identities)
     }
 
-    fn prepare_package_document(
-        &self,
-        source: AssetId,
-        bytes: &[u8],
-        context: &cell_project::ImportDocumentContext<'_>,
-        identities: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        if !context.blobs.is_empty() {
-            return Err(invalid("Scene packages do not contain opaque data blocks"));
-        }
-        let assets = identities
-            .iter()
-            .map(|(old, new)| (*old, new.asset))
-            .collect();
-        self.duplicate_with_revisions(
-            source,
-            context.identity.asset,
-            bytes,
-            &assets,
-            Some(identities),
-        )
-    }
-
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         let scene = self.decode(bytes)?;
         crate::behavior::validate_host(None, &scene, false)
@@ -1367,11 +921,6 @@ fn apply_request(
     let mut ids = SystemIdGenerator;
     match request.operation.as_str() {
         "scene.effect_instantiate" => {
-            if scene.schema_version < 4 {
-                return Err(invalid(
-                    "enable Scene v4 through explicit project migration first",
-                ));
-            }
             let parent = target_parent(&request.target)?;
             let effect = argument_asset(request, "scene.effect_asset")?;
             let instance_name = request
@@ -1443,11 +992,6 @@ fn apply_request(
                 .map_err(adapter_error)?;
         }
         "scene.gaussian_instantiate" => {
-            if scene.schema_version < 5 {
-                return Err(invalid(
-                    "enable Scene v5 through explicit project migration first",
-                ));
-            }
             let parent = target_parent(&request.target)?;
             let source = argument_asset(request, "scene.gaussian")?;
             let instance_name = request
@@ -1461,11 +1005,6 @@ fn apply_request(
                 .map_err(adapter_error)?;
         }
         "scene.effect_add" | "scene.effect_set" => {
-            if scene.schema_version < 4 {
-                return Err(invalid(
-                    "enable Scene v4 through explicit project migration first",
-                ));
-            }
             let payload = argument_text(request, "scene.effect")?;
             if payload.len() > 65536 {
                 return Err(invalid("effect binding exceeds 64 KiB"));
@@ -1500,12 +1039,13 @@ fn apply_request(
         | "scene.curve_closed_set" => {
             crate::parametric_editing::apply(scene, request, &mut ids)?;
         }
+        "scene.camera_controller_add"
+        | "scene.camera_controller_set"
+        | "scene.camera_controller_replace"
+        | "scene.camera_controller_remove" => {
+            crate::camera_controller_editing::apply(scene, request, &mut ids)?;
+        }
         "scene.light_create" => {
-            if scene.schema_version < 3 {
-                return Err(invalid(
-                    "enable Scene v3 through project migration before creating lights",
-                ));
-            }
             let light = light_from_request(request)?;
             let initial_transform = initial_transform_from_request(request)?;
             let entity = scene
@@ -1520,54 +1060,56 @@ fn apply_request(
                     .set_transform(entity, transform)
                     .map_err(adapter_error)?;
             }
-            let kind = if scene.schema_version
-                >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-            {
-                match light {
-                    cell_3d::light::PunctualLight::Directional {
-                        color_linear,
-                        illuminance_lux,
-                    } => SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
-                        color_linear,
-                        illuminance_lux,
-                    }),
-                    cell_3d::light::PunctualLight::Point {
-                        color_linear,
-                        intensity_candela,
-                        range_meters,
-                    } => SceneComponentKind::PointLight(cell_3d::light::PointLight {
-                        color_linear,
-                        intensity_candela,
-                        range_meters,
-                    }),
-                    cell_3d::light::PunctualLight::Spot {
-                        color_linear,
-                        intensity_candela,
-                        range_meters,
-                        inner_cone_angle_rad,
-                        outer_cone_angle_rad,
-                    } => SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
-                        color_linear,
-                        intensity_candela,
-                        range_meters,
-                        inner_cone_angle_rad,
-                        outer_cone_angle_rad,
-                    }),
-                }
-            } else {
-                if matches!(light, cell_3d::light::PunctualLight::Spot { .. }) {
-                    return Err(invalid("Spot requires Scene v8"));
-                }
-                SceneComponentKind::PunctualLight { light }
+            let kind = match light {
+                cell_3d::light::PunctualLight::Directional {
+                    color_linear,
+                    illuminance_lux,
+                } => SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+                    color_linear,
+                    illuminance_lux,
+                }),
+                cell_3d::light::PunctualLight::Point {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                } => SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                }),
+                cell_3d::light::PunctualLight::Spot {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                    inner_cone_angle_rad,
+                    outer_cone_angle_rad,
+                } => SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
+                    color_linear,
+                    intensity_candela,
+                    range_meters,
+                    inner_cone_angle_rad,
+                    outer_cone_angle_rad,
+                }),
             };
             scene
                 .add_component(&mut ids, entity, kind)
                 .map_err(adapter_error)?;
         }
-        "scene.area_light_create" | "scene.camera_create" => {
-            if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-                return Err(invalid("AreaLight and Camera creation require Scene v8"));
-            }
+        "scene.camera_add" => {
+            scene
+                .add_component(
+                    &mut ids,
+                    target_entity(&request.target)?,
+                    camera_from_request(request)?.into_component(),
+                )
+                .map_err(adapter_error)?;
+        }
+        "scene.area_light_create" | "scene.camera_create" | "scene.controlled_camera_create" => {
+            let controller = if request.operation.as_str() == "scene.controlled_camera_create" {
+                Some(crate::camera_controller_editing::config(request)?)
+            } else {
+                None
+            };
             let kind = if request.operation.as_str() == "scene.area_light_create" {
                 SceneComponentKind::AreaLight(area_light_from_request(request)?)
             } else {
@@ -1587,11 +1129,13 @@ fn apply_request(
             scene
                 .add_component(&mut ids, entity, kind)
                 .map_err(adapter_error)?;
+            if let Some(controller) = controller {
+                scene
+                    .add_component(&mut ids, entity, controller.into_component())
+                    .map_err(adapter_error)?;
+            }
         }
         "scene.area_light_set" | "scene.camera_set" => {
-            if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-                return Err(invalid("typed light and Camera edits require Scene v8"));
-            }
             let component = scene
                 .component_mut(target_component(&request.target)?)
                 .ok_or_else(|| invalid("missing author component"))?;
@@ -1609,9 +1153,6 @@ fn apply_request(
             component.kind = kind;
         }
         "scene.camera_main_set" => {
-            if scene.schema_version < cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-                return Err(invalid("main camera requires Scene v8"));
-            }
             let camera = match request.arguments.get(&name("scene.main_camera")) {
                 Some(SemanticValue::Null) => None,
                 Some(SemanticValue::Text(value)) => Some(
@@ -1623,23 +1164,12 @@ fn apply_request(
             };
             scene.set_main_camera(camera).map_err(adapter_error)?;
         }
-        "scene.light_set" | "scene.light_convert_legacy" => {
-            if scene.schema_version < 3 {
-                return Err(invalid("physical lights require Scene v3"));
-            }
-            let typed_schema =
-                scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
+        "scene.light_set" => {
             let component = scene
                 .component_mut(target_component(&request.target)?)
                 .ok_or_else(|| invalid("missing light"))?;
             let new_light = light_from_request(request)?;
             let compatible = match (&component.kind, &new_light) {
-                (SceneComponentKind::Light { .. }, _) => {
-                    request.operation.as_str() == "scene.light_convert_legacy"
-                }
-                (SceneComponentKind::PunctualLight { .. }, _) => {
-                    request.operation.as_str() == "scene.light_set"
-                }
                 (
                     SceneComponentKind::PointLight(_),
                     cell_3d::light::PunctualLight::Point { .. },
@@ -1660,17 +1190,15 @@ fn apply_request(
                 cell_3d::light::PunctualLight::Directional {
                     color_linear,
                     illuminance_lux,
-                } if typed_schema => {
-                    SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
-                        color_linear,
-                        illuminance_lux,
-                    })
-                }
+                } => SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+                    color_linear,
+                    illuminance_lux,
+                }),
                 cell_3d::light::PunctualLight::Point {
                     color_linear,
                     intensity_candela,
                     range_meters,
-                } if typed_schema => SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                } => SceneComponentKind::PointLight(cell_3d::light::PointLight {
                     color_linear,
                     intensity_candela,
                     range_meters,
@@ -1681,14 +1209,13 @@ fn apply_request(
                     range_meters,
                     inner_cone_angle_rad,
                     outer_cone_angle_rad,
-                } if typed_schema => SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
+                } => SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
                     color_linear,
                     intensity_candela,
                     range_meters,
                     inner_cone_angle_rad,
                     outer_cone_angle_rad,
                 }),
-                light => SceneComponentKind::PunctualLight { light },
             };
         }
         "scene.entity_create" => {
@@ -1792,11 +1319,6 @@ fn apply_request(
                 .map_err(adapter_error)?;
         }
         "scene.component_add" => {
-            if scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                && argument_text(request, "scene.component_kind")? == "light"
-            {
-                return Err(invalid("Scene v8 lights use scene.light_create"));
-            }
             let entity = target_entity(&request.target)?;
             let kind = component_from_request(request)?;
             scene
@@ -1810,14 +1332,13 @@ fn apply_request(
             }
         }
         "scene.component_property_set" => {
-            if scene.schema_version >= cell_3d::document::SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                && scene
-                    .component(target_component(&request.target)?)
-                    .is_some_and(|component| {
-                        matches!(component.kind, SceneComponentKind::Camera { .. })
-                    })
+            if scene
+                .component(target_component(&request.target)?)
+                .is_some_and(|component| {
+                    matches!(component.kind, SceneComponentKind::Camera { .. })
+                })
             {
-                return Err(invalid("Scene v8 Camera optics require scene.camera_set"));
+                return Err(invalid("Camera optics require scene.camera_set"));
             }
             let component = target_component(&request.target)?;
             let property = argument_text(request, "scene.property_name")?;
@@ -1888,14 +1409,12 @@ fn component_from_request(
     Ok(match argument_text(request, "scene.component_kind")? {
         "mesh_renderer" => SceneComponentKind::MeshRenderer {
             model: argument_asset(request, "scene.model")?,
-            materials: argument_assets(request, "scene.materials")?,
             material_bindings: Vec::new(),
             cast_shadows: true,
             receive_shadows: true,
         },
         "skinned_mesh_renderer" => SceneComponentKind::SkinnedMeshRenderer {
             model: argument_asset(request, "scene.model")?,
-            materials: argument_assets(request, "scene.materials")?,
             skin: None,
         },
         "animator" => SceneComponentKind::Animator {
@@ -1915,12 +1434,7 @@ fn component_from_request(
             near: 0.1,
             far: 1_000.0,
         },
-        "light" => SceneComponentKind::Light {
-            kind: LightKind::Directional,
-            color: [1.0; 3],
-            intensity: 1.0,
-            range: 10.0,
-        },
+
         custom if custom.starts_with("custom.") => SceneComponentKind::Custom {
             type_name: custom.to_owned(),
             properties: BTreeMap::new(),
@@ -2098,13 +1612,7 @@ fn set_component_property(
             "far" => *far = number(value)?,
             _ => return Err(invalid(format!("unsupported Camera property {property}"))),
         },
-        SceneComponentKind::Light {
-            intensity, range, ..
-        } => match property {
-            "intensity" => *intensity = number(value)?,
-            "range" => *range = number(value)?,
-            _ => return Err(invalid(format!("unsupported Light property {property}"))),
-        },
+
         SceneComponentKind::Custom { properties, .. } => {
             properties.insert(property.into(), scene_value(value)?);
         }
@@ -2273,6 +1781,9 @@ fn component_node(asset: AssetId, component: &SceneComponent) -> SemanticNode {
 fn component_properties(
     kind: &SceneComponentKind,
 ) -> (SemanticName, BTreeMap<SemanticName, SemanticProperty>) {
+    if let Some(value) = crate::camera_controller_editing::properties(kind) {
+        return value;
+    }
     if let Some(value) = crate::parametric_editing::properties(kind) {
         return value;
     }
@@ -2319,13 +1830,7 @@ fn component_properties(
                 ),
             ]),
         ),
-        SceneComponentKind::PunctualLight { light } => (
-            name("scene.component.punctual_light"),
-            light_arguments(light)
-                .into_iter()
-                .map(|(key, value)| property(key.as_str(), value))
-                .collect(),
-        ),
+
         SceneComponentKind::Effect(effect) => (
             name("scene.component.effect"),
             BTreeMap::from([property(
@@ -2430,15 +1935,7 @@ fn component_properties(
                 property("scene.far", SemanticValue::Number(*far)),
             ]),
         ),
-        SceneComponentKind::Light {
-            intensity, range, ..
-        } => (
-            name("scene.component.light"),
-            BTreeMap::from([
-                property("scene.intensity", SemanticValue::Number(*intensity)),
-                property("scene.range", SemanticValue::Number(*range)),
-            ]),
-        ),
+
         SceneComponentKind::PrefabInstance { prefab, .. } => (
             name("scene.component.prefab_instance"),
             BTreeMap::from([property(
@@ -2515,7 +2012,7 @@ fn validate_reference(
     Ok(())
 }
 
-fn target_entity(reference: &SemanticRef) -> Result<SceneEntityId, ProjectCommandError> {
+pub(crate) fn target_entity(reference: &SemanticRef) -> Result<SceneEntityId, ProjectCommandError> {
     reference_path(reference)?
         .strip_prefix("scene/entity/")
         .filter(|suffix| !suffix.contains('/'))
@@ -2714,6 +2211,9 @@ fn semantic_value(value: &SceneValue) -> SemanticValue {
 }
 
 fn component_label(kind: &SceneComponentKind) -> &'static str {
+    if let Some(label) = crate::camera_controller_editing::label(kind) {
+        return label;
+    }
     if let Some(label) = crate::parametric_editing::label(kind) {
         return label;
     }
@@ -2729,8 +2229,7 @@ fn component_label(kind: &SceneComponentKind) -> &'static str {
         SceneComponentKind::DirectionalLight(_) => "Sun Light",
         SceneComponentKind::SpotLight(_) => "Spot Light",
         SceneComponentKind::AreaLight(_) => "Area Light",
-        SceneComponentKind::Light { .. } => "Legacy Light",
-        SceneComponentKind::PunctualLight { .. } => "Physical Light",
+
         SceneComponentKind::PrefabInstance { .. } => "Prefab Instance",
         SceneComponentKind::Custom { .. } => "Custom",
         _ => unreachable!("parametric component handled above"),
@@ -2800,7 +2299,7 @@ mod contract_tests {
         assert!(
             std::str::from_utf8(&pretty)
                 .unwrap()
-                .starts_with("{\n  \"schema_version\": 1,")
+                .starts_with("{\n  \"format_generation\": \"cell-baseline-1\",")
         );
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&compact).unwrap(),
@@ -2899,11 +2398,8 @@ mod contract_tests {
         let mut ids = SequenceIdGenerator::new(100);
         let scene_asset = ids.generate();
         let effect_asset: AssetId = ids.generate();
-        let adapter = SceneProjectAdapter::new_effects();
-        let scene = SceneDocument::new("test")
-            .migrate_effects()
-            .unwrap()
-            .unwrap();
+        let adapter = SceneProjectAdapter::new();
+        let scene = SceneDocument::new("test");
         let bytes = adapter.encode(&scene).unwrap();
         let action = request(
             &mut ids,
@@ -2956,11 +2452,8 @@ mod contract_tests {
         let mut ids = SequenceIdGenerator::new(500);
         let scene_asset = ids.generate();
         let gaussian = ids.generate::<AssetId>();
-        let adapter = SceneProjectAdapter::new_gaussian();
-        let scene = SceneDocument::new("test")
-            .migrate_gaussian()
-            .unwrap()
-            .unwrap();
+        let adapter = SceneProjectAdapter::new();
+        let scene = SceneDocument::new("test");
         let bytes = adapter.encode(&scene).unwrap();
         let action = request(
             &mut ids,
@@ -3003,21 +2496,20 @@ mod contract_tests {
         let destination_scene = ids.generate::<AssetId>();
         let old_gaussian = ids.generate::<AssetId>();
         let new_gaussian = ids.generate::<AssetId>();
-        let adapter = SceneProjectAdapter::new_gaussian();
-        let mut scene = SceneDocument::new("scan")
-            .migrate_gaussian()
-            .unwrap()
-            .unwrap();
+        let adapter = SceneProjectAdapter::new();
+        let mut scene = SceneDocument::new("scan");
         scene
             .instantiate_gaussian(&mut ids, None, old_gaussian, "Scan")
             .unwrap();
         let copied = adapter
-            .duplicate_with_revisions(
+            .duplicate_document_with_identities(
                 source_scene,
                 destination_scene,
                 &adapter.encode(&scene).unwrap(),
-                &BTreeMap::from([(old_gaussian, new_gaussian)]),
-                None,
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: BTreeMap::from([(old_gaussian, new_gaussian)]),
+                    ..Default::default()
+                },
             )
             .unwrap();
         let copied = adapter.decode(&copied).unwrap();
@@ -3027,16 +2519,14 @@ mod contract_tests {
         )));
     }
     #[test]
-    fn legacy_prefab_placement_adds_imported_animator_in_the_same_transaction() {
+    fn prefab_placement_adds_imported_animator_in_the_same_transaction() {
         let mut ids = SequenceIdGenerator::new(900);
         let scene_asset = ids.generate::<AssetId>();
         let prefab = ids.generate::<AssetId>();
         let first = ids.generate::<AssetId>();
         let second = ids.generate::<AssetId>();
         let adapter = SceneProjectAdapter::new();
-        let bytes = adapter
-            .encode(&SceneDocument::new("legacy placement"))
-            .unwrap();
+        let bytes = adapter.encode(&SceneDocument::new("placement")).unwrap();
         let action = request(
             &mut ids,
             scene_root_ref(scene_asset),
@@ -3081,7 +2571,7 @@ mod contract_tests {
         let a = scene.create_entity(&mut ids, None, "A").unwrap();
         scene.create_entity(&mut ids, None, "B").unwrap();
         let model = ids.generate();
-        let old_material = ids.generate();
+        let old_material: AssetId = ids.generate();
         let material: AssetId = ids.generate();
         let component = scene
             .add_component(
@@ -3089,8 +2579,15 @@ mod contract_tests {
                 a,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![old_material],
-                    material_bindings: Vec::new(),
+
+                    material_bindings: vec![cell_3d::document::MeshMaterialBinding {
+                        model,
+                        slot: cell_3d::asset::LocalId::new("body").unwrap(),
+                        material: Some(cell_3d::asset::AssetRef {
+                            asset: old_material,
+                            revision: None,
+                        }),
+                    }],
                     cast_shadows: true,
                     receive_shadows: true,
                 },
@@ -3106,10 +2603,12 @@ mod contract_tests {
         let material = request(
             &mut ids,
             component_ref(asset, a, component),
-            "scene.asset_reference_set",
+            "scene.material_binding_set",
             vec![
-                ("scene.asset_slot", SemanticValue::Text("material".into())),
-                ("scene.asset", SemanticValue::Text(material.to_string())),
+                ("scene.model", SemanticValue::Text(model.to_string())),
+                ("scene.slot", SemanticValue::Text("body".into())),
+                ("scene.binding_mode", SemanticValue::Text("material".into())),
+                ("scene.material", SemanticValue::Text(material.to_string())),
             ],
         );
         for action in [order, material] {

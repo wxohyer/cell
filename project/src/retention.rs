@@ -14,6 +14,7 @@ pub struct ProjectObjectRetention {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct ProjectRetentionReport {
+    pub format_generation: String,
     pub schema_version: u32,
     /// Always false: concurrent writers, unsupported formats and host-held plans need review.
     pub deletion_authorized: bool,
@@ -33,12 +34,7 @@ fn path(s: &str) -> Result<VirtualPath, StorageError> {
     VirtualPath::new(StorageScheme::Project, s)
 }
 fn object_hash(name: &str) -> Option<BlobId> {
-    if !(name.starts_with(".cell/objects/")
-        || name.starts_with(".cell/publication/objects/")
-        || ((name.starts_with(".cell/migrations/")
-            || name.starts_with(".cell/domain-migrations/"))
-            && name.contains("/objects/")))
-    {
+    if !(name.starts_with(".cell/objects/") || name.starts_with(".cell/publication/objects/")) {
         return None;
     }
     format!("blob:{}", name.rsplit('/').next()?).parse().ok()
@@ -78,7 +74,7 @@ fn references(
     }
 }
 /// `volatile_roots` contains current state, Undo/Redo and any host-owned additional prepared plans.
-/// Metadata and every migration backup are roots; all historical Head/journal references are kept.
+/// Metadata are roots; all historical Head/journal references are kept.
 /// Unknown JSON blob-like strings conservatively retain objects. Candidates never imply permission to delete.
 pub async fn project_retention_report<S: AsyncStorage>(
     storage: &S,
@@ -128,12 +124,6 @@ pub async fn project_retention_report<S: AsyncStorage>(
                 return Err(error(&format!("object digest mismatch: {name}")));
             }
             objects.entry(hash).or_default().push(name.clone());
-            // Backups can encode historical formats unknown to the current parser: keep all of them.
-            if name.starts_with(".cell/migrations/") || name.starts_with(".cell/domain-migrations/")
-            {
-                explicit.insert(hash);
-                roots.push(name.clone());
-            }
         } else {
             roots.push(name.clone());
             if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) {
@@ -188,7 +178,7 @@ pub async fn project_retention_report<S: AsyncStorage>(
         }
     }
     inventory.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(ProjectRetentionReport {schema_version:1,deletion_authorized:false,root_files:roots,objects:inventory,missing_references:missing.into_iter().collect(),inventory_bytes:bytes_total,notes:vec!["Conservative retention of current and historical Catalogs, active/retired revisions, Checkpoints, drafts, Undo/Redo roots, pending/archived journals and every migration backup.".into(),"Unknown formats and blob-like literal strings may over-retain. An unchanged Head is not a filesystem snapshot; acquire a writer lease for a stable diagnostic. No deletion is implemented or authorized.".into()]})
+    Ok(ProjectRetentionReport {format_generation:db::CELL_FORMAT_GENERATION.to_owned(),schema_version:1,deletion_authorized:false,root_files:roots,objects:inventory,missing_references:missing.into_iter().collect(),inventory_bytes:bytes_total,notes:vec!["Conservative retention of current and historical Catalogs, active/retired revisions, Checkpoints, drafts, Undo/Redo roots, pending/archived journals.".into(),"Unknown formats and blob-like literal strings may over-retain. An unchanged Head is not a filesystem snapshot; acquire a writer lease for a stable diagnostic. No deletion is implemented or authorized.".into()]})
 }
 async fn optional<S: AsyncStorage>(
     storage: &S,
@@ -204,12 +194,12 @@ async fn optional<S: AsyncStorage>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use cell_storage::{MemoryStorage, Storage};
     #[test]
-    fn retains_history_pending_migration_and_undo_but_reports_orphan_without_writes() {
+    fn retains_history_pending_publication_and_undo_but_reports_orphan_without_writes() {
         pollster::block_on(async {
             let storage = MemoryStorage::default();
             let hashes: Vec<_> = (0..6)
@@ -240,8 +230,8 @@ mod tests {
                     serde_json::json!({"after":hashes[2]}),
                 ),
                 (
-                    ".cell/migrations/example/intent.json",
-                    serde_json::json!({"backup":hashes[3]}),
+                    ".cell/publication/journal/retained.json",
+                    serde_json::json!({"before":hashes[3]}),
                 ),
             ] {
                 storage

@@ -33,7 +33,7 @@ impl UiProjectAdapter {
         let before =
             layout_adapter::snapshot_with_attachment_source(asset, revision, &document, resolved)?;
         let applied =
-            blueprint_editor::attachment_authoring::apply_attachment_request_with_sources_mode(
+            blueprint_editor::attachment_authoring::apply_attachment_request_with_sources(
                 asset.into_raw(),
                 revision,
                 document.attachment.as_ref(),
@@ -44,7 +44,6 @@ impl UiProjectAdapter {
                     document: &document,
                 },
                 Clone::clone,
-                self.main_events,
             )?;
         document.attachment = applied.attachment;
         let output = self.encode_layout(&document)?;
@@ -90,12 +89,6 @@ impl UiProjectAdapter {
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainExtraction, ProjectCommandError> {
         let mut document = self.decode_layout(input.current)?;
-        if document.schema_version != 5 {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "shared UI extraction requires explicit schema-5 migration",
-            ));
-        }
         let attachment = document
             .attachment
             .as_ref()

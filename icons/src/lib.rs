@@ -124,6 +124,8 @@ impl IconPack {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Manifest {
+            format_generation: String,
+            schema_id: String,
             schema_version: u32,
             namespace: String,
             icons: Vec<Entry>,
@@ -135,7 +137,10 @@ impl IconPack {
         }
         let m: Manifest =
             serde_json::from_str(json).map_err(|e| IconError::Invalid(e.to_string()))?;
-        if m.schema_version != 1 {
+        if m.format_generation != "cell-baseline-1"
+            || m.schema_id != "cell.icon_pack"
+            || m.schema_version != 1
+        {
             return Err(IconError::Invalid("manifest version".into()));
         }
         if m.namespace.contains('/') {

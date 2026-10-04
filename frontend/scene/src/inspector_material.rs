@@ -150,7 +150,7 @@ impl MaterialBindingRows {
             let (presentation, slot) = presented
                 .and_then(|presentation| presentation.selected().map(|slot| (presentation, slot)))
                 .expect("mounted material binding row has a selected slot");
-            let editing = presentation.context.enabled && !presentation.context.legacy;
+            let editing = presentation.context.enabled;
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut(ids.material, |widget| {
@@ -223,7 +223,7 @@ pub struct MaterialContext {
     pub slots: Arc<[MaterialSlot]>,
     pub selected: Option<usize>,
     pub options: Arc<[MaterialOption]>,
-    pub legacy: bool,
+
     pub enabled: bool,
 }
 
@@ -252,7 +252,6 @@ pub struct MaterialControlIds {
     pub slot: WidgetId,
     pub material: Option<WidgetId>,
     pub pin: Option<WidgetId>,
-    pub enable: WidgetId,
 }
 
 #[derive(Clone, Copy)]
@@ -271,7 +270,6 @@ pub enum MaterialDecision {
     Rejected,
     SelectedSlot,
     Unchanged,
-    EnableBindings,
     SetBinding(SceneMaterialTarget, SceneMaterialValue),
 }
 
@@ -296,7 +294,7 @@ pub struct MaterialTextStatus<'a> {
 pub struct MaterialWidgetIds {
     pub tabs: WidgetId,
     pub slot: WidgetId,
-    pub enable: WidgetId,
+
     pub state: WidgetId,
     pub empty: WidgetId,
     pub extent: WidgetId,
@@ -313,7 +311,7 @@ impl MaterialWidgetIds {
         Ok(Self {
             tabs: id("scene-material-tabs")?,
             slot: id("scene-material-slot")?,
-            enable: id("scene-material-enable")?,
+
             state: id("scene-material-state")?,
             empty: id("scene-material-empty")?,
             extent: id("scene-material-extent")?,
@@ -325,7 +323,6 @@ impl MaterialWidgetIds {
             slot: self.slot,
             material: dynamic.map(|ids| ids.0),
             pin: dynamic.map(|ids| ids.1),
-            enable: self.enable,
         }
     }
 }
@@ -335,20 +332,12 @@ pub fn sync_widgets(
     ids: MaterialWidgetIds,
     presented: Option<&MaterialPresentation>,
     changed: bool,
-    upgrade_available: bool,
     text: MaterialTextSummary,
 ) {
     let slot = presented.and_then(MaterialPresentation::selected);
-    let legacy = presented.is_some_and(|presentation| presentation.context.legacy);
     let enabled = presented.is_some_and(|presentation| presentation.context.enabled);
-    let editing = enabled && !legacy && slot.is_some();
-    let mode = if legacy {
-        "legacy"
-    } else if slot.is_some() {
-        "binding"
-    } else {
-        "empty"
-    };
+    let editing = enabled && slot.is_some();
+    let mode = if slot.is_some() { "binding" } else { "empty" };
     ui.runtime_mut()
         .scene_mut()
         .with_widget_mut(ids.tabs, |widget| {
@@ -390,15 +379,6 @@ pub fn sync_widgets(
         });
     ui.runtime_mut()
         .scene_mut()
-        .with_widget_mut(ids.enable, |widget| {
-            let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-            if changed {
-                button.set_enabled(false);
-            }
-            button.set_enabled(enabled && legacy && upgrade_available);
-        });
-    ui.runtime_mut()
-        .scene_mut()
         .with_widget_mut_preserving_structure(ids.extent, |widget| {
             widget
                 .as_any_mut()
@@ -406,7 +386,6 @@ pub fn sync_widgets(
                 .unwrap()
                 .set_height(Some(match mode {
                     "binding" => 250.,
-                    "legacy" => 140.,
                     _ => 32.,
                 }));
         });
@@ -545,8 +524,7 @@ impl MaterialEditState {
         let selection = (action.source == ids.slot || ids.material == Some(action.source))
             && action.kind == UiActionKind::SelectionChanged;
         let pin = ids.pin == Some(action.source) && action.kind == UiActionKind::ValueChanged;
-        let enable = action.source == ids.enable && action.kind == UiActionKind::Activated;
-        if !selection && !pin && !enable {
+        if !selection && !pin {
             return None;
         }
         let Some(frame) = self.frame() else {
@@ -566,16 +544,6 @@ impl MaterialEditState {
             || gate.has_scene_error
             || !gate.edit_ready
         {
-            return Some(MaterialDecision::Rejected);
-        }
-        if enable {
-            return Some(if frame.context.legacy {
-                MaterialDecision::EnableBindings
-            } else {
-                MaterialDecision::Rejected
-            });
-        }
-        if frame.context.legacy {
             return Some(MaterialDecision::Rejected);
         }
         if action.source == ids.slot {
@@ -685,7 +653,7 @@ impl MaterialEditState {
                 slots,
                 selected,
                 options: cache.options.clone(),
-                legacy: snapshot.scene.schema_version == 1,
+
                 enabled: ready,
             }),
             None,
@@ -914,7 +882,7 @@ mod tests {
                 slots: vec![row].into(),
                 selected: Some(0),
                 options: vec![(material, "Material".into(), current_revision)].into(),
-                legacy: false,
+
                 enabled: true,
             },
         };
@@ -949,7 +917,7 @@ mod tests {
             slots: Arc::from([]),
             selected: None,
             options: Arc::from([]),
-            legacy: false,
+
             enabled: true,
         };
         let mut state = MaterialEditState::default();
@@ -966,7 +934,7 @@ mod tests {
         assert_eq!(state.presented().unwrap().generation, old_generation);
         assert!(state.accept_context(
             Some(MaterialContext {
-                legacy: true,
+                entity: Some(ids.generate()),
                 enabled: false,
                 ..context
             }),
@@ -1011,14 +979,13 @@ mod tests {
             slots: vec![slot].into(),
             selected: Some(0),
             options: vec![(material, "Mat".into(), ids.generate())].into(),
-            legacy: false,
+
             enabled: true,
         };
         let ids = MaterialControlIds {
             slot: WidgetId::new_v4(),
             material: Some(WidgetId::new_v4()),
             pin: Some(WidgetId::new_v4()),
-            enable: WidgetId::new_v4(),
         };
         let mut state = MaterialEditState::default();
         assert!(state.accept_context(Some(context.clone()), false));
@@ -1058,49 +1025,6 @@ mod tests {
             _ => panic!("expected exact material binding intent"),
         }
         assert!(state.frame().is_none());
-    }
-
-    #[test]
-    fn legacy_upgrade_remains_available_without_a_dynamic_material_row() {
-        let mut ids = cell_id::SystemIdGenerator;
-        let project = ids.generate();
-        let scene = ids.generate();
-        let entity = ids.generate();
-        let context = MaterialContext {
-            version: (project, scene, ProjectRevision::new(3), 5),
-            entity: Some(entity),
-            slots: Arc::from([]),
-            selected: None,
-            options: Arc::from([]),
-            legacy: true,
-            enabled: true,
-        };
-        let controls = MaterialControlIds {
-            slot: WidgetId::new_v4(),
-            material: None,
-            pin: None,
-            enable: WidgetId::new_v4(),
-        };
-        let mut state = MaterialEditState::default();
-        state.accept_context(Some(context.clone()), false);
-        state.begin_frame(false, false, false, false, false);
-        assert!(matches!(
-            state.action(
-                &UiAction::new(controls.enable, UiActionKind::Activated),
-                controls,
-                MaterialActionGate {
-                    version: Some(context.version),
-                    selected_entity: context.entity,
-                    active_asset: Some(scene),
-                    editor_active: true,
-                    has_scene_error: false,
-                    edit_ready: true,
-                    preview_blocked: false,
-                    cancelled: false,
-                },
-            ),
-            Some(MaterialDecision::EnableBindings)
-        ));
     }
 
     #[test]

@@ -1,6 +1,5 @@
 //! The window owns presentation; document views and existing services own behavior.
 use super::*;
-use crate::scene_execution::{SceneExecutionControl, SceneExecutionState};
 use crate::titlebar_toolbar::{
     ActionPresentation, PrimaryAction, TitlebarToolbar, ToolbarCommand, ToolbarGroup, ToolbarModel,
     ToolbarOwner, ZoomPresentation,
@@ -18,25 +17,24 @@ impl CellEditor {
             .focus_scopes()
             .any(|owner| owner != self.ids.ui_test_layer);
         // Visibility can change earlier in this same action batch, before overlays are rebuilt.
-        let modal_blocked = !self.scene_run.active()
-            && [
-                self.declarative.output().id("shared-event-modal").unwrap(),
-                self.ids.project_modal,
-                self.ids.effect_binding_modal,
-                self.ids.project_settings_modal,
-            ]
-            .into_iter()
-            .any(|id| {
-                self.declarative
-                    .runtime()
-                    .scene()
-                    .with_widget(id, |w| {
-                        w.as_any()
-                            .downcast_ref::<eui::Modal>()
-                            .is_some_and(eui::Modal::is_visible)
-                    })
-                    .unwrap_or(false)
-            });
+        let modal_blocked = [
+            self.declarative.output().id("shared-event-modal").unwrap(),
+            self.ids.project_modal,
+            self.ids.effect_binding_modal,
+            self.ids.project_settings_modal,
+        ]
+        .into_iter()
+        .any(|id| {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Modal>()
+                        .is_some_and(eui::Modal::is_visible)
+                })
+                .unwrap_or(false)
+        });
         let blocked = overlay_blocked || modal_blocked;
         let action = |action, label: &str, icon, enabled, selected| ActionPresentation {
             action,
@@ -58,58 +56,6 @@ impl CellEditor {
             icon_only: false,
             group: ToolbarGroup::Runtime,
         };
-        if self.scene_run.active() {
-            let (project, asset, run, name) = self.scene_run.titlebar_source.as_ref()?;
-            let state = self.scene_run.session.state();
-            let paused = state == SceneExecutionState::Paused;
-            return Some(ToolbarModel {
-                owner: ToolbarOwner::SceneRun {
-                    project: *project,
-                    asset: *asset,
-                    run: *run,
-                },
-                zoom: None,
-                name: name.clone(),
-                description: format!("场景运行 · {} · {}", name, asset),
-                icon: "cell/resources/scene-3d",
-                status: match state {
-                    SceneExecutionState::Preparing => "准备中",
-                    SceneExecutionState::Running => "运行中",
-                    SceneExecutionState::Paused => "已暂停",
-                    SceneExecutionState::Failed => "运行失败",
-                    SceneExecutionState::Stopped => "已终止",
-                }
-                .into(),
-                actions: vec![
-                    action(
-                        PrimaryAction::SceneRun,
-                        if paused { "继续" } else { "运行" },
-                        "cell/actions/play",
-                        matches!(
-                            state,
-                            SceneExecutionState::Paused
-                                | SceneExecutionState::Failed
-                                | SceneExecutionState::Stopped
-                        ),
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::ScenePause,
-                        "暂停",
-                        "cell/actions/pause",
-                        state == SceneExecutionState::Running,
-                        false,
-                    ),
-                    action(
-                        PrimaryAction::SceneStop,
-                        "终止",
-                        "cell/actions/stop",
-                        true,
-                        false,
-                    ),
-                ],
-            });
-        }
         let ui_test_author = self.ui_behavior_test_asset().is_some()
             && self
                 .editor_documents
@@ -572,7 +518,6 @@ impl CellEditor {
                         })
                         .map(|g| g.name.clone())
                         .unwrap_or_else(|| "未加载".into()),
-                    blueprint_editor::GraphTarget::LegacyMain => "主图".into(),
                 });
         if self.author_surface_is_blueprint() {
             status = if self.current_graph_trial().is_some() {
@@ -634,7 +579,8 @@ impl CellEditor {
                     .then_some(self.application_run_ui.next_sequence),
                 graph: self
                     .author_surface_is_blueprint()
-                    .then(|| self.project_controller.blueprint_graph_target()),
+                    .then(|| self.project_controller.blueprint_graph_target())
+                    .flatten(),
                 ui_surface: self.ui_author_surface(),
                 spatial_surface: self.editor_documents.spatial_author_surface(),
                 project,
@@ -677,19 +623,11 @@ impl CellEditor {
         if model.is_none() && self.editor_titlebar.is_none() {
             return false;
         }
-        self.scene_run.buttons = None;
         if let Some(model) = model {
             let owner = model.owner.clone();
             let mut toolbar = TitlebarToolbar::new(model);
             toolbar.apply_theme(&self.declarative.theme());
             let id = toolbar.id();
-            if let (Some(run), Some(pause), Some(stop)) = (
-                toolbar.action_id(PrimaryAction::SceneRun),
-                toolbar.action_id(PrimaryAction::ScenePause),
-                toolbar.action_id(PrimaryAction::SceneStop),
-            ) {
-                self.scene_run.buttons = Some([run, pause, stop]);
-            }
             self.with_workbench_mut(|w| {
                 w.set_title_action(None);
                 w.set_command_center(Some(Box::new(toolbar)));
@@ -728,10 +666,10 @@ impl CellEditor {
         };
         // Revalidate against live ownership and gates, including same-frame document switches.
         let Some(current) = self.editor_titlebar_model() else {
-            return true;
+            return false;
         };
         if current.owner != owner {
-            return true;
+            return false;
         }
         if let ToolbarCommand::SetZoom(factor) = command {
             if !current.zoom.is_some_and(|zoom| zoom.enabled) {
@@ -933,20 +871,10 @@ impl CellEditor {
                 }
                 Ok(())
             }
-            PrimaryAction::SceneRun => {
-                if self.scene_run.active() {
-                    self.start_scene_run()
-                } else {
-                    self.preview_current_resource()
-                }
-            }
-            PrimaryAction::ScenePause => self
-                .scene_run
-                .session
-                .control(SceneExecutionControl::Pause)
-                .map(|_| ()),
+            PrimaryAction::SceneRun => self.preview_current_resource(),
+            PrimaryAction::ScenePause => self.pause_application_run(),
             PrimaryAction::SceneStop => {
-                self.stop_scene_run();
+                self.stop_application_run();
                 Ok(())
             }
         };
@@ -961,8 +889,6 @@ impl CellEditor {
                     }
             ) {
                 self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
-            } else if self.scene_run.active() {
-                self.set_scene_run_message(error)
             } else {
                 self.set_scene_preview_error(Some(error))
             }

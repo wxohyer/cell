@@ -28,6 +28,7 @@ impl EventState {
             ..Self::default()
         };
         match &event.kind {
+            UiEventKind::KeyState { .. } | UiEventKind::Modifiers(_) => return None,
             UiEventKind::Pointer(pointer) if pointer.button == PointerButton::Secondary => {
                 return None;
             }

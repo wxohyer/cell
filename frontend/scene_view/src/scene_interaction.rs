@@ -822,7 +822,7 @@ mod tests {
         use cell_id::{IdGeneratorExt, SystemIdGenerator};
         use render::three_d::{OrbitCamera, StandardView};
         let mut ids = SystemIdGenerator;
-        let mut scene = cell_3d::document::SceneDocument::new_parametric("parameter gesture");
+        let mut scene = cell_3d::document::SceneDocument::new("parameter gesture");
         let entity = scene.create_entity(&mut ids, None, "Cube").unwrap();
         let component = scene.add_component(&mut ids, entity, kind).unwrap();
         let snapshot = Arc::new(SceneResourceSnapshot {

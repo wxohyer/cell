@@ -30,8 +30,6 @@ mod native {
         fn after(&self, operation: &str, p: &VirtualPath) {
             let key = match (operation, p.path()) {
                 ("write", ".cell/HEAD.json") => "head",
-                ("write", ".cell/migrations/draft-refs/intent.json") => "draft-intent",
-                ("write", ".cell/catalog.json") => "fixed-barrier",
                 ("write", s) if s.starts_with("Content/") => "content",
                 ("write", s) if s.starts_with(".cell/publication/archive/") => "archive",
                 ("remove", s) if s.starts_with(".cell/publication/journal/") => "remove-journal",
@@ -137,14 +135,12 @@ mod native {
             ))
         }
     }
-    async fn seed(root: &std::path::Path, epoch: u32) {
-        assert!((2..=3).contains(&epoch));
+    async fn seed(root: &std::path::Path) {
         let mut ids = SequenceIdGenerator::new(100);
         let project = ids.generate();
         let asset = ids.generate();
         let revision = ids.generate();
-        let mut manifest = db::ProjectManifest::new(project, "Process recovery");
-        manifest.format_version = 2;
+        let manifest = db::ProjectManifest::new(project, "Process recovery");
         let workspace = db::ProjectWorkspace::create(root, manifest).unwrap();
         let _lease = ProjectWriteLease::acquire(workspace.layout(), project).unwrap();
         let storage = DesktopFsStorage::builder()
@@ -206,77 +202,49 @@ mod native {
                 dirty: true,
             },
         );
-        let session=serde_json::to_vec(&serde_json::json!({"schema_version":2,"revision":0,"folders":state.folders,"tombstones":state.tombstones,"entrypoints":state.entrypoints,"working_copies":state.working_copies})).unwrap();
-        let publisher = publication::ProjectPublisher::new(storage);
-        let ready = publisher
-            .prepare(
-                ids.generate(),
-                None,
-                0,
-                &serde_json::to_vec(&state.catalog).unwrap(),
-                &session,
-                &[
-                    StorageMutation::Write {
-                        path: path("Content/sample.bin"),
-                        bytes: baseline.to_vec(),
-                    },
-                    StorageMutation::Write {
-                        path: path(&format!(
-                            ".cell/objects/{}/{}",
-                            &hash.hex()[..2],
-                            hash.hex()
-                        )),
-                        bytes: baseline.to_vec(),
-                    },
-                ],
-            )
-            .await
-            .unwrap();
-        // Freeze a historical Head 2/3 + Session 2 publication before any Head is visible.
-        let journal_path = path(&format!(
-            ".cell/publication/journal/{}.json",
-            ready.0.as_raw()
-        ));
-        let mut journal: serde_json::Value = serde_json::from_slice(
-            &publisher
-                .storage()
-                .read(&journal_path, &OperationContext::default())
-                .unwrap(),
-        )
-        .unwrap();
-        journal["after"]["schema_version"] = epoch.into();
-        publisher
-            .storage()
+        storage
             .write_atomic(
-                &journal_path,
-                &serde_json::to_vec(&journal).unwrap(),
+                &path("Content/sample.bin"),
+                baseline,
                 &OperationContext::default(),
             )
             .unwrap();
-        for name in [".cell/catalog.json", ".cell/session/resource-state.json"] {
-            publisher
-                .storage()
-                .write_atomic(
-                    &path(name),
-                    br#"{"schema_version":0,"managed_format":2,"authority":"HEAD.json"}"#,
-                    &OperationContext::default(),
-                )
-                .unwrap();
-        }
-        publisher.publish(ready).await.unwrap();
-        println!("{}", serde_json::json!({"seed_epoch":epoch}));
+        storage
+            .write_atomic(
+                &path(&format!(
+                    ".cell/objects/{}/{}",
+                    &hash.hex()[..2],
+                    hash.hex()
+                )),
+                baseline,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        ProjectResourceSession::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            SystemIdGenerator,
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        println!(
+            "{}",
+            serde_json::json!({"seed_schema":1,"format_generation":db::CELL_FORMAT_GENERATION})
+        );
     }
     pub fn run() {
         let args: Vec<_> = std::env::args().collect();
         let mode = &args[1];
         let root = PathBuf::from(&args[2]);
-        if mode == "seed2" || mode == "seed3" {
-            pollster::block_on(seed(&root, if mode == "seed2" { 2 } else { 3 }));
+        if mode == "seed" {
+            pollster::block_on(seed(&root));
             return;
         }
         let spec = args.get(3).map(String::as_str).unwrap_or("none:1");
         let (boundary, n) = spec.split_once(':').unwrap_or((spec, "1"));
-        let workspace = db::ProjectWorkspace::open_for_migration(&root).unwrap();
+        let workspace = db::ProjectWorkspace::open(&root).unwrap();
         let _lease =
             ProjectWriteLease::acquire(workspace.layout(), workspace.manifest().project_id)
                 .unwrap();

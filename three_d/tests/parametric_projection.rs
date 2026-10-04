@@ -17,7 +17,7 @@ fn attach(
 #[test]
 fn twelve_presets_project_without_any_model_resource_and_clear_cache_rebuilds() {
     let mut ids = SequenceIdGenerator::new(99100);
-    let mut scene = SceneDocument::new_parametric("Derived");
+    let mut scene = SceneDocument::new("Derived");
     for kind in ParametricMeshKind::ALL {
         attach(&mut scene, &mut ids, kind.default_mesh().into_component());
     }
@@ -49,7 +49,7 @@ fn twelve_presets_project_without_any_model_resource_and_clear_cache_rebuilds() 
 #[test]
 fn transform_and_surface_reuse_immutable_generator_results_and_inactivity_removes_outputs() {
     let mut ids = SequenceIdGenerator::new(99101);
-    let mut scene = SceneDocument::new_parametric("Derived");
+    let mut scene = SceneDocument::new("Derived");
     let (entity, component) = attach(
         &mut scene,
         &mut ids,
@@ -95,7 +95,7 @@ impl PickGeometrySource for Empty {
 #[test]
 fn lines_pick_in_screen_pixels_and_circle_closure_is_visible_and_not_synthetic_model() {
     let mut ids = SequenceIdGenerator::new(99102);
-    let mut scene = SceneDocument::new_parametric("Line");
+    let mut scene = SceneDocument::new("Line");
     let mut curve = CurvePreset::BezierCurve.default_curve(&mut ids);
     if let ParametricCurve::Bezier(value) = &mut curve {
         if let BezierShape::Free { points, .. } = &mut value.shape {

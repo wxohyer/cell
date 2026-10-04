@@ -1,4 +1,4 @@
-//! CPU input/layout proof over exact frozen UI5 assets and real Runtime owners.
+//! CPU input/layout proof over exact frozen current UI assets and real Runtime owners.
 use super::*;
 use crate::{
     run_compile::RunEntryKind,
@@ -42,7 +42,7 @@ fn fixture_setup(
     let asset = ids.generate();
     let child_asset = ids.generate();
     let registry = WidgetFactoryRegistry::default();
-    let mut child = LayoutDocument::new_resource_document(
+    let mut child = LayoutDocument::new(
         "child",
         UiLayoutNode::new(if wheels {
             "ScrollView"
@@ -74,7 +74,7 @@ fn fixture_setup(
         );
     }
     let mut field = child.root;
-    let mut parent = LayoutDocument::new_resource_document(
+    let mut parent = LayoutDocument::new(
         "parent",
         UiLayoutNode::new(if wheels { "ScrollView" } else { "HBox" }),
     );
@@ -206,7 +206,7 @@ fn fixture_setup(
             )
             .unwrap();
     }
-    let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
+    let adapter = ui_editor::UiProjectAdapter::new();
     let mut assets = BTreeMap::new();
     for (id, doc) in [(asset, parent), (child_asset, child)] {
         let key = FrozenAssetKey {

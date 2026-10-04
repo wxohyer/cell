@@ -178,7 +178,11 @@ fn package_material_preserves_binding_slots_and_maps_exact_texture_version() {
         asset: ids.generate(),
         revision: Some(ids.generate()),
     };
-    let identities = BTreeMap::from([(texture, texture_copy)]);
+    let identities = cell_project::ProjectDocumentIdentityMap {
+        assets: BTreeMap::from([(texture, texture_copy.asset)]),
+        revisions: BTreeMap::from([((texture, old_revision), texture_copy.revision.unwrap())]),
+        ..Default::default()
+    };
     let bindings = BTreeMap::new();
     let context = ImportDocumentContext {
         destination_project: None,
@@ -192,7 +196,12 @@ fn package_material_preserves_binding_slots_and_maps_exact_texture_version() {
         revision: Some(old_revision),
     }));
     let copied = ThreeDResourceAdapter::new()
-        .prepare_package_document(source, &document.encode().unwrap(), &context, &identities)
+        .prepare_package_document_with_identities(
+            source,
+            &document.encode().unwrap(),
+            &context,
+            &identities,
+        )
         .unwrap();
     let mut expected = document;
     expected
@@ -205,16 +214,13 @@ fn package_material_preserves_binding_slots_and_maps_exact_texture_version() {
         )
         .unwrap();
     assert_eq!(AssetDocument::decode(&copied).unwrap(), expected);
-    let missing_revision = BTreeMap::from([(
-        texture,
-        ImportAssetIdentity {
-            asset: texture_copy.asset,
-            revision: None,
-        },
-    )]);
+    let missing_revision = cell_project::ProjectDocumentIdentityMap {
+        assets: BTreeMap::from([(texture, texture_copy.asset)]),
+        ..Default::default()
+    };
     assert!(
         ThreeDResourceAdapter::new()
-            .prepare_package_document(
+            .prepare_package_document_with_identities(
                 source,
                 &material(Some(AssetRef {
                     asset: texture,
@@ -629,7 +635,15 @@ fn duplicate_preserves_external_pins_remaps_floating_refs_and_rejects_mapped_pin
     let adapter = ThreeDResourceAdapter::new();
     let bytes = material(Some(pinned)).encode().unwrap();
     let copied = adapter
-        .duplicate_document(source, target, &bytes, &BTreeMap::new())
+        .duplicate_document_with_identities(
+            source,
+            target,
+            &bytes,
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: std::clone::Clone::clone(&BTreeMap::new()),
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert_eq!(
         AssetDocument::decode(&copied).unwrap().references(),
@@ -637,7 +651,15 @@ fn duplicate_preserves_external_pins_remaps_floating_refs_and_rejects_mapped_pin
     );
     let remap = BTreeMap::from([(texture, copied_texture)]);
     let error = adapter
-        .duplicate_document(source, target, &bytes, &remap)
+        .duplicate_document_with_identities(
+            source,
+            target,
+            &bytes,
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: std::clone::Clone::clone(&remap),
+                ..Default::default()
+            },
+        )
         .unwrap_err();
     assert_eq!(error.code, ProjectErrorCode::Unsupported);
     let bytes = material(Some(AssetRef {
@@ -647,7 +669,15 @@ fn duplicate_preserves_external_pins_remaps_floating_refs_and_rejects_mapped_pin
     .encode()
     .unwrap();
     let copied = adapter
-        .duplicate_document(source, target, &bytes, &remap)
+        .duplicate_document_with_identities(
+            source,
+            target,
+            &bytes,
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: std::clone::Clone::clone(&remap),
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert_eq!(
         AssetDocument::decode(&copied).unwrap().references(),
@@ -1075,7 +1105,6 @@ fn discovered_prefab_asset_slots_drive_one_authorized_clip_replacement_and_reope
         let old = identities[&key("idle")].asset;
         let new = identities[&key("cycle")].asset;
         let model = identities[&key("model")].asset;
-        let material = identities[&key("material")].asset;
         assert_eq!(
             f.session.apply_prepared(prepared).await.status,
             ProjectCommandStatus::Applied
@@ -1126,13 +1155,7 @@ fn discovered_prefab_asset_slots_drive_one_authorized_clip_replacement_and_reope
             ),
             (
                 "mesh_renderer",
-                vec![
-                    (n("prefab.model"), SemanticValue::Text(model.to_string())),
-                    (
-                        n("prefab.materials"),
-                        SemanticValue::List(vec![SemanticValue::Text(material.to_string())]),
-                    ),
-                ],
+                vec![(n("prefab.model"), SemanticValue::Text(model.to_string()))],
             ),
         ] {
             let view = f.session.query_domain(&f.principal, &query).await.unwrap();
@@ -1215,7 +1238,7 @@ fn discovered_prefab_asset_slots_drive_one_authorized_clip_replacement_and_reope
         else {
             panic!()
         };
-        assert_eq!(renderer_slots.len(), 2);
+        assert_eq!(renderer_slots.len(), 1);
         let command =
             |target: SemanticRef, slot: SemanticValue| ProjectCommand::ApplySemanticAction {
                 asset: owner,

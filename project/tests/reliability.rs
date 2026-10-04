@@ -1,3 +1,7 @@
+#![cfg(not(target_arch = "wasm32"))]
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
 use cell_project::*;
@@ -216,6 +220,7 @@ mod desktop {
             "Audit",
         ))
         .unwrap();
+        crate::current_project_fixture::initialize(&root);
         (tmp, root)
     }
     fn imported(root: &std::path::Path) -> (DesktopProjectSession, AssetId) {

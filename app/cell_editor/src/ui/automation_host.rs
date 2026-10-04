@@ -511,8 +511,6 @@ fn authorize_delegation(
                 | "document.save"
                 | "history.undo"
                 | "history.redo"
-                | "domain.migration.prepare"
-                | "domain.migration.apply"
                 | "run.debug.readback"
                 | "run.debug.targets"
                 | "run.debug.pause"
@@ -554,13 +552,7 @@ fn authorize_delegation(
                     | "project.resource.duplicate"
                     | "project.resource.restore"
                     | "project.resource.set_entrypoint"
-            ) || (matches!(
-                operation,
-                "domain.migration.prepare" | "domain.migration.apply"
-            ) && matches!(
-                requirement.capability.as_str(),
-                "project.migrate" | "project.checkpoint"
-            )) || (matches!(operation, "resource.import3d.prepare" | "command.apply")
+            ) || (matches!(operation, "resource.import3d.prepare" | "command.apply")
                 && requirement.capability.as_str() == "project.resource.import"))
     })
 }

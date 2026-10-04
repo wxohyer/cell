@@ -1,9 +1,7 @@
-//! Schema-3 author layout graph. Ordered parent edges are the only layout source.
-//!
-//! This module does not migrate schema 2, calculate widget geometry, publish project
-//! transactions, or replace the legacy adapter. Hosts supply the authoritative EUI registry.
+//! Current UI author graph. Ordered parent edges are the only layout source.
+//! Hosts supply the authoritative EUI registry; Project owns transactions and persistence.
 
-mod composition;
+pub(crate) mod composition;
 #[cfg(test)]
 mod content_tests;
 mod fragment;
@@ -27,8 +25,9 @@ use eui::layout::{AnchorSlot, LayoutError, LayoutLength, LinearSlot, OverlaySlot
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 3;
-pub const BEHAVIOR_DOCUMENT_SCHEMA_VERSION: u32 = 4;
+pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+pub const UI_FORMAT_GENERATION: &str = "cell-baseline-1";
+pub const UI_SCHEMA_ID: &str = "cell.ui";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutBudget {
@@ -101,7 +100,8 @@ pub struct LayoutDocument {
     >,
     pub public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
     pub schema_version: u32,
-    pub behavior: Option<crate::behavior::UiEmbeddedBehavior>,
+    pub format_generation: String,
+    pub schema_id: String,
     pub title: String,
     pub root: UiNodeId,
     pub nodes: BTreeMap<UiNodeId, UiLayoutNode>,
@@ -171,7 +171,8 @@ impl LayoutDocument {
     pub fn new(title: impl Into<String>, root: UiLayoutNode) -> Self {
         Self {
             schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
-            behavior: None,
+            format_generation: UI_FORMAT_GENERATION.into(),
+            schema_id: UI_SCHEMA_ID.into(),
             attachment: None,
             public_slots: BTreeMap::new(),
             title: title.into(),
@@ -180,19 +181,6 @@ impl LayoutDocument {
             stylesheet: String::new(),
         }
     }
-    /// New behavior-capable author format; upgrading an existing image remains explicit.
-    pub fn new_behavior_document(title: impl Into<String>, root: UiLayoutNode) -> Self {
-        let mut document = Self::new(title, root);
-        document.schema_version = BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
-        document
-    }
-
-    pub fn new_resource_document(title: impl Into<String>, root: UiLayoutNode) -> Self {
-        let mut document = Self::new(title, root);
-        document.schema_version = RESOURCE_DOCUMENT_SCHEMA_VERSION;
-        document
-    }
-
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
         self.nodes.get(&id)
     }
@@ -237,34 +225,13 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<(), LayoutError> {
-        if !matches!(
-            self.schema_version,
-            LAYOUT_DOCUMENT_SCHEMA_VERSION
-                | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
-                | RESOURCE_DOCUMENT_SCHEMA_VERSION
-        ) {
-            return Err(error(
-                "schema_version",
-                "UI layout accepts schema 3, 4 or 5 only",
-            ));
-        }
-        if self.schema_version != BEHAVIOR_DOCUMENT_SCHEMA_VERSION && self.behavior.is_some() {
-            return Err(error(
-                "behavior",
-                "embedded behavior requires explicit schema-4 migration",
-            ));
-        }
-        if self.schema_version != RESOURCE_DOCUMENT_SCHEMA_VERSION
-            && (self.attachment.is_some()
-                || !self.public_slots.is_empty()
-                || self.nodes.values().any(|n| {
-                    n.resource_instance.is_some()
-                        || n.children.iter().any(|l| l.public_slot.is_some())
-                }))
+        if self.schema_version != LAYOUT_DOCUMENT_SCHEMA_VERSION
+            || self.format_generation != UI_FORMAT_GENERATION
+            || self.schema_id != UI_SCHEMA_ID
         {
             return Err(error(
-                "composition",
-                "resource composition requires explicit schema-5 migration",
+                "format",
+                "unsupported UI format generation, schema identity or version",
             ));
         }
         self.validate_composition(registry)?;
@@ -345,7 +312,7 @@ impl LayoutDocument {
             {
                 return Err(error(
                     "node.children",
-                    "data/region topology is not representable by schema-3 widget links",
+                    "data/region topology is not representable by current widget links",
                 ));
             }
             // Layout metadata does not validate arbitrary custom properties. Fail closed until
@@ -479,22 +446,6 @@ impl LayoutDocument {
                     .unwrap_or_else(|| "pure layout validation budget exceeded".into()),
             ));
         }
-        if let Some(behavior) = &self.behavior {
-            if blueprint_editor::required_behavior_epoch(&behavior.definition) >= 12 {
-                return Err(error(
-                    "behavior",
-                    "NeedsMigration: a main event graph requires the schema-5 attachment codec",
-                ));
-            }
-            blueprint_editor::behavior::validate_behavior_content(
-                behavior,
-                &crate::behavior::UiBehaviorHost {
-                    asset: None,
-                    document: self,
-                },
-            )
-            .map_err(|problem| error("behavior", problem.to_string()))?;
-        }
         if let Some(attachment) = &self.attachment {
             blueprint_definition::validate_unresolved_attachment(attachment, Default::default())
                 .map_err(|e| error("attachment", e.to_string()))?;
@@ -620,12 +571,6 @@ impl LayoutDocument {
     /// Retire only the mapping into deleted author objects. Declarations, nodes,
     /// handlers, pins and edges retain identity for rebinding and Project Undo.
     fn retire_deleted_behavior_targets(&mut self, removed: &std::collections::BTreeSet<UiNodeId>) {
-        if let Some(behavior) = &mut self.behavior {
-            behavior
-                .slot
-                .targets
-                .retain(|_, target| !removed.contains(&target.node()));
-        }
         if let Some(attachment) = &mut self.attachment {
             attachment
                 .slot
@@ -920,13 +865,7 @@ impl LayoutDocument {
         &self,
         ids: &BTreeSet<UiNodeId>,
     ) -> Result<(), LayoutError> {
-        if self.behavior.as_ref().is_some_and(|behavior| {
-            behavior
-                .slot
-                .targets
-                .values()
-                .any(|target| ids.contains(&target.node()))
-        }) || self
+        if self
             .attachment
             .as_ref()
             .is_some_and(|a| a.slot.targets.values().any(|t| ids.contains(&t.node())))
@@ -1231,23 +1170,7 @@ impl LayoutDocument {
         budget: LayoutBudget,
     ) -> Result<Vec<u8>, LayoutError> {
         self.validate_tree(registry, budget)?;
-        if self.schema_version == RESOURCE_DOCUMENT_SCHEMA_VERSION {
-            return self.encode_resource_document(budget);
-        }
-        let stored = StoredDocument {
-            schema_version: self.schema_version,
-            behavior: self.behavior.clone(),
-            title: self.title.clone(),
-            root: self.root,
-            nodes: self.nodes.values().cloned().collect(),
-            stylesheet: self.stylesheet.clone(),
-        };
-        let bytes =
-            serde_json::to_vec_pretty(&stored).map_err(|e| error("codec", e.to_string()))?;
-        if bytes.len() > budget.max_bytes {
-            return Err(error("codec", "encoded byte budget exceeded"));
-        }
-        Ok(bytes)
+        self.encode_resource_document(budget)
     }
     pub fn decode(
         bytes: &[u8],
@@ -1257,49 +1180,11 @@ impl LayoutDocument {
         if bytes.len() > budget.max_bytes {
             return Err(error("codec", "input byte budget exceeded"));
         }
-        let version: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
-        if version["schema_version"].as_u64() == Some(5) {
-            return Self::decode_resource_document(bytes, registry, budget);
-        }
-        let stored: StoredDocument =
-            serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
-        if !matches!(
-            stored.schema_version,
-            LAYOUT_DOCUMENT_SCHEMA_VERSION
-                | BEHAVIOR_DOCUMENT_SCHEMA_VERSION
-                | RESOURCE_DOCUMENT_SCHEMA_VERSION
-        ) {
-            return Err(error(
-                "schema_version",
-                "only schema 3 or 4 is accepted; legacy migration must be explicit",
-            ));
-        }
-        if stored.nodes.len() > budget.max_nodes {
-            return Err(error("nodes", "node budget exceeded"));
-        }
-        let mut nodes = BTreeMap::new();
-        for node in stored.nodes {
-            if nodes.insert(node.id, node).is_some() {
-                return Err(error("nodes", "duplicate persistent node identity"));
-            }
-        }
-        let document = Self {
-            schema_version: stored.schema_version,
-            behavior: stored.behavior,
-            attachment: None,
-            public_slots: BTreeMap::new(),
-            title: stored.title,
-            root: stored.root,
-            nodes,
-            stylesheet: stored.stylesheet,
-        };
-        document.validate_tree(registry, budget)?;
-        Ok(document)
+        Self::decode_resource_document(bytes, registry, budget)
     }
 }
 
-/// Built-in author widgets that can be created atomically by the schema-3 adapter.
+/// Built-in author widgets that can be created atomically by the current adapter.
 /// This is the shared Palette/discovery/creation contract; no factories are invoked.
 pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
     registry
@@ -1332,7 +1217,7 @@ pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
         .collect()
 }
 
-/// Accept canonical tags plus the legacy case/underscore aliases, including Panel.
+/// Accept canonical tags and author-command case/underscore shorthands, including Panel.
 pub fn author_widget_tag(registry: &WidgetFactoryRegistry, value: &str) -> Option<String> {
     let normalized = value.replace('_', "").to_ascii_lowercase();
     let normalized = if normalized == "panel" {
@@ -1345,7 +1230,7 @@ pub fn author_widget_tag(registry: &WidgetFactoryRegistry, value: &str) -> Optio
         .find(|tag| tag.to_ascii_lowercase() == normalized)
 }
 
-/// Discover canonical names and backwards-compatible action spellings from one tag list.
+/// Discover canonical names and author-command shorthands from one tag list.
 pub fn author_widget_kind_values(registry: &WidgetFactoryRegistry) -> Vec<String> {
     let mut values = BTreeSet::new();
     for tag in author_widget_tags(registry) {
@@ -1489,18 +1374,6 @@ pub(crate) fn bypass_attribute(key: &str) -> bool {
         )
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredDocument {
-    schema_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    behavior: Option<crate::behavior::UiEmbeddedBehavior>,
-    title: String,
-    root: UiNodeId,
-    nodes: Vec<UiLayoutNode>,
-    stylesheet: String,
-}
-
 fn unique_attributes<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, String>, D::Error> {
@@ -1573,20 +1446,20 @@ mod tests {
         (document, registry, group, leaf)
     }
     #[test]
-    fn schema_three_codec_roundtrip_has_only_ordered_edge_layout() {
+    fn current_codec_roundtrip_has_only_ordered_edge_layout() {
         let (document, registry, _, _) = fixture();
         let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
         let decoded = LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();
         assert_eq!(decoded, document);
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 3);
+        assert_eq!(value["schema_version"], 1);
         for node in value["nodes"].as_array().unwrap() {
             assert!(node.get("position").is_none());
             assert!(node.get("size").is_none());
             assert!(node.get("slot").is_none());
             assert!(node.get("parent").is_none());
         }
-        for version in [2, 5] {
+        for version in [2, 3, 4, 5] {
             let mut value = value.clone();
             value["schema_version"] = version.into();
             assert!(
@@ -1601,29 +1474,9 @@ mod tests {
     }
 
     #[test]
-    fn schema_four_roundtrip_preserves_version_and_schema_three_stays_three() {
-        let (mut document, registry, _, _) = fixture();
-        let legacy = document.encode(&registry, LayoutBudget::default()).unwrap();
-        assert_eq!(
-            LayoutDocument::decode(&legacy, &registry, LayoutBudget::default())
-                .unwrap()
-                .schema_version,
-            3
-        );
-        document.schema_version = BEHAVIOR_DOCUMENT_SCHEMA_VERSION;
-        let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
-        let decoded = LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();
-        assert_eq!(decoded, document);
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["schema_version"],
-            4
-        );
-    }
-
-    #[test]
     fn pretty_codec_keeps_compact_input_semantics_and_checks_formatted_output_budget() {
         let (mut document, registry, group, leaf) = fixture();
-        for schema_version in [3, 4, 5] {
+        for schema_version in [1] {
             document.schema_version = schema_version;
             let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1638,7 +1491,7 @@ mod tests {
                 bytes
             );
             let text = std::str::from_utf8(&bytes).unwrap();
-            assert!(text.starts_with(&format!("{{\n  \"schema_version\": {schema_version},")));
+            assert!(text.starts_with("{\n  \"format_generation\": \"cell-baseline-1\","));
             assert!(!text.ends_with('\n'));
             let reopened =
                 LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();

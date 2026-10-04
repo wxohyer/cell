@@ -2,6 +2,9 @@
 
 use std::sync::{Arc, Mutex};
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
@@ -641,6 +644,7 @@ fn desktop_query_port_reads_actual_edits_save_and_read_only_reopen_without_side_
         .unwrap();
         assert_eq!(repository.catalog().project_id, project);
         drop(repository);
+        crate::current_project_fixture::initialize(&root);
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
@@ -749,7 +753,10 @@ fn desktop_query_port_reads_actual_edits_save_and_read_only_reopen_without_side_
             .register_domain_adapter(Arc::new(AuthorAdapter))
             .unwrap();
         let result = read(&reopened, asset).await;
-        assert_eq!(result.document.bytes, saved.document.bytes);
+        assert_eq!(
+            result.document.bytes.as_slice(),
+            saved.document.bytes.as_slice()
+        );
         assert_eq!(result.saved_revision, saved.saved_revision);
         assert!(!result.document.dirty);
         assert_eq!(std::fs::read(root.join(HEAD)).unwrap(), head);

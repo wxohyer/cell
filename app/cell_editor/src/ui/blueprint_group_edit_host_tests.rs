@@ -27,25 +27,38 @@ fn group_drag_actual_host_is_atomic_through_busy_delivery_delete_and_undo() {
     for busy in [false, true] {
         for release_early in [false, true] {
             let (_tmp, mut app, _) = fixture();
+            let baseline = nodes(&app);
             let a = create_node(&mut app, NodeTemplate::Float);
             let b = create_node(&mut app, NodeTemplate::Add);
             let c = create_node(&mut app, NodeTemplate::Add);
             edit(
                 &mut app,
                 BlueprintEditKind::Move {
+                    node: a,
+                    position: Vec2::new(400., 400.),
+                },
+            );
+            edit(
+                &mut app,
+                BlueprintEditKind::Move {
                     node: b,
-                    position: Vec2::new(420., 120.),
+                    position: Vec2::new(720., 420.),
                 },
             );
             edit(
                 &mut app,
                 BlueprintEditKind::Move {
                     node: c,
-                    position: Vec2::new(900., 500.),
+                    position: Vec2::new(1200., 800.),
                 },
             );
             connect(&mut app, a, 0, b);
             connect(&mut app, a, 0, c);
+            app.blueprint_views
+                .fit_canvas(app.declarative.runtime_mut().scene_mut());
+            app.blueprint_views
+                .invalidate_changed_views(app.declarative.runtime_mut().scene_mut());
+            settle(&mut app, None);
             let mut collector = UiInputCollector::default();
             select_group(&mut app, [a, b, c], &mut collector);
             let context = app.project_controller.blueprint_edit_context().unwrap();
@@ -65,7 +78,7 @@ fn group_drag_actual_host_is_atomic_through_busy_delivery_delete_and_undo() {
                     context,
                     kind: BlueprintEditKind::Move {
                         node: c,
-                        position: Vec2::new(920., 500.),
+                        position: Vec2::new(1220., 800.),
                     },
                 });
             }
@@ -163,13 +176,18 @@ fn group_drag_actual_host_is_atomic_through_busy_delivery_delete_and_undo() {
             settle(&mut app, None);
             let snapshot = app.project_controller.blueprint_snapshot().unwrap();
             assert_eq!(snapshot.document_revision, before + 1);
-            assert_eq!(snapshot.document.nodes.len(), 1);
+            assert_eq!(snapshot.document.nodes.len(), baseline.len() + 1);
+            assert!(
+                baseline
+                    .iter()
+                    .all(|id| snapshot.document.node(*id).is_some())
+            );
             assert!(snapshot.document.node(c).is_some());
             assert!(snapshot.document.connections.is_empty());
             app.handle_blueprint_command("blueprint-undo");
             settle(&mut app, None);
             let snapshot = app.project_controller.blueprint_snapshot().unwrap();
-            assert_eq!(snapshot.document.nodes.len(), 3);
+            assert_eq!(snapshot.document.nodes.len(), baseline.len() + 3);
             assert_eq!(snapshot.document.connections.len(), 2);
             for id in [a, b, c] {
                 assert_eq!(

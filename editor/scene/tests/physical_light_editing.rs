@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "support/current_project.rs"]
+mod current_project;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use cell_3d::{
@@ -29,7 +32,7 @@ use db::{
 };
 use scene_editor::{
     ImportRecordAdapter, PrefabProjectAdapter, SceneEditRequest, SceneEditTarget,
-    SceneProjectAdapter, ThreeDResourceAdapter, component_ref, created_scene_entity, entity_ref,
+    SceneProjectAdapter, ThreeDResourceAdapter, component_ref, created_scene_entity,
     import_self_contained_glb, prefab_entity_ref, prepare_scene_edit,
 };
 use serde_json::json;
@@ -72,7 +75,9 @@ impl Fixture {
                 .await
                 .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
@@ -107,7 +112,7 @@ impl Fixture {
         assert_eq!(
             fixture.document().await.schema_version,
             1,
-            "runtime adapter registration is not implicit migration"
+            "fresh documents use the current baseline"
         );
         assert_eq!(fixture.prefab_document().await.schema_version, 1);
         fixture
@@ -133,26 +138,15 @@ impl Fixture {
     }
 
     async fn document(&self) -> SceneDocument {
-        SceneProjectAdapter::new_runtime()
+        SceneProjectAdapter::new()
             .decode(&author(&self.session, self.scene).await.document.bytes)
             .unwrap()
     }
 
     async fn prefab_document(&self) -> PrefabDocument {
-        PrefabProjectAdapter::new_runtime()
+        PrefabProjectAdapter::new()
             .decode(&author(&self.session, self.prefab).await.document.bytes)
             .unwrap()
-    }
-
-    fn migrate(&self, extra: &[AssetId]) {
-        let mut assets = vec![self.scene, self.prefab];
-        assets.extend_from_slice(extra);
-        execute(&self.session, ProjectCommand::MigrateDomains { assets });
-        let head: serde_json::Value = serde_json::from_slice(&self.state().head).unwrap();
-        assert_eq!(
-            head["schema_version"], 6,
-            "Scene runtime formats require the epoch-6 barrier"
-        );
     }
 
     async fn prepare(
@@ -201,9 +195,7 @@ impl Fixture {
         let component = document
             .components
             .values()
-            .find(|c| {
-                c.entity == entity && matches!(c.kind, SceneComponentKind::PunctualLight { .. })
-            })
+            .find(|c| c.entity == entity && physical_light(&c.kind).is_some())
             .unwrap()
             .id;
         (entity, component)
@@ -256,10 +248,10 @@ impl Fixture {
 
 fn register(session: &DesktopProjectSession) {
     session
-        .register_domain_adapter(Arc::new(SceneProjectAdapter::new_runtime()))
+        .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(PrefabProjectAdapter::new_runtime()))
+        .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
         .unwrap();
     session
         .register_domain_adapter(Arc::new(ThreeDResourceAdapter::new()))
@@ -300,6 +292,22 @@ fn point() -> PunctualLight {
     }
 }
 
+fn edited_point() -> PunctualLight {
+    PunctualLight::Point {
+        color_linear: [1.0, 0.5, 0.125],
+        intensity_candela: 12_000.0,
+        range_meters: None,
+    }
+}
+fn physical_light(kind: &SceneComponentKind) -> Option<PunctualLight> {
+    match kind {
+        SceneComponentKind::PointLight(light) => Some(PunctualLight::from(light)),
+        SceneComponentKind::DirectionalLight(light) => Some(PunctualLight::from(light)),
+        SceneComponentKind::SpotLight(light) => Some(PunctualLight::from(light)),
+        _ => None,
+    }
+}
+
 fn directional() -> PunctualLight {
     PunctualLight::Directional {
         color_linear: [1.0, 0.5, 0.125],
@@ -331,19 +339,13 @@ fn current_scene_lights_camera_and_main_identity_are_atomic_and_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         f.session
-            .configure_domain_adapter(Arc::new(SceneProjectAdapter::light_camera_authoring()))
+            .configure_domain_adapter(Arc::new(SceneProjectAdapter::new()))
             .unwrap();
         f.session
-            .configure_domain_adapter(Arc::new(PrefabProjectAdapter::light_camera_authoring()))
+            .configure_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
             .unwrap();
-        execute(
-            &f.session,
-            ProjectCommand::MigrateDomains {
-                assets: vec![f.scene, f.prefab],
-            },
-        );
         let head: serde_json::Value = serde_json::from_slice(&f.state().head).unwrap();
-        assert_eq!(head["schema_version"], 15);
+        assert_eq!(head["schema_version"], 1);
         let project = f.session.manifest().project_id;
         execute(
             &f.session,
@@ -359,7 +361,7 @@ fn current_scene_lights_camera_and_main_identity_are_atomic_and_reopen() {
             .asset_by_path(&AssetPath::new("Lighting.scene").unwrap())
             .unwrap()
             .id;
-        assert_eq!(f.document().await.schema_version, 8);
+        assert_eq!(f.document().await.schema_version, 1);
         let before = f.state();
 
         let point_result = f
@@ -592,17 +594,11 @@ fn current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camer
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         f.session
-            .configure_domain_adapter(Arc::new(SceneProjectAdapter::light_camera_authoring()))
+            .configure_domain_adapter(Arc::new(SceneProjectAdapter::new()))
             .unwrap();
         f.session
-            .configure_domain_adapter(Arc::new(PrefabProjectAdapter::light_camera_authoring()))
+            .configure_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
             .unwrap();
-        execute(
-            &f.session,
-            ProjectCommand::MigrateDomains {
-                assets: vec![f.scene, f.prefab],
-            },
-        );
         let project = f.session.manifest().project_id;
         execute(
             &f.session,
@@ -619,7 +615,7 @@ fn current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camer
             .unwrap()
             .id;
         let definition = f.prefab_document().await;
-        assert_eq!(definition.schema_version, 8);
+        assert_eq!(definition.schema_version, 1);
         let before = f.state();
         let document = author(&f.session, f.prefab).await;
         let child_camera = SemanticActionRequest {
@@ -656,8 +652,9 @@ fn current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camer
         assert_eq!(after.scene.main_camera, None);
         assert!(!semantic_changes(&created, f.prefab).is_empty());
 
-        let snapshot = PrefabProjectAdapter::light_camera_authoring()
-            .query_snapshot(
+        let snapshot = PrefabProjectAdapter::new()
+            .query_snapshot_with_project(
+                f.session.manifest().project_id,
                 f.prefab,
                 &author(&f.session, f.prefab).await.document.bytes,
                 author(&f.session, f.prefab).await.document.revision,
@@ -731,29 +728,10 @@ fn current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camer
 }
 
 #[test]
-fn explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reopen() {
+fn current_light_edits_are_single_history_steps_and_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let old_scene = f.document().await;
-        let old_prefab = f.prefab_document().await;
-        assert!(
-            f.prepare(SceneEditRequest::CreateLight {
-                parent: None,
-                name: "Requires migration".into(),
-                light: point(),
-            })
-            .await
-            .is_err()
-        );
-        f.migrate(&[]);
-        let mut expected_scene = old_scene;
-        expected_scene.schema_version = 3;
-        let mut expected_prefab = old_prefab;
-        expected_prefab.schema_version = 3;
-        expected_prefab.scene.schema_version = 3;
-        assert_eq!(f.document().await, expected_scene);
-        assert_eq!(f.prefab_document().await, expected_prefab);
-
+        let expected_scene = f.document().await;
         let before = f.state();
         let (entity, component) = f.create_light(point()).await;
         assert_eq!(f.session.revision(), before.revision.next().unwrap());
@@ -769,8 +747,8 @@ fn explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reop
         );
         assert_eq!(created.components[&component].entity, entity);
         assert_eq!(
-            created.components[&component].kind,
-            SceneComponentKind::PunctualLight { light: point() }
+            physical_light(&created.components[&component].kind),
+            Some(point())
         );
         execute(&f.session, ProjectCommand::Undo);
         assert_eq!(f.document().await, expected_scene);
@@ -784,7 +762,7 @@ fn explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reop
         let before = f.state();
         f.apply(SceneEditRequest::SetLight {
             component,
-            light: directional(),
+            light: edited_point(),
         })
         .await;
         assert_eq!(f.session.revision(), before.revision.next().unwrap());
@@ -794,16 +772,14 @@ fn explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reop
         );
         let edited = f.document().await;
         assert_eq!(
-            edited.components[&component].kind,
-            SceneComponentKind::PunctualLight {
-                light: directional()
-            }
+            physical_light(&edited.components[&component].kind),
+            Some(edited_point())
         );
         assert_eq!(edited.transform(entity), created.transform(entity));
         assert!(
             f.prepare(SceneEditRequest::SetLight {
                 component,
-                light: directional()
+                light: edited_point()
             })
             .await
             .unwrap()
@@ -838,7 +814,7 @@ fn explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reop
             },
             SceneEditRequest::SetLight {
                 component,
-                light: directional(),
+                light: edited_point(),
             },
         ] {
             let error = f
@@ -856,16 +832,16 @@ fn explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reop
 fn discarded_and_stale_light_plans_preserve_the_latest_author_state() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate(&[]);
         let (_, component) = f.create_light(point()).await;
         let before = f.state();
         for illuminance in [1.0, 5.0, 20.0, 200.0] {
             let draft = f
                 .prepare(SceneEditRequest::SetLight {
                     component,
-                    light: PunctualLight::Directional {
+                    light: PunctualLight::Point {
                         color_linear: [1.0; 3],
-                        illuminance_lux: illuminance,
+                        intensity_candela: illuminance,
+                        range_meters: None,
                     },
                 })
                 .await
@@ -881,7 +857,7 @@ fn discarded_and_stale_light_plans_preserve_the_latest_author_state() {
         let stale = f
             .prepare(SceneEditRequest::SetLight {
                 component,
-                light: directional(),
+                light: edited_point(),
             })
             .await
             .unwrap()
@@ -907,8 +883,8 @@ fn discarded_and_stale_light_plans_preserve_the_latest_author_state() {
         );
         assert_eq!(f.state(), current);
         assert_eq!(
-            f.document().await.components[&component].kind,
-            SceneComponentKind::PunctualLight { light: accepted }
+            physical_light(&f.document().await.components[&component].kind),
+            Some(accepted)
         );
         for request in [
             SceneEditRequest::SetLight {
@@ -934,7 +910,6 @@ fn discarded_and_stale_light_plans_preserve_the_latest_author_state() {
 fn typed_editor_requests_and_direct_project_actions_have_equal_semantic_results() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate(&[]);
         let (entity, component) = f.create_light(point()).await;
         let baseline = f.document().await;
         let changed = PunctualLight::Point {
@@ -982,94 +957,6 @@ fn typed_editor_requests_and_direct_project_actions_have_equal_semantic_results(
     });
 }
 
-#[test]
-fn legacy_light_units_change_only_through_the_explicit_conversion_command() {
-    pollster::block_on(async {
-        let mut f = Fixture::new().await;
-        let result = f
-            .apply(SceneEditRequest::CreateEntity {
-                parent: None,
-                name: "Legacy lamp".into(),
-            })
-            .await;
-        let entity = created_scene_entity(&result, f.scene).unwrap();
-        f.raw_action(
-            entity_ref(f.scene, entity),
-            "scene.component_add",
-            BTreeMap::from([(
-                name("scene.component_kind"),
-                SemanticValue::Text("light".into()),
-            )]),
-        )
-        .await;
-        let component = f
-            .document()
-            .await
-            .components
-            .values()
-            .find(|c| c.entity == entity && matches!(c.kind, SceneComponentKind::Light { .. }))
-            .unwrap()
-            .id;
-        f.raw_action(
-            component_ref(f.scene, entity, component),
-            "scene.component_property_set",
-            BTreeMap::from([
-                (
-                    name("scene.property_name"),
-                    SemanticValue::Text("intensity".into()),
-                ),
-                (name("scene.property_value"), SemanticValue::Number(7.25)),
-            ]),
-        )
-        .await;
-        let legacy = f.document().await;
-        f.migrate(&[]);
-        let migrated = f.document().await;
-        assert_eq!(
-            migrated.components[&component],
-            legacy.components[&component]
-        );
-        assert_eq!(migrated.entities, legacy.entities);
-        assert!(
-            f.prepare(SceneEditRequest::SetLight {
-                component,
-                light: point()
-            })
-            .await
-            .is_err()
-        );
-        let before = f.state();
-        f.apply(SceneEditRequest::ConvertLegacyLight {
-            component,
-            light: point(),
-        })
-        .await;
-        assert_eq!(
-            f.session.history_state().undo_len,
-            before.history.undo_len + 1
-        );
-        let converted = f.document().await;
-        assert_eq!(converted.components[&component].entity, entity);
-        assert_eq!(
-            converted.components[&component].kind,
-            SceneComponentKind::PunctualLight { light: point() }
-        );
-        assert_eq!(converted.entities, migrated.entities);
-        assert!(
-            f.prepare(SceneEditRequest::ConvertLegacyLight {
-                component,
-                light: point()
-            })
-            .await
-            .is_err()
-        );
-        execute(&f.session, ProjectCommand::Undo);
-        assert_eq!(f.document().await, migrated);
-        execute(&f.session, ProjectCommand::Redo);
-        assert_eq!(f.document().await, converted);
-    });
-}
-
 fn static_triangle_glb() -> Vec<u8> {
     let bin: Vec<u8> = [0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
         .into_iter()
@@ -1077,7 +964,7 @@ fn static_triangle_glb() -> Vec<u8> {
         .collect();
     let document = json!({
         "asset":{"version":"2.0"}, "scene":0, "scenes":[{"nodes":[0]}],
-        "nodes":[{"name":"Legacy geometry","mesh":0}],
+        "nodes":[{"name":"Current geometry","mesh":0}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
         "buffers":[{"byteLength":36}], "bufferViews":[{"buffer":0,"byteLength":36}],
         "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]
@@ -1123,15 +1010,15 @@ async fn blob(
 }
 
 #[test]
-fn migrating_scene_and_prefab_to_runtime_keeps_existing_static_model_blobs_and_revision() {
+fn current_scene_and_prefab_keep_static_model_blobs_and_revision_on_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let imported = import_self_contained_glb(
+        let _imported = import_self_contained_glb(
             &f.session,
             f.session.manifest().project_id,
             f.session.revision(),
             &static_triangle_glb(),
-            "legacy.glb",
+            "current.glb",
             &mut f.ids,
             OperationContext::default(),
         )
@@ -1155,8 +1042,7 @@ fn migrating_scene_and_prefab_to_runtime_keeps_existing_static_model_blobs_and_r
             document.validate_blob(&block.role, &bytes).unwrap();
             blocks.push((block.role.clone(), bytes));
         }
-        f.migrate(&[imported.prefab]);
-        assert_eq!(f.document().await.schema_version, 3);
+        assert_eq!(f.document().await.schema_version, 1);
         assert_eq!(f.session.current_catalog().assets[&model_id], *model);
         assert_eq!(
             blob(&f.session, model_id, revision, "content").await,

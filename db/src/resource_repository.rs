@@ -73,11 +73,14 @@ where
             Ok(head_bytes) => {
                 #[derive(serde::Deserialize)]
                 struct Head {
+                    format_generation: String,
                     schema_version: u32,
                     catalog_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                if !(2..=16).contains(&head.schema_version) {
+                if head.schema_version != 1
+                    || head.format_generation != crate::CELL_FORMAT_GENERATION
+                {
                     return Err(ResourceError::InconsistentCatalog(
                         "unsupported managed project Head".into(),
                     ));
@@ -523,9 +526,15 @@ async fn ensure_unmanaged<S: AsyncStorage>(storage: &S) -> Result<(), ResourceEr
         Ok(bytes) => {
             #[derive(serde::Deserialize)]
             struct Version {
+                format_generation: String,
                 schema_version: u32,
             }
             let version: Version = serde_json::from_slice(&bytes)?;
+            if version.format_generation != crate::CELL_FORMAT_GENERATION {
+                return Err(ResourceError::InconsistentCatalog(
+                    "unsupported Cell format generation".into(),
+                ));
+            }
             if version.schema_version != CATALOG_SCHEMA_VERSION {
                 return Err(ResourceError::UnsupportedSchema {
                     expected: CATALOG_SCHEMA_VERSION,
@@ -568,6 +577,11 @@ pub fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> 
         }
         .validate()
         .map_err(ResourceError::InconsistentCatalog)?;
+    }
+    if catalog.format_generation != crate::CELL_FORMAT_GENERATION {
+        return Err(ResourceError::InconsistentCatalog(
+            "unsupported Cell format generation".into(),
+        ));
     }
     if catalog.schema_version != CATALOG_SCHEMA_VERSION {
         return Err(ResourceError::UnsupportedSchema {
@@ -883,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_head_blocks_cached_legacy_writers_before_writing_objects() {
+    fn managed_head_blocks_cached_raw_writers_before_writing_objects() {
         pollster::block_on(async {
             let mut ids = SequenceIdGenerator::new(99_000);
             let author = ids.generate();
@@ -904,7 +918,7 @@ mod tests {
                 .unwrap();
             let bytes = serde_json::to_vec(repository.catalog()).unwrap();
             let hash = BlobId::for_bytes(&bytes);
-            let head = serde_json::json!({"schema_version":2,"catalog_hash":hash});
+            let head = serde_json::json!({"format_generation":crate::CELL_FORMAT_GENERATION,"schema_version":1,"catalog_hash":hash});
             repository
                 .storage()
                 .write_atomic(
@@ -979,87 +993,6 @@ mod tests {
                 .await
                 .is_err()
             );
-        });
-    }
-
-    #[test]
-    fn managed_epochs_eight_to_ten_read_back_without_enabling_cached_raw_writers() {
-        pollster::block_on(async {
-            for epoch in [8, 9, 10] {
-                let mut repository = ResourceRepository::create(
-                    MemoryStorage::default(),
-                    SequenceIdGenerator::new(9_990_000),
-                    "Epoch compatibility",
-                )
-                .await
-                .unwrap();
-                let asset = repository
-                    .create_asset(
-                        AssetKind::Binary,
-                        AssetPath::new("kept.bin").unwrap(),
-                        "kept",
-                    )
-                    .await
-                    .unwrap();
-                let before = repository.catalog().clone();
-                let bytes = serde_json::to_vec(&before).unwrap();
-                let hash = BlobId::for_bytes(&bytes);
-                let context = OperationContext::default();
-                repository
-                    .storage()
-                    .write_atomic(
-                        &VirtualPath::new(
-                            StorageScheme::Project,
-                            format!("publication/objects/{}", hash.hex()),
-                        )
-                        .unwrap(),
-                        &bytes,
-                        &context,
-                    )
-                    .unwrap();
-                let head = serde_json::json!({"schema_version":epoch,"catalog_hash":hash});
-                let head_bytes = serde_json::to_vec(&head).unwrap();
-                let head_path = VirtualPath::new(StorageScheme::Project, "HEAD.json").unwrap();
-                repository
-                    .storage()
-                    .write_atomic(&head_path, &head_bytes, &context)
-                    .unwrap();
-                // Exactly the acceptance range of the previous epoch-8 reader;
-                // not a claim that a historical client binary was executed.
-                assert_eq!((2..=8).contains(&epoch), epoch == 8);
-                let mut author_ids = SequenceIdGenerator::new(9_999_000);
-                assert!(
-                    repository
-                        .commit_revision(
-                            asset,
-                            b"blocked newer content",
-                            author_ids.generate(),
-                            "raw writer must not publish",
-                            &context
-                        )
-                        .await
-                        .is_err()
-                );
-                assert_eq!(repository.catalog(), &before);
-                assert_eq!(
-                    repository.storage().read(&head_path, &context).unwrap(),
-                    head_bytes
-                );
-                assert!(
-                    repository
-                        .storage()
-                        .metadata(&blob_path(BlobId::for_bytes(b"blocked newer content")).unwrap())
-                        .is_err()
-                );
-                let reopened = ResourceRepository::open(
-                    repository.into_storage(),
-                    SequenceIdGenerator::new(10_000_000),
-                )
-                .await
-                .unwrap();
-                assert_eq!(reopened.catalog(), &before);
-                assert!(reopened.catalog().assets.contains_key(&asset));
-            }
         });
     }
 

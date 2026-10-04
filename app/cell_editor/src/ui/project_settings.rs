@@ -65,9 +65,7 @@ struct FormIds {
     discard: WidgetId,
     notice: WidgetId,
     notice_text: WidgetId,
-    upgrade: WidgetId,
     reload: WidgetId,
-    upgrade_visible: WidgetId,
     reload_visible: WidgetId,
 }
 #[derive(Clone, Copy)]
@@ -80,7 +78,6 @@ struct ConfirmIds {
 enum ConfirmIntent {
     Close,
     Reload,
-    Upgrade,
     Command(CellEditorCommand),
 }
 #[derive(Clone, Copy)]
@@ -205,11 +202,10 @@ impl ProjectSettingsUi {
             && self.pending.is_none()
             && self.writing.is_none()
             && !self.stale
-            && self.snapshot.as_ref().is_some_and(|s| {
-                !s.settings.requires_upgrade
-                    && s.settings.external_settings.is_none()
-                    && !s.settings.read_only
-            })
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.settings.external_settings.is_none() && !s.settings.read_only)
             && self.draft.as_ref().is_some_and(|d| d.validate().is_ok())
     }
     pub(super) fn template_outputs_mut(&mut self) -> Vec<&mut eui::BuildOutput> {
@@ -425,11 +421,8 @@ impl CellEditor {
             self.sync_project_settings_form();
             return;
         }
-        if snapshot.settings.requires_upgrade
-            || snapshot.settings.external_settings.is_some()
-            || self.project_settings.stale
-        {
-            self.project_settings.status = "请先处理项目格式或文件变更，再保存设置".into();
+        if snapshot.settings.external_settings.is_some() || self.project_settings.stale {
+            self.project_settings.status = "请先处理文件变更，再保存设置".into();
             return;
         }
         if !self.project_settings.dirty() {

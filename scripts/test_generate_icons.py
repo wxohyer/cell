@@ -11,6 +11,18 @@ class ManifestGateTests(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((Path(__file__).resolve().parent.parent / "icons/packs/test/manifest.json").read_text())
 
+    def test_baseline_identity_and_version_are_required(self):
+        for field in ("format_generation", "schema_id", "schema_version"):
+            manifest = copy.deepcopy(self.manifest)
+            del manifest[field]
+            with self.subTest(missing=field), self.assertRaises(AssertionError):
+                validate_manifest(manifest)
+        for field, value in (("format_generation", "old"), ("schema_id", "cell.material"), ("schema_version", 2), ("schema_version", True)):
+            manifest = copy.deepcopy(self.manifest)
+            manifest[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(AssertionError):
+                validate_manifest(manifest)
+
     def test_real_fixture_schema_is_accepted(self):
         validate_manifest(self.manifest)
 

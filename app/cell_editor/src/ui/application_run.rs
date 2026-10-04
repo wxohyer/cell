@@ -61,6 +61,7 @@ pub(super) fn retain_scene_render_failure(
         );
     }
     *status = visible.clone().unwrap();
+    live.host.scene_host.cancel_camera_navigation();
     live.scene_presentation.suspend_render();
     let _ = live.run.pause();
 }
@@ -323,9 +324,7 @@ impl CellEditor {
             AuthorStartGate::DraftActive => return Err("请先确认或取消当前编辑，再运行项目".into()),
             AuthorStartGate::Pending => return Err("请等待作者操作的确切回执，再运行项目".into()),
         }
-        if self.scene_run.active() {
-            return Err("请先终止当前场景预览".into());
-        }
+
         if self.application_run_ui.running() {
             return Err("项目已在运行，请先终止后重新运行".into());
         }
@@ -907,6 +906,8 @@ impl CellEditor {
                 }
             }
             if !live.authorized {
+                live.host.scene_host.cancel_camera_navigation();
+                live.scene_presentation.retire_input();
                 if let Some(owner) = live.focused.take() {
                     let _ = live.host.blur_owner(owner);
                 }
@@ -1289,6 +1290,8 @@ impl CellEditor {
         };
         if !live.authorized
             || !live.surface_visible
+            || !live.window_focused
+            || live.run.observe().state != RunState::Running
             || live.host.scene_host.active_scene().is_none()
         {
             return false;

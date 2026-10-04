@@ -5,7 +5,6 @@ use db::{BlobId, ProjectId, ProjectManifest, ProjectSettings};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const PROJECT_SETTINGS_EPOCH: u32 = 14;
 pub(crate) const MANIFEST_PATH: &str = "project.json";
 const MANIFEST_LIMIT: usize = 64 * 1024;
 
@@ -22,7 +21,6 @@ pub struct ProjectSettingsView {
     pub settings: ProjectSettings,
     pub read_only: bool,
     pub manifest_hash: BlobId,
-    pub requires_upgrade: bool,
     pub external_settings: Option<ProjectSettings>,
 }
 
@@ -172,7 +170,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             settings,
             read_only: self.access_mode != ProjectAccessMode::Writable,
             manifest_hash,
-            requires_upgrade: head.schema_version < PROJECT_SETTINGS_EPOCH,
             external_settings,
         })
     }
@@ -220,20 +217,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         settings.validate().map_err(command_error)?;
-        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
-            &self.storage,
-        ));
-        if publisher
-            .head()
-            .await
-            .map_err(command_error)?
-            .is_none_or(|head| head.schema_version < PROJECT_SETTINGS_EPOCH)
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "project settings require explicit project format upgrade to epoch 14",
-            ));
-        }
         // Refresh is intentionally limited to the mutable settings fields. Other entrypoint
         // roles and immutable identity/format fields cannot be changed by this form.
         if external
@@ -310,41 +293,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             content: BTreeMap::new(),
         }));
         Ok(change)
-    }
-
-    pub(super) async fn upgrade_project_settings(
-        &mut self,
-        request: &ProjectCommandRequest,
-    ) -> ProjectCommandResult {
-        let prepared = async {
-            self.authorize(&request.principal, "project.settings.edit")?;
-            let (manifest, hash) =
-                read_manifest(&self.storage, self.state.catalog.project_id).await?;
-            let bytes = self
-                .storage
-                .read_async(
-                    &VirtualPath::new(StorageScheme::Project, MANIFEST_PATH)
-                        .map_err(command_error)?,
-                    &OperationContext::default(),
-                )
-                .await
-                .map_err(command_error)?;
-            let mut plan = self
-                .prepare_domain_migration(request.principal.clone(), &[])
-                .await?;
-            crate::domain_migration::upgrade_settings_plan(&mut plan, &manifest, hash, bytes)?;
-            Ok::<_, ProjectCommandError>(plan)
-        }
-        .await;
-        match prepared {
-            Ok(_) if request.dry_run => self.validated(request),
-            Ok(plan) => {
-                let mut result = self.apply_domain_migration(plan).await;
-                result.command_id = request.command_id;
-                result
-            }
-            Err(error) => self.failure(request, error),
-        }
     }
 
     /// Compute the exact mirror before publication and bind it to the candidate Catalog.

@@ -52,3 +52,6 @@ pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
 
 #[cfg(test)]
 mod runtime_projection_tests;
+
+#[cfg(test)]
+mod test_support;

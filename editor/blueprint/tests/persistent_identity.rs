@@ -1,6 +1,9 @@
+#[path = "support/current.rs"]
+mod current;
 use blueprint_editor::{BlueprintEditor, BlueprintProjectAdapter, NodeTemplate};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
+use current::*;
 use math::Vec2;
 
 #[test]
@@ -43,60 +46,6 @@ fn node_and_dynamic_pin_identity_survive_reopen_and_change_on_branching() {
 }
 
 #[test]
-fn legacy_nodes_and_wires_migrate_deterministically_and_copy_remaps_all_pins() {
-    let adapter = BlueprintProjectAdapter::new();
-    let mut editor = BlueprintEditor::new();
-    let begin = editor.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
-    let print = editor.add_node(NodeTemplate::PrintString, Vec2::ZERO);
-    editor.connect(begin, 0, print, 0).unwrap();
-    let mut old: serde_json::Value =
-        serde_json::from_slice(&adapter.encode(&editor).unwrap()).unwrap();
-    old["schema_version"] = 1.into();
-    for node in old["nodes"].as_array_mut().unwrap() {
-        node["id"] = if node["id"] == serde_json::to_value(begin).unwrap() {
-            1.into()
-        } else {
-            2.into()
-        };
-        node.as_object_mut().unwrap().remove("pins");
-    }
-    old["connections"][0] = serde_json::json!({"from_node":1,"from_pin":0,"to_node":2,"to_pin":0});
-    let mut ids = SequenceIdGenerator::default();
-    let asset = ids.generate();
-    let bytes = serde_json::to_vec(&old).unwrap();
-    assert!(adapter.decode(&bytes).is_err());
-    let migration = adapter.migrate_document(asset, &bytes).unwrap().unwrap();
-    assert_eq!(
-        migration.bytes,
-        adapter
-            .migrate_document(asset, &bytes)
-            .unwrap()
-            .unwrap()
-            .bytes
-    );
-    let migrated = adapter.decode(&migration.bytes).unwrap();
-    assert!(migrated.compile_runtime_graph().is_ok());
-    let copied = adapter
-        .duplicate_document(asset, ids.generate(), &migration.bytes, &Default::default())
-        .unwrap();
-    let copied = adapter.decode(&copied).unwrap();
-    assert!(copied.compile_runtime_graph().is_ok());
-    let old_nodes: std::collections::BTreeSet<_> =
-        migrated.nodes.iter().map(|node| node.id).collect();
-    let old_pins: std::collections::BTreeSet<_> = migrated
-        .nodes
-        .iter()
-        .flat_map(|node| (0..node.pin_count()).map(|index| node.pin_id(index).unwrap()))
-        .collect();
-    for node in copied.nodes {
-        assert!(!old_nodes.contains(&node.id));
-        for index in 0..node.pin_count() {
-            assert!(!old_pins.contains(&node.pin_id(index).unwrap()));
-        }
-    }
-}
-
-#[test]
 fn semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins() {
     use cell_semantics::{
         SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
@@ -124,7 +73,11 @@ fn semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins
     };
     let request = SemanticActionRequest {
         request_id: ids.generate(),
-        target: target(asset, "blueprint.node", format!("graph/main/node/{format}")),
+        target: target(
+            asset,
+            "blueprint.node",
+            format!("{}/nodes/{format}", fixture_graph().graph_path()),
+        ),
         operation: name("blueprint.property_set"),
         arguments: [
             (
@@ -155,7 +108,7 @@ fn semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins
             target: target(
                 document,
                 "blueprint.pin",
-                format!("graph/main/node/{format}/pin/{pin}"),
+                format!("{}/nodes/{format}/pin/{pin}", fixture_graph().graph_path()),
             ),
             operation: name("blueprint.pin_disconnect"),
             arguments: Default::default(),

@@ -1,4 +1,4 @@
-//! Schema-3/4 project integration. The legacy public codec remains schema-2 only.
+//! Current UI baseline Project integration.
 use super::*;
 use crate::layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
 use crate::layout_document::{
@@ -8,7 +8,6 @@ use eui::WidgetFactoryRegistry;
 #[path = "resource_actions.rs"]
 mod resource_actions;
 use resource_actions::apply_resource_request;
-pub(super) use resource_actions::is_resource_operation;
 
 #[cfg(test)]
 #[path = "content_replace_action_tests.rs"]
@@ -120,14 +119,6 @@ impl LabelFontPatch {
     }
 }
 
-pub(super) fn is_layout(bytes: &[u8]) -> Result<bool, ProjectCommandError> {
-    if bytes.len() > LayoutBudget::default().max_bytes {
-        return Err(adapter_failure("UI document byte budget exceeded"));
-    }
-    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
-    Ok(matches!(value["schema_version"].as_u64(), Some(3 | 4 | 5)))
-}
-
 impl UiProjectAdapter {
     pub fn widget_reference(asset: AssetId, node: crate::UiNodeId) -> SemanticRef {
         widget_ref(asset, node)
@@ -154,20 +145,14 @@ impl UiProjectAdapter {
         slot.validate().map_err(adapter_error)?;
         typed_semantic(serde_json::to_value(slot).map_err(adapter_error)?)
     }
-    /// Explicit schema-3 creation; existing hosts retain their schema-2 creation path.
+    /// Create the unique current UI baseline document.
     pub fn create_layout_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         // User-authored UI documents start with an OverlayPanel, matching the
         // runtime composition used by the editor preview and UE-style widget roots.
         let mut root = UiLayoutNode::new("OverlayPanel");
         root.id = Self::initial_root(asset);
         root.name = "root".into();
-        let document = if self.create_resources {
-            LayoutDocument::new_resource_document("UI Document", root)
-        } else if self.create_behavior {
-            LayoutDocument::new_behavior_document("UI Document", root)
-        } else {
-            LayoutDocument::new("UI Document", root)
-        };
+        let document = LayoutDocument::new("UI Document", root);
         self.encode_layout(&document)
     }
     pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {
@@ -375,18 +360,14 @@ pub(super) fn snapshot(
                         == Some(eui::declarative::SlotParentKind::None)
                 }
                 "ui.resource_instance_create" => {
-                    document.schema_version == 5
-                        && node.resource_instance.is_none()
+                    node.resource_instance.is_none()
                         && document.default_slot(node.id, &registry).is_ok()
                 }
                 "ui.resource_instance_rebind"
                 | "ui.constructor_property_set"
-                | "ui.slot_content_attach" => {
-                    document.schema_version == 5 && node.resource_instance.is_some()
-                }
+                | "ui.slot_content_attach" => node.resource_instance.is_some(),
                 "ui.public_slot_declare" => {
-                    document.schema_version == 5
-                        && node.resource_instance.is_none()
+                    node.resource_instance.is_none()
                         && registry.descriptor(&node.tag).is_some_and(|d| {
                             matches!(
                                 d.child_policy,
@@ -397,16 +378,11 @@ pub(super) fn snapshot(
                         })
                 }
                 "ui.public_slot_remove" => {
-                    document.schema_version == 5
-                        && node.id == document.root
-                        && !document.public_slots.is_empty()
+                    node.id == document.root && !document.public_slots.is_empty()
                 }
-                "ui.slot_content_detach" => {
-                    document.schema_version == 5
-                        && index
-                            .parent_of(node.id)
-                            .is_some_and(|id| document.nodes[&id].resource_instance.is_some())
-                }
+                "ui.slot_content_detach" => index
+                    .parent_of(node.id)
+                    .is_some_and(|id| document.nodes[&id].resource_instance.is_some()),
                 "ui.binding_set" => node.resource_instance.is_none(),
                 _ => true,
             })
@@ -432,37 +408,10 @@ pub(super) fn snapshot(
             }),
         });
     }
-    if document.schema_version == crate::layout_document::BEHAVIOR_DOCUMENT_SCHEMA_VERSION {
-        let mut behavior = blueprint_editor::behavior::shared_behavior_snapshot(
-            asset.into_raw(),
-            revision,
-            document.behavior.as_ref(),
-            &crate::behavior::UiBehaviorHost {
-                asset: Some(asset),
-                document,
-            },
-        )?;
-        if let Some(owner) = behavior
-            .nodes
-            .iter_mut()
-            .find(|node| node.reference.kind.as_str() == "behavior.owner")
-        {
-            owner.properties.insert(
-                name("ui.behavior_events"),
-                readonly_property(
-                    "ui.behavior_events",
-                    crate::behavior::event_capabilities(document, None),
-                )
-                .1,
-            );
-        }
-        snapshot.nodes.extend(behavior.nodes);
-    }
-    if document.schema_version == 5
-        && document
-            .attachment
-            .as_ref()
-            .is_none_or(|a| a.inline_definition().is_some())
+    if document
+        .attachment
+        .as_ref()
+        .is_none_or(|a| a.inline_definition().is_some())
     {
         let mut behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
             asset.into_raw(),
@@ -513,11 +462,10 @@ pub(super) fn snapshot_with_attachment_source(
     resolved: Option<blueprint_editor::attachment_authoring::ResolvedAttachmentDefinition<'_>>,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
     let mut snapshot = snapshot(asset, revision, document)?;
-    if document.schema_version == 5
-        && document
-            .attachment
-            .as_ref()
-            .is_some_and(|a| a.inline_definition().is_none())
+    if document
+        .attachment
+        .as_ref()
+        .is_some_and(|a| a.inline_definition().is_none())
     {
         let behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
             asset.into_raw(),
@@ -545,7 +493,7 @@ pub(super) fn apply(
     if request.expected_revision != Some(revision) {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::RevisionConflict,
-            "schema-3 UI writes require the current expected_revision",
+            "current UI writes require the current expected_revision",
         ));
     }
     if request.dry_run {
@@ -877,7 +825,7 @@ pub(super) fn apply(
                 argument_text(request, "ui.binding_property")?.into(),
             );
         }
-        _ => return Err(invalid("unsupported schema-3 UI operation")),
+        _ => return Err(invalid("unsupported current UI operation")),
     }
     let output = adapter.encode_layout(&document)?;
     let next = revision
@@ -988,9 +936,7 @@ fn apply_property(
             .map_err(adapter_error)?;
         }
         _ => {
-            return Err(invalid(
-                "schema-3 external placement must use ui.layout_set",
-            ));
+            return Err(invalid("current external placement must use ui.layout_set"));
         }
     }
     Ok(())
@@ -1090,38 +1036,6 @@ pub(super) fn duplicate_with_sources(
         .keys()
         .map(|id| (*id, ids.derive(format!("ui/copy/{id}"))))
         .collect();
-    if let Some(behavior) = &document.behavior {
-        let map = blueprint_definition::BehaviorIdentityMap::for_namespace(
-            destination.into_raw(),
-            &behavior.definition,
-        )
-        .map_err(adapter_error)?;
-        document.behavior = Some(
-            blueprint_editor::behavior::remap_embedded_behavior_with_sources(
-                behavior,
-                &map,
-                identities,
-                |reference| {
-                    let remapped = identities.remap(cell_project::ImportAssetIdentity {
-                        asset: reference.asset,
-                        revision: reference.pinned_revision,
-                    })?;
-                    Ok(crate::behavior::UiBehaviorResource {
-                        asset: remapped.asset,
-                        expected_kind: reference.expected_kind.clone(),
-                        pinned_revision: remapped.revision,
-                    })
-                },
-                |target| {
-                    Ok(crate::behavior::UiBehaviorTarget::Widget {
-                        node: *mapping.get(&target.node()).ok_or_else(|| {
-                            invalid("UI behavior copy target is not part of its owner")
-                        })?,
-                    })
-                },
-            )?,
-        );
-    }
     if let Some(attachment) = document.attachment.take() {
         use blueprint_definition::BehaviorSource;
         let slot_id = blueprint_definition::copied_behavior_identity(
@@ -1504,7 +1418,7 @@ mod tests {
 
     #[test]
     fn new_layout_documents_use_overlay_root_and_overlay_slots() {
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let asset = SequenceIdGenerator::new(69).generate();
         let document = adapter
             .decode_layout(&adapter.create_layout_document(asset).unwrap())
@@ -1601,7 +1515,7 @@ mod tests {
         assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
     }
     #[test]
-    fn schema_three_property_bypass_and_invalid_visual_value_are_atomic() {
+    fn current_property_bypass_and_invalid_visual_value_are_atomic() {
         let (adapter, asset, doc, child) = fixture();
         let bytes = adapter.encode_layout(&doc).unwrap();
         for (key, v) in [
@@ -1631,7 +1545,15 @@ mod tests {
         let bytes = adapter.encode_layout(&doc).unwrap();
         let destination = SequenceIdGenerator::new(99).generate();
         let copied = adapter
-            .duplicate_document(asset, destination, &bytes, &BTreeMap::new())
+            .duplicate_document_with_identities(
+                asset,
+                destination,
+                &bytes,
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: std::clone::Clone::clone(&BTreeMap::new()),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         let copy = adapter.decode_layout(&copied).unwrap();
         assert!(copy.nodes.keys().all(|id| !doc.nodes.contains_key(id)));
@@ -1642,7 +1564,15 @@ mod tests {
         assert_eq!(
             copied,
             adapter
-                .duplicate_document(asset, destination, &bytes, &BTreeMap::new())
+                .duplicate_document_with_identities(
+                    asset,
+                    destination,
+                    &bytes,
+                    &cell_project::ProjectDocumentIdentityMap {
+                        assets: std::clone::Clone::clone(&BTreeMap::new()),
+                        ..Default::default()
+                    }
+                )
                 .unwrap()
         );
     }
@@ -1803,26 +1733,7 @@ mod tests {
         }
         assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
     }
-    #[test]
-    fn legacy_codec_and_normal_write_do_not_migrate() {
-        let adapter = UiProjectAdapter::new();
-        let asset = SequenceIdGenerator::new(101).generate();
-        let bytes = adapter.create_document(asset).unwrap();
-        let doc = adapter.decode(&bytes).unwrap();
-        assert!(adapter.decode_layout(&bytes).is_err());
-        let action = request(
-            asset,
-            doc.root,
-            "ui.property_set",
-            vec![
-                ("ui.property_name", SemanticValue::Text("text".into())),
-                ("ui.property_value", SemanticValue::Text("legacy".into())),
-            ],
-        );
-        let output = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
-        assert!(adapter.decode(&output.bytes).is_ok());
-        assert!(adapter.decode_layout(&output.bytes).is_err());
-    }
+
     #[test]
     fn batch_layout_validates_every_reference_and_rejects_partial_edits() {
         let (adapter, asset, mut doc, first) = fixture();

@@ -361,6 +361,19 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
             cursor: preedit.cursor,
         })),
         UiInputEventKind::Key {
+            key: UiInputKey::Character(key),
+            pressed,
+            repeat,
+        } => {
+            semantic.push(UiEventKind::KeyState {
+                key: UiInputKey::Character(key.clone()),
+                pressed: *pressed,
+                repeat: *repeat,
+                modifiers: event.modifiers,
+            });
+        }
+        UiInputEventKind::Modifiers => semantic.push(UiEventKind::Modifiers(event.modifiers)),
+        UiInputEventKind::Key {
             key, pressed: true, ..
         } => {
             let key = match key {
@@ -412,7 +425,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
                 text: text.clone(),
             }));
         }
-        UiInputEventKind::Key { pressed: false, .. } | UiInputEventKind::Modifiers => return None,
+        UiInputEventKind::Key { pressed: false, .. } => return None,
     }
     Some(UiInputTransaction {
         accessibility: None,

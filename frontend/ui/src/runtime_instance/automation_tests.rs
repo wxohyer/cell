@@ -105,8 +105,7 @@ fn semantic_observation_password_has_no_value_length_or_write_equality_oracle() 
 #[test]
 fn semantic_toggle_and_typed_numeric_value_emit_real_normalized_changes_without_author_writes() {
     let registry = WidgetFactoryRegistry::new();
-    let mut doc =
-        LayoutDocument::new_behavior_document("Typed automation", UiLayoutNode::new("VBox"));
+    let mut doc = LayoutDocument::new("Typed automation", UiLayoutNode::new("VBox"));
     let mut sources = Vec::new();
     for (index, tag) in ["Checkbox", "Switch", "Slider", "InputNumber"]
         .into_iter()
@@ -182,4 +181,87 @@ fn semantic_toggle_and_typed_numeric_value_emit_real_normalized_changes_without_
         .is_err()
     );
     assert_eq!(doc, before);
+}
+
+#[test]
+fn actual_numeric_enter_and_text_submit_keep_distinct_typed_events_and_ignore_edit_receipts() {
+    let registry = WidgetFactoryRegistry::new();
+    let mut doc = LayoutDocument::new("Typed submissions", UiLayoutNode::new("VBox"));
+    let mut sources = Vec::new();
+    for (index, tag) in ["InputNumber", "TextInput"].into_iter().enumerate() {
+        let mut node = UiLayoutNode::new(tag);
+        node.name = format!("field-{index}");
+        sources.push(
+            doc.add_node(
+                doc.root,
+                index,
+                node,
+                doc.default_slot(doc.root, &registry).unwrap(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap(),
+        );
+    }
+    let before = doc.clone();
+    let prepared =
+        PreparedUiDocument::from_layout(&doc, 3, &registry, LayoutBudget::default()).unwrap();
+    let mut a = instance(&prepared);
+    let number = sources[0];
+    let text = sources[1];
+    let assigned = a
+        .perform_automation(
+            &target(&a, number),
+            RuntimeUiAutomationAction::SetValue(UiValue::Number(12.3456789)),
+        )
+        .unwrap();
+    assert_eq!(assigned.events.len(), 1);
+    assert_eq!(assigned.events[0].kind, RuntimeUiEventKind::ValueChanged);
+    a.focus(number).unwrap();
+    let entered = a
+        .update_event(
+            Vec2::new(480., 400.),
+            UiInput {
+                window_focused: Some(true),
+                ..Default::default()
+            },
+            eui::UiEventKind::Key(eui::UiKeyEvent {
+                key: eui::UiKey::Enter,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        entered.events.len(),
+        1,
+        "generic editing receipts are not Blueprint business events"
+    );
+    assert_eq!(entered.events[0].kind, RuntimeUiEventKind::Submitted);
+    assert_eq!(entered.events[0].source, number);
+    assert_eq!(entered.events[0].value, Some(UiValue::Number(12.3456789)));
+    assert!(entered.frame.actions.is_empty());
+    let submitted = a
+        .perform_automation(&target(&a, number), RuntimeUiAutomationAction::Submit)
+        .unwrap();
+    assert_eq!(submitted.events.len(), 1);
+    assert_eq!(submitted.events[0].value, Some(UiValue::Number(12.3456789)));
+    a.perform_automation(
+        &target(&a, text),
+        RuntimeUiAutomationAction::SetText("text payload".into()),
+    )
+    .unwrap();
+    let submitted = a
+        .perform_automation(&target(&a, text), RuntimeUiAutomationAction::Submit)
+        .unwrap();
+    assert_eq!(submitted.events.len(), 1);
+    assert_eq!(submitted.events[0].kind, RuntimeUiEventKind::Submitted);
+    assert_eq!(
+        submitted.events[0].value,
+        Some(UiValue::Text("text payload".into()))
+    );
+    assert_eq!(
+        doc, before,
+        "runtime submission never changes author layout bytes"
+    );
 }

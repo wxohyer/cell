@@ -154,6 +154,7 @@ impl ImportOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceSidecar {
+    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     /// Hash of the sorted root/dependency snapshot manifest, not only the primary JSON bytes.

@@ -31,9 +31,6 @@ impl CellEditor {
         if self.application_run_ui.running() || self.application_run_ui.tasks.is_pending() {
             return Err("请先终止当前项目运行或图试跑".into());
         }
-        if self.scene_run.active() {
-            return Err("请先终止当前场景预览".into());
-        }
         Ok(())
     }
     pub(super) fn try_current_graph(&mut self) -> Result<(), String> {

@@ -1,15 +1,15 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectCommandError, DesktopProjectSession, ProjectAccessMode, ProjectCommand,
-    ProjectCommandStatus, ProjectCommitPhase, ProjectCommitPlan, ProjectEntryRef,
-    ProjectExternalChangeState, ProjectStaging,
+    ProjectCommandStatus, ProjectEntryRef, ProjectExternalChangeState,
     publication::{PROJECT_HEAD_PATH, ProjectHead, ProjectPublisher},
 };
-use cell_storage::{
-    DesktopFsStorage, MemoryStorage, OperationContext, Storage, StorageScheme, VirtualPath,
-};
+use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{BlobId, ProjectManifest, ProjectWorkspace, ResourceCatalog};
 use std::{fs, path::PathBuf};
 
@@ -29,8 +29,7 @@ fn compact_fixture() -> CompactFixture {
         let root = temporary.path().join("Readable.cell");
         let mut ids = SequenceIdGenerator::new(9_300_000);
         let project = ids.generate();
-        let mut manifest = ProjectManifest::new(project, "可读元数据");
-        manifest.format_version = 2;
+        let manifest = ProjectManifest::new(project, "可读元数据");
         ProjectWorkspace::create(&root, manifest.clone()).unwrap();
         fs::write(
             root.join("project.json"),
@@ -39,7 +38,7 @@ fn compact_fixture() -> CompactFixture {
         .unwrap();
         let catalog = serde_json::to_vec(&ResourceCatalog::new(project, &manifest.name)).unwrap();
         let session = serde_json::to_vec(&serde_json::json!({
-            "schema_version": 3, "revision": 0, "folders": [], "tombstones": [],
+            "format_generation": db::CELL_FORMAT_GENERATION, "schema_version": 1, "revision": 0, "folders": [], "tombstones": [],
             "entrypoints": {}, "working_copies": {},
         }))
         .unwrap();
@@ -74,8 +73,8 @@ fn assert_readable_metadata(root: &std::path::Path) -> ProjectHead {
     expected.push(b'\n');
     assert_eq!(image, expected);
     assert_eq!(
-        head.schema_version, 4,
-        "formatting must not advance the epoch"
+        head.schema_version, 1,
+        "formatting must retain the current baseline"
     );
     assert_eq!(
         fs::read(object(
@@ -104,7 +103,8 @@ fn assert_readable_metadata(root: &std::path::Path) -> ProjectHead {
 }
 
 #[test]
-fn old_compact_project_accepts_two_readable_commits_and_reopens_without_false_external_changes() {
+fn current_compact_project_accepts_two_readable_commits_and_reopens_without_false_external_changes()
+{
     let fixture = compact_fixture();
     let read_only = pollster::block_on(DesktopProjectSession::open(
         &fixture.root,
@@ -245,7 +245,7 @@ fn compact_and_readable_metadata_keep_head_and_cas_integrity_gates() {
 }
 
 #[test]
-fn initial_install_keeps_manifest_and_legacy_barriers_readable() {
+fn initial_install_publishes_current_readable_metadata_without_legacy_barriers() {
     pollster::block_on(async {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("Fresh.cell");
@@ -267,27 +267,22 @@ fn initial_install_keeps_manifest_and_legacy_barriers_readable() {
         let standalone_catalog = fs::read(root.join(".cell/catalog.json")).unwrap();
         assert!(standalone_catalog.contains(&b'\n'));
         drop(repository);
+        crate::current_project_fixture::initialize(&root);
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
         assert_readable_metadata(&root);
-        for relative in [
-            "project.json",
-            ".cell/catalog.json",
-            ".cell/session/resource-state.json",
-        ] {
+        for relative in ["project.json", ".cell/catalog.json"] {
             let image = fs::read(root.join(relative)).unwrap();
             assert!(image.contains(&b'\n'), "{relative}");
             assert_eq!(image.last(), Some(&b'\n'));
             let value: serde_json::Value = serde_json::from_slice(&image).unwrap();
+            assert_eq!(value["format_generation"], db::CELL_FORMAT_GENERATION);
             if relative != "project.json" {
-                assert_eq!(
-                    value["schema_version"], 0,
-                    "legacy paths retain their rejection barrier"
-                );
-                assert_eq!(value["authority"], "HEAD.json");
+                assert_eq!(value["schema_version"], 1);
             }
         }
+        assert!(!root.join(".cell/session/resource-state.json").exists());
         assert_eq!(
             session.poll_external_changes().unwrap(),
             ProjectExternalChangeState::Unchanged
@@ -296,74 +291,7 @@ fn initial_install_keeps_manifest_and_legacy_barriers_readable() {
 }
 
 #[test]
-fn legacy_compact_staged_json_recovers_and_reverts_with_its_exact_recorded_images() {
-    pollster::block_on(async {
-        for applying in [false, true] {
-            let mut ids = SequenceIdGenerator::new(7_600_000);
-            let mut catalog = ResourceCatalog::new(ids.generate(), "旧紧凑工程");
-            let before = serde_json::to_vec(&catalog).unwrap();
-            catalog.project_name = "旧紧凑提交".into();
-            let after = serde_json::to_vec(&catalog).unwrap();
-            let target = VirtualPath::new(StorageScheme::Project, ".cell/catalog.json").unwrap();
-            let storage = MemoryStorage::default();
-            storage
-                .write_atomic(&target, &before, &OperationContext::default())
-                .unwrap();
-            let mut staging = ProjectStaging::new(storage, ids);
-            let prepared = staging
-                .prepare(ProjectCommitPlan::new(0, 1).write(target.clone(), after.clone()))
-                .await
-                .unwrap();
-            if applying {
-                let manifest = VirtualPath::new(
-                    StorageScheme::Project,
-                    format!(".cell/journal/commits/{}/commit.json", prepared.id.as_raw()),
-                )
-                .unwrap();
-                let mut record: serde_json::Value = serde_json::from_slice(
-                    &staging
-                        .storage()
-                        .read(&manifest, &OperationContext::default())
-                        .unwrap(),
-                )
-                .unwrap();
-                record["phase"] = "applying".into();
-                staging
-                    .storage()
-                    .write_atomic(
-                        &manifest,
-                        &serde_json::to_vec(&record).unwrap(),
-                        &OperationContext::default(),
-                    )
-                    .unwrap();
-            }
-            let report = staging.recover().await.unwrap();
-            assert_eq!(report.applied, vec![prepared.id]);
-            assert_eq!(
-                staging.phase(prepared.id).await.unwrap(),
-                ProjectCommitPhase::Applied
-            );
-            assert_eq!(
-                staging
-                    .storage()
-                    .read(&target, &OperationContext::default())
-                    .unwrap(),
-                after
-            );
-            staging.revert(prepared.id).await.unwrap();
-            assert_eq!(
-                staging
-                    .storage()
-                    .read(&target, &OperationContext::default())
-                    .unwrap(),
-                before
-            );
-        }
-    });
-}
-
-#[test]
-fn applying_legacy_compact_head_recovery_acknowledges_the_preserved_storage_image() {
+fn applying_current_compact_head_recovery_acknowledges_the_preserved_storage_image() {
     let fixture = compact_fixture();
     let initial = pollster::block_on(DesktopProjectSession::open(
         &fixture.root,

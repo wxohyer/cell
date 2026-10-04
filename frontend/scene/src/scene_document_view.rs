@@ -273,7 +273,6 @@ impl SceneViewParts {
             "scene-step-back",
             "scene-stop",
             "effect-import",
-            "effect-enable",
             "effect-bindings",
             "scene-display-toggle",
             "scene-display-reset",
@@ -455,7 +454,7 @@ mod tests {
         assert_ne!(first.root.id(), second.root.id());
         assert_ne!(first.ids.viewport, second.ids.viewport);
         assert_ne!(first.toolbar, second.toolbar);
-        assert_eq!(first.commands.len(), 30);
+        assert_eq!(first.commands.len(), 29);
         for (id, command) in [
             (first.ids.display_toggle, "scene-display-toggle"),
             (first.ids.display_reset, "scene-display-reset"),
@@ -490,6 +489,25 @@ mod tests {
         ] {
             let action = eui::UiAction::new(id, eui::UiActionKind::Activated);
             assert_eq!(first.command_for(&action), Some(command));
+            assert_eq!(second.command_for(&action), None);
+        }
+        assert!(
+            first.toolbar_template.id("effect-enable").is_none(),
+            "retired format upgrades have no live Widget or command"
+        );
+        assert!(
+            !first
+                .commands
+                .iter()
+                .any(|(_, command)| *command == "effect-enable")
+        );
+        for current in ["effect-import", "effect-bindings"] {
+            let id = first
+                .toolbar_template
+                .id(current)
+                .expect("current Effect capability remains mounted");
+            let action = eui::UiAction::new(id, eui::UiActionKind::Activated);
+            assert_eq!(first.command_for(&action), Some(current));
             assert_eq!(second.command_for(&action), None);
         }
         assert_ne!(first.ids.viewport, second.ids.viewport);

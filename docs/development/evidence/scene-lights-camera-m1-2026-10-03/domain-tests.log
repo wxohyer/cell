@@ -1,0 +1,1174 @@
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+warning: unused import: `super::*`
+  --> db/src/project_settings.rs:94:9
+   |
+94 |     use super::*;
+   |         ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: `db` (lib test) generated 1 warning (run `cargo fix --lib -p db --tests` to apply 1 suggestion)
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/editor/scene)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.18s
+     Running unittests src/lib.rs (target/debug/deps/cell_3d-ad0c25e12a75af7b)
+
+running 63 tests
+test document::behavior_format_tests::future_scene_format_cannot_be_rewritten_by_this_writer ... ok
+test asset::validated::blob_proof_tests::proof_rejects_wrong_digest_and_cannot_match_a_replacement_allocation ... ok
+test asset::validated::blob_proof_tests::proof_retains_original_allocation_and_cannot_follow_make_mut ... ok
+test animation::tests::step_linear_and_cubic_channels_sample_at_shared_clip_time ... ok
+test animation::tests::step_and_cubic_rotation_preserve_authored_interpolation ... ok
+test animation::tests::playback_loop_once_seek_pause_and_step_are_instance_local ... ok
+test animation::tests::linear_rotation_uses_spherical_speed_and_equivalent_hemispheres ... ok
+test document::behavior_format_tests::prefab_behavior_upgrade_has_one_owner_and_matching_inner_version ... ok
+test document::scene::tests::invalid_cycles_and_non_normalized_rotations_are_rejected ... ok
+test document::scene::tests::spot_angles_area_size_and_camera_clipping_reject_invalid_author_data ... ok
+test animation::tests::engine_intake_compression_sign_change_remains_continuous_without_rewriting_keys ... ok
+test asset::validated::blob_proof_tests::same_content_proof_does_not_skip_new_descriptor_typed_bounds ... ok
+test document::behavior_format_tests::behavior_upgrade_preserves_author_hierarchy_and_previous_schema_chain ... ok
+test document::scene::tests::gaussian_instances_require_v5_and_migrate_without_changing_existing_identity ... ok
+test document::scene::tests::versioned_light_and_camera_roundtrip_and_main_camera_lifecycle ... ok
+test document::scene::tests::hierarchy_components_and_prefab_ids_are_stable ... ok
+test document::behavior_format_tests::reuse_codec_rejects_cross_version_fields_even_when_null_and_shared_has_no_body ... ok
+test document::behavior_format_tests::reuse_upgrade_has_explicit_slot_and_old_six_save_stays_byte_stable ... ok
+test effects::tests::parser_rejects_unknown_duplicate_and_nested_fields ... ok
+test effects::tests::cusp_between_path_lut_samples_is_rejected ... ok
+test effects::tests::flipbook_uses_age_not_global_time_and_validates_padding ... ok
+test effects::tests::fractional_rate_birth_and_death_are_half_open ... ok
+test effects::tests::emitter_transform_and_anchor_are_both_applied ... ok
+test effects::tests::invalid_ranges_refs_paths_and_budget_rejected ... ok
+test effects::tests::random_test_vector_stable ... ok
+test effects::tests::once_rejects_truncated_lifetime_and_does_not_wrap_negative ... ok
+test gaussian::tests::covariance_rotates_anisotropy_and_bounds_include_three_sigma ... ok
+test gaussian::tests::affine_instance_bakes_center_and_full_covariance ... ok
+test gaussian::tests::sh_is_view_dependent_and_invalid_values_fail ... ok
+test gaussian::tests::fingerprint_tracks_validated_content_and_sh_degree ... ok
+test mechanical::tests::four_strokes_share_one_720_degree_clock_and_keep_the_rod_constraint ... ok
+test effects::tests::schema_is_versioned_and_strict ... ok
+test mechanical::tests::teaching_time_loops_without_author_state_and_rejects_invalid_inputs ... ok
+test picking::tests::geometry_budget_includes_triangle_bvh_before_construction ... ok
+test picking::tests::invalid_refit_preserves_all_previous_bounds ... ok
+test effects::tests::candidate_roundtrip_and_committed_alias_gate ... ok
+test picking::tests::nearest_hit_sorts_overlapping_objects_and_respects_backface ... ok
+test picking::tests::failed_replacement_preserves_previous_cache_and_index ... ok
+test picking::tests::primitive_bvh_splits_large_triangle_sets ... ok
+test picking::tests::retaining_empty_projection_releases_cache_without_pick ... ok
+test picking::tests::revision_undo_redo_keeps_only_current_geometry ... ok
+test effects::tests::surface_phase_scale_and_uv_time_are_evaluated ... ok
+test picking::tests::screen_ray_and_nearest_triangle_are_stable ... ok
+test picking::tests::scene_bvh_splits_large_draw_sets_before_triangle_tests ... ok
+test picking::tests::zero_scale_draws_are_hidden_and_can_reappear ... ok
+test picking::tests::uninvertible_candidate_and_refit_fail_before_retiring_previous_geometry ... ok
+test runtime::animation_state::tests::endpoint_loop_and_seek_do_not_silently_clamp_or_jump ... ok
+test runtime::animation_state::tests::pause_resume_and_speed_integrate_future_elapsed_only ... ok
+test runtime::animation_state::tests::same_clip_play_restarts_and_failed_switch_retains_configuration ... ok
+test runtime::tests::non_integer_clip_holds_last_frame_until_elapsed_end ... ok
+test picking::tests::shared_primitive_is_charged_once_per_projection ... ok
+test picking::tests::replacement_revisions_release_obsolete_primitives ... ok
+test runtime::tests::pause_preserves_fraction_and_step_is_strict ... ok
+test runtime::tests::second_cycle_uses_local_step_grid ... ok
+test runtime::tests::stalls_advance_full_time ... ok
+test skinning::tests::cpu_skinning_blends_four_influences_and_rejects_invalid_weights ... ok
+test runtime::tests::repeated_grid_steps_do_not_stick_due_to_float_roundoff ... ok
+test skinning::tests::skeleton_keeps_joint_order_and_rejects_cycles_or_mismatched_inverse_bind ... ok
+test effects::tests::stable_resource_bind_reference_discovery_and_copy ... ok
+test effects::tests::periodic_boundary_has_canonical_smoke_tail ... ok
+test effects::tests::maximal_single_burst_is_accepted_and_bounded ... ok
+test effects::tests::maximal_continuous_rate_is_bounded_at_death_boundary ... ok
+test effects::tests::random_access_is_independent_of_frame_history ... ok
+
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests/asset_contract.rs (target/debug/deps/asset_contract-52f5239b06fa3460)
+
+running 14 tests
+test material_usage_and_model_ranges_are_explicit ... ok
+test model_nodes_can_be_hidden_by_zero_scale_without_relaxing_scene_author_transforms ... ok
+test texture_mip_coverage_dimensions_and_budget_are_checked ... ok
+test stable_identity_survives_reordering_and_rejects_missing_or_reused_ids ... ok
+test indexed_blob_validation_checks_other_primitives_sharing_the_role ... ok
+test manifest_requires_exact_roles_lengths_and_digests ... ok
+test all_spans_on_shared_role_are_validated_without_loading_a_whole_mesh ... ok
+test typed_bindings_remap_only_known_assets_and_preserve_external_pins ... ok
+test validated_document_retains_manifest_digest_and_typed_content_checks ... ok
+test typed_layout_rejects_overflow_alignment_and_bad_indices ... ok
+test resource_import_drafts_read_compact_and_emit_stable_pretty_json ... ok
+test canonical_v1_fixtures_roundtrip_and_validate_real_blocks ... ok
+test unknown_semantics_are_rejected_at_every_nested_boundary ... ok
+test animation_descriptors_can_exceed_one_mib_but_other_assets_keep_their_limit ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests/decode.rs (target/debug/deps/decode-e9e9f3775ed84153)
+
+running 11 tests
+test texture_single_mip_budget_level_and_metadata_are_checked_before_reads ... ok
+test texture_single_mip_rejects_missing_wrong_length_and_digest_without_other_mip_reads ... ok
+test texture_mips_decode_every_chunk_once_with_exact_rgba_order_and_cumulative_budget ... ok
+test texture_bad_bytes_and_invalid_mip_or_chunk_layout_reject_without_partial_results ... ok
+test texture_single_mip_reads_only_its_roles_once_and_matches_all_mip_decode ... ok
+test primitive_budget_and_unknown_identity_reject_before_any_block_is_requested ... ok
+test primitive_decode_preserves_split_order_offsets_little_endian_and_all_attributes ... ok
+test missing_truncated_oversized_and_digest_mismatched_blocks_cannot_decode ... ok
+test validated_batch_preserves_output_budget_identity_and_digest_checks ... ok
+test canonical_minimal_fixture_decodes_without_inventing_optional_attributes ... ok
+test valid_digests_do_not_bypass_index_finite_bounds_or_attribute_validation ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/document_contract.rs (target/debug/deps/document_contract-ff0dfa7f788e72b9)
+
+running 3 tests
+test prefab_errors_remain_pure_and_distinguish_invalid_from_unsupported ... ok
+test scene_v1_bytes_and_identity_are_preserved ... ok
+test prefab_v1_bytes_and_derived_identity_are_preserved ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/import_record.rs (target/debug/deps/import_record-600be1b13ab73661)
+
+running 16 tests
+test snapshot_fingerprint_is_order_independent_and_rejects_duplicate_paths ... ok
+test resolution_rejects_missing_unused_and_unpinned_candidate_bindings ... ok
+test selected_scene_must_exist_in_the_exact_snapshot_sidecar ... ok
+test a_retained_file_cannot_borrow_another_valid_sidecar_identity ... ok
+test one_asset_cannot_mix_baseline_revisions_across_local_mappings ... ok
+test source_files_and_outcomes_must_use_the_recipe_sidecar_namespace_and_identities ... ok
+test v2_generated_prefab_outcome_cannot_claim_lossy_fidelity ... ok
+test source_snapshot_and_dependency_manifests_cannot_disagree ... ok
+test derived_sources_do_not_inflate_inputs_but_all_retained_bytes_obey_output_statistics ... ok
+test chunk_spans_block_manifests_and_payload_digests_are_verified ... ok
+test v2_root_targets_must_be_distinct_assets_and_have_pinned_baselines ... ok
+test v2_requires_the_selected_scene_model_and_generated_prefab_outcomes ... ok
+test wire_records_reject_unknown_fields_schemas_and_oversized_descriptors ... ok
+test maximum_source_path_and_its_file_locator_survive_record_encoding ... ok
+test v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_records ... ok
+test draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baseline ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/material_binding_projection.rs (target/debug/deps/material_binding_projection-adae90564f22b0b9)
+
+running 7 tests
+test direct_renderer_override_none_and_inheritance_are_component_local_and_share_geometry ... ok
+test definition_and_single_instance_bindings_follow_full_identity_and_precedence ... ok
+test removing_an_instance_record_restores_definition_while_explicit_none_masks_it ... ok
+test direct_binding_target_is_checked_for_inactive_and_drawless_renderers ... ok
+test slot_primitive_and_binding_order_do_not_change_resolved_materials_or_draw_identity ... ok
+test definition_renderer_target_is_validated_even_without_an_instance_override_or_draws ... ok
+test prefab_binding_rejects_missing_or_foreign_members_before_inactive_or_drawless_filtering ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/material_bindings.rs (target/debug/deps/material_bindings-4e40708669534af3)
+
+running 10 tests
+test foreign_model_or_definition_is_rejected_even_for_explicit_none ... ok
+test duplicate_targets_are_rejected_independently_of_material_value ... ok
+test prefab_with_positional_materials_cannot_be_guessed_into_v2 ... ok
+test prefab_versions_must_match_and_migration_preserves_all_definition_ids ... ok
+test v2_rejects_legacy_mesh_skinned_and_prefab_values_without_mutating_v1 ... ok
+test definition_component_identity_keeps_equal_slot_names_distinct ... ok
+test empty_scene_migration_changes_only_version_and_repeating_is_noop ... ok
+test v1_defaults_and_fixed_bytes_stay_unchanged_and_empty_fields_are_omitted ... ok
+test material_inheritance_explicit_none_floating_and_pin_survive_json_roundtrip ... ok
+test v1_rejects_each_new_binding_field_even_when_the_value_is_explicit_none ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/model_projection.rs (target/debug/deps/model_projection-edc3e4d9852fc0ec)
+
+running 7 tests
+test standalone_geometry_free_hierarchy_has_no_bounds_or_draws ... ok
+test standalone_hierarchy_preserves_shear_negative_scale_and_all_bounds_corners ... ok
+test standalone_node_draw_and_depth_limits_are_inclusive_and_independent_of_scene_limits ... ok
+test standalone_invalid_models_and_overflowed_worlds_never_produce_a_projection ... ok
+test standalone_skinned_model_keeps_mesh_local_rest_palette_and_source_bytes ... ok
+test standalone_identity_and_material_pins_survive_reordering_without_changing_source ... ok
+test standalone_cancellation_preserves_input_and_allows_a_complete_retry ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/physical_lights.rs (target/debug/deps/physical_lights-260bdf3eca423abe)
+
+running 12 tests
+test physical_values_reject_non_finite_negative_and_invalid_color_or_range ... ok
+test spot_cannot_be_published_as_an_old_model_lighting_format ... ok
+test runtime_upgrade_cannot_guess_legacy_materials_or_repair_mismatched_prefab_versions ... ok
+test model_light_ids_share_the_model_namespace_and_bindings_require_exact_members ... ok
+test fixed_v1_model_and_legacy_light_keep_their_schema_and_identities ... ok
+test model_light_budget_is_checked_without_truncating_the_source_definitions ... ok
+test serialized_physical_units_cannot_be_silently_swapped_or_ignored ... ok
+test model_v2_roundtrip_and_array_reordering_preserve_light_identity ... ok
+test runtime_prefab_upgrade_preserves_definition_identity_and_legacy_light_values ... ok
+test punctual_components_require_scene_v3_and_keep_validation_on_reopen ... ok
+test runtime_scene_upgrade_preserves_legacy_units_ids_and_v2_bindings ... ok
+test v1_cannot_smuggle_lighting_and_v2_cannot_omit_its_extension ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/prefab_import.rs (target/debug/deps/prefab_import-3bfd649091abf139)
+
+running 6 tests
+test codec_rejects_malformed_unknown_and_oversized_input_with_distinct_errors ... ok
+test model_binding_requires_exactly_one_unpinned_nonself_target ... ok
+test animated_v2_resolves_ordered_clip_bindings_to_root_animator ... ok
+test names_are_bounded_by_utf8_bytes_and_reject_blank_or_control_characters ... ok
+test generated_identities_depend_on_prefab_namespace_and_survive_name_or_model_changes ... ok
+test draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/projection.rs (target/debug/deps/projection-1c0c5d4debe7a390)
+
+running 22 tests
+test effect_anchor_samples_non_mesh_ancestors_without_frame_history ... ok
+test legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_errors ... ok
+test model_material_slots_resolve_by_local_id_and_preserve_exact_resource_pins ... ok
+test inactive_renderers_still_bound_distinct_model_caches_and_count_shared_expansion ... ok
+test missing_mismatched_and_nested_resources_are_never_silently_skipped ... ok
+test finite_local_transforms_and_bounds_cannot_publish_overflowed_world_values ... ok
+test model_depth_includes_already_cached_parents_regardless_of_array_order ... ok
+test document_expansion_draw_and_name_budgets_have_inclusive_boundaries ... ok
+test node_animation_overlay_rebuilds_model_worlds_without_mutating_author_projection ... ok
+test cancellation_before_and_during_projection_preserves_author_input_and_allows_retry ... ok
+test invalid_stable_slots_never_silently_render_as_inherited_materials ... ok
+test prefab_definition_root_transform_does_not_move_authored_children_of_placement ... ok
+test runtime_prefab_local_transform_active_and_target_validation_are_instance_scoped ... ok
+test runtime_empty_overrides_equal_static_and_parent_active_filters_whole_subtree ... ok
+test prefab_expansion_has_stable_derived_ids_and_never_copies_author_entities ... ok
+test scene_hierarchy_preserves_shear_and_transformed_bounds ... ok
+test scene_and_model_preview_agree_through_engine_rotation_sign_boundary ... ok
+test runtime_transform_and_active_apply_to_gaussians_punctual_lights_and_geometry_together ... ok
+test zero_scale_rest_node_can_be_revealed_by_scene_animation ... ok
+test targeted_effect_clock_never_animates_a_second_instance_of_the_same_model ... ok
+test prefab_markers_require_exact_pairs_root_mapping_and_unique_instance_identity ... ok
+test one_thousand_model_instances_share_one_primitive_and_stable_draw_identity ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/provenance.rs (target/debug/deps/provenance-19636e182faf1f16)
+
+running 13 tests
+test dependency_byte_totals_use_checked_arithmetic_without_allocating_payloads ... ok
+test declared_and_actual_import_budgets_cannot_override_the_trusted_ceiling ... ok
+test duplicate_sources_and_targets_cannot_alias_across_versions ... ok
+test report_uniqueness_and_statistics_are_checked_against_records ... ok
+test count_and_utf8_text_budgets_include_repeated_metadata ... ok
+test retained_source_can_have_no_converted_target_without_claiming_an_output_asset ... ok
+test public_codec_bounds_untrusted_records_before_parsing ... ok
+test source_identity_requires_an_explicit_persistent_or_sidecar_contract ... ok
+test source_map_v1_bytes_and_persistent_identities_round_trip ... ok
+test import_report_reads_compact_and_emits_stable_pretty_json ... ok
+test unsupported_schemas_and_unknown_fields_are_never_silently_dropped ... ok
+test non_exact_reports_preserve_explicit_losses_warnings_and_required_actions ... ok
+test pretty_source_map_bytes_keep_the_original_descriptor_budget ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/validated_decode_bench.rs (target/debug/deps/validated_decode_bench-d1844e88d6767fd2)
+
+running 1 test
+test real_model_checked_batch_cpu_timings ... ignored, requires CELL_BENCH_MODEL and CELL_BENCH_OBJECTS paths to an existing local model
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/cell_project-b38f51be9de130be)
+
+running 184 tests
+test desktop_startup::tests::read_only_environment_value_selects_read_only ... ok
+test desktop_startup::tests::non_unicode_access_is_rejected_without_losing_native_paths ... ok
+test adapter::tests::dry_run_context_does_not_publish_changes ... ok
+test desktop_startup::tests::default_and_explicit_writable_preserve_startup_path ... ok
+test desktop_startup::tests::invalid_access_never_falls_back_to_writable ... ok
+test delta_journal::tests::journal_rejects_checksum_tampering_and_sequence_gaps ... ok
+test delta_journal::tests::journal_commits_and_recovers_only_a_prepared_tail ... ok
+test delta_journal::tests::reverse_replay_reverses_operation_order_and_failures_preserve_state ... ok
+test diff::tests::isolated_author_classifier_accepts_exact_inverse_undo_only ... ok
+test diff::tests::isolated_author_classifier_rejects_incomplete_or_cross_asset_changes ... ok
+test delta_journal::tests::replay_payload_roundtrips_typed_operations_and_applies_atomically ... ok
+test diff::tests::composite_author_classifier_requires_every_exact_pair_and_no_catalog_change ... ok
+test delta_journal::tests::journal_storage_roundtrip_uses_the_shared_project_port ... ok
+test domain_relations::tests::ambiguous_adapter_cannot_hide_opt_in_and_disabled_domains_do_no_io ... ok
+test domain_relations::tests::malformed_candidate_objects_and_duplicate_content_do_not_fall_back ... ok
+test domain_relations::tests::author_relations_use_dirty_and_never_saved_images_without_claiming_cas ... ok
+test domain_relations::tests::cached_reads_recheck_kind_and_historical_pin_does_not_replace_current ... ok
+test domain_relations::tests::final_validator_cancellation_is_not_reported_as_success ... ok
+test domain_relations::tests::byte_and_descriptor_budgets_cover_all_root_images_and_dependency_requests ... ok
+test domain_relations::tests::author_relation_pins_stay_saved_and_repeated_requests_fail ... ok
+test domain_query::document_read_tests::document_reads_preserve_source_priority_permissions_and_blob_budgets ... ok
+test domain_relations::tests::repaired_draft_cannot_hide_invalid_saved_root_when_reading ... ok
+test domain_relations::tests::stored_object_guard_detects_missing_and_same_length_corrupt_objects ... ok
+test domain_relations::tests::multiple_rounds_read_saved_candidates_and_include_both_root_images ... ok
+test domain_relations::tests::repeated_requirements_must_progress_and_are_counted_before_deduplication ... ok
+test domain_query::source_query_tests::shared_query_is_readonly_authorized_and_cursor_tracks_source_revision ... ok
+test explorer_projection::tests::browser_rejects_stale_and_asset_locations ... ok
+test explorer_projection::tests::projection_flattens_content_and_uses_asset_ids ... ok
+test explorer_projection::tests::browser_resource_state_accepts_an_empty_explicit_folder ... ok
+test explorer_projection::tests::resource_state_projection_includes_empty_explicit_folders ... ok
+test explorer_projection::tests::browser_root_keeps_all_folders_and_only_root_assets ... ok
+test explorer_projection::tests::browser_nested_location_matches_cached_snapshot_filtering ... ok
+test external::hash_cache::tests::unavailable_identity_never_reuses_or_installs_a_hash ... ok
+test external::tests::rejects_symlinked_content_without_following_it ... ok
+test external::tests::acknowledging_own_writes_preserves_concurrent_and_same_stamp_changes ... ok
+test external::tests::partial_publication_receipt_preserves_unlisted_content_baseline ... ok
+test domain_relations::tests::thirty_two_rounds_include_the_completing_validator_call ... ok
+test external::tests::detects_clean_reload_and_dirty_conflict_without_watching_journal_noise ... ok
+test history::asset_query::authorization_tests::full_group_identity_revision_budget_and_recovery_are_validated_before_permissions ... ok
+test history::asset_query::tests::asset_query_and_bound_execute_default_to_unsupported_without_trusted_fallback ... ok
+test history::asset_query::authorization_tests::synchronous_group_authorization_reads_no_storage_and_changes_no_author_state ... ok
+test history::asset_query::authorization_tests::readonly_authority_and_saved_version_selection_keep_the_same_asset_permission ... ok
+test history::asset_query::tests::asset_metadata_authorizes_before_existence_and_binds_original_project_revision ... ok
+test history::asset_query::tests::asset_query_protocol_recovery_and_input_budgets_reject_without_changes ... ok
+test history::asset_query::authorization_tests::revocation_and_retirement_reject_the_entire_group_without_author_mutation ... ok
+test history::asset_query::tests::asset_query_read_only_session_can_enumerate_and_prepared_requirements_are_observation_only ... ok
+test history::domain_epoch_tests::candidate_epoch_includes_a_loaded_historical_descriptor ... ok
+test history::asset_query::tests::asset_query_pages_only_authorized_metadata_in_stable_order_without_side_effects ... ok
+test history::asset_query::tests::asset_query_cursor_binds_principal_filter_revision_policy_epoch_mode_and_session ... ok
+test external::hash_cache::tests::warm_scan_does_not_reread_unchanged_payload_and_still_detects_same_mtime_edit ... ok
+test explorer_projection::tests::projection_handles_ten_thousand_catalog_entries_without_loading_bodies ... ok
+test external::hash_cache::tests::interrupted_scans_cannot_grow_the_observation_cache_without_bound ... ok
+test history::domain_epoch_tests::epoch_nine_barrier_rejects_writer_eight_and_recovers_intent_seven_at_every_boundary ... ok
+test history::domain_epoch_tests::exact_historical_content_reads_use_the_pinned_images_epoch ... ok
+test history::domain_epoch_tests::prepared_noop_domain_migration_rejects_external_head_change ... ok
+test history::domain_epoch_tests::raw_content_epoch_does_not_require_relation_opt_in ... ok
+test history::domain_epoch_tests::recovery_rejects_a_journal_that_downgrades_epoch_five_to_four ... ok
+test history::domain_epoch_tests::epoch_ten_barrier_rejects_writer_nine_and_recovers_intent_eight_at_every_boundary ... ok
+test history::domain_epoch_tests::saved_v2_cannot_hide_behind_a_v1_draft_on_epoch_four ... ok
+test history::domain_epoch_tests::unchanged_v2_images_still_require_an_explicit_barrier ... ok
+test history::domain_epoch_tests::undo_revalidates_the_restored_v2_candidate_on_epoch_four ... ok
+test history::domain_epoch_tests::epoch_eight_barrier_rejects_previous_writer_and_recovers_each_write_boundary ... ok
+test history::domain_epoch_tests::epoch_thirteen_barrier_rejects_writer_twelve_and_recovers_intent_eleven_at_every_boundary ... ok
+test explorer_projection::tests::browser_query_over_one_hundred_thousand_assets_materializes_only_direct_children ... ok
+test history::domain_epoch_tests::v1_default_head_stays_four_until_explicit_migration ... ok
+test history::entrypoint::tests::main_policy_accepts_three_declared_kinds_and_rejects_undeclared_or_missing_targets ... ok
+test history::domain_epoch_tests::epoch_eleven_barrier_rejects_writer_ten_and_recovers_intent_nine_at_every_boundary ... ok
+test history::entrypoint::tests::policy_registration_is_idempotent_and_changes_invalidate_prepared_without_author_changes ... ok
+test history::entrypoint::tests::target_kind_changes_are_validated_without_gating_identical_legacy_entries ... ok
+test history::entrypoint::tests::preparation_checks_affected_permissions_before_reporting_entrypoint_policy_failures ... ok
+test history::entrypoint::tests::current_query_tracks_set_undo_redo_and_rejects_permissions_stale_versions_and_heads ... ok
+test history::extraction_prepare::tests::corrupt_saved_source_is_rejected_before_any_artifact_is_created ... ok
+test history::entrypoint::tests::policy_gates_dry_run_history_and_restore_but_allows_unrelated_legacy_repair ... ok
+test history::extraction_prepare::tests::extraction_rechecks_create_permission_on_apply_and_denies_untrusted_principal ... ok
+test history::extraction_prepare::tests::stale_source_and_occupied_destination_fail_without_any_empty_artifact ... ok
+test history::extraction_prepare::tests::preparation_is_readonly_and_apply_undo_redo_share_one_atomic_artifact_identity ... ok
+test history::save_all_tests::repeated_clean_save_all_receipts_match_live_kernel_head_and_reopened_revision ... ok
+test history::entrypoint::tests::declarations_are_bounded_and_failed_registration_preserves_policy_and_prepared_state ... ok
+test history::save_all_tests::save_all_apply_rechecks_permissions_and_read_only_after_review ... ok
+test history::domain_epoch_tests::epoch_twelve_barrier_rejects_writer_eleven_and_recovers_intent_ten_at_every_boundary ... ok
+test history::relation_publication_tests::unchanged_relation_descriptors_guard_publication_and_incomplete_recovery ... ok
+test history::save_all_tests::save_all_empty_is_no_publication_or_history_and_old_prepared_noop_is_rejected ... ok
+test history::save_all_tests::save_all_rejects_whole_batch_for_invalid_peer_permissions_or_reference_reads ... ok
+test history::save_all_tests::save_all_reviews_one_batch_publishes_once_and_undo_redo_preserve_author_text ... ok
+test history::save_all_tests::save_all_validates_cross_resource_relations_against_complete_saved_candidate ... ok
+test history::save_all_tests::save_all_undo_reopens_with_all_confirmed_author_bytes_still_dirty ... ok
+test domain_migration::tests::every_migration_write_boundary_recovers_without_crossing_the_old_history_segment ... ok
+test history::settings::tests::external_manifest_is_hash_bound_and_refresh_preserves_unsaved_documents ... ok
+test history::settings::tests::settings_permission_and_complete_project_identity_are_checked ... ok
+test history::settings::tests::old_projects_require_an_explicit_barrier_and_keep_the_session_entrypoint ... ok
+test history::import_publication_session_tests::reference_publication_history_and_reopen_preserve_all_roles_without_payload_history ... ok
+test history::settings::tests::settings_and_main_are_one_reversible_publication_and_invalid_main_changes_nothing ... ok
+test history::settings::tests::settings_require_asset_view_for_accepted_external_and_unchanged_main ... ok
+test history::domain_epoch_tests::every_epoch_five_migration_boundary_recovers_with_the_first_barrier_journal_at_five ... ok
+test history::save_all_tests::save_all_each_publication_fault_recovers_complete_old_or_new_batch ... ok
+test history::settings::tests::every_settings_publication_failure_recovers_consistent_manifest_and_authority ... ok
+test lease::tests::heartbeat_and_drop_do_not_overwrite_or_delete_replaced_owner ... ok
+test lease::tests::heartbeat_worker_updates_sidecar ... ok
+test lease::tests::concurrent_stale_lease_recovery_has_one_winner ... ok
+test lease::tests::confirmed_dead_same_host_lease_is_archived_and_replaced ... ok
+test lifecycle::tests::authority_is_bound_before_request_and_unknown_results_are_not_retried ... ok
+test history::domain_epoch_tests::recovery_requires_the_persisted_target_epoch_to_match_the_published_barrier ... ok
+test lease::tests::remote_host_lease_is_not_probed_locally ... ok
+test lease::tests::unix_eperm_does_not_steal_live_lease ... ok
+test managed::tests::legacy_foreign_checkpoint_and_retired_baselines_share_stable_owned_mapping ... ok
+test managed::tests::legacy_staging_rejects_all_mutating_entrypoints_on_managed_project ... ok
+test managed::tests::migration_converts_tombstone_identity_without_erasing_revision_or_checkpoint ... ok
+test managed::tests::legacy_stale_applying_is_reconstructed_in_isolation_and_forks_are_rejected ... ok
+test lease::tests::lease_is_exclusive_and_released_by_owner ... ok
+test lease::tests::lease_pid_reuse_does_not_match_old_owner ... ok
+test project_import::tests::complete_package_preserves_identity_and_ignores_host_locks ... ok
+test managed::tests::every_migration_write_failure_preserves_backup_and_can_resume ... ok
+test project_import::tests::incomplete_corrupted_and_unsafe_packages_are_rejected ... ok
+test lease::tests::unknown_process_state_keeps_lease_busy ... ok
+test publication::tests::checked_capture_and_post_install_validation_preserve_external_writes ... ok
+test publication::tests::abort_prepared_preserves_content_even_after_competing_commit ... ok
+test publication::tests::committed_import_retry_and_pending_recovery_detect_missing_installed_block ... ok
+test publication::tests::external_edit_and_corrupt_object_are_never_overwritten ... ok
+test publication::tests::forks_and_corruption_fail_before_modifying_content ... ok
+test lease::tests::v1_lease_record_is_read_conservatively ... ok
+test publication::tests::every_desktop_persistence_failure_reopens_a_coherent_generation ... ok
+test publication::tests::import_installation_does_not_overwrite_external_content_or_publish_damaged_blocks ... ok
+test lease::tests::weak_v2_identity_is_not_reclaimed ... ok
+test publication::tests::imported_object_journal_rejects_noncanonical_targets_and_reads_legacy_schema_two ... ok
+test publication::tests::publication_metadata_and_ancestors_are_not_domain_targets ... ok
+test publication::tests::every_import_publication_boundary_recovers_complete_old_or_new_generation ... ok
+test publication::tests::missing_or_corrupt_import_input_blocks_preparation_or_recovery_without_advancing_head ... ok
+test publication::tests::retained_dependencies_need_no_staging_cas_and_survive_recovery_as_read_only_guards ... ok
+test publication::tests::imported_blocks_stay_out_of_atomic_batch_and_all_reads_are_bounded ... ok
+test publication::tests::stale_applying_journal_does_not_roll_back_a_later_head ... ok
+test remote_http::tests::endpoint_requires_https_except_for_loopback ... ok
+test remote_http::tests::gateway_lists_projects_and_preserves_remote_identity ... ok
+test remote_http::tests::opened_remote_session_executes_commands_and_refreshes_cached_queries ... ok
+test publication::tests::unresolved_intent_blocks_readers_and_competing_writers_without_mutation ... ok
+test remote_http::tests::path_segments_are_percent_encoded ... ok
+test remote_http::tests::prepared_remote_contract_binds_request_preview_and_session_without_retry ... ok
+test remote_http::tests::protocol_version_is_independent_from_project_session_schema ... ok
+test remote_http::tests::structured_http_error_maps_to_stable_code ... ok
+test remote_http::tests::remote_authorization_explicitly_rejects_without_transport_or_cache_fallback ... ok
+test resource_operation::shared_copy_tests::cloned_draft_shares_bytes_without_changing_stored_json ... ok
+test resource_package::tests::rejects_oversized_declarations_and_invalid_paths_before_payload_allocation ... ok
+test resource_package::tests::rejects_unknown_version_duplicate_identity_and_missing_dependencies ... ok
+test retention::tests::retains_history_pending_migration_and_undo_but_reports_orphan_without_writes ... ok
+test resource_package::tests::rejects_trailing_members_truncation_and_hash_damage ... ok
+test revision::tests::revision_is_monotonic_and_overflow_is_explicit ... ok
+test session::tests::dry_run_validates_without_apply_or_revision_change ... ok
+test session::tests::successful_command_advances_once_and_emits_one_diff ... ok
+test session::tests::stale_revision_and_permission_rejection_have_zero_side_effects ... ok
+test session_port::tests::browser_query_errors_map_to_stable_session_codes ... ok
+test session_port::tests::command_error_codes_map_to_stable_session_codes ... ok
+test session_port::tests::port_error_keeps_operation_separate_from_provider_message ... ok
+test session_refs::tests::corrupted_draft_is_rejected_and_retired_drafts_roundtrip ... ok
+test session_refs::tests::compact_pending_draft_barrier_recovers_without_reencoding_its_recorded_objects ... ok
+test session_refs::tests::readable_session_keeps_author_bytes_in_exact_objects_and_compact_barriers_stable ... ok
+test store::desktop::tests::existing_final_workspace_is_not_modified ... ok
+test remote_http::tests::native_transport_bounds_body_size_and_body_read_deadline ... ok
+test session_refs::tests::every_draft_upgrade_boundary_recovers_and_preserves_exact_before_image ... ok
+test store::tests::capabilities_default_to_explicitly_unsupported ... ok
+test store::desktop::tests::provider_reuses_one_user_state_storage_across_concurrent_callers ... ok
+test store::tests::remote_provider_delegates_records_and_rejects_non_remote_locators ... ok
+test task_host::tests::callback_installation_and_removal_apply_to_in_flight_work ... ok
+test task_host::tests::callback_panic_keeps_published_result_and_worker_reusable ... ok
+test task_host::tests::completion_callback_can_poll_and_remove_itself_without_host_locks ... ok
+test history::asset_query::tests::asset_query_response_scan_and_policy_work_budgets_are_bounded ... ok
+test task_host::tests::empty_busy_and_spawn_failed_hosts_do_not_emit_spurious_notifications ... ok
+test task_host::tests::native_host_runs_in_background_and_delivers_through_poll ... ok
+test task_host::tests::panicking_task_emits_failure_and_releases_pending_gate ... ok
+test task_host::tests::poisoned_event_queue_is_recovered ... ok
+test task_host::tests::replacing_waker_drops_callback_resources_after_unlocking ... ok
+test task_host::tests::spawn_failure_returns_error_and_releases_pending_gate ... ok
+test task_host::tests::successive_tasks_reuse_the_same_worker ... ok
+test task_host::tests::task_panic_publishes_a_wakeable_failure ... ok
+test transaction::gaussian_source_classification_tests::raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry ... ok
+test user_state_writer::platform::tests::user_state_last_write_wins_and_updates_are_coalesced ... ok
+test user_state_writer::platform::tests::panicking_provider_is_observable_and_writer_can_be_reused ... ok
+test user_state_writer::platform::tests::user_state_write_failure_is_observable_and_does_not_stick_busy ... ok
+test store::desktop::tests::post_publish_open_failure_still_leaves_a_valid_project ... ok
+test managed::tests::desktop_v1_open_migrates_then_read_only_reopens_without_writes ... ok
+test store::desktop::tests::concurrent_project_creation_has_one_winner_and_never_overwrites ... ok
+test store::desktop::tests::failed_project_initialization_leaves_no_final_workspace_or_staging ... ok
+test open::asset_view_authorization_desktop_tests::legacy_unmanaged_desktop_explicitly_rejects_synchronous_authorization ... ok
+test store::tests::desktop_provider_owns_workspace_creation_opening_and_user_state ... ok
+test open::asset_view_authorization_desktop_tests::desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_with_no_author_changes ... ok
+test open::asset_view_authorization_desktop_tests::desktop_asset_query_queues_behind_snapshot_lock_and_keeps_frozen_revision ... ok
+
+test result: ok. 184 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+
+     Running tests/asset_query.rs (target/debug/deps/asset_query-d3b9ab0be30a1d58)
+
+running 1 test
+test desktop_asset_query_and_revision_bound_history_share_the_existing_session ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/author_read.rs (target/debug/deps/author_read-ef4deb4c0abd0296)
+
+running 6 tests
+test budgets_cancellation_permissions_and_identity_reject_without_payload_reads ... ok
+test complete_initial_saved_and_dirty_documents_preserve_authority_and_publication ... ok
+test saved_document_integrity_and_stale_head_are_checked_before_returning_author_bytes ... ok
+test managed_read_only_reopen_keeps_saved_and_unsaved_author_revisions_separate ... ok
+test saved_body_races_recheck_allocation_cancel_and_head_after_io ... ok
+test desktop_query_port_reads_actual_edits_save_and_read_only_reopen_without_side_effects ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/authorization.rs (target/debug/deps/authorization-5a5157d456e0ef62)
+
+running 5 tests
+test project_allow_does_not_override_an_asset_deny ... ok
+test duplicate_requires_source_read_even_with_project_write_grants ... ok
+test batch_denial_is_atomic_in_preview_and_apply ... ok
+test asset_only_domain_grants_work_and_checkpoint_checks_each_saved_asset ... ok
+test history_uses_current_policy_and_reverse_effect ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/content_staging.rs (target/debug/deps/content_staging-76a4f53bcaca2570)
+
+running 7 tests
+test invalid_generation_duplicate_target_and_journal_self_edit_are_rejected ... ok
+test resource_state_plan_publishes_session_catalog_and_source_in_one_commit ... ok
+test corrupt_stage_is_reported_as_recovery_required_without_partial_publish ... ok
+test memory_atomic_batch_failure_exposes_only_old_state_then_recovers_to_new_state ... ok
+test atomic_backend_commits_catalog_and_content_together_and_keeps_tombstones_for_undo ... ok
+test journal_backend_recovers_every_injected_publication_write ... ok
+test desktop_root_mount_persists_catalog_and_content_for_reopen ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/copy_identity.rs (target/debug/deps/copy_identity-9cdd2eb25590291e)
+
+running 6 tests
+test exact_identity_map_never_combines_new_asset_with_old_or_latest_revision ... ok
+test legacy_package_delegation_checks_source_exact_revision_before_remapping ... ok
+test missing_dirty_only_pinned_image_rejects_before_publication ... ok
+test legacy_copy_adapter_rejects_pins_without_changing_head_or_history ... ok
+test source_only_dependency_is_authorized_and_retained_in_prepared_copy_requirements ... ok
+test copy_saved_dirty_and_historical_pins_share_complete_map_through_undo_and_reopen ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/desktop_import_graph.rs (target/debug/deps/desktop_import_graph-2755d6c320d65cf6)
+
+running 4 tests
+test native_import_graph_working_set_profile ... ignored, explicit native import working-set measurement
+test desktop_import_errors_keep_the_session_usable_and_cancel_survives_external_changes ... ok
+test desktop_cancel_after_prepare_and_another_session_reject_the_token ... ok
+test desktop_graph_publishes_once_undoes_redoes_and_reopens_with_all_roles ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
+     Running tests/desktop_open.rs (target/debug/deps/desktop_open-342765fd00b30f6a)
+
+running 9 tests
+test missing_catalog_is_an_explicit_open_error ... ok
+test opens_metadata_only_and_projects_a_read_only_tree ... ok
+test registry_returns_one_session_handle_for_one_project ... ok
+test registry_does_not_silently_upgrade_a_read_only_session ... ok
+test writable_open_is_exclusive_and_releases_the_lease ... ok
+test external_content_stays_pending_until_resolved_and_conflicts_with_local_history ... ok
+test pretty_printed_head_is_accepted_at_open_but_later_disk_edits_are_detected ... ok
+test desktop_port_prepared_commands_keep_reviewed_diff_and_reject_stale_application ... ok
+test writable_session_routes_explorer_commands_through_one_history_and_reopens ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+     Running tests/desktop_session_edit.rs (target/debug/deps/desktop_session_edit-74819d1c77fcd677)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/domain_migration_port.rs (target/debug/deps/domain_migration_port-7b7b5835f0dd5446)
+
+running 3 tests
+test initial_current_document_requires_epoch_before_metadata_creation ... ok
+test migration_port_reviews_without_writing_and_preserves_backup_save_reopen ... ok
+test migration_port_rejects_stale_revision_other_session_and_policy_generation ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s
+
+     Running tests/domain_relations.rs (target/debug/deps/domain_relations-d0cbefa3f81f23ce)
+
+running 15 tests
+test dependency_read_permission_is_required_even_when_the_owner_is_readable ... ok
+test ordinary_import_rejects_an_owner_with_a_missing_member_before_any_publication ... ok
+test dependencies_use_saved_descriptors_and_never_their_dirty_author_drafts ... ok
+test external_descriptor_acceptance_cannot_break_an_unchanged_owner ... ok
+test migration_preparation_validates_the_converted_member_and_preserves_old_images ... ok
+test dependency_commit_rechecks_unchanged_saved_and_dirty_owners_without_an_index ... ok
+test migration_apply_rechecks_dependency_content_before_changing_head_or_history ... ok
+test joint_copy_validates_saved_and_dirty_members_against_the_copied_descriptor ... ok
+test saving_a_dependency_draft_cannot_invalidate_an_unchanged_owner ... ok
+test prepared_command_rejects_changed_dependency_content_before_publication ... ok
+test read_only_reopen_and_all_author_read_entries_share_relation_validation ... ok
+test candidate_graph_validates_members_in_new_objects_independent_of_order ... ok
+test exact_revision_bindings_keep_their_saved_member_after_current_revision_changes ... ok
+test undo_and_redo_recheck_dependency_objects_even_in_dry_run_without_moving_history ... ok
+test successful_migration_preserves_saved_and_dirty_relations_after_read_only_reopen ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/entrypoint.rs (target/debug/deps/entrypoint-2e625b3194035d69)
+
+running 1 test
+test desktop_current_entrypoint_uses_the_existing_authority_and_survives_reopen ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/external_changes.rs (target/debug/deps/external_changes-61bc46577c0b0739)
+
+running 5 tests
+test editing_a_saved_asset_without_a_cached_working_copy_loads_its_baseline ... ok
+test invalid_and_stale_plans_preserve_author_bytes_and_head ... ok
+test unknown_and_deleted_paths_do_not_infer_identity_from_equal_bytes ... ok
+test external_update_preserves_identity_and_survives_history_rename_and_reopen ... ok
+test dirty_conflict_requires_a_choice_and_preserves_each_selected_image ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/image_imports.rs (target/debug/deps/image_imports-dab607c86ad32ac4)
+
+running 3 tests
+test celltexture_still_requires_its_domain_adapter_and_cannot_partially_import_a_batch ... ok
+test repeated_new_format_name_rejects_entire_batch_and_preserves_confirmed_sources ... ok
+test source_formats_share_one_import_history_and_reopen_without_reclassifying_old_assets ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/import_graph.rs (target/debug/deps/import_graph-2a312fc542493cad)
+
+running 8 tests
+test missing_or_same_length_corrupt_staging_is_rejected_before_and_after_prepare ... ok
+test interrupted_head_publication_recovers_the_whole_graph_once ... ok
+test existing_historical_pin_checks_old_blocks_at_prepare_and_apply ... ok
+test cancelled_foreign_and_stale_prepared_graphs_never_publish ... ok
+test invalid_graphs_fail_without_writes_or_author_changes ... ok
+test four_node_graph_prepares_without_writes_and_publishes_one_history_entry ... ok
+test graph_budgets_cover_expanded_metadata_actual_references_and_history ... ok
+test historical_pin_counts_logical_blob_roles_before_deduplication_or_reads ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/import_staging.rs (target/debug/deps/import_staging-9e8ba3f10210cca6)
+
+running 6 tests
+test seal_rejects_missing_corrupt_objects_and_expired_head ... ok
+test staging_is_bounded_deduplicated_and_does_not_publish ... ok
+test failed_writes_charge_budget_and_cancel_retains_objects_without_publishing ... ok
+test manifest_failures_preserve_retry_cancel_and_reopen_boundaries ... ok
+test foreign_session_principal_and_cancelled_runs_cannot_stage ... ok
+test advancing_head_releases_expired_import_capacity ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/json_format.rs (target/debug/deps/json_format-18b7fb0f54d1adff)
+
+running 6 tests
+test legacy_compact_staged_json_recovers_and_reverts_with_its_exact_recorded_images ... ok
+test compact_and_readable_metadata_keep_head_and_cas_integrity_gates ... ok
+test readable_head_receipts_do_not_accept_subsequent_external_images ... ok
+test initial_install_keeps_manifest_and_legacy_barriers_readable ... ok
+test applying_legacy_compact_head_recovery_acknowledges_the_preserved_storage_image ... ok
+test old_compact_project_accepts_two_readable_commits_and_reopens_without_false_external_changes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+
+     Running tests/multi_blob_update_guard.rs (target/debug/deps/multi_blob_update_guard-d8403c92bba871da)
+
+running 6 tests
+test migrating_saved_multi_blob_document_rejects_before_writing_a_replacement ... ok
+test saving_edited_multi_blob_document_rejects_without_losing_roles_or_draft ... ok
+test saving_content_only_target_of_floating_dependency_publishes_its_new_content ... ok
+test content_only_document_still_saves_and_prepares_migration ... ok
+test keeping_local_multi_blob_document_preserves_saved_roles_and_external_bytes ... ok
+test accepting_external_multi_blob_document_preserves_saved_roles_and_external_bytes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/package_history.rs (target/debug/deps/package_history-cbbdf0c42f46993b)
+
+running 1 test
+test old_pin_and_current_author_have_distinct_exact_images_after_one_import_undo_and_reopen ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+
+     Running tests/project_settings.rs (target/debug/deps/project_settings-dd4d8bae74b37d40)
+
+running 1 test
+test desktop_settings_save_reopen_external_refresh_and_read_only_are_consistent ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+     Running tests/protocol.rs (target/debug/deps/protocol-04668f713f25f702)
+
+running 1 test
+test command_and_snapshot_json_roundtrip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/publication.rs (target/debug/deps/publication-5ef009431860631b)
+
+running 1 test
+test desktop_publication_reopens_from_read_only_mount ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/reliability.rs (target/debug/deps/reliability-d80435363a43debd)
+
+running 4 tests
+test failed_checkpoint_blocks_writes_until_recovery ... ok
+test desktop::unknown_external_file_requires_plan_and_metadata_tampering_stays_pending ... ok
+test desktop::external_reload_imports_new_revision_before_rename_and_reopen ... ok
+test desktop::saved_copy_delete_checkpoint_undo_redo_and_reopen_preserve_history ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+
+     Running tests/resource_package.rs (target/debug/deps/resource_package-b6aea86b0e0a4f86)
+
+running 3 tests
+test package_remaps_runtime_self_reference_without_treating_it_as_containment ... ok
+test package_preserves_transitive_pins_blocks_and_single_undo_across_reopen ... ok
+test package_roundtrips_large_raw_gaussian_without_domain_adapter_and_rejects_corruption ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+
+     Running tests/resource_read.rs (target/debug/deps/resource_read-f4243f8fa67c4221)
+
+running 7 tests
+test exact_old_revision_reads_one_bounded_payload_without_creating_working_copy_or_history ... ok
+test permissions_identity_roles_and_budgets_are_checked_before_payload_io ... ok
+test damaged_missing_and_oversized_blocks_do_not_return_payload_or_mutate_session ... ok
+test read_only_reopen_accepts_equivalent_head_json_and_reads_the_same_exact_revision ... ok
+test read_races_preserve_allocation_bound_cancellation_and_project_generation ... ok
+test desktop_query_port_tests::desktop_query_port_reads_published_roles_and_read_only_reopen_without_mutation ... ok
+test desktop_query_port_tests::desktop_query_port_rejects_other_project_and_stale_read_only_session ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests/resource_transactions.rs (target/debug/deps/resource_transactions-23060616ef2250ef)
+
+running 14 tests
+test experimental_delta_journal_is_disabled_on_memory_storage ... ok
+test operation_and_atomic_write_failures_preserve_old_state_after_reopen ... ok
+test checkpoint_is_persistent_but_does_not_enter_transient_undo_history ... ok
+test prepared_command_is_invalid_after_same_revision_session_reload ... ok
+test every_injected_operation_position_rolls_back_and_budget_rejection_is_clean ... ok
+test undo_rechecks_permission_and_same_name_conflicts_do_not_mutate_history ... ok
+test revision_permission_path_and_dry_run_failures_have_zero_side_effects ... ok
+test history_limits_trim_old_entries_and_new_edits_clear_redo ... ok
+test multi_file_import_is_one_change_set_with_content_and_undo ... ok
+test folder_changes_are_atomic_and_dependency_impact_blocks_unsafe_delete ... ok
+test every_resource_command_is_reversible_and_preserves_asset_identity ... ok
+test each_resource_operation_roundtrips_through_the_single_history ... ok
+test untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis ... ok
+test disabled_journal_keeps_managed_desktop_commands_and_reopen_working ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/session_edit.rs (target/debug/deps/session_edit-a340a2e428911ef8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_asset_query.rs (target/debug/deps/web_asset_query-6ab431bf92285eca)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_asset_view_authorization.rs (target/debug/deps/web_asset_view_authorization-2cc8dbca588fef0b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_author_read.rs (target/debug/deps/web_author_read-9e9adf1e6e2122a5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_domain_relations.rs (target/debug/deps/web_domain_relations-ce5e86c4edd86e2f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_entrypoint.rs (target/debug/deps/web_entrypoint-c70a4af23c110410)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_import_graph.rs (target/debug/deps/web_import_graph-6cbb66bde318af12)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_import_staging.rs (target/debug/deps/web_import_staging-cf8ddfe21dec4ae4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_project_import.rs (target/debug/deps/web_project_import-67f5b4eaec200927)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_project_settings.rs (target/debug/deps/web_project_settings-294f9e241d76b2de)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_publication.rs (target/debug/deps/web_publication-40c58d3e9987a89f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_remote_http.rs (target/debug/deps/web_remote_http-f34d8e6c1eea65e6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_resource_read.rs (target/debug/deps/web_resource_read-407f1ea3ef7eb27e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_save_all_noop.rs (target/debug/deps/web_save_all_noop-d108091c986cd511)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_session.rs (target/debug/deps/web_session-ede4632f9d00397b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_user_state_writer.rs (target/debug/deps/web_user_state_writer-db40bbd02ef12867)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/web_write_access.rs (target/debug/deps/web_write_access-77d889c84abb6fcb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/db-8537415fc7e6b98b)
+
+running 40 tests
+test operation_history::tests::prepared_undo_and_redo_leave_cursor_unchanged_until_commit ... ok
+test operation_history::tests::oversized_operation_is_rejected_before_mutating_target ... ok
+test operation_history::tests::prepared_execution_changes_candidate_before_history_commit ... ok
+test operation_history::tests::new_edit_after_undo_clears_the_redo_branch ... ok
+test project_layout::tests::identifies_the_three_container_kinds ... ok
+test operation_history::tests::change_set_rolls_back_already_applied_operations_on_failure ... ok
+test legacy_import::tests::deterministic_mapping_repeats_for_the_same_project_namespace ... ok
+test operation_history::tests::consecutive_edits_merge_and_undo_without_document_snapshots ... ok
+test operation_history::tests::prepared_merge_trims_total_budget_like_immediate_execution ... ok
+test project_settings::tests::bounded_settings_reject_invalid_name_and_icon ... ok
+test project_layout::tests::refuses_invalid_extensions_and_existing_destinations ... ok
+test resource_access::tests::denied_writes_are_audited_and_do_not_mutate_the_repository ... ok
+test project_layout::tests::validates_manifest_format_and_entrypoint_roles ... ok
+test project_settings::tests::old_manifest_without_settings_fields_is_readable ... ok
+test resource_id::tests::blob_ids_are_content_addressed_and_serde_stable ... ok
+test resource_access::tests::project_and_asset_capabilities_are_independently_enforced ... ok
+test resource_id::tests::multi_block_sha256_is_identical_on_accelerated_and_portable_targets ... ok
+test resource_repository::tests::failed_atomic_import_does_not_publish_any_asset ... ok
+test resource_access::tests::persisted_policy_allows_authorized_content_write_after_reopen ... ok
+test resource_repository::tests::failed_catalog_write_does_not_publish_in_memory_revision ... ok
+test resource_access::tests::named_blob_reads_authorize_before_lookup_and_check_revision_owner ... ok
+test resource_repository::tests::catalog_validates_retirement_history_cycles_paths_and_checkpoint_ownership ... ok
+test resource_repository::tests::managed_epochs_eight_to_ten_read_back_without_enabling_cached_raw_writers ... ok
+test resource_repository::tests::managed_head_blocks_cached_legacy_writers_before_writing_objects ... ok
+test resource_repository::tests::multi_blob_catalog_rejects_duplicate_roles_without_publication ... ok
+test resource_repository::tests::named_blobs_reopen_and_load_independently_of_other_roles ... ok
+test resource_repository::tests::named_blobs_reject_bad_metadata_and_same_length_corruption ... ok
+test resource_repository::tests::opening_reads_metadata_without_loading_asset_bodies ... ok
+test resource_repository::tests::named_blob_budget_and_cancellation_reject_before_storage_access ... ok
+test resource_repository::tests::revisions_are_incremental_deduplicated_and_rollbackable ... ok
+test storage::tests::manifest_switches_only_after_content_addressed_documents_exist ... ok
+test storage::tests::memory_storage_roundtrip_uses_the_same_legacy_codec ... ok
+test legacy_import::tests::legacy_directory_is_read_only_imported_with_typed_stable_ids ... ok
+test project_layout::tests::staged_workspace_publish_refuses_a_late_destination ... ok
+test transaction::tests::rollback_on_drop_reverts_changes ... ok
+test project_layout::tests::staged_workspace_is_invisible_until_publish_and_cleans_up_on_drop ... ok
+test project_layout::tests::creates_and_opens_the_workspace_layout ... ok
+test transaction::tests::transaction_commit_and_persist ... ok
+test transaction::tests::undo_redo_roundtrip ... ok
+test transaction::tests::failed_undo_and_redo_restore_repository_state ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running unittests src/lib.rs (target/debug/deps/scene_editor-1563d6b56651c0f9)
+
+running 37 tests
+test behavior_binding_tests::deletion_or_subtree_copy_cannot_silently_drop_owner_bindings ... ok
+test attachment::tests::extraction_derives_entity_and_animator_contract_from_actual_local_objects ... ok
+test behavior_copy_tests::selected_texture_pin_is_mapped_inside_material_descriptors ... ok
+test behavior_binding_tests::scene_fragment_cannot_inject_owner_attachment ... ok
+test behavior_binding_tests::codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targets ... ok
+test behavior_copy_tests::exact_copy_maps_two_pins_of_one_material_without_floating_or_changing_sources ... ok
+test fragment::tests::deleting_an_incoming_entity_reference_rejects_atomically_and_multi_root_delete_is_complete ... ok
+test behavior_binding_tests::attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format_or_identity ... ok
+test fragment::tests::complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identities ... ok
+test behavior_binding_tests::package_document_retains_behavior_and_maps_declared_resource_and_local_bindings ... ok
+test fragment::tests::legacy_prefab_overrides_remap_internal_entity_values_without_losing_other_fields ... ok
+test fragment::tests::cross_scene_external_references_schema_and_invalid_fragment_reject_without_partial_insert ... ok
+test glb_import::profile_tests::glb_with_clips_selects_animation_profile ... ok
+test fragment::tests::malformed_fragment_budget_topology_and_identity_fail_before_any_mutation ... ok
+test prefab::tests::document_error_mapping_preserves_project_error_codes ... ok
+test fragment::tests::gaussian_component_survives_duplicate_and_cross_scene_fragment_paste ... ok
+test fragment::tests::immutable_copy_survives_source_deletion_and_cross_scene_paste_has_fresh_roots ... ok
+test behavior_binding_tests::host_namespace_or_payload_mismatch_cannot_be_saved ... ok
+test project_adapter::contract_tests::gaussian_reference_remaps_during_scene_duplicate ... ok
+test project_adapter::contract_tests::inconsistent_parent_and_component_links_fail_without_mutation ... ok
+test project_adapter::asset_slots::tests::scene_query_slot_allowlist_and_owner_identity_share_the_setter ... ok
+test project_adapter::contract_tests::effect_instantiate_creates_one_entity_with_transform_and_complete_binding ... ok
+test project_adapter::contract_tests::author_json_reencodes_compact_without_semantic_or_identity_changes ... ok
+test project_adapter::contract_tests::gaussian_instantiate_is_one_reversible_semantic_change_and_roundtrips ... ok
+test resource_adapter::discovery::tests::invalid_nonempty_invariants_and_descriptor_budget_fail_before_projection ... ok
+test project_adapter::contract_tests::legacy_prefab_placement_adds_imported_animator_in_the_same_transaction ... ok
+test scene_read_port::tests::exact_pin_and_private_current_coexist_without_order_substitution ... ok
+test resource_adapter::discovery::tests::metadata_is_stable_asset_scoped_and_contains_no_keyframe_payload ... ok
+test scene_read_port::tests::unsaved_author_root_and_prefab_keep_private_view_and_source_without_claiming_publication ... ok
+test behavior_binding_tests::prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths ... ok
+test scene_read_port::tests::malformed_provenance_stale_rev_revoked_permissions_and_corrupt_bytes_are_rejected ... ok
+test project_adapter::contract_tests::order_material_and_colliding_custom_names_are_observable ... ok
+test project_adapter::contract_tests::targets_bind_document_and_full_component_owner_path ... ok
+test prefab::tests::author_json_reencodes_compact_prefab_without_semantic_or_identity_changes ... ok
+test behavior_binding_tests::event_inventory_is_owner_specific_and_no_entity_events_are_claimed ... ok
+test fragment::tests::complete_clone_and_paste_are_available_through_windowless_domain_actions ... ok
+test fragment::tests::paste_author_budget_counts_formatted_output_before_mutating_the_document ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+     Running tests/asset_resource_snapshot.rs (target/debug/deps/asset_resource_snapshot-5890a19ebad40913)
+
+running 19 tests
+test old_pins_and_floating_material_texture_versions_coexist_without_current_version_guessing ... ok
+test geometry_only_skips_original_material_payloads_including_alpha_maps ... ok
+test flat_opaque_skips_all_pbr_payloads_but_authorizes_every_descriptor ... ok
+test previous_without_shared_cache_is_still_rehashed_on_the_next_load ... ok
+test ignored_texture_descriptor_denial_still_rejects_a_flat_cached_load ... ok
+test payload_identity_is_hashed_once_cold_and_not_rescanned_on_authorized_warm_arcs ... ok
+test budgets_cancellation_wrong_catalog_owner_and_poisoned_cached_blocks_are_rejected ... ok
+test shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot ... ok
+test flat_mask_and_blend_read_only_the_base_alpha_payload ... ok
+test shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_ownership ... ok
+test full_demand_loads_missing_maps_and_reuses_only_requested_previous_payloads ... ok
+test shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout ... ok
+test shared_cpu_cache_does_not_hide_a_poisoned_previous_snapshot_even_on_a_warm_hit ... ok
+test standalone_model_and_material_load_without_author_port_and_reuse_only_authorized_blocks ... ok
+test shared_cpu_geometry_survives_other_snapshot_close_and_stays_charged_through_decoded_arc ... ok
+test warm_shared_cpu_cache_does_not_bypass_texture_descriptor_authorization ... ok
+test wrong_response_identity_integrity_and_final_root_change_never_replace_the_prior_snapshot ... ok
+test shared_texture_demands_merge_across_material_roles_in_either_dependency_order ... ok
+test real_project_model_and_material_preview_preserve_history_head_and_read_only_reopen ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+
+     Running tests/editing.rs (target/debug/deps/editing-4cf6d865127a5c7f)
+
+running 18 tests
+test complete_trs_rejects_invalid_scale_rotation_and_missing_identity_without_mutation ... ok
+test created_entity_requires_applied_status_exact_scene_identity_and_one_unique_entity ... ok
+test fragment_tests::fragment_bad_payload_wrong_project_and_stale_preparation_never_mutate_authority ... ok
+test a_prepared_axis_edit_cannot_overwrite_a_later_author_revision ... ok
+test hierarchy_moves_reject_missing_identities_cycles_integer_overflow_and_stale_targets ... ok
+test a_prepared_save_cannot_silently_save_edits_made_after_review ... ok
+test complete_trs_is_atomic_isolates_prefab_instances_and_survives_reopen ... ok
+test fragment_tests::fragment_cross_scene_copy_and_raw_semantic_command_preserve_the_same_author_content ... ok
+test invalid_entities_parents_prefabs_axes_values_and_targets_leave_scene_unchanged ... ok
+test permission_cancellation_budget_and_stale_preparation_preserve_author_state ... ok
+test hierarchy_noops_and_clamped_end_indices_do_not_add_history ... ok
+test scalar_plan_preserves_other_transform_channels_and_author_baseline ... ok
+test saved_scene_reopens_read_only_with_exact_author_content_and_rejects_editing ... ok
+test prepared_hierarchy_prefab_and_subtree_delete_share_project_history ... ok
+test fragment_tests::fragment_copy_batch_duplicate_cut_paste_undo_redo_and_reopen_share_project_authority ... ok
+test hierarchy_moves_preserve_local_transform_and_form_single_history_steps_then_reopen ... ok
+test unchanged_translation_and_clean_save_do_not_create_commands_or_history ... ok
+test translation_axis_edit_preserves_other_axes_rotation_and_negative_scale ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.36s
+
+     Running tests/effects_project.rs (target/debug/deps/effects_project-2c711ba825124b10)
+
+running 5 tests
+test prefab_effect_bindings_copy_internal_component_and_entity_identity ... ok
+test package_prefab_remaps_pinned_effect_and_local_anchor_together ... ok
+test package_effect_remaps_pinned_revision_and_preserves_floating_reference ... ok
+test effect_replacement_has_complete_diff_and_rejects_foreign_target_and_aliases ... ok
+test effects_candidate_scene_command_history_copy_and_reopen ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.25s
+
+     Running tests/embedded_behavior.rs (target/debug/deps/embedded_behavior-3729056bf8765a4f)
+
+running 5 tests
+test explicit_migration_keeps_saved_and_dirty_images_distinct_with_the_same_local_ids ... ok
+test scene_prefab_latest_writer_is_nine_and_document_floor_tracks_advanced_behavior ... ok
+test unsupported_target_event_stale_revision_and_permission_keep_confirmed_state_and_head ... ok
+test owner_handler_is_one_transaction_transform_preserves_it_and_save_reopen_keeps_it ... ok
+test reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/embedded_behavior_desktop.rs (target/debug/deps/embedded_behavior_desktop-a32858f53842c812)
+
+running 1 test
+test desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_behavior ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+
+     Running tests/glb_import.rs (target/debug/deps/glb_import-a51ba8755a0f9b66)
+
+running 13 tests
+test invalid_oversized_and_external_inputs_never_publish_assets_folders_or_history ... ok
+test prepare_auto_import_is_reviewable_and_cancel_preserves_head_history_and_author ... ok
+test cancellation_at_apply_rejects_publication_and_cleans_the_prepared_run ... ok
+test rejected_apply_cleans_staging_and_cleanup_failure_preserves_both_errors ... ok
+test prepare_auto_import_then_formal_apply_publishes_once_and_reopens ... ok
+test cancellation_after_successful_apply_still_returns_the_published_prefab ... ok
+test external_gltf_retains_sources_and_publishes_once_then_reopens ... ok
+test missing_or_outside_gltf_dependency_preserves_previous_success ... ok
+test repeated_source_names_publish_independent_prefabs_and_folders_in_one_transaction_each ... ok
+test cancellation_after_staging_cleans_every_failed_run_without_exhausting_capacity ... ok
+test stale_revision_and_cancelled_input_are_rejected_before_begin_import ... ok
+test unknown_import_apply_never_cancels_a_real_published_result_or_retries ... ok
+test teaching_four_stroke_glb_formally_prepares_applies_and_reopens_real_animation_prefab ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.61s
+
+     Running tests/material_binding_desktop.rs (target/debug/deps/material_binding_desktop-53099bd3e6ff28c5)
+
+running 1 test
+test migrated_scene_and_prefab_reopen_read_only_and_keep_editing_through_desktop ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+     Running tests/material_binding_editing.rs (target/debug/deps/material_binding_editing-c529d2b766317737)
+
+running 8 tests
+test inspector_lists_unused_and_hidden_slots_with_cumulative_budget_and_stable_sorted_targets ... ok
+test malformed_semantic_material_actions_and_forged_component_references_have_no_write_path ... ok
+test foreign_targets_missing_members_and_wrong_material_pins_are_rejected_without_mutation ... ok
+test one_instance_cycles_through_three_states_and_snapshots_reuse_geometry ... ok
+test v1_edits_are_unsupported_until_explicit_migration_then_scene_and_prefab_actions_work ... ok
+test undo_redo_save_and_read_only_reopen_preserve_pinned_saved_and_distinct_dirty_binding ... ok
+test repeated_material_and_none_are_noops_but_absent_inherit_is_invalid ... ok
+test inspector_rows_preserve_three_states_and_pins_and_match_the_same_snapshot_draws ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.28s
+
+     Running tests/material_binding_project.rs (target/debug/deps/material_binding_project-0f3f219762ec7d0e)
+
+running 10 tests
+test adapter_snapshots_expose_schema_and_binding_changes_and_keep_pinned_references ... ok
+test explicit_migration_preserves_saved_and_dirty_images_and_reopens_at_epoch_five ... ok
+test legacy_positional_material_migration_failure_keeps_saved_draft_and_epoch_unchanged ... ok
+test new_material_references_block_deletion_and_removing_records_restores_inheritance ... ok
+test model_slot_reordering_preserves_bindings_and_material_revision_ownership_is_checked ... ok
+test saved_model_changes_protect_both_unchanged_saved_scene_and_different_dirty_scene ... ok
+test copy_preserves_external_material_pins_and_remaps_internal_historical_pins_atomically ... ok
+test candidate_actions_reject_missing_slots_and_foreign_definition_members_even_for_none ... ok
+test four_copy_combinations_anchor_definition_targets_to_the_copied_definition_only ... ok
+test shared_bindings_require_unique_descriptors_without_merging_distinct_material_pins ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running tests/physical_light_editing.rs (target/debug/deps/physical_light_editing-9cd7d3e4d2025cc6)
+
+running 7 tests
+test current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camera ... ok
+test discarded_and_stale_light_plans_preserve_the_latest_author_state ... ok
+test migrating_scene_and_prefab_to_runtime_keeps_existing_static_model_blobs_and_revision ... ok
+test typed_editor_requests_and_direct_project_actions_have_equal_semantic_results ... ok
+test legacy_light_units_change_only_through_the_explicit_conversion_command ... ok
+test explicit_runtime_migration_then_light_edits_are_single_history_steps_and_reopen ... ok
+test current_scene_lights_camera_and_main_identity_are_atomic_and_reopen ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.36s
+
+     Running tests/project_session.rs (target/debug/deps/project_session-fba7bd1762da8ced)
+
+running 9 tests
+test deletion_checks_legacy_author_references_even_when_catalog_index_is_missing ... ok
+test scene_reference_type_permission_and_history_checks_protect_dependency_targets ... ok
+test never_saved_scene_copy_stays_a_draft_and_remaps_internal_but_not_external_references ... ok
+test prepared_action_applies_reviewed_identity_and_rejects_stale_or_other_sessions ... ok
+test dirty_scene_copy_uses_one_identity_mapping_and_keeps_source_and_checkpoint_history ... ok
+test scene_discovery_affordances_and_prepared_diff_follow_current_document ... ok
+test scene_prefab_components_transform_and_explorer_share_history ... ok
+test prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_scene ... ok
+test thousand_entity_scene_roundtrips_deterministically ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/resource_import.rs (target/debug/deps/resource_import-6b0046828c27db4b)
+
+running 14 tests
+test duplicate_preserves_external_pins_remaps_floating_refs_and_rejects_mapped_pins ... ok
+test package_material_preserves_binding_slots_and_maps_exact_texture_version ... ok
+test plain_file_import_rejects_a_descriptor_with_the_wrong_asset_kind ... ok
+test canonical_file_extensions_require_an_adapter_in_preview_and_execute ... ok
+test plain_file_import_rejects_descriptors_that_require_auxiliary_blocks ... ok
+test matching_digest_with_out_of_range_index_is_rejected_before_publication ... ok
+test missing_texture_blob_role_is_rejected_before_publication ... ok
+test plain_file_import_accepts_a_material_without_auxiliary_blocks ... ok
+test unknown_model_binding_slot_is_rejected_before_publication ... ok
+test plain_material_import_records_a_typed_pinned_texture_dependency ... ok
+test referenced_material_and_texture_cannot_be_deleted ... ok
+test canonical_resource_graph_imports_undoes_redoes_and_reopens ... ok
+test readonly_resource_discovery_uses_authorized_paged_project_queries_without_writes ... ok
+test discovered_prefab_asset_slots_drive_one_authorized_clip_replacement_and_reopen ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/resource_snapshot.rs (target/debug/deps/resource_snapshot-1c1a97ce3791cf10)
+
+running 14 tests
+test externally_replaced_cached_bytes_are_verified_before_reuse ... ok
+test display_demand_adds_only_missing_texture_and_keeps_verified_geometry ... ok
+test cached_blocks_do_not_bypass_authorization_and_recovery_reuses_the_original_bytes ... ok
+test progressive_complete_descriptors_then_bounded_jobs_match_full_snapshot_and_preserve_author ... ok
+test floating_material_and_texture_resolve_current_when_older_pins_coexist ... ok
+test missing_material_bad_pin_provider_identity_and_mid_load_changes_reject_without_replacing_prior ... ok
+test budgets_cancellation_and_stale_revision_leave_prior_snapshot_intact ... ok
+test prefab_root_loads_as_read_only_scene_projection_without_author_changes ... ok
+test progressive_metadata_validation_is_lazy_and_once_per_resource_per_batch ... ok
+test progressive_corrupt_or_missing_payload_isolated_from_independent_model ... ok
+test progressive_oversized_blob_reports_backpressure_without_reading_or_advancing ... ok
+test progressive_permission_identity_cancel_and_changed_author_poison_without_partial_publish ... ok
+test real_import_author_edits_reuse_geometry_and_read_only_reopen_preserves_draws ... ok
+test progressive_slow_later_resource_keeps_previously_published_draws_available ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.50s
+
+     Running tests/static_gltf_import.rs (target/debug/deps/static_gltf_import-1fae6d90e0bc83e9)
+
+running 7 tests
+test prefab_adapter_resolves_a_formal_document_and_rejects_invalid_context ... ok
+test missing_prefab_adapter_rejects_import_before_publishing_any_resource ... ok
+test failed_conversion_and_cancelled_work_leave_project_and_run_capacity_unchanged ... ok
+test dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs ... ok
+test maximum_source_path_prepares_with_bounded_display_labels_and_full_recipe ... ok
+test conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen ... ok
+test package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.58s
+
+     Running tests/web_editing.rs (target/debug/deps/web_editing-eb3bea067ea807e1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests cell_3d
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests cell_project
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests db
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests scene_editor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -21,14 +21,49 @@ fn event_intent(app: &CellEditor, event: &str) -> UiEventHandlerIntent {
 }
 
 fn create_handlers(app: &mut CellEditor) {
-    // These cases cover already-authored legacy multi-graph documents.
-    app.project_controller.use_legacy_ui_authoring_for_test();
     for event in ["ui.mount", "ui.unmount"] {
         let outcome = app
             .project_controller
             .ui_ensure_event_handler(&event_intent(app, event));
         settle(app, Some(outcome));
     }
+    create_empty_graph(app);
+}
+
+pub(super) fn create_empty_graph(app: &mut CellEditor) -> GraphTarget {
+    let original_surface = app.ui_author_surface().unwrap();
+    app.set_ui_author_surface(UiAuthorSurface::Logic).unwrap();
+    settle(app, None);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    let before = definition(app);
+    let request = cell_semantics::SemanticActionRequest {
+        request_id: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
+        target: blueprint_editor::behavior::definition_ref(context.asset.into_raw(), before.id),
+        operation: "behavior.graph_create".parse().unwrap(),
+        arguments: std::collections::BTreeMap::from([(
+            "behavior.name".parse().unwrap(),
+            cell_semantics::SemanticValue::Text("Scratch".into()),
+        )]),
+        expected_revision: Some(context.document_revision),
+        dry_run: false,
+    };
+    let outcome =
+        app.project_controller
+            .apply_behavior_author_request(context, request, "添加空图");
+    settle(app, Some(outcome));
+    let definition = definition(app);
+    let graph = definition
+        .graphs
+        .iter()
+        .find(|g| g.name == "Scratch")
+        .unwrap();
+    let target = GraphTarget::Definition {
+        definition: definition.id,
+        graph: graph.id,
+    };
+    app.set_ui_author_surface(original_surface).unwrap();
+    settle(app, None);
+    target
 }
 
 fn definition(app: &CellEditor) -> BlueprintDefinition {
@@ -83,9 +118,7 @@ fn directory(app: &CellEditor) -> (WidgetId, Vec<SelectOption>, Option<String>) 
 }
 
 fn graph_option(app: &CellEditor, target: GraphTarget) -> String {
-    let GraphTarget::Definition { graph, .. } = target else {
-        panic!("inline graph required")
-    };
+    let GraphTarget::Definition { graph, .. } = target;
     let suffix = format!(":{graph}");
     directory(app)
         .1
@@ -110,7 +143,10 @@ fn choose_key(app: &mut CellEditor, key: String) {
 fn choose(app: &mut CellEditor, graph: GraphTarget) {
     let key = graph_option(app, graph);
     choose_key(app, key);
-    assert_eq!(app.project_controller.blueprint_graph_target(), graph);
+    assert_eq!(
+        app.project_controller.blueprint_graph_target().unwrap(),
+        graph
+    );
     assert_eq!(
         app.project_controller.blueprint_snapshot().unwrap().graph,
         graph
@@ -142,7 +178,7 @@ fn main_target(definition: &BlueprintDefinition) -> GraphTarget {
     let graph = definition
         .graphs
         .iter()
-        .find(|graph| graph.name == "main")
+        .find(|graph| graph.name == "Scratch")
         .unwrap();
     assert!(graph.data.nodes.is_empty());
     GraphTarget::Definition {
@@ -194,54 +230,34 @@ fn main_event_canvas_opens_the_requested_event_entry_without_author_changes() {
 }
 
 #[test]
-fn legacy_event_canvas_conversion_is_one_command_with_undo_redo_and_save_reopen() {
+fn current_graph_creation_is_one_command_with_undo_redo_and_save_reopen() {
     let (temp, mut app, _) = fixture();
     let asset = create_asset(&mut app, ProjectAssetTemplate::Ui);
     open(&mut app, asset);
-    create_handlers(&mut app);
-    let legacy = definition(&app);
-    logic(&mut app);
-    choose(&mut app, main_target(&legacy));
-    let before = author_state(&app);
-    let key = directory(&app)
-        .1
-        .into_iter()
-        .find(|option| option.value().starts_with("normalize:"))
-        .unwrap()
-        .value()
-        .to_owned();
-    choose_key(&mut app, key);
-    let normalized = definition(&app);
-    assert_eq!(normalized.graphs.len(), 1);
-    assert_eq!(normalized.main_event_graph, Some(normalized.graphs[0].id));
-    let old_nodes: std::collections::BTreeSet<_> = legacy
-        .graphs
-        .iter()
-        .flat_map(|graph| graph.data.nodes.iter().map(|node| node.id))
-        .collect();
-    assert_eq!(
-        normalized.graphs[0]
-            .data
-            .nodes
-            .iter()
-            .map(|node| node.id)
-            .collect::<std::collections::BTreeSet<_>>(),
-        old_nodes
-    );
+    let outcome = app
+        .project_controller
+        .ui_ensure_event_handler(&event_intent(&app, "ui.mount"));
+    settle(&mut app, Some(outcome));
+    let before = definition(&app);
+    let history = app.project_controller.history_state_for_test().undo_len;
+    create_empty_graph(&mut app);
+    let after = definition(&app);
+    assert_eq!(after.graphs.len(), before.graphs.len() + 1);
+    assert_eq!(after.main_event_graph, before.main_event_graph);
     assert_eq!(
         app.project_controller.history_state_for_test().undo_len,
-        before.4.undo_len + 1
+        history + 1
     );
     let outcome = app
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
     settle(&mut app, Some(outcome));
-    assert_eq!(definition(&app), legacy);
+    assert_eq!(definition(&app), before);
     let outcome = app
         .project_controller
         .handle("project", ProjectExplorerAction::Redo);
     settle(&mut app, Some(outcome));
-    assert_eq!(definition(&app), normalized);
+    assert_eq!(definition(&app), after);
     let outcome = app.project_controller.save_project();
     settle(&mut app, Some(outcome));
     let outcome = app.project_controller.close_project();
@@ -256,7 +272,7 @@ fn legacy_event_canvas_conversion_is_one_command_with_undo_redo_and_save_reopen(
             ));
     settle(&mut app, Some(outcome));
     open(&mut app, asset);
-    assert_eq!(definition(&app), normalized);
+    assert_eq!(definition(&app), after);
 }
 
 #[test]
@@ -274,7 +290,7 @@ fn ui_graph_directory_initial_selection_counts_and_empty_main_are_view_only() {
         .unwrap();
     logic(&mut app);
     assert_eq!(
-        app.project_controller.blueprint_graph_target(),
+        app.project_controller.blueprint_graph_target().unwrap(),
         GraphTarget::Definition {
             definition: definition.id,
             graph: initial.id,
@@ -301,7 +317,7 @@ fn ui_graph_directory_initial_selection_counts_and_empty_main_are_view_only() {
         selected,
         Some(graph_option(
             &app,
-            app.project_controller.blueprint_graph_target()
+            app.project_controller.blueprint_graph_target().unwrap()
         ))
     );
     assert!(!hint(&app).contains("当前图为空"));
@@ -311,7 +327,7 @@ fn ui_graph_directory_initial_selection_counts_and_empty_main_are_view_only() {
     app.refresh_scene_ui();
     settle(&mut app, None);
     assert_eq!(
-        app.project_controller.blueprint_graph_target(),
+        app.project_controller.blueprint_graph_target().unwrap(),
         main_target(&definition),
         "explicit empty-main selection survives refresh"
     );
@@ -331,16 +347,17 @@ fn ui_graph_directory_rejects_old_selection_lease_and_keeps_each_document_select
     create_handlers(&mut app);
     let first_definition = definition(&app);
     logic(&mut app);
-    let old_main = graph_option(&app, main_target(&first_definition));
-    let unmount = app
+    let event_main = app
         .project_controller
         .ui_behavior_graph("ui.unmount", None)
         .unwrap();
+    let old_main = graph_option(&app, event_main);
+    let unmount = main_target(&first_definition);
     choose(&mut app, unmount);
     let before = author_state(&app);
     choose_key(&mut app, old_main.clone());
     assert_eq!(
-        app.project_controller.blueprint_graph_target(),
+        app.project_controller.blueprint_graph_target().unwrap(),
         unmount,
         "a directory option from the previous graph lease must be rejected"
     );
@@ -354,17 +371,23 @@ fn ui_graph_directory_rejects_old_selection_lease_and_keeps_each_document_select
     let second_before = author_state(&app);
     choose_key(&mut app, old_main);
     assert_eq!(
-        app.project_controller.blueprint_graph_target(),
+        app.project_controller.blueprint_graph_target().unwrap(),
         second_main,
         "a foreign document directory lease cannot select another asset's graph"
     );
     assert_eq!(author_state(&app), second_before);
     open(&mut app, first);
     logic(&mut app);
-    assert_eq!(app.project_controller.blueprint_graph_target(), unmount);
+    assert_eq!(
+        app.project_controller.blueprint_graph_target().unwrap(),
+        unmount
+    );
     open(&mut app, second);
     logic(&mut app);
-    assert_eq!(app.project_controller.blueprint_graph_target(), second_main);
+    assert_eq!(
+        app.project_controller.blueprint_graph_target().unwrap(),
+        second_main
+    );
 }
 
 #[test]
@@ -387,6 +410,8 @@ fn ui_existing_event_handler_opens_without_pending_write_or_identity_history_cha
     );
     assert_eq!(author_state(&app), before);
     let root = intent.root;
+    app.set_ui_author_surface(UiAuthorSurface::Layout).unwrap();
+    settle(&mut app, None);
     let outcome = app.project_controller.ui_select_node(root);
     settle(&mut app, Some(outcome));
     assert!(
@@ -411,7 +436,10 @@ fn ui_existing_event_handler_opens_without_pending_write_or_identity_history_cha
     );
     settle(&mut app, None);
     assert_eq!(app.ui_author_surface(), Some(UiAuthorSurface::Logic));
-    assert_eq!(app.project_controller.blueprint_graph_target(), expected);
+    assert_eq!(
+        app.project_controller.blueprint_graph_target().unwrap(),
+        expected
+    );
     assert_eq!(author_state(&app), before);
 }
 
@@ -435,11 +463,13 @@ fn ui_graph_navigation_keeps_one_command_history_and_all_graphs_on_save_reopen()
         .project_controller
         .handle("project", ProjectExplorerAction::Undo);
     settle(&mut app, Some(outcome));
-    assert!(
-        app.project_controller
-            .ui_behavior_graph("ui.unmount", None)
-            .is_none(),
-        "one Undo removes the last ensure Command, never a graph-navigation step"
+    let undone = definition(&app);
+    assert_eq!(undone.graphs.len(), complete.graphs.len() - 1);
+    assert!(!undone.graphs.iter().any(|graph| graph.name == "Scratch"));
+    assert_eq!(
+        app.project_controller.ui_behavior_graph("ui.unmount", None),
+        Some(last_created),
+        "one Undo removes the last graph-create Command, never navigation or a different event"
     );
     assert_eq!(
         app.project_controller.history_state_for_test().undo_len,

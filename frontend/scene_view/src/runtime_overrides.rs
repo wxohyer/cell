@@ -4,6 +4,9 @@ use crate::scene_effects::{SceneEffects, SceneEffectsFrame};
 use cell_3d::{asset::AssetRef, document::*, projection::*, runtime::*};
 use scene_editor::SceneResourceSnapshot;
 use std::{collections::BTreeMap, sync::Arc};
+#[path = "runtime_camera_controller.rs"]
+mod camera_controller;
+pub use math::camera_navigation::NavigationIntent as CameraNavigationIntent;
 
 #[derive(Clone)]
 pub struct RuntimeSceneState {
@@ -18,6 +21,7 @@ pub struct RuntimeSceneState {
     projection: SceneProjection,
     sample_epoch: u64,
     diagnostics: Vec<String>,
+    camera_controller: Option<camera_controller::CameraControllerRuntime>,
 }
 impl RuntimeSceneState {
     /// Authored autoplay, with no guessed clips outside the declared Animator inventory.
@@ -154,8 +158,12 @@ impl RuntimeSceneState {
             projection,
             sample_epoch: 0,
             diagnostics,
+            camera_controller: None,
         };
         result.resample()?;
+        if let Some(main) = result.source.scene.main_camera {
+            result.install_camera_controller(ProjectedComponentId::Author(main))?;
+        }
         Ok(result)
     }
     pub fn source(&self) -> &Arc<SceneResourceSnapshot> {
@@ -183,6 +191,7 @@ impl RuntimeSceneState {
         self.clock.playing
     }
     pub fn pause(&mut self) {
+        self.cancel_camera_input();
         self.clock.playing = false;
     }
     pub fn resume(&mut self) {
@@ -212,6 +221,9 @@ impl RuntimeSceneState {
         value: SceneTransform,
     ) -> Result<bool, String> {
         value.validate().map_err(|e| e.to_string())?;
+        if self.camera_owns_transform(id) {
+            return Err("相机Transform由启用的控制器持有".into());
+        }
         if self.get_transform(id)? == value {
             return Ok(false);
         }
@@ -376,6 +388,10 @@ impl RuntimeSceneState {
                     a.advance(elapsed).map_err(|e| e.to_string())?;
                 }
             }
+            if candidate.camera_controller.is_some() {
+                candidate.resample()?;
+                candidate.update_camera_controller(elapsed, None)?;
+            }
             Ok(true)
         })
     }
@@ -443,6 +459,8 @@ impl RuntimeSceneState {
             // bounds are only consumed by explicit editor viewport fitting.
             false,
         )?;
+        self.apply_camera_optics();
+        self.validate_camera_driver_projection()?;
         Ok(())
     }
     /// Payload-only refresh. It cannot reseed a phase or replace a frozen source.

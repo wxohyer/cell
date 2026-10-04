@@ -1,8 +1,11 @@
+#[path = "support/current.rs"]
+mod current;
+use current::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 use blueprint_editor::{
     BlueprintEditor, BlueprintProjectAdapter, NodeId, NodeProperty, NodeTemplate, PrintStringColor,
-    copy_blueprint_fragment,
+    StandaloneBehaviorHost, attachment_authoring, copy_blueprint_fragment, decode_program,
 };
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectErrorCode};
@@ -31,7 +34,7 @@ fn request(
 ) -> SemanticActionRequest {
     SemanticActionRequest {
         request_id: SequenceIdGenerator::new(500).generate(),
-        target: reference(asset, "blueprint.graph", "graph/main"),
+        target: reference(asset, "blueprint.graph", &fixture_graph().graph_path()),
         operation: name(operation),
         arguments,
         expected_revision: Some(0),
@@ -57,7 +60,7 @@ fn node_arguments(asset: AssetId, nodes: &[NodeId]) -> BTreeMap<SemanticName, Se
                     SemanticValue::Reference(Box::new(reference(
                         asset,
                         "blueprint.node",
-                        &format!("graph/main/node/{id}"),
+                        &format!("{}/nodes/{id}", fixture_graph().graph_path()),
                     )))
                 })
                 .collect(),
@@ -66,12 +69,12 @@ fn node_arguments(asset: AssetId, nodes: &[NodeId]) -> BTreeMap<SemanticName, Se
 }
 
 #[test]
-fn fragment_round_trips_every_legacy_template_and_format_pin_inventory() {
+fn fragment_round_trips_every_basic_template_and_format_pin_inventory() {
     let adapter = BlueprintProjectAdapter::new();
     let asset = SequenceIdGenerator::new(100).generate();
     for count in [1, 2, 8] {
         let mut source = BlueprintEditor::new();
-        for (index, template) in NodeTemplate::LEGACY_ALL.into_iter().enumerate() {
+        for (index, template) in NodeTemplate::BASIC_ALL.into_iter().enumerate() {
             let id = source.add_node(template, Vec2::new(index as f32 * 100., 12.));
             if template == NodeTemplate::FormatText {
                 assert!(source.set_format_text_arguments(id, count));
@@ -99,7 +102,7 @@ fn fragment_round_trips_every_legacy_template_and_format_pin_inventory() {
         let applied = adapter
             .apply_action(
                 asset,
-                &adapter.create_document(asset).unwrap(),
+                &adapter.encode(&BlueprintEditor::new()).unwrap(),
                 0,
                 &request(asset, "blueprint.fragment_paste", paste_arguments(payload)),
             )
@@ -266,7 +269,7 @@ fn batch_delete_validates_every_full_reference_before_mutation() {
 }
 
 #[test]
-fn batch_duplicate_and_legacy_clone_generate_fresh_dynamic_pin_identities() {
+fn batch_duplicate_and_single_clone_generate_fresh_dynamic_pin_identities() {
     let adapter = BlueprintProjectAdapter::new();
     let asset = SequenceIdGenerator::new(400).generate();
     let mut source = BlueprintEditor::new();
@@ -280,7 +283,11 @@ fn batch_duplicate_and_legacy_clone_generate_fresh_dynamic_pin_identities() {
     ] {
         let mut action = request(asset, operation, node_arguments(asset, &[id]));
         if operation == "blueprint.node_clone" {
-            action.target = reference(asset, "blueprint.node", &format!("graph/main/node/{id}"));
+            action.target = reference(
+                asset,
+                "blueprint.node",
+                &format!("{}/nodes/{id}", fixture_graph().graph_path()),
+            );
             action.arguments = BTreeMap::from([
                 (name("blueprint.position_x"), SemanticValue::Number(64.)),
                 (name("blueprint.position_y"), SemanticValue::Number(96.)),
@@ -468,10 +475,26 @@ fn group_move_validates_all_targets_and_changes_only_the_requested_positions() {
         graph.node(c).unwrap().position
     );
     assert_eq!(changed.connections, graph.connections);
-    assert_eq!(result.diff.changes.len(), 4);
-    assert_eq!(result.reverse_diff.changes.len(), 4);
-    let before_snapshot = adapter.query_snapshot(asset, &before, 0).unwrap();
-    let after_snapshot = adapter.query_snapshot(asset, &result.bytes, 1).unwrap();
+    assert_eq!(result.diff.changes.len(), 6);
+    assert_eq!(result.reverse_diff.changes.len(), 6);
+    let before_doc = decode_program(&before).unwrap();
+    let after_doc = decode_program(&result.bytes).unwrap();
+    let before_snapshot = attachment_authoring::shared_attachment_snapshot(
+        asset.into_raw(),
+        0,
+        Some(&before_doc.attachment),
+        None,
+        &StandaloneBehaviorHost,
+    )
+    .unwrap();
+    let after_snapshot = attachment_authoring::shared_attachment_snapshot(
+        asset.into_raw(),
+        1,
+        Some(&after_doc.attachment),
+        None,
+        &StandaloneBehaviorHost,
+    )
+    .unwrap();
     assert_eq!(
         result.diff,
         cell_semantics::diff_complete_snapshots(&before_snapshot, &after_snapshot).unwrap()

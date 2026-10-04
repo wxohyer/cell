@@ -15,11 +15,11 @@ pub struct WebProjectWriteLease {
 
 impl WebProjectWriteLease {
     pub async fn acquire(project: ProjectId) -> Result<Self, WebProjectLeaseError> {
-        Self::acquire_named(project, &format!("cell-project-write:{project}")).await
+        Self::acquire_named(project, &format!("cell-baseline-1-project-write:{project}")).await
     }
 
     pub(crate) async fn acquire_index(project: ProjectId) -> Result<Self, WebProjectLeaseError> {
-        Self::acquire_named(project, "cell-project-index-write").await
+        Self::acquire_named(project, "cell-baseline-1-project-index-write").await
     }
 
     async fn acquire_named(project: ProjectId, name: &str) -> Result<Self, WebProjectLeaseError> {

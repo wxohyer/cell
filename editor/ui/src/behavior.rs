@@ -37,12 +37,8 @@ pub fn event_handler_entry(
     host_event: &str,
     target: Option<UiNodeId>,
 ) -> Option<(blueprint_editor::GraphTarget, blueprint_editor::NodeId)> {
-    let (definition, slot) = if let Some(attachment) = document.attachment.as_ref() {
-        (attachment.inline_definition()?, &attachment.slot)
-    } else {
-        let behavior = document.behavior.as_ref()?;
-        (&behavior.definition, &behavior.slot)
-    };
+    let attachment = document.attachment.as_ref()?;
+    let (definition, slot) = (attachment.inline_definition()?, &attachment.slot);
     entry_from_parts(definition, slot, host_event, target)
 }
 pub fn event_handler_entry_resolved(
@@ -102,7 +98,6 @@ pub fn event_reuse_paths(
         .attachment
         .as_ref()
         .and_then(|a| a.inline_definition())
-        .or_else(|| document.behavior.as_ref().map(|b| &b.definition))
     else {
         return Vec::new();
     };
@@ -435,18 +430,6 @@ pub fn event_capabilities(document: &LayoutDocument, target: Option<UiNodeId>) -
                     (
                         "behavior.requires_target".parse().unwrap(),
                         SemanticValue::Bool(target.is_some()),
-                    ),
-                    (
-                        "behavior.required_schema".parse().unwrap(),
-                        SemanticValue::Integer(4),
-                    ),
-                    (
-                        "behavior.required_epoch".parse().unwrap(),
-                        SemanticValue::Integer(8),
-                    ),
-                    (
-                        "behavior.needs_migration".parse().unwrap(),
-                        SemanticValue::Bool(document.schema_version < 4),
                     ),
                     (
                         "behavior.runtime_supported".parse().unwrap(),

@@ -1,0 +1,43 @@
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/shared)
+   Compiling eui_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_project)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/ui)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/effect_runtime)
+   Compiling resource_browser v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/resource_browser)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/blueprint)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene_view)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/ui)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/app/cell_editor)
+warning: unused import: `scene_editor_frontend::scene_execution`
+  --> app/cell_editor/src/lib.rs:65:5
+   |
+65 | use scene_editor_frontend::scene_execution;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `scene_editor_frontend::scene_execution_view`
+  --> app/cell_editor/src/lib.rs:66:5
+   |
+66 | use scene_editor_frontend::scene_execution_view;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `owner` is never used
+  --> app/cell_editor/src/run_compile.rs:95:4
+   |
+95 | fn owner(
+   |    ^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: `cell_editor` (lib test) generated 3 warnings (run `cargo fix --lib -p cell_editor --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 25.02s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-723f2a8e92246932)
+
+running 2 tests
+test runtime_scene_host::tests::direct_symbolic_camera_pose_analysis_checks_full_owner_entity_and_object_kind ... ok
+test runtime_scene_host::tests::camera_pose_preflight_reports_direct_write_conflict_before_runtime_start_and_allows_disabled_controller ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 726 filtered out; finished in 0.05s
+

@@ -1,3 +1,4 @@
+#![cfg(not(target_arch = "wasm32"))]
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyId, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
 use cell_project::{
@@ -435,21 +436,7 @@ fn operation_and_atomic_write_failures_preserve_old_state_after_reopen() {
 }
 
 #[test]
-fn experimental_delta_journal_is_disabled_on_memory_storage() {
-    pollster::block_on(async {
-        let mut fixture = Fixture::new(HistoryLimits::default()).await;
-        let error = fixture.session.enable_delta_journal().await.unwrap_err();
-        assert!(matches!(
-            error,
-            cell_project::ProjectResourceSessionError::Command(error)
-                if error.code == ProjectErrorCode::Unsupported
-        ));
-        assert!(!fixture.session.delta_journal_enabled());
-    });
-}
-
-#[test]
-fn disabled_journal_keeps_managed_desktop_commands_and_reopen_working() {
+fn managed_desktop_commands_and_reopen_use_current_publication() {
     pollster::block_on(async {
         let directory = tempfile::tempdir().unwrap();
         let mut ids = SequenceIdGenerator::new(410_000);
@@ -480,9 +467,6 @@ fn disabled_journal_keeps_managed_desktop_commands_and_reopen_working() {
         )
         .await
         .unwrap();
-        assert!(matches!(session.enable_delta_journal().await,
-            Err(cell_project::ProjectResourceSessionError::Command(error))
-            if error.code == ProjectErrorCode::Unsupported));
         let request = ProjectCommandRequest {
             command_id: ids.generate(),
             expected_revision: session.revision(),
@@ -505,7 +489,7 @@ fn disabled_journal_keeps_managed_desktop_commands_and_reopen_working() {
             .mount(StorageScheme::Project, directory.path())
             .build()
             .unwrap();
-        let mut reopened = ProjectResourceSession::open(
+        let reopened = ProjectResourceSession::open(
             reopened_storage,
             ProjectAccessMode::Writable,
             SequenceIdGenerator::new(412_000),
@@ -513,8 +497,6 @@ fn disabled_journal_keeps_managed_desktop_commands_and_reopen_working() {
         )
         .await
         .unwrap();
-        assert!(!reopened.delta_journal_enabled());
-        assert!(reopened.enable_delta_journal().await.is_err());
         assert!(
             !directory
                 .path()
@@ -536,7 +518,7 @@ fn untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis() {
         let directory = tempfile::tempdir().unwrap();
         let mut ids = SequenceIdGenerator::new(420_000);
         let project = ids.generate::<ProjectId>();
-        let principal = PrincipalContext::new(ids.generate());
+        let _principal = PrincipalContext::new(ids.generate());
         let catalog = ResourceCatalog::new(project, "Replay Journal");
         let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
         let precondition = BlobId::for_bytes(&serde_json::to_vec(&state).unwrap());
@@ -595,7 +577,7 @@ fn untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis() {
             .mount(StorageScheme::Project, directory.path())
             .build()
             .unwrap();
-        let mut reopened = ProjectResourceSession::open(
+        let reopened = ProjectResourceSession::open(
             storage,
             ProjectAccessMode::Writable,
             SequenceIdGenerator::new(422_000),
@@ -611,10 +593,6 @@ fn untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis() {
             .join(cell_project::publication::PROJECT_HEAD_PATH);
         let journal_before = std::fs::read(&journal_path).unwrap();
         let head_before = std::fs::read(&head_path).unwrap();
-        assert!(reopened.enable_delta_journal().await.is_err());
-        assert!(matches!(reopened.recover_delta_journal(&principal).await,
-            Err(cell_project::ProjectResourceSessionError::Command(error))
-            if error.code == ProjectErrorCode::Unsupported));
         assert_eq!(reopened.revision().value(), 0);
         assert!(!reopened.state().folders.contains(&path));
         assert_eq!(std::fs::read(&journal_path).unwrap(), journal_before);

@@ -71,7 +71,8 @@ impl CellEditor {
         };
         if !self.scene_parameter_target_valid(&action) {
             self.scene_parameter_draft = None;
-            self.scene_parameter_blocked = self.scene_ui.parameter_pointer_down();
+            self.scene_ui.cancel_parameter_interaction();
+            self.scene_parameter_blocked = self.scene_ui.parameter_editing();
             self.editor_documents.set_scene_parameter_preview(None);
         }
     }
@@ -80,11 +81,59 @@ impl CellEditor {
         let Some(action) = self.scene_ui.parameter_action(ui_action) else {
             return false;
         };
+        match action.intent {
+            ParameterIntent::BeginEdit => {
+                self.scene_parameter_blocked = false;
+                if !self.scene_parameter_target_valid(&action) {
+                    self.scene_ui.cancel_parameter_interaction();
+                    self.scene_parameter_blocked = true;
+                    return true;
+                }
+                if !self
+                    .scene_parameter_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.matches(&action))
+                {
+                    self.scene_parameter_draft = Some(Draft::from_action(&action));
+                }
+                return true;
+            }
+            ParameterIntent::CommitEdit => {
+                if self
+                    .scene_parameter_draft
+                    .as_ref()
+                    .is_some_and(|draft| !draft.matches(&action))
+                {
+                    self.scene_parameter_draft = None;
+                    self.scene_ui.cancel_parameter_interaction();
+                    self.editor_documents.set_scene_parameter_preview(None);
+                    self.scene_parameter_blocked = true;
+                    self.apply_project_outcome(crate::scene_ui::status(
+                        "参数编辑的目标或版本已变化，本次确认已取消",
+                    ));
+                    return true;
+                }
+                self.scene_ui.mark_parameter_commit();
+                self.finish_scene_parameters();
+                return true;
+            }
+            ParameterIntent::CancelEdit => {
+                self.scene_parameter_draft = None;
+                self.scene_parameter_blocked = false;
+                self.scene_ui.cancel_parameter_interaction();
+                self.editor_documents.set_scene_parameter_preview(None);
+                self.scene_ui
+                    .cancel_parameter_widgets(&mut self.declarative);
+                return true;
+            }
+            _ => {}
+        }
         if self.scene_parameter_blocked {
             return true;
         }
         if action.intent == ParameterIntent::ViewCamera {
             self.scene_parameter_draft = None;
+            self.scene_ui.cancel_parameter_interaction();
             let valid = self
                 .project_controller
                 .scene_snapshot()
@@ -137,6 +186,7 @@ impl CellEditor {
                     .is_some_and(|curve| curve.point_ids().contains(&point));
             if valid {
                 self.scene_parameter_draft = None;
+                self.scene_ui.cancel_parameter_interaction();
                 self.editor_documents.set_scene_parameter_preview(None);
                 self.editor_documents
                     .select_scene_curve_control_point(Some((action.component, point)));
@@ -167,6 +217,7 @@ impl CellEditor {
                     .is_some_and(|curve| !curve.point_ids().is_empty());
             if valid {
                 self.scene_parameter_draft = None;
+                self.scene_ui.cancel_parameter_interaction();
                 self.editor_documents.set_scene_parameter_preview(None);
                 self.editor_documents
                     .set_scene_curve_control_mode(action.component, enabled);
@@ -180,13 +231,16 @@ impl CellEditor {
         }
         if !self.scene_parameter_target_valid(&action) {
             self.scene_parameter_draft = None;
+            self.scene_ui.cancel_parameter_interaction();
             self.editor_documents.set_scene_parameter_preview(None);
-            self.scene_parameter_blocked = self.scene_ui.parameter_pointer_down();
+            self.scene_parameter_blocked = self.scene_ui.parameter_editing();
             self.apply_project_outcome(crate::scene_ui::status("场景参数目标已变化，请重新输入"));
             return true;
         }
         if action.intent == ParameterIntent::SetMainCamera {
             self.scene_parameter_draft = None;
+            self.scene_ui.cancel_parameter_interaction();
+            self.editor_documents.set_scene_parameter_preview(None);
             let outcome = self.project_controller.scene_submit_edit(
                 SceneEditRequest::SetMainCamera {
                     camera: Some(action.component),
@@ -198,6 +252,33 @@ impl CellEditor {
             return true;
         }
         let discrete = match action.intent {
+            ParameterIntent::AddCamera => Some((
+                SceneEditRequest::AddCamera {
+                    entity: action.entity,
+                    camera: SceneCamera::perspective_default(),
+                },
+                "添加相机组件",
+            )),
+            ParameterIntent::AddCameraController(kind) => Some((
+                SceneEditRequest::AddCameraController {
+                    entity: action.entity,
+                    config: kind.default_config(),
+                },
+                "添加相机控制器",
+            )),
+            ParameterIntent::ReplaceCameraController(kind) => Some((
+                SceneEditRequest::ReplaceCameraController {
+                    component: action.component,
+                    config: kind.default_config(),
+                },
+                "替换相机控制器",
+            )),
+            ParameterIntent::RemoveComponent => Some((
+                SceneEditRequest::RemoveComponent {
+                    component: action.component,
+                },
+                "移除组件",
+            )),
             ParameterIntent::MakeCurveEditable => Some((
                 SceneEditRequest::MakeCurveEditable {
                     component: action.component,
@@ -215,6 +296,7 @@ impl CellEditor {
         };
         if let Some((request, label)) = discrete {
             self.scene_parameter_draft = None;
+            self.scene_ui.cancel_parameter_interaction();
             self.editor_documents.set_scene_parameter_preview(None);
             let outcome = self
                 .project_controller
@@ -224,7 +306,7 @@ impl CellEditor {
         }
         let mut draft = match self.scene_parameter_draft.take() {
             Some(draft) if draft.matches(&action) => draft,
-            Some(_) if self.scene_ui.parameter_pointer_down() => {
+            Some(_) if self.scene_ui.parameter_editing() => {
                 self.scene_parameter_blocked = true;
                 self.editor_documents.set_scene_parameter_preview(None);
                 self.apply_project_outcome(crate::scene_ui::status(
@@ -234,6 +316,20 @@ impl CellEditor {
             }
             _ => Draft::from_action(&action),
         };
+        let number_update = matches!(ui_action.value, eui::UiActionValue::Number(_));
+        let continuous_color = matches!(
+            ui_action.value,
+            eui::UiActionValue::Color {
+                source: Some(
+                    eui::widgets::UiColorSource::Palette
+                        | eui::widgets::UiColorSource::Hue
+                        | eui::widgets::UiColorSource::Alpha
+                ),
+                ..
+            }
+        );
+        let confirm_scalar =
+            !number_update && !continuous_color && ui_action.kind != eui::UiActionKind::Completed;
         let mut candidate = draft.candidate.clone();
         match apply_intent(&mut candidate, action.intent) {
             Ok(()) => {
@@ -270,6 +366,10 @@ impl CellEditor {
                 self.scene_parameter_draft = Some(draft);
             }
         }
+        if confirm_scalar {
+            self.scene_ui.mark_parameter_commit();
+            self.finish_scene_parameters();
+        }
         true
     }
 
@@ -298,28 +398,19 @@ impl CellEditor {
             && self.project_controller.scene_edit_ready()
             && self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_author_operation()
-            && !self.scene_ui.parameter_cancelled()
     }
 
     pub(super) fn finish_scene_parameters(&mut self) -> bool {
-        if self.scene_ui.parameter_cancelled() {
-            self.scene_parameter_draft = None;
-            self.editor_documents.set_scene_parameter_preview(None);
-            self.scene_parameter_blocked |= self.scene_ui.parameter_pointer_down();
+        if !self.scene_ui.take_parameter_commit() {
             return false;
         }
         if self.scene_parameter_blocked {
             self.scene_parameter_draft = None;
             self.editor_documents.set_scene_parameter_preview(None);
-            if !self.scene_ui.parameter_pointer_down() {
-                self.scene_parameter_blocked = false;
-            }
-            return false;
-        }
-        if self.scene_ui.parameter_pointer_down() {
             return false;
         }
         let Some(draft) = self.scene_parameter_draft.take() else {
+            self.scene_ui.cancel_parameter_interaction();
             return false;
         };
         if !draft.invalid_controls.is_empty() {
@@ -327,6 +418,7 @@ impl CellEditor {
             return false;
         }
         if draft.original == draft.candidate {
+            self.scene_ui.cancel_parameter_interaction();
             self.editor_documents.set_scene_parameter_preview(None);
             return false;
         }
@@ -338,13 +430,16 @@ impl CellEditor {
             intent: ParameterIntent::SetMainCamera,
         };
         if !self.scene_parameter_target_valid(&action) {
+            self.scene_ui.cancel_parameter_interaction();
             self.editor_documents.set_scene_parameter_preview(None);
             self.apply_project_outcome(crate::scene_ui::status("场景参数版本已变化，修改未提交"));
             return true;
         }
         let Some((request, label)) = request_for(draft.component, draft.candidate) else {
+            self.scene_ui.cancel_parameter_interaction();
             return false;
         };
+        self.scene_ui.cancel_parameter_interaction();
         let outcome = self
             .project_controller
             .scene_submit_edit(request, label, false);
@@ -358,6 +453,16 @@ impl CellEditor {
 
 fn apply_intent(kind: &mut SceneComponentKind, intent: ParameterIntent) -> Result<(), String> {
     match intent {
+        ParameterIntent::BeginEdit | ParameterIntent::CommitEdit | ParameterIntent::CancelEdit => {
+            return Err("编辑生命周期不属于参数值".into());
+        }
+        ParameterIntent::Controller(intent) => {
+            return scene_editor_frontend::inspector_camera_controller::apply_intent(kind, intent);
+        }
+        ParameterIntent::AddCamera
+        | ParameterIntent::AddCameraController(_)
+        | ParameterIntent::ReplaceCameraController(_)
+        | ParameterIntent::RemoveComponent => return Err("组件管理不属于参数草稿".into()),
         ParameterIntent::Parametric(intent) => {
             return scene_editor_frontend::inspector_parametric::apply_parametric_intent(
                 kind, intent,
@@ -492,6 +597,13 @@ fn request_for(
     component: SceneComponentId,
     kind: SceneComponentKind,
 ) -> Option<(SceneEditRequest, &'static str)> {
+    if let Some(config) = cell_3d::camera_controller::CameraControllerConfig::from_component(&kind)
+    {
+        return Some((
+            SceneEditRequest::SetCameraController { component, config },
+            "修改相机控制器",
+        ));
+    }
     if let Some(mesh) = cell_3d::parametric::ParametricMesh::from_component(&kind) {
         return Some((
             SceneEditRequest::SetParametricMesh { component, mesh },

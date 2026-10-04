@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AssetId, AssetRevisionId, BlobId, ProjectCheckpointId, ProjectId, ResourceError};
 
-pub const CATALOG_SCHEMA_VERSION: u32 = 2;
+pub const CATALOG_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -120,6 +120,7 @@ pub struct ProjectCheckpoint {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceCatalog {
+    pub format_generation: String,
     pub schema_version: u32,
     pub project_id: ProjectId,
     pub project_name: String,
@@ -148,6 +149,7 @@ impl ResourceCatalog {
     pub fn new(project_id: ProjectId, name: impl Into<String>) -> Self {
         let now = Utc::now();
         Self {
+            format_generation: crate::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: CATALOG_SCHEMA_VERSION,
             project_id,
             project_name: name.into(),

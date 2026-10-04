@@ -41,7 +41,7 @@ fn add_renderer(
             entity,
             SceneComponentKind::MeshRenderer {
                 model,
-                materials: Vec::new(),
+
                 material_bindings: Vec::new(),
                 cast_shadows: true,
                 receive_shadows: false,
@@ -784,42 +784,15 @@ fn model_material_slots_resolve_by_local_id_and_preserve_exact_resource_pins() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_errors() {
-    let mut ids = SequenceIdGenerator::new(870_000);
+fn skinned_renderer_requires_a_valid_current_model_skeleton() {
     let mut f = ModelFixture::new(triangle());
-    let SceneComponentKind::MeshRenderer { materials, .. } =
-        &mut f.scene.components.get_mut(&f.component).unwrap().kind
-    else {
-        panic!()
-    };
-    materials.push(ids.generate());
-    assert!(
-        matches!(project_static_scene(&f.scene, &f.resources, ProjectionLimits::default(), &|| false), Err(ProjectionError::LegacyMaterials(ProjectedComponentId::Author(id))) if id == f.component)
-    );
     f.scene.components.get_mut(&f.component).unwrap().kind =
         SceneComponentKind::SkinnedMeshRenderer {
             model: f.model.asset,
-            materials: vec![],
             skin: None,
         };
     assert!(
-        matches!(project_static_scene(&f.scene, &f.resources, ProjectionLimits::default(), &|| false), Err(ProjectionError::SkinnedRenderer(ProjectedComponentId::Author(id))) if id == f.component)
-    );
-    let mut f = PrefabFixture::new(1);
-    let root = f.roots[0];
-    let component = instance_component(&f.scene, root);
-    let SceneComponentKind::PrefabInstance { overrides, .. } =
-        &mut f.scene.components.get_mut(&component).unwrap().kind
-    else {
-        panic!()
-    };
-    overrides.push(PrefabOverride {
-        local_key: "root".into(),
-        property_path: "transform.translation.x".into(),
-        value: SceneValue::Number(1.),
-    });
-    assert!(
-        matches!(project_static_scene(&f.scene, &f.resources, ProjectionLimits::default(), &|| false), Err(ProjectionError::UnsupportedOverrides(id)) if id == root)
+        matches!(project_static_scene(&f.scene,&f.resources,ProjectionLimits::default(),&||false),Err(ProjectionError::SkinnedRenderer(ProjectedComponentId::Author(id))) if id==f.component)
     );
 }
 
@@ -834,7 +807,7 @@ fn invalid_stable_slots_never_silently_render_as_inherited_materials() {
     };
     let mut direct = ModelFixture::new(triangle());
     let inherited = direct.project();
-    direct.scene = direct.scene.migrate_material_bindings().unwrap().unwrap();
+    direct.scene = direct.scene.clone();
     assert_eq!(direct.project(), inherited);
     let SceneComponentKind::MeshRenderer {
         material_bindings, ..
@@ -867,7 +840,7 @@ fn invalid_stable_slots_never_silently_render_as_inherited_materials() {
             _ => None,
         })
         .unwrap();
-    instance.scene = instance.scene.migrate_material_bindings().unwrap().unwrap();
+    instance.scene = instance.scene.clone();
     let id = instance_component(&instance.scene, instance.roots[0]);
     let SceneComponentKind::PrefabInstance {
         material_bindings, ..
@@ -893,11 +866,7 @@ fn invalid_stable_slots_never_silently_render_as_inherited_materials() {
             .get_mut(&definition.prefab.asset)
             .unwrap(),
     );
-    stored.document = stored
-        .document
-        .migrate_material_bindings()
-        .unwrap()
-        .unwrap();
+    stored.document = stored.document.clone();
     for component in stored.document.scene.components.values_mut() {
         if let SceneComponentKind::MeshRenderer {
             model,
@@ -1425,53 +1394,140 @@ fn runtime_prefab_local_transform_active_and_target_validation_are_instance_scop
 }
 
 #[test]
-fn runtime_transform_and_active_apply_to_gaussians_punctual_lights_and_geometry_together() {
-    let mut f = ModelFixture::new(triangle());
-    f.scene.schema_version = SCENE_GAUSSIAN_SCHEMA_VERSION;
-    let mut ids = SequenceIdGenerator::new(992_000);
-    let gaussian = version(&mut ids);
-    f.resources.gaussians.insert(gaussian.asset, gaussian);
-    f.scene
-        .add_component(
-            &mut ids,
-            f.entity,
-            SceneComponentKind::GaussianRenderer {
-                source: gaussian.asset,
-            },
-        )
-        .unwrap();
-    f.scene
-        .add_component(
-            &mut ids,
-            f.entity,
-            SceneComponentKind::PunctualLight {
-                light: cell_3d::light::PunctualLight::Point {
-                    color_linear: [1.; 3],
-                    intensity_candela: 1.,
-                    range_meters: Some(5.),
+fn runtime_transform_and_active_apply_to_gaussians_canonical_lights_and_geometry_together() {
+    for light in [
+        SceneComponentKind::PointLight(cell_3d::light::PointLight {
+            color_linear: [1.; 3],
+            intensity_candela: 1.,
+            range_meters: Some(5.),
+        }),
+        SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+            color_linear: [1.; 3],
+            illuminance_lux: 10.,
+        }),
+        SceneComponentKind::SpotLight(cell_3d::light::SpotLight {
+            color_linear: [1.; 3],
+            intensity_candela: 2.,
+            range_meters: Some(6.),
+            inner_cone_angle_rad: 0.,
+            outer_cone_angle_rad: 0.5,
+        }),
+    ] {
+        let mut f = ModelFixture::new(triangle());
+        f.scene.schema_version = SCENE_DOCUMENT_SCHEMA_VERSION;
+        let mut ids = SequenceIdGenerator::new(992_000);
+        let gaussian = version(&mut ids);
+        f.resources.gaussians.insert(gaussian.asset, gaussian);
+        f.scene
+            .add_component(
+                &mut ids,
+                f.entity,
+                SceneComponentKind::GaussianRenderer {
+                    source: gaussian.asset,
                 },
+            )
+            .unwrap();
+        f.scene.add_component(&mut ids, f.entity, light).unwrap();
+        let key = ProjectedEntityId::Author(f.entity);
+        let mut o = RuntimeProjectionOverrides::default();
+        o.transforms.insert(
+            key,
+            SceneTransform {
+                translation: [6., 7., 8.],
+                ..Default::default()
             },
+        );
+        let p = project_runtime_scene(&f.scene, &f.resources, &o, Default::default(), &|| false)
+            .unwrap();
+        near(p.gaussians[0].world.transform_point([0.; 3]), [6., 7., 8.]);
+        near(p.lights[0].world.transform_point([0.; 3]), [6., 7., 8.]);
+        near(p.draws[0].world.transform_point([0.; 3]), [6., 7., 8.]);
+        o.active.insert(key, false);
+        let p = project_runtime_scene(&f.scene, &f.resources, &o, Default::default(), &|| false)
+            .unwrap();
+        assert!(p.gaussians.is_empty());
+        assert!(p.lights.is_empty());
+        assert!(p.draws.is_empty());
+        assert!(p.bounds.is_none());
+    }
+}
+
+#[test]
+fn mixed_canonical_scene_lights_obey_global_active_budget_without_truncation_or_author_changes() {
+    use cell_3d::light::{DirectionalLight, MAX_PUNCTUAL_LIGHTS, PointLight, SpotLight};
+    let mut scene = SceneDocument::new("Canonical light budget");
+    let mut ids = SequenceIdGenerator::new(993_000);
+    for index in 0..MAX_PUNCTUAL_LIGHTS {
+        let entity = scene
+            .create_entity(&mut ids, None, format!("Light {index}"))
+            .unwrap();
+        let kind = match index % 3 {
+            0 => SceneComponentKind::PointLight(PointLight {
+                color_linear: [1.; 3],
+                intensity_candela: 1.,
+                range_meters: None,
+            }),
+            1 => SceneComponentKind::DirectionalLight(DirectionalLight {
+                color_linear: [1.; 3],
+                illuminance_lux: 2.,
+            }),
+            _ => SceneComponentKind::SpotLight(SpotLight {
+                color_linear: [1.; 3],
+                intensity_candela: 3.,
+                range_meters: None,
+                inner_cone_angle_rad: 0.,
+                outer_cone_angle_rad: 0.5,
+            }),
+        };
+        scene.add_component(&mut ids, entity, kind).unwrap();
+    }
+    let resources = SceneProjectionResources::default();
+    let before = scene.clone();
+    let projection =
+        project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
+    assert_eq!(projection.lights.len(), MAX_PUNCTUAL_LIGHTS);
+    assert_eq!(scene, before);
+    assert!(
+        projection
+            .lights
+            .iter()
+            .any(|v| matches!(v.light, cell_3d::light::PunctualLight::Spot { .. }))
+    );
+    let extra = scene
+        .create_entity(&mut ids, None, "Inactive extra light")
+        .unwrap();
+    scene
+        .add_component(
+            &mut ids,
+            extra,
+            SceneComponentKind::PointLight(PointLight {
+                color_linear: [1.; 3],
+                intensity_candela: 4.,
+                range_meters: None,
+            }),
         )
         .unwrap();
-    let key = ProjectedEntityId::Author(f.entity);
-    let mut o = RuntimeProjectionOverrides::default();
-    o.transforms.insert(
-        key,
-        SceneTransform {
-            translation: [6., 7., 8.],
-            ..Default::default()
-        },
+    scene.entities.get_mut(&extra).unwrap().active = false;
+    let before = scene.clone();
+    assert_eq!(
+        project_static_scene(&scene, &resources, Default::default(), &|| false)
+            .unwrap()
+            .lights
+            .len(),
+        MAX_PUNCTUAL_LIGHTS
     );
-    let p =
-        project_runtime_scene(&f.scene, &f.resources, &o, Default::default(), &|| false).unwrap();
-    near(p.gaussians[0].world.transform_point([0.; 3]), [6., 7., 8.]);
-    near(p.lights[0].world.transform_point([0.; 3]), [6., 7., 8.]);
-    near(p.draws[0].world.transform_point([0.; 3]), [6., 7., 8.]);
-    o.active.insert(key, false);
-    let p =
-        project_runtime_scene(&f.scene, &f.resources, &o, Default::default(), &|| false).unwrap();
-    assert!(p.gaussians.is_empty());
-    assert!(p.lights.is_empty());
-    assert!(p.draws.is_empty());
-    assert!(p.bounds.is_none());
+    let mut overrides = RuntimeProjectionOverrides::default();
+    overrides
+        .active
+        .insert(ProjectedEntityId::Author(extra), true);
+    assert!(matches!(
+        project_runtime_scene(&scene, &resources, &overrides, Default::default(), &|| {
+            false
+        }),
+        Err(ProjectionError::Budget("scene lights"))
+    ));
+    assert_eq!(
+        scene, before,
+        "over-budget runtime projection leaves the entire author graph intact"
+    );
 }

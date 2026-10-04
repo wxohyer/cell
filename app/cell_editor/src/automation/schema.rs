@@ -93,7 +93,7 @@ fn defs() -> Map<String, Value> {
         "HandlerId".into(),
         typed_id::<blueprint_editor::HandlerId>(),
     );
-    d.insert("GraphTarget".into(),json!({"oneOf":[{"const":"LegacyMain"},object(json!({"Definition":object(json!({"definition":reference("DefinitionId"),"graph":reference("GraphId")}),&["definition","graph"])}),&["Definition"])],"description":"LegacyMain is schema-2 standalone compatibility only; embedded hosts require the full Definition/Graph identity."}));
+    d.insert("GraphTarget".into(),object(json!({"Definition":object(json!({"definition":reference("DefinitionId"),"graph":reference("GraphId")}),&["definition","graph"])}),&["Definition"]));
     d.insert("GraphAddress".into(),object(json!({"project":reference("ProjectId"),"owner":reference("AssetId"),"target":reference("GraphTarget")}),&["project","owner","target"]));
     d.insert("UiNodeId".into(), typed_id::<ui_editor::UiNodeId>());
     d.insert(
@@ -211,11 +211,6 @@ fn defs() -> Map<String, Value> {
             "commit_working_copy",
             json!({"asset":reference("AssetId"),"message":{"type":"string"}}),
             &["asset", "message"],
-        ),
-        command(
-            "migrate_domains",
-            json!({"assets":array(reference("AssetId"))}),
-            &["assets"],
         ),
         command(
             "create_checkpoint",
@@ -470,7 +465,7 @@ fn program_inventory() -> Value {
         "host_author_inventory":blueprint_editor::behavior::host_operation_inventory(&specs).expect("formal built-in Host signatures"),
         "host_support":{"catalog_is_runtime_availability":false,"status":"registered_host_required", "requirement":"M4-M6 UI/Scene/Animator Hosts are installed by the application; compiler/runtime still validate exact operation/version/kind/signature against the selected registered Host. Use current document behavior.host_operations; a static ABI alone does not guarantee availability."},
         "author_route":{"create":"ApplySemanticAction / blueprint.node_create using the discovered graph affordance and template kind", "configure":"ApplySemanticAction / blueprint.property_set with blueprint.property_name: Text and blueprint.property_value: SemanticValue on the complete node reference", "refresh":"After successful configuration, query new pins and complete identities before blueprint.connect; dynamic signatures are authoritative and incompatible existing edges cause NeedsRebind, never silently removed.", "receipt":"prepare, review, apply then operation.ack for each determinate terminal receipt"},
-        "compatibility":{"program_features_minimum_project_epoch":9,"embedded_behavior_minimum_project_epoch":8,"reuse_features_minimum_project_epoch":11,"reuse_operation_intent_version":9,"event_outputs_minimum_project_epoch":13,"event_outputs_migration_intent_version":11,"ui_schema_version":5,"blueprint_schema_version":4,"light_camera_minimum_project_epoch":15,"scene_schema_version":8,"prefab_schema_version":8,"legacy":"The original 17 templates retain LegacyMain support. Definition declarations and M3 program templates require definition context; no silent format upgrade. Use formal domain migration review when NeedsMigration is returned."},
+        "formats":crate::format_registry::current_inventory(),
         "execution_budget":{"steps_per_invocation":budget.steps,"call_depth":budget.depth,"retained_bytes_per_invocation":budget.retained_bytes,"single_value_bytes":budget.value_bytes,"scope":"Shared across Yield, suspension, resume and child calls; scheduler slices never reset these limits."},
         "value_identity":"Live object handles carry run/owner/object category/generation; resource values carry frozen project/resource/version identity. Object or UUID strings are not live handles. Bindings resolve inside the registered instance.",
         "runtime_contract":"Effects require flow activation; query and variable reads invalidate on state epoch. Functions may Yield but cannot suspend; tasks/handlers may wait. Private variables and lifecycle events are owner scoped, cross-instance events require an exported interface. No runtime author document mutation."
@@ -533,7 +528,7 @@ mod tests {
             .iter()
             .map(|v| v["properties"]["command"]["const"].as_str().unwrap())
             .collect();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 21);
         assert!(names.contains("extract_domain_artifact"));
         assert_eq!(
             definitions["BridgePreparedCommand"]["oneOf"]
@@ -639,9 +634,6 @@ mod tests {
             ProjectCommand::CommitWorkingCopy {
                 asset,
                 message: "save".into(),
-            },
-            ProjectCommand::MigrateDomains {
-                assets: vec![asset],
             },
             ProjectCommand::Undo,
             ProjectCommand::Redo,
@@ -761,8 +753,8 @@ mod graph_address_tests {
             json!(["project", "owner", "target"])
         );
         assert_eq!(
-            schema["$defs"]["GraphTarget"]["oneOf"][0]["const"],
-            "LegacyMain"
+            schema["$defs"]["GraphTarget"]["required"],
+            json!(["Definition"])
         );
     }
 }
@@ -869,15 +861,10 @@ mod program_inventory_tests {
             blueprint::HostTaskId::PREFIX
         );
         assert_eq!(
-            inventory["compatibility"]["program_features_minimum_project_epoch"],
-            9
+            inventory["formats"],
+            crate::format_registry::current_inventory()
         );
-        assert_eq!(
-            inventory["compatibility"]["light_camera_minimum_project_epoch"],
-            15
-        );
-        assert_eq!(inventory["compatibility"]["scene_schema_version"], 8);
-        assert_eq!(inventory["compatibility"]["prefab_schema_version"], 8);
+        assert!(inventory.get("compatibility").is_none());
         let budget = blueprint::ExecutionLimits::default();
         assert_eq!(
             inventory["execution_budget"]["steps_per_invocation"],

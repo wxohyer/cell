@@ -8,7 +8,15 @@ use math::Color32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ParameterIntent {
+    BeginEdit,
+    CommitEdit,
+    CancelEdit,
     Number(ParameterField, f64),
+    Controller(crate::inspector_camera_controller::ControllerIntent),
+    AddCamera,
+    AddCameraController(cell_3d::camera_controller::CameraControllerKind),
+    ReplaceCameraController(cell_3d::camera_controller::CameraControllerKind),
+    RemoveComponent,
     Color([f64; 3]),
     RangeEnabled(bool),
     Projection(CameraProjection),
@@ -85,10 +93,16 @@ pub struct ParameterControls {
     numbers: [WidgetId; 13],
     projection: WidgetId,
     main_camera: WidgetId,
+    main_camera_row: WidgetId,
+    main_action_enabled: bool,
     view_camera: WidgetId,
 }
 
 impl ParameterControls {
+    pub fn owns_parameter_edit(&self, source: WidgetId) -> bool {
+        self.numbers.contains(&source) || source == self.color_picker
+    }
+
     pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
         for id in self.numbers {
             ui.runtime_mut()
@@ -96,6 +110,7 @@ impl ParameterControls {
                 .with_widget_mut_preserving_structure(id, |widget| {
                     if let Some(input) = widget.as_any_mut().downcast_mut::<eui::InputNumber>() {
                         input.cancel_edit();
+                        input.clear_error();
                     }
                 });
             ui.runtime_mut()
@@ -166,6 +181,8 @@ impl ParameterControls {
             numbers,
             projection: id("scene-param-projection")?,
             main_camera: id("scene-param-main-camera")?,
+            main_camera_row: id("scene-param-main-camera-row")?,
+            main_action_enabled: false,
             view_camera: id("scene-param-view-camera")?,
         })
     }
@@ -212,7 +229,9 @@ impl ParameterControls {
                 _ => None,
             };
         }
-        (action.source == self.main_camera && action.kind == UiActionKind::Activated)
+        (action.source == self.main_camera
+            && action.kind == UiActionKind::Activated
+            && self.main_action_enabled)
             .then_some(ParameterIntent::SetMainCamera)
             .or_else(|| {
                 (action.source == self.view_camera && action.kind == UiActionKind::Activated)
@@ -221,14 +240,16 @@ impl ParameterControls {
     }
 
     pub fn sync(
-        &self,
+        &mut self,
         ui: &mut DeclarativeUi,
         kind: &SceneComponentKind,
         enabled: bool,
         is_main: bool,
+        can_set_main: bool,
         preserve_numbers: bool,
     ) {
         let camera = matches!(kind, SceneComponentKind::Camera { .. });
+        self.main_action_enabled = enabled && camera && !is_main && can_set_main;
         let point = matches!(kind, SceneComponentKind::PointLight(_));
         let sun = matches!(kind, SceneComponentKind::DirectionalLight(_));
         let spot = matches!(kind, SceneComponentKind::SpotLight(_));
@@ -355,11 +376,12 @@ impl ParameterControls {
                     _ => None,
                 });
             });
+        show(ui, self.main_camera_row, camera && can_set_main);
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.main_camera, |widget| {
                 let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                button.set_enabled(enabled && camera && !is_main);
+                button.set_enabled(self.main_action_enabled);
                 button.set_label(if is_main {
                     "当前主相机"
                 } else {

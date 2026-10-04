@@ -133,7 +133,6 @@ pub struct UiBehaviorEvent {
     )>,
     pub host_event: String,
     pub target: Option<UiNodeId>,
-    pub needs_migration: bool,
     pub runtime_supported: bool,
     pub runtime_note: Option<String>,
     pub inputs: cell_semantics::SemanticValue,
@@ -344,10 +343,6 @@ fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<U
             else {
                 return None;
             };
-            let needs_migration = matches!(
-                values.get(&key("behavior.needs_migration")),
-                Some(SemanticValue::Bool(true))
-            ) || (document.schema_version < 5 && matches!(values.get(&key("behavior.inputs")), Some(SemanticValue::List(inputs)) if !inputs.is_empty()));
             Some(UiBehaviorEvent {
                 shared_source: document
                     .attachment
@@ -362,7 +357,6 @@ fn behavior_events(document: &LayoutDocument, target: Option<UiNodeId>) -> Vec<U
                 .is_some(),
                 host_event,
                 target,
-                needs_migration,
                 runtime_supported: matches!(
                     values.get(&key("behavior.runtime_supported")),
                     Some(SemanticValue::Bool(true))
@@ -513,9 +507,6 @@ impl UiAuthorViews {
             && (state.read_only || state.busy)
         {
             return Err("当前界面不可创建处理逻辑".into());
-        }
-        if !event.has_handler && event.needs_migration {
-            return Err("界面格式需要先显式升级".into());
         }
         if !event.has_handler && !event.runtime_supported {
             return Err(event
@@ -5693,7 +5684,7 @@ mod tests {
         ] {
             let root = UiLayoutNode::new(tag);
             let id = root.id;
-            let document = LayoutDocument::new_behavior_document("capabilities", root);
+            let document = LayoutDocument::new("capabilities", root);
             let events = behavior_events(&document, Some(id));
             assert_eq!(
                 events
@@ -5701,18 +5692,6 @@ mod tests {
                     .map(|event| event.host_event.as_str())
                     .collect::<Vec<_>>(),
                 expected
-            );
-            assert!(
-                events
-                    .iter()
-                    .all(|event| event.needs_migration == (tag == "TextInput"))
-            );
-            let mut upgraded = document.clone();
-            upgraded.schema_version = 5;
-            assert!(
-                behavior_events(&upgraded, Some(id))
-                    .iter()
-                    .all(|event| !event.needs_migration)
             );
             let owner_events = behavior_events(&document, None);
             assert_eq!(

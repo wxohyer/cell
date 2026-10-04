@@ -437,6 +437,7 @@ fn candidate_graph(
     }
     let l = &options.limits;
     let record = ImportRecordDraft {
+        format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.import_record_draft".into(),
         schema_version: 1,
         recipe: ImportRecipe {

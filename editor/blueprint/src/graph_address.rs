@@ -1,4 +1,4 @@
-//! One canonical semantic path boundary for legacy and explicitly scoped graphs.
+//! One canonical semantic path boundary for complete explicitly scoped graphs.
 use crate::{BlueprintPinId, GraphTarget, NodeId};
 use cell_id::CellId;
 use cell_semantics::{SemanticIdentity, SemanticName, SemanticPath, SemanticRef};

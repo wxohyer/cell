@@ -1,4 +1,4 @@
-//! Blueprint Library schema4 strict codec. It is an actual independent asset.
+//! Current baseline-1 Blueprint Library codec for an independent asset.
 use crate::*;
 use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErrorCode};
 pub type LibraryDocument = BlueprintLibraryDocument<ProjectDomainAssetReference>;

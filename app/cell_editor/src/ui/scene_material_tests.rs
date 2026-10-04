@@ -92,13 +92,6 @@ fn material_action(app: &CellEditor, asset: db::AssetId) -> UiAction {
     })
 }
 
-fn enable_action(app: &CellEditor) -> UiAction {
-    UiAction::new(
-        material_id(app, "scene-material-enable"),
-        UiActionKind::Activated,
-    )
-}
-
 fn pin_action(app: &CellEditor, checked: bool) -> UiAction {
     UiAction::new(
         material_id(app, "scene-material-pin"),
@@ -112,29 +105,14 @@ fn submit(app: &mut CellEditor, action: UiAction) {
     settle(app, None);
 }
 
-fn enable(app: &mut CellEditor) {
-    let before_revision = revision(app);
-    let before = app
-        .project_controller
-        .scene_snapshot()
-        .unwrap()
-        .scene
-        .clone();
-    assert!(before.schema_version >= cell_3d::document::SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION);
-    assert!(
-        !button_enabled(app, "scene-material-enable"),
-        "modern author format already supports material bindings"
-    );
-    let action = enable_action(app);
-    submit(app, action);
+fn assert_current_material_format(app: &CellEditor) {
     assert_eq!(
-        revision(app),
-        before_revision,
-        "obsolete enable intent cannot publish a redundant migration"
-    );
-    assert_eq!(
-        app.project_controller.scene_snapshot().unwrap().scene,
-        before
+        app.project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
     );
 }
 
@@ -213,7 +191,7 @@ fn material_summary_row_keeps_identity_across_revision_and_theme_but_retires_on_
         .unwrap();
     assert!(original_text.starts_with("继承来源："));
 
-    enable(&mut fixture.app);
+    assert_current_material_format(&fixture.app);
     assert_eq!(
         fixture.app.scene_ui.material_summary_label_ids(),
         Some(original)
@@ -291,10 +269,10 @@ fn modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_h
             .unwrap()
             .scene
             .schema_version,
-        cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
     );
     assert_eq!(material_controls_enabled(&fixture.app), (true, true, false));
-    enable(&mut fixture.app);
+    assert_current_material_format(&fixture.app);
     assert_eq!(
         fixture
             .app
@@ -391,7 +369,7 @@ fn modern_material_inspector_preserves_format_and_edits_inherit_clear_pin_with_h
 #[test]
 fn material_inspector_rejects_old_entity_slot_and_option_keys_and_retains_second_slot() {
     let mut fixture = fixture("MaterialInspectorOwnership");
-    enable(&mut fixture.app);
+    assert_current_material_format(&fixture.app);
     let material = fixture
         .app
         .project_controller
@@ -463,41 +441,7 @@ fn material_inspector_rejects_old_entity_slot_and_option_keys_and_retains_second
 fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
     let name = "MaterialInspectorAvailability";
     let mut fixture = fixture(name);
-    let mut queued = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
-    queued.actions = vec![enable_action(&fixture.app)];
-    fixture
-        .app
-        .set_scene_preview_error(Some("injected material preview failure".into()));
-    fixture.app.process_frame(queued, SIZE);
-    settle(&mut fixture.app, None);
-    assert_eq!(
-        fixture
-            .app
-            .project_controller
-            .scene_snapshot()
-            .unwrap()
-            .scene
-            .schema_version,
-        cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-    );
-    assert!(!button_enabled(&fixture.app, "scene-material-enable"));
-    let mut queued = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
-    queued.actions = vec![enable_action(&fixture.app)];
-    fixture.app.set_scene_preview_error(None);
-    fixture.app.process_frame(queued, SIZE);
-    settle(&mut fixture.app, None);
-    assert_eq!(
-        fixture
-            .app
-            .project_controller
-            .scene_snapshot()
-            .unwrap()
-            .scene
-            .schema_version,
-        cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
-    );
-    enable(&mut fixture.app);
-
+    assert_current_material_format(&fixture.app);
     let material = fixture
         .app
         .project_controller
@@ -688,7 +632,7 @@ fn assert_material_input_published(
 #[test]
 fn material_inspector_real_pointer_selects_popup_option_and_publishes_one_edit() {
     let mut fixture = fixture("MaterialInspectorRealPointer");
-    enable(&mut fixture.app);
+    assert_current_material_format(&fixture.app);
     let material = fixture
         .app
         .project_controller
@@ -754,7 +698,7 @@ fn material_inspector_real_pointer_selects_popup_option_and_publishes_one_edit()
 #[test]
 fn material_inspector_real_down_keys_and_enter_publish_highlighted_material() {
     let mut fixture = fixture("MaterialInspectorRealKeyboard");
-    enable(&mut fixture.app);
+    assert_current_material_format(&fixture.app);
     let material = fixture
         .app
         .project_controller
@@ -808,7 +752,7 @@ fn material_inspector_real_down_keys_and_enter_publish_highlighted_material() {
 #[test]
 fn material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_keyboard() {
     let mut fixture = fixture("MaterialInspectorGestureEnds");
-    enable(&mut fixture.app);
+    assert_current_material_format(&fixture.app);
     let material = fixture
         .app
         .project_controller

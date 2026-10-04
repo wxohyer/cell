@@ -69,7 +69,7 @@ fn fixture(enabled: bool) -> Fixture {
         residency_generation: 0,
         readiness: Default::default(),
     };
-    snapshot.scene.schema_version = 2;
+    snapshot.scene.schema_version = 1;
     let entity = snapshot
         .scene
         .create_entity(&mut ids, None, "Two renderers")
@@ -83,7 +83,6 @@ fn fixture(enabled: bool) -> Fixture {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![],
                     material_bindings: vec![],
                     cast_shadows: true,
                     receive_shadows: true,
@@ -112,11 +111,11 @@ fn fixture(enabled: bool) -> Fixture {
             ids.generate(),
         )]
         .into(),
-        legacy: false,
+
         enabled,
     };
     let ui = DeclarativeUi::new_with_theme(
-        r#"<VBox id="scene-component-rows" padding="0" spacing="0"/>"#,
+        r#"<VBox padding="0" spacing="0"><Dropdown id="scene-component-add" label="添加组件"/><VBox id="scene-component-rows" padding="0" spacing="0"/></VBox>"#,
         "",
         &eui::WidgetFactoryRegistry::new(),
         BTreeMap::new(),
@@ -154,7 +153,7 @@ fn sync(fixture: &mut Fixture) {
                 failure: None,
             },
             false,
-            false,
+            true,
         )
         .unwrap();
 }
@@ -448,7 +447,7 @@ fn delayed_action_cannot_follow_selection_to_another_entity_component() {
             next_entity,
             SceneComponentKind::MeshRenderer {
                 model,
-                materials: vec![],
+
                 material_bindings: vec![],
                 cast_shadows: true,
                 receive_shadows: true,
@@ -527,7 +526,7 @@ fn scene_inspector_shell_builds_with_its_declared_component_mount() {
 #[test]
 fn parametric_fields_keep_identity_across_revision_and_independent_component_instances() {
     let mut f = fixture(true);
-    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    f.snapshot.scene.schema_version = 1;
     for component in f.components {
         f.snapshot
             .scene
@@ -564,7 +563,7 @@ fn control_point_selection_retires_previous_field_lease_and_freezes_full_point_i
     let mut ids = cell_id::SystemIdGenerator;
     let curve = cell_3d::parametric::CurvePreset::BezierCurve.default_curve(&mut ids);
     let points = curve.point_ids();
-    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    f.snapshot.scene.schema_version = 1;
     f.snapshot
         .scene
         .components
@@ -599,7 +598,7 @@ fn control_point_selection_retires_previous_field_lease_and_freezes_full_point_i
 #[test]
 fn cancel_parametric_invalid_candidate_restores_author_value_and_clears_field_error() {
     let mut f = fixture(true);
-    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    f.snapshot.scene.schema_version = 1;
     f.snapshot
         .scene
         .components
@@ -633,7 +632,7 @@ fn cancel_parametric_invalid_candidate_restores_author_value_and_clears_field_er
 fn readonly_curve_control_mode_button_is_view_only_and_follows_host_state() {
     let mut f = fixture(false);
     let mut ids = cell_id::SystemIdGenerator;
-    f.snapshot.scene.schema_version = cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION;
+    f.snapshot.scene.schema_version = 1;
     for component in f.components {
         f.snapshot
             .scene
@@ -703,4 +702,543 @@ fn readonly_curve_control_mode_button_is_view_only_and_follows_host_state() {
         })
         .unwrap();
     assert_eq!(f.snapshot.scene, author);
+}
+
+fn camera_fixture(kind: Option<cell_3d::camera_controller::CameraControllerKind>) -> Fixture {
+    let mut f = fixture(true);
+    for component in f.components {
+        f.snapshot.scene.components.remove(&component);
+    }
+    f.snapshot
+        .scene
+        .entities
+        .get_mut(&f.entity)
+        .unwrap()
+        .components
+        .retain(|id| !f.components.contains(id));
+    let mut ids = cell_id::SystemIdGenerator;
+    let camera = f
+        .snapshot
+        .scene
+        .add_component(
+            &mut ids,
+            f.entity,
+            cell_3d::document::SceneCamera::perspective_default().into_component(),
+        )
+        .unwrap();
+    let controller = kind.map(|kind| {
+        f.snapshot
+            .scene
+            .add_component(&mut ids, f.entity, kind.default_config().into_component())
+            .unwrap()
+    });
+    f.components = [camera, controller.unwrap_or(camera)];
+    f.snapshot.author_revision += 1;
+    sync(&mut f);
+    f
+}
+fn menu_commands(f: &Fixture, id: WidgetId) -> Vec<(String, String, bool)> {
+    f.ui.runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Dropdown>()
+                .unwrap()
+                .menu()
+                .entries()
+                .iter()
+                .filter_map(|entry| match entry {
+                    eui::MenuEntry::Item(item) => {
+                        Some((item.key.clone(), item.label.clone(), item.enabled))
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap()
+}
+#[test]
+fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases() {
+    use cell_3d::camera_controller::CameraControllerKind;
+    let mut f = camera_fixture(None);
+    let menu = f.groups.control_id(None, "scene-component-add").unwrap();
+    let commands = menu_commands(&f, menu);
+    assert_eq!(commands.len(), 3);
+    assert!(
+        commands
+            .iter()
+            .all(|(_, label, _)| label.contains("控制器"))
+    );
+    f.groups.begin_frame(false, false, false, false, false);
+    let key = commands
+        .iter()
+        .find(|(key, _, _)| key.ends_with(":fly"))
+        .unwrap()
+        .0
+        .clone();
+    let action = UiAction::new(menu, UiActionKind::Activated).with_value(UiActionValue::Text(key));
+    let intent = f.groups.parameter_action(&action).unwrap();
+    assert_eq!(intent.entity, f.entity);
+    assert!(matches!(intent.kind, SceneComponentKind::Transform(_)));
+    assert_eq!(
+        intent.intent,
+        ParameterIntent::AddCameraController(CameraControllerKind::Fly)
+    );
+    let controller = f
+        .snapshot
+        .scene
+        .add_component(
+            &mut cell_id::SystemIdGenerator,
+            f.entity,
+            CameraControllerKind::Fly.default_config().into_component(),
+        )
+        .unwrap();
+    f.snapshot.project_revision = ProjectRevision::new(2);
+    f.snapshot.author_revision += 1;
+    sync(&mut f);
+    assert!(
+        menu_commands(&f, menu).is_empty(),
+        "domain removes mutually exclusive Add choices"
+    );
+    assert!(
+        f.groups.parameter_action(&action).is_none(),
+        "old popup must not acquire a new command lease"
+    );
+    f.snapshot.scene.components.remove(&controller);
+    f.snapshot
+        .scene
+        .entities
+        .get_mut(&f.entity)
+        .unwrap()
+        .components
+        .retain(|id| *id != controller);
+    f.snapshot.scene.components.remove(&f.components[0]);
+    f.snapshot
+        .scene
+        .entities
+        .get_mut(&f.entity)
+        .unwrap()
+        .components
+        .retain(|id| *id != f.components[0]);
+    f.snapshot.author_revision += 1;
+    sync(&mut f);
+    assert_eq!(
+        menu_commands(&f, menu)
+            .iter()
+            .map(|(_, label, _)| label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["相机 Camera"]
+    );
+    f.context.enabled = false;
+    sync(&mut f);
+    assert!(
+        f.ui.runtime()
+            .scene()
+            .with_widget(menu, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::Dropdown>()
+                .unwrap()
+                .is_disabled())
+            .unwrap()
+    );
+}
+#[test]
+fn three_controller_panels_emit_full_owner_intents_and_remove_camera_describes_cascade() {
+    use crate::inspector_camera_controller::{ControllerField, ControllerIntent};
+    use cell_3d::camera_controller::CameraControllerKind;
+    for kind in CameraControllerKind::ALL {
+        let mut f = camera_fixture(Some(kind));
+        let [camera, controller] = f.components;
+        let field = if kind == CameraControllerKind::Orbit {
+            "scene-controller-focus-distance"
+        } else {
+            "scene-controller-movement-speed"
+        };
+        let input = control(&f, controller, field);
+        let camera_remove = control(&f, camera, "scene-component-remove");
+        assert_eq!(menu_commands(&f, camera_remove)[0].1, "移除相机及控制器");
+        f.groups.begin_frame(false, false, false, false, false);
+        let action =
+            UiAction::new(input, UiActionKind::ValueChanged).with_value(UiActionValue::Number(9.));
+        let intent = f.groups.parameter_action(&action).unwrap();
+        assert_eq!(intent.component, controller);
+        assert_eq!(intent.entity, f.entity);
+        assert_eq!(intent.version.3, f.snapshot.author_revision);
+        assert!(
+            matches!(intent.intent,ParameterIntent::Controller(ControllerIntent::Number(field,9.)) if field == if kind==CameraControllerKind::Orbit {ControllerField::FocusDistance}else{ControllerField::MovementSpeed})
+        );
+        let old = input;
+        let remove = UiAction::new(camera_remove, UiActionKind::Activated)
+            .with_value(UiActionValue::Text("remove".into()));
+        assert_eq!(
+            f.groups.parameter_action(&remove).unwrap().intent,
+            ParameterIntent::RemoveComponent
+        );
+        // A replacement retires the old component/Widget identities, including queued field input.
+        f.snapshot.scene.components.remove(&controller);
+        f.snapshot
+            .scene
+            .entities
+            .get_mut(&f.entity)
+            .unwrap()
+            .components
+            .retain(|id| *id != controller);
+        let replacement = f
+            .snapshot
+            .scene
+            .add_component(
+                &mut cell_id::SystemIdGenerator,
+                f.entity,
+                if kind == CameraControllerKind::Orbit {
+                    CameraControllerKind::Fly
+                } else {
+                    CameraControllerKind::Orbit
+                }
+                .default_config()
+                .into_component(),
+            )
+            .unwrap();
+        f.snapshot.author_revision += 1;
+        sync(&mut f);
+        assert_ne!(
+            control(
+                &f,
+                replacement,
+                if kind == CameraControllerKind::Orbit {
+                    "scene-controller-movement-speed"
+                } else {
+                    "scene-controller-focus-distance"
+                }
+            ),
+            old
+        );
+        assert!(f.groups.parameter_action(&action).is_none());
+        f.context.enabled = false;
+        sync(&mut f);
+        f.groups.begin_frame(false, false, false, false, false);
+        assert!(
+            f.groups.parameter_action(&remove).is_none(),
+            "read-only cannot emit a component mutation"
+        );
+    }
+}
+
+#[test]
+fn accepted_controller_values_remain_visible_when_author_edit_authority_is_not_ready() {
+    let mut f = camera_fixture(Some(
+        cell_3d::camera_controller::CameraControllerKind::Orbit,
+    ));
+    let controller = f.components[1];
+    f.groups
+        .sync(
+            &mut f.ui,
+            Some(&f.snapshot),
+            Some(f.entity),
+            Some(&f.context),
+            MaterialTextStatus {
+                preview_blocked: false,
+                author_pending: false,
+                has_snapshot: true,
+                writable: true,
+                entity: Some(f.entity),
+                failure: None,
+            },
+            false,
+            false,
+        )
+        .unwrap();
+    let id = control(&f, controller, "scene-controller-focus-distance");
+    f.ui.runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            let number = widget.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+            assert_eq!(number.value(), 10.);
+            assert!(!number.is_enabled());
+        })
+        .unwrap();
+    f.groups.begin_frame(false, false, false, false, false);
+    let action =
+        UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Number(30.));
+    assert!(f.groups.parameter_action(&action).is_none());
+    let remove = control(&f, controller, "scene-component-remove");
+    let action = UiAction::new(remove, UiActionKind::Activated)
+        .with_value(UiActionValue::Text("remove".into()));
+    assert!(f.groups.parameter_action(&action).is_none());
+}
+
+#[test]
+fn scene_main_camera_action_uses_document_affordance_and_prefab_hides_that_action() {
+    let mut f = camera_fixture(None);
+    let camera = f.components[0];
+    let main = control(&f, camera, "scene-param-main-camera");
+    f.groups.begin_frame(false, false, false, false, false);
+    let action = UiAction::new(main, UiActionKind::Activated);
+    assert_eq!(
+        f.groups.parameter_action(&action).unwrap().intent,
+        ParameterIntent::SetMainCamera
+    );
+    // Consume the same domain-owned owner projection used for real Prefab frames.
+    f.groups.capabilities = Some(
+        scene_editor::SceneProjectAdapter::new()
+            .current_authoring_snapshot(
+                f.snapshot.project,
+                f.snapshot.scene_asset,
+                &f.snapshot.scene,
+                f.snapshot.author_revision,
+                true,
+            )
+            .unwrap(),
+    );
+    sync(&mut f);
+    assert!(
+        !f.ui
+            .runtime()
+            .scene()
+            .with_widget(main, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .is_enabled())
+            .unwrap()
+    );
+    assert!(f.groups.parameter_action(&action).is_none());
+    let observe = control(&f, camera, "scene-param-view-camera");
+    assert_eq!(
+        f.groups
+            .parameter_action(&UiAction::new(observe, UiActionKind::Activated))
+            .unwrap()
+            .intent,
+        ParameterIntent::ViewCamera,
+        "a Prefab camera can still be inspected without an author main reference"
+    );
+}
+
+#[test]
+fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_pointer_input() {
+    use cell_3d::camera_controller::CameraControllerKind;
+    let names = [
+        "focus-distance",
+        "min-distance",
+        "max-distance",
+        "rotation-sensitivity",
+        "pan-multiplier",
+        "zoom-multiplier",
+        "min-pitch",
+        "max-pitch",
+        "inertia-decay",
+        "min-ortho-height",
+        "max-ortho-height",
+        "movement-speed",
+        "boost-multiplier",
+        "world-up-x",
+        "world-up-y",
+        "world-up-z",
+        "look-sensitivity",
+        "smoothing-seconds",
+    ];
+    for kind in CameraControllerKind::ALL {
+        let mut f = camera_fixture(Some(kind));
+        let mut factories = eui::WidgetFactoryRegistry::new();
+        eui_components::register_declarative_factories(&mut factories).unwrap();
+        // A real finite Inspector Tab viewport; no expanded test canvas and no collapsed components.
+        let xml = format!(
+            "<TabView id=\"inspector-tabs\" tab-bar=\"hidden\" selected-key=\"scene\">{}</TabView>",
+            crate::INSPECTOR_TEMPLATE
+        );
+        let style = format!(
+            "{}\n.ce-side-page {{padding:0;}}\n.ce-side-content {{padding:10 12;spacing:8;}}",
+            crate::INSPECTOR_STYLES
+        );
+        f.ui = DeclarativeUi::new_with_theme(
+            &xml,
+            &style,
+            &factories,
+            Default::default(),
+            Theme::dark(),
+            FontAtlas::default(),
+        )
+        .unwrap();
+        f.groups = ComponentInspectors::new(f.ui.output()).unwrap();
+        let transform = f.ui.output().id("scene-transform-visible").unwrap();
+        f.ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(transform, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Visibility>()
+                    .unwrap()
+                    .set_visibility(eui::WidgetVisibility::Visible)
+            });
+        sync(&mut f);
+        let size = math::Vec2::new(300., 900.);
+        f.ui.runtime_mut().update(size);
+        let scroll = f.ui.output().id("scene-inspector-scroll").unwrap();
+        let (viewport, range) =
+            f.ui.runtime()
+                .scene()
+                .with_widget(scroll, |widget| {
+                    let scroll = widget
+                        .as_any()
+                        .downcast_ref::<eui::widgets::ScrollView>()
+                        .unwrap();
+                    (scroll.viewport_rect(), scroll.vertical_scroll_range())
+                })
+                .unwrap();
+        assert!(
+            viewport.height() <= 900. && range > 0.,
+            "{kind:?} actual viewport={viewport:?} range={range}"
+        );
+        let accepted = f.snapshot.scene.clone();
+        let camera = f.components[0];
+        let controller = f.components[1];
+        let fov = control(&f, camera, "scene-param-fov");
+        let tree = f.ui.runtime().scene().semantics_tree().unwrap();
+        let wheel_bounds = tree.find(fov).unwrap().bounds;
+        let wheel_point = (wheel_bounds.min + wheel_bounds.max) * 0.5;
+        assert_eq!(
+            f.ui.runtime().scene().hit_test_widget(wheel_point),
+            Some(fov)
+        );
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(wheel_point);
+        // Collector Wheel is already normalized content delta. Negative moves upward at the top.
+        collector.scroll(math::Vec2::new(0., -120.));
+        let frame = f.ui.runtime_mut().update_with_input(
+            size,
+            &collector.next_frame_with_delta(Some(wheel_point), 0.),
+        );
+        assert!(!frame.actions.iter().any(|action| matches!(
+            action.kind,
+            UiActionKind::ValueChanged | UiActionKind::EditStarted | UiActionKind::EditConfirmed
+        )));
+        assert_eq!(
+            f.ui.runtime()
+                .scene()
+                .with_widget(scroll, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y)
+                .unwrap(),
+            0.
+        );
+        collector.scroll(math::Vec2::new(0., 120.));
+        let frame = f.ui.runtime_mut().update_with_input(
+            size,
+            &collector.next_frame_with_delta(Some(wheel_point), 0.),
+        );
+        assert!(frame.wheel_consumed);
+        assert!(
+            !frame.actions.iter().any(|action| matches!(
+                action.kind,
+                UiActionKind::ValueChanged
+                    | UiActionKind::EditStarted
+                    | UiActionKind::EditConfirmed
+            )),
+            "wheel over an unfocused number must scroll without starting author edits"
+        );
+        assert!(
+            f.ui.runtime()
+                .scene()
+                .with_widget(scroll, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::widgets::ScrollView>()
+                    .unwrap()
+                    .scroll_offset()
+                    .y)
+                .unwrap()
+                > 0.
+        );
+        assert_eq!(
+            f.ui.runtime()
+                .scene()
+                .with_widget(fov, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value())
+                .unwrap(),
+            60.
+        );
+        let visible = names
+            .into_iter()
+            .filter_map(|name| {
+                let id = control(&f, controller, &format!("scene-controller-{name}"));
+                f.ui.runtime()
+                    .scene()
+                    .semantics_tree()
+                    .unwrap()
+                    .find(id)
+                    .map(|_| id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible.len(),
+            if kind == CameraControllerKind::Orbit {
+                11
+            } else {
+                9
+            }
+        );
+        for id in visible {
+            for _ in 0..24 {
+                let bounds =
+                    f.ui.runtime()
+                        .scene()
+                        .semantics_tree()
+                        .unwrap()
+                        .find(id)
+                        .unwrap()
+                        .bounds;
+                let point = (bounds.min + bounds.max) * 0.5;
+                if f.ui.runtime().scene().hit_test_widget(point) == Some(id) {
+                    break;
+                }
+                let direction = if point.y > viewport.max.y {
+                    120.
+                } else {
+                    -120.
+                };
+                let wheel_point = math::Vec2::new(viewport.max.x - 20., viewport.max.y - 30.);
+                collector.pointer_moved(wheel_point);
+                collector.scroll(math::Vec2::new(0., direction));
+                let frame = f.ui.runtime_mut().update_with_input(
+                    size,
+                    &collector.next_frame_with_delta(Some(wheel_point), 0.),
+                );
+                assert!(!frame.actions.iter().any(|action| matches!(
+                    action.kind,
+                    UiActionKind::ValueChanged | UiActionKind::EditConfirmed
+                )));
+            }
+            let actual =
+                f.ui.runtime()
+                    .scene()
+                    .semantics_tree()
+                    .unwrap()
+                    .find(id)
+                    .unwrap()
+                    .bounds;
+            let point = (actual.min + actual.max) * 0.5;
+            assert_eq!(
+                f.ui.runtime().scene().hit_test_widget(point),
+                Some(id),
+                "{kind:?}: field {id} actual={actual:?}, viewport={viewport:?}"
+            );
+            collector.pointer_moved(point);
+            collector.primary_pressed();
+            f.ui.runtime_mut()
+                .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
+            assert_eq!(f.ui.runtime().scene().focused_widget(), Some(id));
+            collector.primary_released();
+            f.ui.runtime_mut()
+                .update_with_input(size, &collector.next_frame_with_delta(Some(point), 0.));
+        }
+        assert_eq!(
+            f.snapshot.scene, accepted,
+            "scroll and input focus never mutate the author model"
+        );
+    }
 }

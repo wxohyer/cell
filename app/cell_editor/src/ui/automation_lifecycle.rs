@@ -51,15 +51,10 @@ impl CellEditor {
                             | cell_runtime::RunState::Completed
                     )
                 })
-            || !matches!(
-                self.scene_run.session.state(),
-                crate::scene_execution::SceneExecutionState::Stopped
-                    | crate::scene_execution::SceneExecutionState::Failed
-            )
         {
             return Err(BridgeError::new(
                 "run_active",
-                "stop active application/scene execution before switching projects",
+                "stop active application execution before switching projects",
             ));
         }
         let sequence = self

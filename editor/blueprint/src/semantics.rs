@@ -84,9 +84,6 @@ pub struct BlueprintEditSession {
 }
 
 impl BlueprintEditSession {
-    pub fn new(document: CellId, revision: u64, editor: BlueprintEditor) -> Self {
-        Self::new_for_graph(document, crate::GraphTarget::LegacyMain, revision, editor)
-    }
     pub fn new_for_graph(
         document: CellId,
         graph: crate::GraphTarget,
@@ -396,20 +393,6 @@ pub struct BlueprintSemanticAdapter<'a> {
 }
 
 impl<'a> BlueprintSemanticAdapter<'a> {
-    pub fn new(
-        document: CellId,
-        revision: u64,
-        editor: &'a BlueprintEditor,
-        registry: &'a BlueprintNodeRegistry,
-    ) -> Self {
-        Self::new_for_graph(
-            document,
-            crate::GraphTarget::LegacyMain,
-            revision,
-            editor,
-            registry,
-        )
-    }
     pub fn new_for_graph(
         document: CellId,
         graph: crate::GraphTarget,
@@ -577,7 +560,8 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 sensitive: false,
             },
         );
-        if let crate::GraphTarget::Definition { definition, .. } = self.graph {
+        {
+            let crate::GraphTarget::Definition { definition, .. } = self.graph;
             let kinds: Vec<&str> = match node.property {
                 NodeProperty::Local(_) => vec!["blueprint.local"],
                 NodeProperty::Variable(_) => vec!["blueprint.variable"],
@@ -646,7 +630,8 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 );
             }
         }
-        if let crate::GraphTarget::Definition { definition, .. } = self.graph {
+        {
+            let crate::GraphTarget::Definition { definition, .. } = self.graph;
             let symbol = match node.property {
                 NodeProperty::PublicInterface(ref p) if p.import.is_some() => {
                     Some(crate::behavior::member_ref(
@@ -660,7 +645,6 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                     crate::GraphTarget::Definition { graph, .. } => Some(
                         crate::local_authoring::local_ref(self.document, definition, graph, id),
                     ),
-                    _ => None,
                 },
                 NodeProperty::Variable(Some(id)) => Some(crate::behavior::member_ref(
                     self.document,
@@ -1672,6 +1656,13 @@ mod tests {
 
     use super::*;
 
+    fn graph_target() -> crate::GraphTarget {
+        let ids = cell_id::NamespacedIdGenerator::new(document_id());
+        crate::GraphTarget::Definition {
+            definition: ids.derive("fixture/definition"),
+            graph: ids.derive("fixture/graph"),
+        }
+    }
     fn document_id() -> CellId {
         SequenceIdGenerator::default().next_raw()
     }
@@ -1707,7 +1698,13 @@ mod tests {
         let print = editor.add_node(NodeTemplate::PrintString, Vec2::new(300.0, 20.0));
         editor.connect(begin, 0, print, 0).unwrap();
         let registry = BlueprintNodeRegistry::new();
-        let adapter = BlueprintSemanticAdapter::new(document_id(), 12, &editor, &registry);
+        let adapter = BlueprintSemanticAdapter::new_for_graph(
+            document_id(),
+            graph_target(),
+            12,
+            &editor,
+            &registry,
+        );
 
         let snapshot = adapter.snapshot(&SemanticQuery::default()).unwrap();
 
@@ -1731,7 +1728,13 @@ mod tests {
     fn mutation_is_discoverable_and_validatable_but_read_only_prototype_never_applies() {
         let editor = BlueprintEditor::new();
         let registry = BlueprintNodeRegistry::new();
-        let mut adapter = BlueprintSemanticAdapter::new(document_id(), 4, &editor, &registry);
+        let mut adapter = BlueprintSemanticAdapter::new_for_graph(
+            document_id(),
+            graph_target(),
+            4,
+            &editor,
+            &registry,
+        );
         let request = SemanticActionRequest {
             request_id: request_id(),
             target: adapter.graph_ref(),
@@ -1773,7 +1776,13 @@ mod tests {
     fn stale_revision_is_reported_as_conflict() {
         let editor = BlueprintEditor::new();
         let registry = BlueprintNodeRegistry::new();
-        let adapter = BlueprintSemanticAdapter::new(document_id(), 8, &editor, &registry);
+        let adapter = BlueprintSemanticAdapter::new_for_graph(
+            document_id(),
+            graph_target(),
+            8,
+            &editor,
+            &registry,
+        );
         let request = SemanticActionRequest {
             request_id: request_id(),
             target: adapter.graph_ref(),
@@ -1793,7 +1802,12 @@ mod tests {
 
     #[test]
     fn edit_session_applies_revisioned_actions_without_owning_undo_history() {
-        let mut session = BlueprintEditSession::new(document_id(), 0, BlueprintEditor::new());
+        let mut session = BlueprintEditSession::new_for_graph(
+            document_id(),
+            graph_target(),
+            0,
+            BlueprintEditor::new(),
+        );
         let graph = session
             .snapshot(&SemanticQuery::default())
             .unwrap()

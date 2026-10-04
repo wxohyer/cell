@@ -188,6 +188,7 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": "projects/Petrol_Engine.cell",
             "scene": "Main.scene",
             "source": "sources/Petrol_Engine_Reference_V3_PBR_Clips.glb",
@@ -350,6 +351,7 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "project_id": project_id,
             "checks": {"formal_import": "passed", "missing_dependency_preserves_project": "passed", "save_reopen": "passed"},
             "native_visual": "pending", "metal_pixels": "pending",
@@ -515,6 +517,7 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path,
             "scene": scene,
             "project_id": project_id,
@@ -667,6 +670,7 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     std::fs::write(
         output.join("evidence/s10/project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path,
             "scene": scene,
             "model": "CELL_Engine_Animated.glb",
@@ -786,6 +790,7 @@ pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "clip": "Four-Stroke 720°", "duration_seconds": 7.0,
             "checks": {"animated_import": "passed", "animator_binding": "passed", "save_reopen": "passed", "pose_overlay": "passed"},
             "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
@@ -910,6 +915,7 @@ pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "clip": "Four-Stroke 720°", "duration_seconds": 7.0,
             "stages": ["进气", "压缩", "做功", "排气"], "checks": {"rigid_import": "passed", "720_degree_clock": "passed", "stage_sampling": "passed", "save_reopen": "passed"},
             "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
@@ -947,17 +953,6 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
     let port = session.as_ref();
     register_runtime_adapters(port)?;
     let scene = create_scene(port, "Main.scene").await?;
-    let migration = port
-        .execute_command(
-            ProjectCommand::MigrateDomains {
-                assets: vec![scene],
-            },
-            "Migrate skeletal Scene runtime format".into(),
-        )
-        .await?;
-    if migration.status != ProjectCommandStatus::Applied {
-        return Err(format!("skeletal Scene migration: {:?}", migration.status).into());
-    }
     let mut source = GltfSource::read_native(&source_path.join("rigged-simple.glb"))?;
     let imported = scene_editor::import_animated_gltf_source(
         port,
@@ -1056,8 +1051,9 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
     std::fs::write(
         evidence.join("project-checks.json"),
         serde_json::to_vec_pretty(&json!({
+            "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.three-d-acceptance-report","schema_version":1,
             "project": project_path, "scene": scene, "model": model_id,
-            "checks": {"skinned_import": "passed", "model_v3": "passed", "cpu_identity_skin": "passed", "save_reopen": "passed"},
+            "checks": {"skinned_import": "passed", "model_current_baseline": "passed", "cpu_identity_skin": "passed", "save_reopen": "passed"},
             "metal_gpu_skin": "passed_by_render_static_scene_gpu_weighted_palette",
             "native_visual": "pending", "webgpu": "pending",
             "expected": "SkinnedMeshRenderer 读取四影响 JOINTS/WEIGHTS；身份姿态与原始顶点一致，Metal palette 可驱动加权变形。"
@@ -1535,8 +1531,8 @@ fn register_adapters(port: &dyn ProjectSessionPort) -> Result<()> {
 }
 fn register_runtime_adapters(port: &dyn ProjectSessionPort) -> Result<()> {
     for adapter in [
-        Arc::new(scene_editor::SceneProjectAdapter::new_runtime()) as Arc<dyn ProjectDomainAdapter>,
-        Arc::new(scene_editor::PrefabProjectAdapter::new_runtime()),
+        Arc::new(scene_editor::SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
     ] {

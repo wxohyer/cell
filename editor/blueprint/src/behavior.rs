@@ -492,7 +492,6 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             "Blueprint definition".into(),
             &[
                 "behavior.graph_create",
-                "behavior.main_event_graph_normalize",
                 "behavior.function_create",
                 "behavior.task_create",
                 "behavior.variable_create",
@@ -576,7 +575,6 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                                     "behavior.graph_rename",
                                     "behavior.local_reference_create",
                                     "behavior.host_node_create",
-                                    "behavior.event_outputs_enable",
                                 ]
                                 .contains(&op.action.operation.as_str())
                             })
@@ -880,7 +878,7 @@ fn ports_parameter(key: &str) -> SemanticParameter {
         key,
         SemanticValueKind::List,
         false,
-        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted port allocates fresh identity on new formats. Legacy surviving-name fallback remains compatible.",
+        "Up to 256 objects {behavior.name:Text,behavior.type:Text}; nonempty unique names, declared data types, behavior.port: optional complete existing port Reference preserves identity during rename; omitted ports reuse an unchanged current name or allocate a fresh identity.",
     );
     p.schema.item = Some(Box::new(SemanticValueSchema::of_kind(
         SemanticValueKind::Object,
@@ -908,7 +906,7 @@ fn interface_parameters(required: bool) -> Vec<SemanticParameter> {
     ]
     .into();
     mode.description=Some("Property only. read_only generates one value output; read_write generates distinct value input/output of the bound variable type. New create defaults read_write only when a real variable is linked and neither inputs nor outputs argument was supplied. Explicit interface_set mode repairs an empty Property; it never overwrites explicit ports.".into());
-    kind.description=Some("Property: link behavior.variable, exactly one output and optional matching input; mode can generate canonical fresh PortIds. Command: graph, optional input, no public output. Function: graph, optional input/output and matching Return. Event: link behavior.event; inputs match declared parameters, outputs empty. Task: cross-owner calls require M7 formats; M7 Function/Task support up to 256 stable typed inputs/outputs. Legacy formats preserve the M6 one-port public ABI. Read behavior.public_signature or behavior.public_reason from Project query; never guess PortIds.".into());
+    kind.description=Some("Property: link behavior.variable, exactly one output and optional matching input; mode can generate canonical fresh PortIds. Command: graph, optional input, no public output. Function: graph, optional input/output and matching Return. Event: link behavior.event; inputs match declared parameters, outputs empty. Function/Task support up to 256 stable typed inputs/outputs. Read behavior.public_signature or behavior.public_reason from Project query; never guess PortIds.".into());
     let mut result = vec![
         text_parameter("behavior.name", required),
         mode,
@@ -972,7 +970,6 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
             ],
         ),
         ("behavior.ensure", "behavior.owner", vec![]),
-        ("behavior.event_outputs_enable", "blueprint.graph", vec![]),
         (
             "behavior.function_create",
             "blueprint.definition",
@@ -1042,12 +1039,6 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
             "behavior.owner",
             vec![
                 text_parameter("behavior.host_event", false),
-                parameter(
-                    "behavior.event_outputs",
-                    SemanticValueKind::Bool,
-                    false,
-                    "New event entries expose typed invocation payload outputs; requires epoch 13. Existing entries are unchanged; use event_outputs_enable explicitly.",
-                ),
                 reference_parameter("behavior.target"),
                 reference_parameter("behavior.event"),
                 text_parameter("behavior.name", false),
@@ -1068,24 +1059,6 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
             "behavior.graph_create",
             "blueprint.definition",
             vec![text_parameter("behavior.name", true)],
-        ),
-        (
-            "behavior.main_event_graph_normalize",
-            "blueprint.definition",
-            vec![
-                {
-                    let mut graph = reference_parameter("behavior.graph");
-                    graph.schema.required = true;
-                    graph.description = Some("Explicit existing main graph reference from this definition. Moves event bodies while preserving node/pin/event/handler IDs. Callable graphs and lexical local scope changes require separate review. Project epoch 12 is required; normal open/save never converts legacy graphs.".into());
-                    graph
-                },
-                parameter(
-                    "behavior.wrap_tasks",
-                    SemanticValueKind::Bool,
-                    false,
-                    "Explicitly retain a zero-port Task body and create one event CallTask wrapper; other mixed scopes reject",
-                ),
-            ],
         ),
         (
             "behavior.graph_rename",
@@ -1182,7 +1155,7 @@ pub(crate) fn behavior_operation_schema_base() -> ProjectDomainSchema {
         if operation == "behavior.binding_create" { parameters.iter_mut().find(|p| p.name.as_str() == "behavior.kind").unwrap().schema.allowed = [SemanticValue::Text("resource".into()), SemanticValue::Text("local_target".into())].into(); }
         cell_project::ProjectDomainOperation {
         target_kinds: [name(kind)].into(), action: SemanticActionDescriptor {
-            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.host_node_create" { "UI getters optionally reuse behavior.binding (complete current local BindingRef) and behavior.source_node (complete same-graph GetBinding NodeRef; requires binding). A simultaneous behavior.target must identify exactly that binding target. Reuse adds only one query and edge; missing/foreign/private targets are rejected. Optional finite position_x/y must be supplied together. Original target-only and generic host node calls remain supported.".into() } else if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else if operation == "behavior.interface_create" || operation == "behavior.interface_set" { "Property example: kind=property, variable=<complete VariableRef>, mode=read_write; omit both ports to let the server assign stable value input/output. read_only has one output only. interface_set with an explicit mode completes an existing empty Property in one transaction; explicit ports are never silently rewritten. Query behavior.public_signature (full Project/OwnerAsset/Definition/Export/Port identity) or behavior.public_reason before import. Command/Event/Function shape rules are in behavior.kind description. Function outputs need a matching Return; M6 public ports each <=1. Incomplete interfaces remain saveable, query reports NotReady.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No implicit migration or runtime writes.".into() }), parameters,
+            operation: name(operation), label: operation.into(), description: Some(if operation == "behavior.host_node_create" { "UI getters optionally reuse behavior.binding (complete current local BindingRef) and behavior.source_node (complete same-graph GetBinding NodeRef; requires binding). A simultaneous behavior.target must identify exactly that binding target. Reuse adds only one query and edge; missing/foreign/private targets are rejected. Optional finite position_x/y must be supplied together. Original target-only and generic host node calls remain supported.".into() } else if operation == "behavior.event_handler_ensure" { "Exactly one of behavior.host_event Text or behavior.event complete declared Event Reference is required. Host-event targets are validated by actual host capabilities; custom event references forbid behavior.target. Ensures one handler atomically; existing matching handler retains identity.".into() } else if operation == "behavior.interface_create" || operation == "behavior.interface_set" { "Property example: kind=property, variable=<complete VariableRef>, mode=read_write; omit both ports to let the server assign stable value input/output. read_only has one output only. interface_set with an explicit mode completes an existing empty Property in one transaction; explicit ports are never silently rewritten. Query behavior.public_signature (full Project/OwnerAsset/Definition/Export/Port identity) or behavior.public_reason before import. Command/Event/Function shape rules are in behavior.kind description. Function outputs need a matching Return. Incomplete interfaces remain saveable, query reports NotReady.".into() } else { "Atomic owner-document behavior edit; frozen author revision required. Host capabilities verified by domain. No runtime writes.".into() }), parameters,
             permission: Some(name("project.domain.edit")), risk: ActionRisk::Reversible, reversible: true,
         }
     }}));
@@ -1662,6 +1635,7 @@ pub fn deterministic_initial_behavior<R, L>(document: CellId) -> EmbeddedBehavio
         name: "main".into(),
         data: GraphData::default(),
     });
+    definition.main_event_graph = Some(definition.graphs[0].id);
     EmbeddedBehavior {
         definition,
         slot: BehaviorSlot::default(),
@@ -1675,6 +1649,7 @@ pub fn fresh_author_behavior<R, L>() -> EmbeddedBehavior<R, L> {
         name: "main".into(),
         data: GraphData::default(),
     });
+    definition.main_event_graph = Some(definition.graphs[0].id);
     EmbeddedBehavior {
         definition,
         slot: BehaviorSlot::default(),
@@ -1990,6 +1965,15 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         .definition
         .main_event_graph
         .unwrap_or_else(|| SystemIdGenerator.generate());
+    if behavior.definition.main_event_graph.is_none() {
+        behavior.definition.graphs.push(GraphDefinition {
+            id: graph,
+            name: "主事件图".into(),
+            locals: Vec::new(),
+            data: GraphData::default(),
+        });
+        behavior.definition.main_event_graph = Some(graph);
+    }
     let entry: NodeId = SystemIdGenerator.generate();
     if !behavior
         .definition
@@ -2048,16 +2032,6 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
                 .fold(0_f32, f32::max),
         ];
         data.nodes.push(node);
-    } else {
-        behavior.definition.graphs.push(GraphDefinition {
-            locals: Vec::new(),
-            id: graph,
-            name: event_name,
-            data: GraphData {
-                nodes: vec![node],
-                connections: Vec::new(),
-            },
-        });
     }
     behavior.definition.handlers.push(EventHandlerDeclaration {
         id: handler_id,
@@ -2067,54 +2041,21 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         target: binding,
         host_event,
     });
-    if matches!(
-        request.arguments.get(&name("behavior.event_outputs")),
-        Some(SemanticValue::Bool(true))
-    ) {
-        if behavior
-            .definition
-            .events
-            .iter()
-            .any(|event| event.id == event_id && !event.parameters.is_empty())
-        {
-            crate::author_signature::configure_node(
-                &mut behavior.definition,
-                graph,
-                entry,
-                NodeProperty::None,
-                &host.host_operation_specs(),
-            )?;
-        }
+    if behavior
+        .definition
+        .events
+        .iter()
+        .any(|event| event.id == event_id && !event.parameters.is_empty())
+    {
+        crate::author_signature::configure_node(
+            &mut behavior.definition,
+            graph,
+            entry,
+            NodeProperty::None,
+            &host.host_operation_specs(),
+        )?;
     }
     Ok(())
-}
-/// Explicit additive conversion; old execution pins and edges retain their identity.
-pub fn enable_event_outputs(
-    definition: &mut BlueprintDefinition,
-    graph: GraphId,
-    specs: &[blueprint::HostOperationSpec],
-) -> Result<(), ProjectCommandError> {
-    let data = definition
-        .graph(graph)
-        .ok_or_else(|| failure("graph missing"))?;
-    let nodes: Vec<_> = data
-        .nodes
-        .iter()
-        .filter(|node| node.template == NodeTemplate::BeginPlay && node.dynamic_pins.is_empty())
-        .filter(|node| {
-            definition.events.iter().any(|event| {
-                !event.parameters.is_empty()
-                    && (event.entry == Some(node.id)
-                        || definition.handlers.iter().any(|handler| {
-                            handler.graph == graph
-                                && handler.entry == node.id
-                                && handler.event == event.id
-                        }))
-            })
-        })
-        .map(|node| (graph, node.id, NodeProperty::None))
-        .collect();
-    crate::author_signature::configure_nodes(definition, &nodes, specs)
 }
 
 /// Build ordinary author nodes. The two preserved values are read from the runtime
@@ -2364,21 +2305,6 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
 ) -> Result<(), ProjectCommandError> {
     let definition_id = behavior.definition.id;
     match request.operation.as_str() {
-        "behavior.event_outputs_enable" => {
-            let Some((owner, GraphTarget::Definition { definition, graph })) =
-                parse_graph_target(&request.target)
-            else {
-                return Err(failure("complete graph reference required"));
-            };
-            if owner != document || definition != definition_id {
-                return Err(failure("foreign event graph"));
-            }
-            enable_event_outputs(
-                &mut behavior.definition,
-                graph,
-                &host.host_operation_specs(),
-            )?;
-        }
         "behavior.host_node_create" => {
             let Some((owner, GraphTarget::Definition { definition, graph })) =
                 parse_graph_target(&request.target)
@@ -2557,28 +2483,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 &specs,
             )?;
         }
-        "behavior.main_event_graph_normalize" => {
-            let reference = reference_argument(request, "behavior.graph")?
-                .ok_or_else(|| failure("explicit main event graph reference required"))?;
-            let Some((owner, GraphTarget::Definition { definition, graph })) =
-                parse_graph_target(reference)
-            else {
-                return Err(failure("complete main graph reference required"));
-            };
-            if owner != document || definition != definition_id {
-                return Err(failure("main graph belongs to another owner or definition"));
-            }
-            behavior.definition =
-                crate::main_event_graph::plan_main_event_graph_with_task_wrappers(
-                    &behavior.definition,
-                    graph,
-                    matches!(
-                        request.arguments.get(&name("behavior.wrap_tasks")),
-                        Some(SemanticValue::Bool(true))
-                    ),
-                )?
-                .definition;
-        }
+
         "behavior.local_reference_create" => {
             let Some((owner, GraphTarget::Definition { definition, graph })) =
                 parse_graph_target(&request.target)
@@ -2772,9 +2677,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
         "behavior.graph_rename" | "behavior.graph_delete" => {
             let (_, target) = parse_graph_target(&request.target)
                 .ok_or_else(|| failure("graph reference required"))?;
-            let GraphTarget::Definition { definition, graph } = target else {
-                return Err(failure("legacy graph is not an embedded target"));
-            };
+            let GraphTarget::Definition { definition, graph } = target;
             if definition != definition_id {
                 return Err(failure("foreign definition"));
             }
@@ -3157,10 +3060,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             let GraphTarget::Definition {
                 definition,
                 graph: graph_id,
-            } = graph
-            else {
-                return Err(failure("legacy graph cannot alias an embedded graph"));
-            };
+            } = graph;
             if definition != definition_id {
                 return Err(failure("foreign definition"));
             }
@@ -3199,6 +3099,8 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .find(|graph| graph.id == graph_id)
                 .ok_or_else(|| failure("graph missing"))?
                 .data;
+            let before_nodes: std::collections::BTreeSet<_> =
+                data.nodes.iter().map(|node| node.id).collect();
             let mut editor = BlueprintEditor::from_graph_data(data)
                 .map_err(|error| failure(error.to_string()))?;
             apply_semantic_request_for_graph(
@@ -3211,6 +3113,23 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             *data = editor
                 .to_graph_data()
                 .map_err(|error| failure(error.to_string()))?;
+            let surviving: std::collections::BTreeSet<_> =
+                data.nodes.iter().map(|node| node.id).collect();
+            let deleted: std::collections::BTreeSet<_> =
+                before_nodes.difference(&surviving).copied().collect();
+            // Event metadata and graph deletion publish in the same owner transaction.
+            // Retain the declaration/Port IDs and host provenance for explicit rebinding;
+            // handlers cannot continue pointing at a retired author node.
+            if !deleted.is_empty() {
+                behavior.definition.handlers.retain(|handler| {
+                    handler.graph != graph_id || !deleted.contains(&handler.entry)
+                });
+                for event in &mut behavior.definition.events {
+                    if event.entry.is_some_and(|entry| deleted.contains(&entry)) {
+                        event.entry = None;
+                    }
+                }
+            }
         }
         _ => return Err(failure("unsupported behavior author operation")),
     }

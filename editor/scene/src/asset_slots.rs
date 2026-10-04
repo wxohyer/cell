@@ -3,7 +3,6 @@ use super::*;
 #[derive(Clone, Copy)]
 enum AssetReferenceSlot {
     Model,
-    Material,
     Surface,
     Controller,
     Clip,
@@ -16,7 +15,7 @@ impl AssetReferenceSlot {
         }
         match kind {
             SceneComponentKind::MeshRenderer { .. }
-            | SceneComponentKind::SkinnedMeshRenderer { .. } => &[Self::Model, Self::Material],
+            | SceneComponentKind::SkinnedMeshRenderer { .. } => &[Self::Model],
             SceneComponentKind::Animator { .. } => &[Self::Controller, Self::Clip],
             SceneComponentKind::GaussianRenderer { .. } => &[Self::Gaussian],
             _ => &[],
@@ -25,7 +24,7 @@ impl AssetReferenceSlot {
     fn name(self) -> &'static str {
         match self {
             Self::Model => "model",
-            Self::Material | Self::Surface => "material",
+            Self::Surface => "material",
             Self::Controller => "controller",
             Self::Clip => "clip",
             Self::Gaussian => "gaussian",
@@ -34,14 +33,14 @@ impl AssetReferenceSlot {
     fn kind(self) -> &'static str {
         match self {
             Self::Model => "model",
-            Self::Material | Self::Surface => "material",
+            Self::Surface => "material",
             Self::Controller | Self::Clip => "animation",
             Self::Gaussian => "gaussian-splat",
         }
     }
     fn mode(self) -> &'static str {
         match self {
-            Self::Material | Self::Clip => "replace_list_with_single",
+            Self::Clip => "replace_list_with_single",
             _ => "replace_single",
         }
     }
@@ -58,11 +57,6 @@ impl AssetReferenceSlot {
                 SceneComponentKind::MeshRenderer { model, .. }
                 | SceneComponentKind::SkinnedMeshRenderer { model, .. },
             ) => vec![*model],
-            (
-                Self::Material,
-                SceneComponentKind::MeshRenderer { materials, .. }
-                | SceneComponentKind::SkinnedMeshRenderer { materials, .. },
-            ) => materials.clone(),
             (Self::Controller, SceneComponentKind::Animator { controller, .. }) => {
                 controller.iter().copied().collect()
             }
@@ -100,14 +94,6 @@ pub(super) fn set(
             SceneComponentKind::MeshRenderer { model, .. }
             | SceneComponentKind::SkinnedMeshRenderer { model, .. },
         ) => *model = asset,
-        (
-            AssetReferenceSlot::Material,
-            SceneComponentKind::MeshRenderer { materials, .. }
-            | SceneComponentKind::SkinnedMeshRenderer { materials, .. },
-        ) => {
-            materials.clear();
-            materials.push(asset)
-        }
         (AssetReferenceSlot::Controller, SceneComponentKind::Animator { controller, .. }) => {
             *controller = Some(asset)
         }
@@ -189,7 +175,6 @@ mod tests {
         let mut ids = SequenceIdGenerator::new(779810);
         let asset = ids.generate();
         let model = ids.generate();
-        let material = ids.generate();
         let mut scene = SceneDocument::new("slots");
         let entity = scene.create_entity(&mut ids, None, "renderer").unwrap();
         let id = scene
@@ -198,7 +183,7 @@ mod tests {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![material],
+
                     material_bindings: vec![],
                     cast_shadows: true,
                     receive_shadows: false,
@@ -207,7 +192,20 @@ mod tests {
             .unwrap();
         let adapter = SceneProjectAdapter::new();
         let bytes = adapter.encode(&scene).unwrap();
-        let snapshot = adapter.query_snapshot(asset, &bytes, 0).unwrap();
+        let snapshot = adapter
+            .query_snapshot_with_project(
+                db::ProjectManifest::new(
+                    cell_id::IdGeneratorExt::generate::<db::ProjectId>(
+                        &mut cell_id::SystemIdGenerator,
+                    ),
+                    "Current domain query",
+                )
+                .project_id,
+                asset,
+                &bytes,
+                0,
+            )
+            .unwrap();
         let node = snapshot
             .nodes
             .iter()
@@ -225,13 +223,7 @@ mod tests {
             .unwrap()
             .schema
             .allowed;
-        assert_eq!(
-            allowed,
-            &vec![
-                SemanticValue::Text("model".into()),
-                SemanticValue::Text("material".into())
-            ]
-        );
+        assert_eq!(allowed, &vec![SemanticValue::Text("model".into())]);
         let SemanticValue::List(slots) = &node.properties[&name("scene.asset_slots")].value else {
             panic!()
         };

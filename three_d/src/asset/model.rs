@@ -89,7 +89,7 @@ pub struct MeshPrimitive {
     /// Consecutive UV sets starting at zero (at most four).
     pub texcoords: Vec<TypedStream>,
     pub colors: Option<TypedStream>,
-    /// Canonical JOINTS_0 and WEIGHTS_0 streams for a v3 skinned Model.
+    /// Canonical JOINTS_0 and WEIGHTS_0 streams for a skinned Model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joints: Option<TypedStream>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,14 +114,14 @@ pub struct ModelAsset {
     pub nodes: Vec<ModelNode>,
     pub meshes: Vec<ModelMesh>,
     pub material_slots: Vec<MaterialSlot>,
-    /// Present only in Model v2. Explicit null is rejected, so v1 cannot smuggle a new field.
+    /// Optional physical lights. A present extension must be an object, never explicit null.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "super::present"
     )]
     pub lighting: Option<crate::light::ModelLighting>,
-    /// Present only in Model v3. Mesh JOINTS/WEIGHTS are bound to this stable skeleton identity.
+    /// Optional skinning. Mesh JOINTS/WEIGHTS bind to this stable skeleton identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skinning: Option<crate::skinning::SkinnedModel>,
 }

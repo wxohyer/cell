@@ -576,3 +576,386 @@ async fn browser_precancelled_glb_keeps_existing_assets_directories_and_history(
             .contains_key(&successful.prefab)
     );
 }
+
+async fn camera_edit_once(
+    fixture: &mut Fixture,
+    scene: AssetId,
+    request: SceneEditRequest,
+) -> ProjectCommandResult {
+    let before = published(fixture.session.as_ref());
+    let before_author = author(fixture.session.as_ref(), scene).await;
+    let applied = fixture.apply(scene, request).await;
+    let after = published(fixture.session.as_ref());
+    assert_eq!(
+        after.0,
+        before.0.next().unwrap(),
+        "one command advances exactly one project revision"
+    );
+    assert_eq!(
+        after.1.undo_len,
+        before.1.undo_len + 1,
+        "one command creates exactly one history transaction"
+    );
+    assert_eq!(
+        author(fixture.session.as_ref(), scene)
+            .await
+            .document
+            .revision,
+        before_author.document.revision + 1
+    );
+    assert!(applied.diff.changes.iter().any(|change|matches!(change,cell_project::ProjectChange::Semantic {asset,diff,..} if *asset==scene && !diff.changes.is_empty())),"the actual persisted component changes must be in the semantic Diff");
+    applied
+}
+async fn camera_document(
+    port: &dyn ProjectSessionPort,
+    scene: AssetId,
+) -> cell_3d::document::SceneDocument {
+    let body = author(port, scene).await;
+    let document = SceneProjectAdapter::new()
+        .decode(&body.document.bytes)
+        .unwrap();
+    assert_eq!(document.format_generation, "cell-baseline-1");
+    assert_eq!(document.schema_id, "cell.scene");
+    assert_eq!(document.schema_version, 1);
+    document
+}
+
+#[wasm_bindgen_test(async)]
+async fn browser_current_controlled_cameras_use_one_transaction_and_keep_ids_through_undo_save_reconnect()
+ {
+    use cell_3d::{
+        camera_controller::{CameraControllerConfig, CameraControllerKind},
+        document::{SceneCamera, SceneComponentKind, SceneTransform},
+    };
+    use cell_storage::{AsyncStorage, WebHybridStorage, WebStorageTier};
+    let mut f = Fixture::new("current-camera-controllers").await;
+    assert_eq!(
+        f.session.storage_tier().unwrap(),
+        WebStorageTier::IndexedDbWithOpfsContent,
+        "this acceptance uses actual IndexedDB metadata and OPFS content"
+    );
+    let project = f.session.manifest().project_id;
+    assert_eq!(f.session.manifest().format_generation, "cell-baseline-1");
+    assert_eq!(f.session.current_catalog().unwrap().schema_version, 1);
+    let scene = f.create_scene("Cameras.scene").await;
+    let mut entities = Vec::new();
+    let mut cameras = Vec::new();
+    let mut controllers = Vec::new();
+    for (index, kind) in CameraControllerKind::ALL.into_iter().enumerate() {
+        let transform = SceneTransform {
+            translation: [index as f64 * 4., 2., 5.],
+            ..Default::default()
+        };
+        let result = camera_edit_once(
+            &mut f,
+            scene,
+            SceneEditRequest::CreateControlledCamera {
+                parent: None,
+                name: format!("Camera {kind:?}"),
+                camera: SceneCamera::perspective_default(),
+                controller: kind.default_config(),
+                transform,
+            },
+        )
+        .await;
+        let entity = created_scene_entity(&result, scene).unwrap();
+        let document = camera_document(f.session.as_ref(), scene).await;
+        assert_eq!(
+            document.entities[&entity].components.len(),
+            3,
+            "one Entity owns Transform + Camera + exactly one controller"
+        );
+        assert_eq!(*document.transform(entity).unwrap(), transform);
+        let camera = document.entities[&entity]
+            .components
+            .iter()
+            .copied()
+            .find(|id| {
+                matches!(
+                    document.components[id].kind,
+                    SceneComponentKind::Camera { .. }
+                )
+            })
+            .unwrap();
+        let controller = document.entities[&entity]
+            .components
+            .iter()
+            .copied()
+            .find(|id| {
+                CameraControllerConfig::from_component(&document.components[id].kind).is_some()
+            })
+            .unwrap();
+        assert_eq!(
+            CameraControllerConfig::from_component(&document.components[&controller].kind).unwrap(),
+            kind.default_config()
+        );
+        assert_eq!(
+            document.main_camera, None,
+            "presets never silently change the main reference"
+        );
+        entities.push(entity);
+        cameras.push(camera);
+        controllers.push(controller);
+    }
+    assert_eq!(
+        f.session.current_catalog().unwrap().assets.len(),
+        1,
+        "controllers do not allocate hidden resources"
+    );
+    for (index, kind) in CameraControllerKind::ALL.into_iter().enumerate() {
+        let mut config = kind.default_config();
+        match &mut config {
+            CameraControllerConfig::Orbit(v) => {
+                v.focus_distance = 12.;
+                v.enabled = false;
+            }
+            CameraControllerConfig::PlanarMove(v) => {
+                v.movement_speed = 7.;
+                v.enabled = false;
+            }
+            CameraControllerConfig::Fly(v) => {
+                v.movement_speed = 9.;
+                v.enabled = false;
+            }
+        }
+        camera_edit_once(
+            &mut f,
+            scene,
+            SceneEditRequest::SetCameraController {
+                component: controllers[index],
+                config: config.clone(),
+            },
+        )
+        .await;
+        let document = camera_document(f.session.as_ref(), scene).await;
+        assert_eq!(
+            CameraControllerConfig::from_component(&document.components[&controllers[index]].kind)
+                .unwrap(),
+            config
+        );
+        assert_eq!(
+            document.components[&controllers[index]].entity, entities[index],
+            "parameter edits preserve full ownership and identity"
+        );
+    }
+    camera_edit_once(
+        &mut f,
+        scene,
+        SceneEditRequest::SetMainCamera {
+            camera: Some(cameras[0]),
+        },
+    )
+    .await;
+    let before_replace = camera_document(f.session.as_ref(), scene).await;
+    let old_controller = controllers[0];
+    let replacement = camera_edit_once(
+        &mut f,
+        scene,
+        SceneEditRequest::ReplaceCameraController {
+            component: old_controller,
+            config: CameraControllerKind::PlanarMove.default_config(),
+        },
+    )
+    .await;
+    let replaced = camera_document(f.session.as_ref(), scene).await;
+    let new_controller = replaced.entities[&entities[0]]
+        .components
+        .iter()
+        .copied()
+        .find(|id| CameraControllerConfig::from_component(&replaced.components[id].kind).is_some())
+        .unwrap();
+    assert_ne!(new_controller, old_controller);
+    assert!(!replaced.components.contains_key(&old_controller));
+    assert_eq!(replaced.main_camera, Some(cameras[0]));
+    assert!(replacement.diff.changes.iter().any(|change|matches!(change,cell_project::ProjectChange::Semantic{diff,..} if diff.changes.iter().any(|change|matches!(change,cell_semantics::SemanticChange::NodeRemoved{target} if *target == scene_editor::component_ref(scene,entities[0],old_controller))))));
+    execute(f.session.as_ref(), ProjectCommand::Undo).await;
+    assert_eq!(
+        camera_document(f.session.as_ref(), scene).await,
+        before_replace
+    );
+    execute(f.session.as_ref(), ProjectCommand::Redo).await;
+    assert_eq!(
+        camera_document(f.session.as_ref(), scene).await,
+        replaced,
+        "redo restores the same replacement identity"
+    );
+    controllers[0] = new_controller;
+    let before = published(f.session.as_ref());
+    let accepted = author(f.session.as_ref(), scene).await;
+    let retired = prepare_scene_edit(
+        f.session.as_ref(),
+        f.target(scene),
+        SceneEditRequest::SetCameraController {
+            component: old_controller,
+            config: CameraControllerKind::Orbit.default_config(),
+        },
+        "Retired controller",
+        &mut f.ids,
+        OperationContext::default(),
+    )
+    .await;
+    assert!(retired.is_err());
+    assert_eq!(published(f.session.as_ref()), before);
+    assert_eq!(author(f.session.as_ref(), scene).await, accepted);
+    camera_edit_once(
+        &mut f,
+        scene,
+        SceneEditRequest::RemoveCameraController {
+            component: controllers[1],
+        },
+    )
+    .await;
+    let removed_controller = camera_document(f.session.as_ref(), scene).await;
+    assert!(removed_controller.components.contains_key(&cameras[1]));
+    assert!(!removed_controller.components.contains_key(&controllers[1]));
+    assert_eq!(
+        removed_controller.transform(entities[1]),
+        replaced.transform(entities[1])
+    );
+    execute(f.session.as_ref(), ProjectCommand::Undo).await;
+    assert_eq!(camera_document(f.session.as_ref(), scene).await, replaced);
+    camera_edit_once(
+        &mut f,
+        scene,
+        SceneEditRequest::RemoveComponent {
+            component: cameras[0],
+        },
+    )
+    .await;
+    let cascade = camera_document(f.session.as_ref(), scene).await;
+    assert_eq!(cascade.main_camera, None);
+    assert!(!cascade.components.contains_key(&cameras[0]));
+    assert!(!cascade.components.contains_key(&controllers[0]));
+    assert_eq!(cascade.entities[&entities[0]].components.len(), 1);
+    assert_eq!(
+        cascade.transform(entities[0]),
+        replaced.transform(entities[0])
+    );
+    assert_eq!(
+        cascade.components[&controllers[2]], replaced.components[&controllers[2]],
+        "another entity's controller is untouched"
+    );
+    execute(f.session.as_ref(), ProjectCommand::Undo).await;
+    assert_eq!(camera_document(f.session.as_ref(), scene).await, replaced);
+    execute(f.session.as_ref(), ProjectCommand::Redo).await;
+    assert_eq!(camera_document(f.session.as_ref(), scene).await, cascade);
+    execute(f.session.as_ref(), ProjectCommand::Undo).await;
+    f.apply(
+        scene,
+        SceneEditRequest::Save {
+            message: "Browser controlled cameras saved".into(),
+        },
+    )
+    .await;
+    let saved = author(f.session.as_ref(), scene).await;
+    assert!(!saved.document.dirty);
+    assert!(saved.saved_revision.is_some());
+    let storage = WebHybridStorage::open(&format!("cell-baseline-1-project-{project}"))
+        .await
+        .unwrap();
+    let head_bytes = storage
+        .read_async(
+            &"project://.cell/HEAD.json".parse().unwrap(),
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap();
+    let head: serde_json::Value = serde_json::from_slice(&head_bytes).unwrap();
+    assert_eq!(head["format_generation"], "cell-baseline-1");
+    assert_eq!(head["schema_version"], 1);
+    assert_eq!(
+        head["generation"].as_u64(),
+        Some(f.session.revision().unwrap().value())
+    );
+    let opfs_saved = storage
+        .read_async(
+            &"project://Content/Cameras.scene".parse().unwrap(),
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        opfs_saved.as_slice(),
+        saved.document.bytes.as_ref().as_slice()
+    );
+    // Rejected file imports go through the formal command preparation boundary, not a decoder-only fixture.
+    for old in [true, false] {
+        let mut legacy: serde_json::Value = serde_json::from_slice(&saved.document.bytes).unwrap();
+        if old {
+            legacy.as_object_mut().unwrap().remove("format_generation");
+        } else {
+            legacy["schema_version"] = 99.into();
+        }
+        let before = published(f.session.as_ref());
+        let rejected = cell_project::ProjectSessionCommandPort::prepare_command(
+            f.session.as_ref(),
+            ProjectCommand::ImportFiles {
+                destination: ProjectEntryRef::Project { id: project },
+                files: vec![cell_project::ProjectImportFile {
+                    name: "Unsupported.scene".into(),
+                    bytes: serde_json::to_vec(&legacy).unwrap(),
+                }],
+            },
+            "Reject old Scene header".into(),
+            f.session.revision().unwrap(),
+        )
+        .await;
+        assert!(
+            rejected.is_err(),
+            "unknown or retired headers cannot be imported under current author identity"
+        );
+        assert_eq!(published(f.session.as_ref()), before);
+        assert_eq!(author(f.session.as_ref(), scene).await, saved);
+        assert_eq!(
+            storage
+                .read_async(
+                    &"project://.cell/HEAD.json".parse().unwrap(),
+                    &OperationContext::default()
+                )
+                .await
+                .unwrap(),
+            head_bytes
+        );
+    }
+    drop(storage);
+    drop(f.session);
+    drop(f.registry);
+    let registry = WebProjectSessionRegistry::open().await.unwrap();
+    let reopened = registry
+        .open_project(project, ProjectAccessMode::ReadOnly)
+        .await
+        .unwrap();
+    register_adapters(reopened.as_ref());
+    assert_eq!(
+        reopened.storage_tier().unwrap(),
+        WebStorageTier::IndexedDbWithOpfsContent
+    );
+    let before = published(reopened.as_ref());
+    let reopened_author = author(reopened.as_ref(), scene).await;
+    assert_eq!(reopened_author.document.bytes, saved.document.bytes);
+    assert_eq!(reopened_author.saved_revision, saved.saved_revision);
+    assert_eq!(camera_document(reopened.as_ref(), scene).await, replaced);
+    let snapshot = snapshot(reopened.as_ref(), scene, None).await;
+    assert_eq!(snapshot.projection.cameras.len(), 3);
+    assert_eq!(snapshot.scene.main_camera, Some(cameras[0]));
+    let denied = prepare_scene_edit(
+        reopened.as_ref(),
+        SceneEditTarget {
+            project,
+            scene,
+            expected_project_revision: reopened.revision().unwrap(),
+        },
+        SceneEditRequest::RemoveComponent {
+            component: cameras[0],
+        },
+        "Read-only cascade",
+        &mut f.ids,
+        OperationContext::default(),
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(denied.code(), ProjectSessionErrorCode::ReadOnly);
+    assert_eq!(published(reopened.as_ref()), before);
+    assert_eq!(author(reopened.as_ref(), scene).await, reopened_author);
+}

@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "support/current_project.rs"]
+mod current_project;
+
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use cell_3d::{asset::*, document::*, projection::ProjectedComponentId};
@@ -92,7 +95,9 @@ impl Fixture {
         .await
         .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
@@ -219,7 +224,6 @@ impl Fixture {
                             SemanticValue::Text("mesh_renderer".into()),
                         ),
                         (name("scene.model"), SemanticValue::Text(model.to_string())),
-                        (name("scene.materials"), SemanticValue::List(vec![])),
                     ]
                     .into(),
                     expected_revision: Some(session.working_copy(scene).unwrap().revision),
@@ -342,16 +346,7 @@ impl Fixture {
             .decode(&author(&self.session, self.scene).await.document.bytes)
             .unwrap()
     }
-    fn migrate(&self) {
-        execute(
-            &self.session,
-            ProjectCommand::MigrateDomains {
-                assets: vec![self.scene, self.prefab],
-            },
-        );
-        let head: serde_json::Value = serde_json::from_slice(&self.state().head).unwrap();
-        assert_eq!(head["schema_version"], 5);
-    }
+
     async fn prepare(
         &mut self,
         request: SceneEditRequest,
@@ -527,28 +522,10 @@ fn instance_overrides(
 }
 
 #[test]
-fn v1_edits_are_unsupported_until_explicit_migration_then_scene_and_prefab_actions_work() {
+fn current_scene_and_prefab_material_actions_work_without_format_conversion() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let error = f
-            .prepare(SceneEditRequest::SetMaterialBinding {
-                target: f.direct.clone(),
-                value: SceneMaterialValue::Material(f.pin()),
-            })
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(error.code(), ProjectSessionErrorCode::Unsupported);
-        let before = f.state();
-        let result = f.prefab_action("none", None).await;
-        assert_eq!(
-            result.status,
-            ProjectCommandStatus::Unsupported,
-            "{result:?}"
-        );
-        assert_eq!(f.state(), before);
         assert_eq!(f.document().await.schema_version, 1);
-        f.migrate();
         f.set(f.direct.clone(), SceneMaterialValue::Material(f.pin()))
             .await;
         assert_eq!(
@@ -587,7 +564,6 @@ fn v1_edits_are_unsupported_until_explicit_migration_then_scene_and_prefab_actio
 fn one_instance_cycles_through_three_states_and_snapshots_reuse_geometry() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         let mut snapshot = f.snapshot(None).await;
         assert!(!snapshot.blocks.is_empty());
         let document = f.document().await;
@@ -664,7 +640,6 @@ fn one_instance_cycles_through_three_states_and_snapshots_reuse_geometry() {
 fn repeated_material_and_none_are_noops_but_absent_inherit_is_invalid() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         for target in [f.direct.clone(), f.instances[0].clone()] {
             for value in [
                 SceneMaterialValue::Material(f.pin()),
@@ -722,7 +697,6 @@ fn repeated_material_and_none_are_noops_but_absent_inherit_is_invalid() {
 fn foreign_targets_missing_members_and_wrong_material_pins_are_rejected_without_mutation() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         let mut invalid = Vec::new();
         for field in 0..4 {
             let mut target = f.direct.clone();
@@ -819,7 +793,6 @@ fn foreign_targets_missing_members_and_wrong_material_pins_are_rejected_without_
 fn undo_redo_save_and_read_only_reopen_preserve_pinned_saved_and_distinct_dirty_binding() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         f.set(
             f.instances[0].clone(),
             SceneMaterialValue::Material(f.pin()),
@@ -902,7 +875,6 @@ fn undo_redo_save_and_read_only_reopen_preserve_pinned_saved_and_distinct_dirty_
 fn inspector_rows_preserve_three_states_and_pins_and_match_the_same_snapshot_draws() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         assert_eq!(
             f.prefab_action("material", Some(f.pin())).await.status,
             ProjectCommandStatus::Applied
@@ -987,7 +959,6 @@ fn inspector_rows_preserve_three_states_and_pins_and_match_the_same_snapshot_dra
 fn inspector_lists_unused_and_hidden_slots_with_cumulative_budget_and_stable_sorted_targets() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         let mut snapshot = f.snapshot(None).await;
         // Extend only this isolated, derived snapshot to exercise rows with no matching draw.
         let model =
@@ -1082,7 +1053,6 @@ fn inspector_lists_unused_and_hidden_slots_with_cumulative_budget_and_stable_sor
 fn malformed_semantic_material_actions_and_forged_component_references_have_no_write_path() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        f.migrate();
         let SceneMaterialTarget::Renderer {
             entity,
             component,

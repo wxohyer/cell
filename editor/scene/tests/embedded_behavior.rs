@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, sync::Arc};
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 
 #[test]
-fn scene_prefab_latest_writer_is_nine_and_document_floor_tracks_advanced_behavior() {
+fn current_scene_prefab_attachment_supports_advanced_behavior() {
     use blueprint_definition::{
         EventDeclaration, InterfaceDeclaration, InterfaceKind, PinType, PortDeclaration,
     };
@@ -21,13 +21,18 @@ fn scene_prefab_latest_writer_is_nine_and_document_floor_tracks_advanced_behavio
     for prefab in [false, true] {
         let asset = ids.generate();
         let adapter: Box<dyn ProjectDomainAdapter> = if prefab {
-            Box::new(PrefabProjectAdapter::new_behavior())
+            Box::new(PrefabProjectAdapter::new())
         } else {
-            Box::new(SceneProjectAdapter::new_behavior())
+            Box::new(SceneProjectAdapter::new())
         };
-        assert_eq!(adapter.minimum_project_epoch(), 9);
         let bytes = adapter.create_document(asset).unwrap();
-        assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
+        let header: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(header["format_generation"], "cell-baseline-1");
+        assert_eq!(header["schema_version"], 1);
+        assert_eq!(
+            header["schema_id"],
+            if prefab { "cell.prefab" } else { "cell.scene" }
+        );
         let request = SemanticActionRequest {
             request_id: ids.generate(),
             target: behavior_owner_ref(asset.into_raw()),
@@ -40,46 +45,47 @@ fn scene_prefab_latest_writer_is_nine_and_document_floor_tracks_advanced_behavio
             .apply_action(asset, &bytes, 0, &request)
             .unwrap()
             .bytes;
-        assert_eq!(adapter.minimum_document_epoch(&basic).unwrap(), 8);
         let mut value: serde_json::Value = serde_json::from_slice(&basic).unwrap();
         let behavior = if prefab {
-            value["scene"]["behavior"].clone()
+            value["scene"]["attachment"].clone()
         } else {
-            value["behavior"].clone()
+            value["attachment"].clone()
         };
         for ty in [PinType::Handle, PinType::Resource] {
             let mut changed = value.clone();
             let data = if prefab {
-                &mut changed["scene"]["behavior"]
+                &mut changed["scene"]["attachment"]
             } else {
-                &mut changed["behavior"]
+                &mut changed["attachment"]
             };
-            data["definition"]["events"].as_array_mut().unwrap().push(
-                serde_json::to_value(EventDeclaration {
-                    host_event: None,
-                    entry: None,
-                    id: ids.generate(),
-                    name: "resource_or_owner".into(),
-                    parameters: vec![PortDeclaration {
+            data["source"]["definition"]["events"]
+                .as_array_mut()
+                .unwrap()
+                .push(
+                    serde_json::to_value(EventDeclaration {
+                        host_event: None,
+                        entry: None,
                         id: ids.generate(),
-                        name: "value".into(),
-                        data_type: ty,
-                    }],
-                })
-                .unwrap(),
-            );
+                        name: "resource_or_owner".into(),
+                        parameters: vec![PortDeclaration {
+                            id: ids.generate(),
+                            name: "value".into(),
+                            data_type: ty,
+                        }],
+                    })
+                    .unwrap(),
+                );
             let encoded = serde_json::to_vec(&changed).unwrap();
             adapter.validate_document(&encoded).unwrap();
-            assert_eq!(adapter.minimum_document_epoch(&encoded).unwrap(), 9);
         }
         for kind in [InterfaceKind::Function, InterfaceKind::Task] {
             let data = if prefab {
-                &mut value["scene"]["behavior"]
+                &mut value["scene"]["attachment"]
             } else {
-                &mut value["behavior"]
+                &mut value["attachment"]
             };
             *data = behavior.clone();
-            data["definition"]["interfaces"]
+            data["source"]["definition"]["interfaces"]
                 .as_array_mut()
                 .unwrap()
                 .push(
@@ -97,7 +103,6 @@ fn scene_prefab_latest_writer_is_nine_and_document_floor_tracks_advanced_behavio
                 );
             let encoded = serde_json::to_vec(&value).unwrap();
             adapter.validate_document(&encoded).unwrap();
-            assert_eq!(adapter.minimum_document_epoch(&encoded).unwrap(), 9);
         }
     }
 }
@@ -121,7 +126,6 @@ impl Fixture {
         let mut catalog = ResourceCatalog::new(ids.generate(), "embedded scene");
         for capability in [
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.domain.edit",
             "project.domain.commit",
@@ -276,30 +280,13 @@ impl Fixture {
         .unwrap();
         if prefab {
             session
-                .register_domain_adapter(Arc::new(PrefabProjectAdapter::new_behavior()))
+                .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
                 .unwrap();
         } else {
             session
-                .register_domain_adapter(Arc::new(SceneProjectAdapter::new_behavior()))
+                .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
                 .unwrap();
         }
-        let plan = session
-            .prepare_domain_migration(principal.clone(), &[asset])
-            .await
-            .unwrap();
-        assert_eq!(plan.target_epoch(), 9);
-        if saved {
-            assert_eq!(plan.entries().len(), 2);
-            assert!(
-                plan.entries()
-                    .iter()
-                    .all(|entry| entry.from_schema == 1 && entry.to_schema == 6)
-            );
-            assert_ne!(plan.entries()[0].before, plan.entries()[1].before);
-            assert!(plan.history_backup_bytes() > 0);
-        }
-        let result = session.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
         Self {
             session,
             ids,
@@ -342,12 +329,9 @@ impl Fixture {
     fn scene(&self) -> SceneDocument {
         let bytes = &self.session.state().working_copies[&self.asset].bytes;
         if self.prefab {
-            PrefabProjectAdapter::new_behavior()
-                .decode(bytes)
-                .unwrap()
-                .scene
+            PrefabProjectAdapter::new().decode(bytes).unwrap().scene
         } else {
-            SceneProjectAdapter::new_behavior().decode(bytes).unwrap()
+            SceneProjectAdapter::new().decode(bytes).unwrap()
         }
     }
     async fn execute(&mut self, request: ProjectCommandRequest) -> ProjectCommandResult {
@@ -360,8 +344,8 @@ fn owner_handler_is_one_transaction_transform_preserves_it_and_save_reopen_keeps
     pollster::block_on(async {
         for prefab in [false, true] {
             let mut f = Fixture::new(prefab).await;
-            assert_eq!(f.scene().schema_version, 6);
-            assert!(f.scene().behavior.is_none());
+            assert_eq!(f.scene().schema_version, 1);
+            assert!(f.scene().attachment.is_none());
             let before = f.session.history_state().undo_len;
             let request = f.action(
                 behavior_owner_ref(f.asset.into_raw()),
@@ -381,14 +365,14 @@ fn owner_handler_is_one_transaction_transform_preserves_it_and_save_reopen_keeps
             let result = f.execute(request).await;
             assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
             assert_eq!(f.session.history_state().undo_len, before + 1);
-            let behavior = f.scene().behavior.unwrap();
-            assert_eq!(behavior.definition.handlers.len(), 1);
+            let behavior = f.scene().attachment.unwrap();
+            assert_eq!(behavior.inline_definition().unwrap().handlers.len(), 1);
             let undo = f.command(ProjectCommand::Undo);
             assert_eq!(f.execute(undo).await.status, ProjectCommandStatus::Applied);
-            assert!(f.scene().behavior.is_none());
+            assert!(f.scene().attachment.is_none());
             let redo = f.command(ProjectCommand::Redo);
             assert_eq!(f.execute(redo).await.status, ProjectCommandStatus::Applied);
-            assert_eq!(f.scene().behavior.as_ref(), Some(&behavior));
+            assert_eq!(f.scene().attachment.as_ref(), Some(&behavior));
             let mut target = scene_editor::entity_ref(f.asset, f.entity);
             if prefab {
                 let cell_semantics::SemanticIdentity::DocumentPath { path, .. } =
@@ -435,7 +419,7 @@ fn owner_handler_is_one_transaction_transform_preserves_it_and_save_reopen_keeps
                 f.execute(request).await.status,
                 ProjectCommandStatus::Applied
             );
-            assert_eq!(f.scene().behavior.as_ref(), Some(&behavior));
+            assert_eq!(f.scene().attachment.as_ref(), Some(&behavior));
             assert_eq!(
                 f.scene().transform(f.entity).unwrap().translation,
                 [3., 4., 5.]
@@ -457,16 +441,14 @@ fn owner_handler_is_one_transaction_transform_preserves_it_and_save_reopen_keeps
             .unwrap();
             let copy = &reopened.state().working_copies[&f.asset];
             let scene = if prefab {
-                PrefabProjectAdapter::new_behavior()
+                PrefabProjectAdapter::new()
                     .decode(&copy.bytes)
                     .unwrap()
                     .scene
             } else {
-                SceneProjectAdapter::new_behavior()
-                    .decode(&copy.bytes)
-                    .unwrap()
+                SceneProjectAdapter::new().decode(&copy.bytes).unwrap()
             };
-            assert_eq!(scene.behavior.as_ref(), Some(&behavior));
+            assert_eq!(scene.attachment.as_ref(), Some(&behavior));
         }
     });
 }
@@ -535,7 +517,7 @@ fn unsupported_target_event_stale_revision_and_permission_keep_confirmed_state_a
 }
 
 #[test]
-fn explicit_migration_keeps_saved_and_dirty_images_distinct_with_the_same_local_ids() {
+fn current_saved_and_dirty_images_remain_distinct_with_the_same_local_ids() {
     pollster::block_on(async {
         for prefab in [false, true] {
             let f = Fixture::new_with_saved(prefab, true).await;
@@ -544,7 +526,7 @@ fn explicit_migration_keeps_saved_and_dirty_images_distinct_with_the_same_local_
                 f.scene().transform(f.entity).unwrap().translation,
                 [9., 2., 3.]
             );
-            assert_eq!(f.scene().schema_version, 6);
+            assert_eq!(f.scene().schema_version, 1);
             let revision = f.session.state().catalog.assets[&f.asset]
                 .current_revision
                 .unwrap();
@@ -563,26 +545,23 @@ fn explicit_migration_keeps_saved_and_dirty_images_distinct_with_the_same_local_
                 )
                 .unwrap();
             let saved = if prefab {
-                PrefabProjectAdapter::new_behavior()
-                    .decode(&bytes)
-                    .unwrap()
-                    .scene
+                PrefabProjectAdapter::new().decode(&bytes).unwrap().scene
             } else {
-                SceneProjectAdapter::new_behavior().decode(&bytes).unwrap()
+                SceneProjectAdapter::new().decode(&bytes).unwrap()
             };
-            assert_eq!(saved.schema_version, 6);
+            assert_eq!(saved.schema_version, 1);
             assert_eq!(saved.transform(f.entity).unwrap().translation, [0., 0., 0.]);
             assert_eq!(
                 saved.entities.keys().collect::<Vec<_>>(),
                 f.scene().entities.keys().collect::<Vec<_>>()
             );
-            assert!(!f.session.state().catalog.checkpoints.is_empty());
+            assert_eq!(saved.format_generation, "cell-baseline-1");
         }
     });
 }
 
 #[test]
-fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
+fn current_reuse_extraction_query_copy_and_reopen_preserve_real_sources() {
     pollster::block_on(async {
         for prefab in [false, true] {
             let mut f = Fixture::new(prefab).await;
@@ -595,7 +574,13 @@ fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
                 f.execute(ensure).await.status,
                 ProjectCommandStatus::Applied
             );
-            let definition = f.scene().behavior.unwrap().definition.id;
+            let definition = f
+                .scene()
+                .attachment
+                .unwrap()
+                .inline_definition()
+                .unwrap()
+                .id;
             let create = f.action(
                 blueprint_editor::behavior::definition_ref(f.asset.into_raw(), definition),
                 "behavior.variable_create",
@@ -615,8 +600,24 @@ fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
                 f.execute(create).await.status,
                 ProjectCommandStatus::Applied
             );
-            let variable = f.scene().behavior.as_ref().unwrap().definition.variables[0].id;
-            let graph = f.scene().behavior.as_ref().unwrap().definition.graphs[0].id;
+            let variable = f
+                .scene()
+                .attachment
+                .as_ref()
+                .unwrap()
+                .inline_definition()
+                .unwrap()
+                .variables[0]
+                .id;
+            let graph = f
+                .scene()
+                .attachment
+                .as_ref()
+                .unwrap()
+                .inline_definition()
+                .unwrap()
+                .graphs[0]
+                .id;
             let local_ref = if prefab {
                 scene_editor::prefab_entity_ref(f.asset, f.entity)
             } else {
@@ -649,45 +650,38 @@ fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
                 .into(),
             );
             assert_eq!(f.execute(local).await.status, ProjectCommandStatus::Applied);
-            let binding = f.scene().behavior.as_ref().unwrap().definition.bindings[0].id;
+            let binding = f
+                .scene()
+                .attachment
+                .as_ref()
+                .unwrap()
+                .inline_definition()
+                .unwrap()
+                .bindings[0]
+                .id;
 
-            let old_definition = f.scene().behavior.unwrap().definition.id;
+            let old_definition = f
+                .scene()
+                .attachment
+                .unwrap()
+                .inline_definition()
+                .unwrap()
+                .id;
             let save = f.command(ProjectCommand::CommitWorkingCopy {
                 asset: f.asset,
-                message: "old6 baseline".into(),
+                message: "current attachment baseline".into(),
             });
             assert_eq!(f.execute(save).await.status, ProjectCommandStatus::Applied);
-            let before_bytes = f.session.state().working_copies[&f.asset].bytes.clone();
             let adapter: Arc<dyn ProjectDomainAdapter> = if prefab {
-                Arc::new(PrefabProjectAdapter::reuse_authoring())
+                Arc::new(PrefabProjectAdapter::new())
             } else {
-                Arc::new(SceneProjectAdapter::reuse_authoring())
+                Arc::new(SceneProjectAdapter::new())
             };
-            assert_eq!(adapter.minimum_document_epoch(&before_bytes).unwrap(), 9);
-            assert_eq!(
-                adapter
-                    .migrate_document(f.asset, &before_bytes)
-                    .unwrap()
-                    .unwrap()
-                    .to_schema,
-                7
-            );
-            f.session.configure_domain_adapter(adapter.clone()).unwrap();
             f.session
                 .register_domain_adapter(Arc::new(
                     blueprint_editor::BlueprintLibraryProjectAdapter::new(),
                 ))
                 .unwrap();
-            let plan = f
-                .session
-                .prepare_domain_migration(f.principal.clone(), &[f.asset])
-                .await
-                .unwrap();
-            assert_eq!(plan.target_epoch(), 11);
-            assert_eq!(
-                f.session.apply_domain_migration(plan).await.status,
-                ProjectCommandStatus::Applied
-            );
             let attachment = f.scene().attachment.unwrap();
             assert_eq!(attachment.source.definition_id(), old_definition);
             let saved_owner = f.session.state().catalog.assets[&f.asset].current_revision;
@@ -920,14 +914,9 @@ fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
                 )
                 .unwrap();
             let copied_scene = if prefab {
-                PrefabProjectAdapter::reuse_authoring()
-                    .decode(&copied)
-                    .unwrap()
-                    .scene
+                PrefabProjectAdapter::new().decode(&copied).unwrap().scene
             } else {
-                SceneProjectAdapter::reuse_authoring()
-                    .decode(&copied)
-                    .unwrap()
+                SceneProjectAdapter::new().decode(&copied).unwrap()
             };
             let copied_attachment = copied_scene.attachment.unwrap();
             assert_ne!(copied_attachment.slot_id, attachment.slot_id);
@@ -949,14 +938,9 @@ fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
                 .duplicate_document_with_identities(f.asset, destination, &owner_body, &missing)
                 .unwrap();
             let remapped = if prefab {
-                PrefabProjectAdapter::reuse_authoring()
-                    .decode(&remapped)
-                    .unwrap()
-                    .scene
+                PrefabProjectAdapter::new().decode(&remapped).unwrap().scene
             } else {
-                SceneProjectAdapter::reuse_authoring()
-                    .decode(&remapped)
-                    .unwrap()
+                SceneProjectAdapter::new().decode(&remapped).unwrap()
             };
             let remapped = remapped.attachment.unwrap();
             let blueprint_definition::BehaviorSource::Shared {
@@ -998,7 +982,6 @@ fn reuse_migration_extraction_query_copy_and_reopen_preserve_real_sources() {
             .unwrap();
             let body = &reopened.state().working_copies[&f.asset].bytes;
             assert_eq!(body.as_ref(), owner_body.as_ref());
-            assert_eq!(adapter.minimum_document_epoch(body).unwrap(), 11);
         }
     });
 }

@@ -16,9 +16,6 @@ use crate::{
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "domain_epoch_tests.rs"]
-mod domain_epoch_tests;
-#[cfg(test)]
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
@@ -33,7 +30,7 @@ mod entrypoint;
 pub use entrypoint::{ProjectEntrypointPolicy, ProjectEntrypointQuery, ProjectEntrypointView};
 #[path = "settings.rs"]
 pub(crate) mod settings;
-pub use settings::{PROJECT_SETTINGS_EPOCH, ProjectSettingsQuery, ProjectSettingsView};
+pub use settings::{ProjectSettingsQuery, ProjectSettingsView};
 #[path = "asset_query.rs"]
 mod asset_query;
 #[path = "author_read.rs"]
@@ -73,9 +70,6 @@ pub use session_edit::{
 };
 #[cfg(feature = "memory-first-authoring")]
 pub use session_save::ProjectSessionSaveResult;
-
-pub(crate) const RESOURCE_STATE_PATH: &str = ".cell/session/resource-state.json";
-pub(crate) const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredProjectResourceState {
@@ -175,13 +169,12 @@ where
         let manifest_path = cell_storage::VirtualPath::new(StorageScheme::Project, "project.json")?;
         match storage.metadata_async(&manifest_path).await {
             Ok(_) => {
-                let (manifest, _) = settings::read_manifest(&storage, state.catalog.project_id)
-                    .await
-                    .map_err(ProjectResourceSessionError::Command)?;
+                let (manifest, manifest_hash) =
+                    settings::read_manifest(&storage, state.catalog.project_id)
+                        .await
+                        .map_err(ProjectResourceSessionError::Command)?;
                 state.catalog.project_metadata = Some(manifest.settings().metadata());
-                state.catalog.project_manifest_hash = Some(db::BlobId::for_bytes(
-                    &crate::publication::readable_json_bytes(&manifest)?,
-                ));
+                state.catalog.project_manifest_hash = Some(manifest_hash);
             }
             Err(cell_storage::StorageError::NotFound(_)) => {}
             Err(error) => return Err(error.into()),
@@ -232,10 +225,9 @@ where
         ids: G,
         limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
+        crate::managed::preflight(&storage).await?;
         if access_mode == ProjectAccessMode::Writable {
             require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-        }
-        if access_mode == ProjectAccessMode::Writable {
             recover_resource_state(&storage).await?;
         }
         let stored = crate::managed::load(&storage).await?;
@@ -447,32 +439,6 @@ where
         self.domain_adapters.len()
     }
 
-    /// The experimental Journal cannot currently establish authorized, exact replay.
-    /// Keep this compatibility entry point non-mutating until a reviewed protocol replaces it.
-    pub async fn enable_delta_journal(&mut self) -> Result<Vec<u64>, ProjectResourceSessionError> {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "experimental Delta Journal is disabled pending recovery and format review",
-        )
-        .into())
-    }
-
-    pub fn delta_journal_enabled(&self) -> bool {
-        false
-    }
-
-    /// Never replay an experimental journal into an authoritative project.
-    pub async fn recover_delta_journal(
-        &mut self,
-        _principal: &PrincipalContext,
-    ) -> Result<usize, ProjectResourceSessionError> {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "experimental Delta Journal recovery is disabled; use the managed publisher recovery",
-        )
-        .into())
-    }
-
     pub async fn replace_policies_from_trusted_host(
         &mut self,
         policies: cell_permission::PolicySet,
@@ -591,200 +557,6 @@ where
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
         Ok(view)
-    }
-
-    pub async fn prepare_domain_migration(
-        &self,
-        principal: PrincipalContext,
-        assets: &[db::AssetId],
-    ) -> Result<crate::ProjectDomainMigrationPlan, ProjectCommandError> {
-        if self.recovery_required {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RecoveryRequired,
-                "recover before preparing an author-format migration",
-            ));
-        }
-        if self.access_mode != ProjectAccessMode::Writable {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::PermissionDenied,
-                "read-only sessions cannot prepare author-format migration",
-            ));
-        }
-        if self.has_unpublished_edits() {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RevisionConflict,
-                "publish accepted session edits before preparing author-format migration",
-            ));
-        }
-        let (undo, redo) = self.history.entries_for_backup();
-        let history = serde_json::to_vec(&serde_json::json!({"schema": 1,
-            "undo": undo.iter().map(ProjectChangeSet::backup_record).collect::<Vec<_>>(),
-            "redo": redo.iter().map(ProjectChangeSet::backup_record).collect::<Vec<_>>()
-        }))
-        .map_err(|error| {
-            ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
-        })?;
-        let mut plan = crate::domain_migration::prepare(
-            &self.storage,
-            &self.state,
-            self.revision,
-            principal,
-            assets,
-            &self.domain_adapters,
-            history,
-        )
-        .await?;
-        plan.author_stamp = Some((
-            self.state_epoch,
-            self.domain_adapters.len(),
-            self.entrypoint_policy_generation,
-        ));
-        Ok(plan)
-    }
-
-    pub async fn apply_domain_migration(
-        &mut self,
-        plan: crate::ProjectDomainMigrationPlan,
-    ) -> ProjectCommandResult {
-        let assets = plan
-            .entries()
-            .iter()
-            .map(|entry| entry.asset)
-            .collect::<std::collections::BTreeSet<_>>();
-        let request = ProjectCommandRequest {
-            command_id: plan.id,
-            expected_revision: plan.expected_revision(),
-            principal: plan.principal.clone(),
-            label: plan.label.clone(),
-            merge_key: None,
-            dry_run: false,
-            command: ProjectCommand::MigrateDomains {
-                assets: assets.iter().copied().collect(),
-            },
-        };
-        if let Err(error) = self.validate_request(&request) {
-            return self.failure(&request, error);
-        }
-        if plan.author_stamp.is_some_and(|stamp| {
-            stamp
-                != (
-                    self.state_epoch,
-                    self.domain_adapters.len(),
-                    self.entrypoint_policy_generation,
-                )
-        }) {
-            return self.failure(
-                &request,
-                ProjectCommandError::new(
-                    ProjectErrorCode::RevisionConflict,
-                    "migration author state or registered capabilities changed after preparation",
-                ),
-            );
-        }
-        if self.state != plan.before {
-            return self.failure(
-                &request,
-                ProjectCommandError::new(
-                    ProjectErrorCode::RevisionConflict,
-                    "migration state changed",
-                ),
-            );
-        }
-        for capability in ["project.migrate", "project.checkpoint"] {
-            if let Err(error) = self.authorize(&request.principal, capability) {
-                return self.failure(&request, error);
-            }
-        }
-        if let Err(error) = crate::domain_migration::validate_plan_relations(
-            &self.storage,
-            &plan,
-            &self.domain_adapters,
-        )
-        .await
-        {
-            return self.failure(&request, error);
-        }
-        for asset in &assets {
-            for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
-                if let Err(error) = crate::external_plan::authorize(
-                    &self.state,
-                    &request.principal,
-                    capability,
-                    Some(*asset),
-                ) {
-                    return self.failure(&request, error);
-                }
-            }
-        }
-        // A no-op is still an observation of the reviewed authority. Installation
-        // checks this too, but Validated must not bypass the physical Head check.
-        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
-            &self.storage,
-        ));
-        match publisher.head().await {
-            Ok(Some(head)) if head == plan.head => {}
-            Ok(_) => {
-                return self.failure(
-                    &request,
-                    ProjectCommandError::new(
-                        ProjectErrorCode::RevisionConflict,
-                        "migration Head changed after preparation",
-                    ),
-                );
-            }
-            Err(error) => return self.failure(&request, persistence_error(error.into())),
-        }
-        if !plan.needs_migration() {
-            return self.validated(&request);
-        }
-        let checkpoint = plan.checkpoint();
-        let before_head = plan.head.clone();
-        if let Err(error) = crate::domain_migration::install(&self.storage, plan).await {
-            let publisher = crate::publication::ProjectPublisher::new(
-                crate::staging::BorrowedStorage(&self.storage),
-            );
-            self.recovery_required = crate::domain_migration::pending(&self.storage)
-                .await
-                .unwrap_or(true)
-                || publisher.head().await.ok().flatten() != Some(before_head);
-            return self.failure(&request, persistence_error(error.into()));
-        }
-        let loaded = match crate::managed::load(&self.storage).await {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                self.recovery_required = true;
-                return self.failure(&request, persistence_error(error.into()));
-            }
-        };
-        let previous_settings = settings::current_settings(&self.state);
-        self.install_state(loaded.state, loaded.revision);
-        self.history.clear();
-        self.last_publication = match self.authoritative_receipt().await {
-            Ok(receipt) => Some(receipt),
-            Err(error) => {
-                self.recovery_required = true;
-                return self.failure(&request, persistence_error(error));
-            }
-        };
-        let mut changes = vec![ProjectChange::CheckpointCreated { checkpoint }];
-        let current_settings = settings::current_settings(&self.state);
-        if previous_settings != current_settings {
-            changes.push(ProjectChange::ProjectSettingsChanged {
-                before: previous_settings,
-                after: current_settings,
-            });
-        }
-        changes.extend(assets.into_iter().map(|asset| {
-            ProjectChange::WorkingCopyChanged {
-                asset,
-                dirty: self
-                    .state
-                    .working_copies
-                    .get(&asset)
-                    .is_some_and(|copy| copy.dirty),
-            }
-        }));
-        self.applied(&request, self.revision, changes, self.history_state())
     }
 
     pub async fn prepare_external_changes(
@@ -951,7 +723,7 @@ where
             .await?;
         self.check_deleted_domain_references(&change).await?;
         self.authorize_change_set(&request.principal, &change, false)?;
-        self.ensure_change_epoch(&change).await?;
+        self.validate_change_documents(&change).await?;
         if publisher
             .head()
             .await
@@ -1080,7 +852,7 @@ where
             .await?;
         self.check_deleted_domain_references(&prepared).await?;
         self.authorize_change_set(&request.principal, &prepared, false)?;
-        self.ensure_change_epoch(&prepared).await?;
+        self.validate_change_documents(&prepared).await?;
         Ok(prepared)
     }
 
@@ -1098,21 +870,6 @@ where
             return self.failure(request, error);
         }
         match request.command {
-            ProjectCommand::UpgradeProjectSettings => self.upgrade_project_settings(request).await,
-            ProjectCommand::MigrateDomains { ref assets } => {
-                match self
-                    .prepare_domain_migration(request.principal.clone(), assets)
-                    .await
-                {
-                    Ok(_) if request.dry_run => self.validated(request),
-                    Ok(plan) => {
-                        let mut result = self.apply_domain_migration(plan).await;
-                        result.command_id = request.command_id;
-                        result
-                    }
-                    Err(error) => self.failure(request, error),
-                }
-            }
             ProjectCommand::Undo => self.undo(request).await,
             ProjectCommand::Redo => self.redo(request).await,
             ProjectCommand::CreateCheckpoint { ref message } => {
@@ -1523,7 +1280,7 @@ where
         changes: Vec<ProjectChange>,
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
-        self.ensure_change_epoch(&change_set).await?;
+        self.validate_change_documents(&change_set).await?;
         let new_objects = change_set.new_objects();
         let staged_objects = change_set.staged_objects.clone();
         let external = change_set.external_inputs.clone();
@@ -1551,7 +1308,6 @@ where
             .await?;
         if evidence.objects != reviewed_evidence.objects
             || evidence.assets != reviewed_evidence.assets
-            || evidence.minimum_epoch != reviewed_evidence.minimum_epoch
         {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
@@ -1691,11 +1447,10 @@ where
         }
     }
 
-    async fn ensure_change_epoch(
+    async fn validate_change_documents(
         &self,
         change: &ProjectChangeSet,
     ) -> Result<(), ProjectCommandError> {
-        let mut minimum = 2;
         for operation in change.operations() {
             // Metadata-only creation has an implicit initial author document. Check
             // its format now, before publishing an asset the current Head cannot open.
@@ -1709,7 +1464,7 @@ where
             {
                 let initial = adapter.create_document(*id)?;
                 adapter.validate_document(&initial)?;
-                minimum = minimum.max(adapter.minimum_document_epoch(&initial)?);
+
             }
             if let crate::ProjectResourceOperation::SetWorkingCopy {
                 asset,
@@ -1741,24 +1496,8 @@ where
                         .iter()
                         .find(|adapter| adapter.supports(kind))
                 }) {
-                    minimum = minimum.max(adapter.minimum_document_epoch(&copy.bytes)?);
+                    adapter.validate_document(&copy.bytes)?;
                 }
-            }
-        }
-        if minimum > 2 {
-            let publisher = crate::publication::ProjectPublisher::new(
-                crate::staging::BorrowedStorage(&self.storage),
-            );
-            if publisher
-                .head()
-                .await
-                .map_err(|error| persistence_error(error.into()))?
-                .is_none_or(|head| head.schema_version < minimum)
-            {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "prepare and apply a project domain migration before writing this author format",
-                ));
             }
         }
         Ok(())
@@ -1808,7 +1547,7 @@ where
             return Ok(());
         }
         let mut remaining = 256usize * 1024 * 1024;
-        // A legacy catalog may not yet have a domain dependency index. Do not trust absence
+        // A current catalog may lack a complete domain dependency index. Do not trust absence
         // of an edge as proof that deletion is safe. This internal check returns no source data.
         for record in self
             .state

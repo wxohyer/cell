@@ -12,10 +12,8 @@ fn main_event_graph_is_explicit_validated_and_remapped_with_its_definition() {
         locals: Vec::new(),
         data: GraphData::default(),
     });
-    assert_eq!(required_behavior_epoch(&definition), 8);
     definition.main_event_graph = Some(graph);
     definition.validate(Default::default()).unwrap();
-    assert_eq!(required_behavior_epoch(&definition), 12);
     let source = EmbeddedBehavior::<(), ()> {
         definition,
         slot: Default::default(),
@@ -66,9 +64,9 @@ fn main_event_graph_keeps_handlers_together_and_callable_scope_separate() {
     });
     definition.graphs[1].data.nodes.push(node);
     assert!(definition.validate(Default::default()).is_err());
-    // The same valid legacy multi-graph definition remains readable without promotion.
+    // Removing the explicit main graph cannot revive a multi-graph event representation.
     definition.main_event_graph = None;
-    definition.validate(Default::default()).unwrap();
+    assert!(definition.validate(Default::default()).is_err());
     definition.handlers.clear();
     definition.main_event_graph = Some(main);
     definition.interfaces.push(InterfaceDeclaration {
@@ -87,7 +85,7 @@ fn main_event_graph_keeps_handlers_together_and_callable_scope_separate() {
 }
 
 #[test]
-fn graph_paths_are_typed_canonical_and_never_alias_legacy_main() {
+fn graph_paths_are_typed_canonical_and_reject_unqualified_addresses() {
     let mut ids = SequenceIdGenerator::new(80000);
     let graph = GraphTarget::Definition {
         definition: ids.generate(),
@@ -107,10 +105,8 @@ fn graph_paths_are_typed_canonical_and_never_alias_legacy_main() {
         GraphTarget::parse_pin_path(&graph.pin_path(node, pin)),
         Some((graph, node, pin))
     );
-    assert_ne!(
-        graph.node_path(node),
-        GraphTarget::LegacyMain.node_path(node)
-    );
+    assert!(GraphTarget::parse_graph_path("graph/main").is_none());
+    assert!(GraphTarget::parse_node_path(&format!("graph/main/node/{node}")).is_none());
     assert!(GraphTarget::parse_node_path(&format!("{}/node/{node}", graph.graph_path())).is_none());
     assert!(GraphTarget::parse_pin_path(&format!("{}/extra", graph.pin_path(node, pin))).is_none());
 }
@@ -214,6 +210,9 @@ fn generic_binding_configuration_does_not_require_host_or_db_types() {
     let _: GraphAddress<&str, u32> = GraphAddress {
         project: "test",
         owner: 7,
-        target: GraphTarget::LegacyMain,
+        target: GraphTarget::Definition {
+            definition: SequenceIdGenerator::new(700).generate(),
+            graph: SequenceIdGenerator::new(701).generate(),
+        },
     };
 }

@@ -232,14 +232,14 @@ fn animated_glb_publishes_a_node_trs_animation_asset() {
         .unwrap()
         .key
         .clone();
-    assert_eq!(draft.prefab.document.schema_version, 2);
+    assert_eq!(draft.prefab.document.schema_version, 1);
     assert_eq!(draft.prefab.document.animation_count, 1);
     assert_eq!(draft.prefab.animation_keys, [animation_key]);
     assert_eq!(draft.importer.profile, "cell.gltf-animated-v1");
 }
 
 #[test]
-fn skinned_glb_publishes_model_v3_joint_and_weight_streams() {
+fn skinned_glb_publishes_current_joint_and_weight_streams() {
     let (mut document, mut bytes) = triangle();
     while bytes.len() % 4 != 0 {
         bytes.push(0);
@@ -281,7 +281,7 @@ fn skinned_glb_publishes_model_v3_joint_and_weight_streams() {
     )
     .unwrap();
     let model = model(&draft);
-    let skin = model.skinning.as_ref().expect("model v3 skin");
+    let skin = model.skinning.as_ref().expect("current model skin");
     assert_eq!(skin.skeleton.joints.len(), 1);
     assert_eq!(
         model.meshes[0].primitives[0]
@@ -997,7 +997,7 @@ fn selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_stati
     assert_ne!(draft.prefab.key, draft.prefab.model_key);
     assert_eq!(draft.prefab.name, "First scene");
     draft.prefab.document.encode().unwrap();
-    assert_eq!(draft.sidecar.schema_version, 2);
+    assert_eq!(draft.sidecar.schema_version, 1);
     assert_eq!(draft.importer.profile, "cell.static-gltf-v2");
     assert_eq!(draft.statistics.output_assets, 2);
     assert_eq!(
@@ -1059,9 +1059,9 @@ fn selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_stati
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn legacy_sidecar_upgrade_preserves_every_old_id_and_v2_replay_allocates_nothing() {
+fn current_complete_sidecar_replay_preserves_all_ids_without_allocating() {
     let root = two_scene_root();
-    let mut options = ImportOptions::new("fixture/prefab-upgrade", "scenes.glb");
+    let mut options = ImportOptions::new("fixture/prefab-current", "scenes.glb");
     let first = import(
         &root,
         &options,
@@ -1069,50 +1069,32 @@ fn legacy_sidecar_upgrade_preserves_every_old_id_and_v2_replay_allocates_nothing
         &mut MemorySink::default(),
     )
     .unwrap();
-    let legacy = legacy_sidecar(&first.sidecar);
-    // A fresh v2 import preserves the original v1 sorted-base allocation sequence too.
-    let mut original_ids = SequenceIdGenerator::new(7);
-    for identity in legacy.entries.values() {
-        assert_eq!(
-            identity,
-            &cell_3d::provenance::SourceObjectIdentity::Sidecar {
-                id: cell_id::IdGenerator::next_raw(&mut original_ids).to_string(),
-            }
-        );
-    }
-    options.sidecar = Some(legacy.clone());
-    let mut ids = CountingIds::new(90_000);
-    let upgraded = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
-    assert_eq!(
-        ids.calls, 2,
-        "preallocate one new Prefab identity for every source scene"
-    );
-    assert_eq!(upgraded.sidecar.schema_version, 2);
-    assert_eq!(upgraded.sidecar.entries.len(), legacy.entries.len() + 2);
-    for (locator, identity) in &legacy.entries {
-        assert_eq!(
-            &upgraded.sidecar.entries[locator], identity,
-            "rewrote legacy identity {locator}"
-        );
-    }
-    assert_eq!(upgraded.assets[0].key, first.assets[0].key);
-    assert_eq!(upgraded.assets[0].document, first.assets[0].document);
-    options.sidecar = Some(upgraded.sidecar.clone());
+    options.sidecar = Some(first.sidecar.clone());
     let mut ids = CountingIds::new(90_000);
     let replay = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
-    assert_eq!(
-        ids.calls, 0,
-        "complete v2 sidecars never request an identity"
-    );
-    assert_eq!(replay.sidecar, upgraded.sidecar);
-    assert_eq!(replay.prefab.key, upgraded.prefab.key);
-    assert_eq!(replay.prefab.model_key, upgraded.prefab.model_key);
+    assert_eq!(ids.calls, 0);
+    assert_eq!(replay.sidecar, first.sidecar);
+    assert_eq!(replay.assets.len(), first.assets.len());
+    for (a, b) in replay.assets.iter().zip(&first.assets) {
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.document, b.document);
+    }
+    assert_eq!(replay.prefab.key, first.prefab.key);
+    assert_eq!(replay.prefab.model_key, first.prefab.model_key);
     assert_eq!(
         replay.prefab.document.encode().unwrap(),
-        upgraded.prefab.document.encode().unwrap()
+        first.prefab.document.encode().unwrap()
     );
-    assert_eq!(replay.mappings, upgraded.mappings);
-    assert_eq!(replay.outcomes, upgraded.outcomes);
+    assert_eq!(replay.mappings, first.mappings);
+    assert_eq!(replay.outcomes, first.outcomes);
+    for mut old in [legacy_sidecar(&first.sidecar), first.sidecar.clone()] {
+        old.format_generation.clear();
+        options.sidecar = Some(old);
+        let mut sink = MemorySink::default();
+        assert!(with_ids(&root, &options, &mut sink, &mut ids).is_err());
+        assert_eq!(ids.calls, 0);
+        assert_eq!(sink.writes, 0);
+    }
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -1148,7 +1130,7 @@ fn switching_selected_scene_uses_its_preallocated_distinct_prefab_identity() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn malformed_legacy_and_v2_sidecars_reject_before_allocating_or_emitting() {
+fn malformed_old_and_current_sidecars_reject_before_allocating_or_emitting() {
     use cell_3d::provenance::SourceObjectIdentity;
     let root = two_scene_root();
     let options = ImportOptions::new("fixture/prefab-invalid", "scenes.glb");
@@ -1194,7 +1176,7 @@ fn malformed_legacy_and_v2_sidecars_reject_before_allocating_or_emitting() {
                     sidecar.project_namespace = "different namespace".into();
                 }
                 6 => {
-                    // A v1 carrying even one new locator, or a v2 missing one, is never repaired.
+                    // An incomplete old table or a current table missing a locator is never repaired.
                     if version == 1 {
                         sidecar.entries.insert(
                             "generated/prefab/scene/0".into(),
@@ -1235,28 +1217,39 @@ fn malformed_legacy_and_v2_sidecars_reject_before_allocating_or_emitting() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn legacy_upgrade_rejects_generator_collisions_instead_of_rewriting_prior_identities() {
+fn fresh_current_sidecar_rejects_colliding_generator_before_emitting_any_source() {
+    struct ConstantIds {
+        id: cell_id::CellId,
+        calls: usize,
+    }
+    impl cell_id::IdGenerator for ConstantIds {
+        fn next_raw(&mut self) -> cell_id::CellId {
+            self.calls += 1;
+            self.id
+        }
+    }
     let root = two_scene_root();
-    let mut options = ImportOptions::new("fixture/prefab-collision", "scenes.glb");
-    let first = import(
-        &root,
-        &options,
-        &mut MemoryResolver::default(),
-        &mut MemorySink::default(),
-    )
-    .unwrap();
-    let legacy = legacy_sidecar(&first.sidecar);
-    options.sidecar = Some(legacy.clone());
-    // The original sequence's first identity belongs to file/scenes.glb, retained by v1.
-    let mut ids = CountingIds::new(7);
+    let options = ImportOptions::new("fixture/prefab-collision", "scenes.glb");
+    let mut sequence = SequenceIdGenerator::new(7);
+    let mut ids = ConstantIds {
+        id: cell_id::IdGenerator::next_raw(&mut sequence),
+        calls: 0,
+    };
     let mut sink = MemorySink::default();
     assert!(matches!(
-        with_ids(&root, &options, &mut sink, &mut ids),
+        pollster::block_on(import_static_gltf(
+            &root,
+            &options,
+            &mut MemoryResolver::default(),
+            &mut sink,
+            &mut ids,
+            &ImportControl::default()
+        )),
         Err(ImportError::Conflict(_))
     ));
-    assert_eq!(ids.calls, 1);
+    assert_eq!(ids.calls, 2);
     assert_eq!(sink.writes, 0);
-    assert_eq!(options.sidecar.as_ref().unwrap(), &legacy);
+    assert!(options.sidecar.is_none());
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

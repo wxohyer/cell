@@ -410,7 +410,7 @@ Model/Material/Texture 继续使用现有 v1 描述。
 
 ## D2i-2 领域格式、关系与迁移
 
-[v2 格式](../../three_d/docs/material-bindings-v2.md)与[完整证据](evidence/three-d-d2i-2-2026-09-08/README.md)
+[v2 格式](../../three_d/docs/material-bindings.md)与[完整证据](evidence/three-d-d2i-2-2026-09-08/README.md)
 记录正式规则及各层验证，实现基线为 `8a293d7`。
 
 - Scene/Prefab v2 采用完整 Model/slot 与 Definition/entity/component 身份；无记录、Material

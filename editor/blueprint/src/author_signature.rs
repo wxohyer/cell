@@ -23,7 +23,7 @@ fn configure_node_in_candidate(
     next.property = property;
     let expected = blueprint_definition::node_signature(definition, graph, &next, &signatures)
         .map_err(|e| failure(e.to_string()))?;
-    // A generic signature refresh must preserve legacy parameterless starts.
+    // A parameterless start uses its current static pin inventory.
     if original.template == NodeTemplate::BeginPlay
         && original.dynamic_pins.is_empty()
         && next.property == NodeProperty::None

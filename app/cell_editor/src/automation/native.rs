@@ -3,7 +3,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     os::unix::{
-        fs::{MetadataExt, PermissionsExt},
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
         io::AsRawFd,
         net::{UnixListener, UnixStream},
     },
@@ -32,9 +32,14 @@ fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 fn private_dir() -> Result<PathBuf, BridgeError> {
-    let dir = PathBuf::from("/tmp").join(format!("cell-editor-{}", uid()));
-    match fs::create_dir(&dir) {
-        Ok(()) => fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?,
+    let dir = PathBuf::from("/tmp").join(format!("cell-editor-baseline-1-{}", uid()));
+    private_dir_at(dir)
+}
+fn private_dir_at(dir: PathBuf) -> Result<PathBuf, BridgeError> {
+    // Publish the directory with its final private mode: concurrent starters must
+    // never observe a default-mode directory between mkdir and chmod.
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
@@ -152,6 +157,7 @@ fn serve(
                 "request envelope does not match the declared protocol schema",
             )
         })?;
+        envelope.validate()?;
         let request_id = envelope.request_id.clone();
         let (response, rx) = mpsc::sync_channel(1);
         let reply = match queue.try_send(Incoming { envelope, response }) {
@@ -172,7 +178,10 @@ fn serve(
             }
             Err(_) => Err(BridgeError::new("busy", "host request queue is full")),
         };
-        let mut bytes=encode_bounded(&reply,MAX_RESULT_BYTES).unwrap_or_else(|_|serde_json::to_vec(&Err::<serde_json::Value,_>(BridgeError::new("result_too_large","complete result exceeds transport budget; query author state and do not replay").with_operation(request_id))).unwrap());
+        let response = ResponseEnvelope::new(Some(request_id.clone()), reply);
+        let mut bytes=encode_bounded(&response,MAX_RESULT_BYTES).unwrap_or_else(|_| {
+            serde_json::to_vec(&ResponseEnvelope::new(Some(request_id.clone()),Err(BridgeError::new("result_too_large","complete result exceeds transport budget; query author state and do not replay").with_operation(request_id)))).unwrap()
+        });
         bytes.push(b'\n');
         response_started = true;
         stream.write_all(&bytes)?;
@@ -183,7 +192,7 @@ fn serve(
         if response_started {
             return;
         }
-        let mut bytes = serde_json::to_vec(&Err::<serde_json::Value, _>(error)).unwrap();
+        let mut bytes = serde_json::to_vec(&ResponseEnvelope::new(None, Err(error))).unwrap();
         bytes.push(b'\n');
         let _ = stream.write_all(&bytes);
     }
@@ -198,6 +207,8 @@ impl Server {
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         let instance = Instance {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: INSTANCE_SCHEMA_ID.into(),
             protocol: PROTOCOL_VERSION,
             instance: id,
             pid: std::process::id(),
@@ -318,7 +329,7 @@ pub fn instances() -> Result<Vec<Instance>, BridgeError> {
         let Ok(instance) = serde_json::from_slice::<Instance>(&bytes) else {
             continue;
         };
-        if instance.protocol != PROTOCOL_VERSION
+        if instance.validate().is_err()
             || verify_private_file(Path::new(&instance.socket), true).is_err()
         {
             continue;
@@ -332,6 +343,7 @@ pub fn instances() -> Result<Vec<Instance>, BridgeError> {
     Ok(result)
 }
 fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Reply {
+    instance.validate()?;
     verify_private_file(Path::new(&instance.socket), true)?;
     let mut stream = UnixStream::connect(&instance.socket)?;
     if !same_user(&stream) {
@@ -343,6 +355,8 @@ fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Rep
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let envelope = Envelope {
+        format_generation: db::CELL_FORMAT_GENERATION.into(),
+        schema_id: REQUEST_SCHEMA_ID.into(),
         version: PROTOCOL_VERSION,
         request_id: uuid::Uuid::new_v4().to_string(),
         instance: instance.instance.clone(),
@@ -370,8 +384,13 @@ fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Rep
             )
             .with_operation(request_id.clone())
         })?;
-    serde_json::from_slice(&response)
-        .map_err(|e| BridgeError::new("transport", e.to_string()).with_operation(request_id))?
+    let response: ResponseEnvelope = serde_json::from_slice(&response).map_err(|e| {
+        BridgeError::new("transport", e.to_string()).with_operation(request_id.clone())
+    })?;
+    response
+        .validate(&request_id)
+        .map_err(|e| e.with_operation(request_id))?;
+    response.reply
 }
 pub fn request(instance: &Instance, request: Request) -> Reply {
     request_with_exchange(request, |grant, request| exchange(instance, grant, request))
@@ -408,6 +427,46 @@ fn request_with_exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn concurrent_registry_creation_always_observes_private_permissions() {
+        let temp = tempfile::tempdir().unwrap();
+        for round in 0..16 {
+            let dir = temp.path().join(format!("registry-{round}"));
+            let barrier = Arc::new(std::sync::Barrier::new(16));
+            thread::scope(|scope| {
+                let workers: Vec<_> = (0..16)
+                    .map(|_| {
+                        let dir = dir.clone();
+                        let barrier = barrier.clone();
+                        scope.spawn(move || {
+                            barrier.wait();
+                            let created = private_dir_at(dir.clone()).unwrap();
+                            assert_eq!(created, dir);
+                            assert_eq!(fs::symlink_metadata(created).unwrap().mode() & 0o077, 0);
+                        })
+                    })
+                    .collect();
+                for worker in workers {
+                    worker.join().unwrap();
+                }
+            });
+        }
+    }
+    #[test]
+    fn registry_creation_rejects_existing_public_directory_and_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let public = temp.path().join("public");
+        fs::create_dir(&public).unwrap();
+        fs::set_permissions(&public, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            private_dir_at(public.clone()).unwrap_err().code,
+            "permission_denied"
+        );
+        assert_eq!(fs::symlink_metadata(&public).unwrap().mode() & 0o777, 0o755);
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(temp.path(), &link).unwrap();
+        assert_eq!(private_dir_at(link).unwrap_err().code, "permission_denied");
+    }
     #[test]
     fn receipt_attach_and_read_errors_keep_original_id_without_replaying_writes() {
         let operation = uuid::Uuid::new_v4().to_string();
@@ -479,13 +538,21 @@ mod tests {
                     )
                     .unwrap();
                     assert!(matches!(envelope.request, Request::Attach));
-                    reader_ids.push(envelope.request_id);
+                    reader_ids.push(envelope.request_id.clone());
                     if fail_attach {
                         return reader_ids;
                     }
                     stream
                         .get_mut()
-                        .write_all(b"{\"Ok\":{\"grant\":\"test\"}}\n")
+                        .write_all(&{
+                            let mut bytes = serde_json::to_vec(&ResponseEnvelope::new(
+                                Some(envelope.request_id),
+                                Ok(serde_json::json!({"grant":"test"})),
+                            ))
+                            .unwrap();
+                            bytes.push(b'\n');
+                            bytes
+                        })
                         .unwrap();
                     drop(stream);
                     let (stream, _) = listener.accept().unwrap();
@@ -502,10 +569,12 @@ mod tests {
                         }
                         _ => panic!("receipt read replayed a mutation"),
                     }
-                    reader_ids.push(envelope.request_id);
+                    reader_ids.push(envelope.request_id.clone());
                     reader_ids
                 });
                 let instance = Instance {
+                    format_generation: db::CELL_FORMAT_GENERATION.into(),
+                    schema_id: INSTANCE_SCHEMA_ID.into(),
                     protocol: PROTOCOL_VERSION,
                     instance: uuid::Uuid::new_v4().to_string(),
                     pid: std::process::id(),

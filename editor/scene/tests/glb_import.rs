@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "support/current_project.rs"]
+mod current_project;
+
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeSet,
@@ -57,7 +60,9 @@ impl Fixture {
                 .await
                 .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();

@@ -23,14 +23,14 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.slot",
                         Some(Object),
                         false,
-                        "Schema 3 typed incoming Slot; omitted uses parent default",
+                        "Current baseline-1 typed incoming Slot; omitted uses parent default",
                     ),
                 ],
             ),
             op(
                 "ui.widget_replace_content",
                 target,
-                "Schema 3 only: atomically replace a Single/OptionalSingle content container's entire child subtree with a fresh Palette widget. Removed descendants appear in the full Diff and Undo restores them. New Single widgets receive an empty AnchorPanel. expected_revision required; ui.widget_kind and optional ui.name are the only parameters.",
+                "Current baseline-1: atomically replace a Single/OptionalSingle content container's entire child subtree with a fresh Palette widget. Removed descendants appear in the full Diff and Undo restores them. New Single widgets receive an empty AnchorPanel. expected_revision required; ui.widget_kind and optional ui.name are the only parameters.",
                 vec![
                     p(
                         "ui.widget_kind",
@@ -49,7 +49,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                     "ui.nodes",
                     Some(List),
                     false,
-                    "Schema 3 optional list of full widget references; omitted deletes target",
+                    "Current baseline-1 optional list of full widget references; omitted deletes target",
                 )],
             ),
             op(
@@ -68,7 +68,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.layout_policy",
                         Some(Text),
                         false,
-                        "Schema 3: preserve (default), reset, or explicit",
+                        "Current baseline-1: preserve (default), reset, or explicit",
                     ),
                     p(
                         "ui.slot",
@@ -81,13 +81,13 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "ui.widget_clone",
                 target,
-                "Schema 3 only: copy a non-root subtree immediately after it, generating fresh identities; Grid and Dock choose a free cell or region while retaining item layout and alignment.",
+                "Current baseline-1: copy a non-root subtree immediately after it, generating fresh identities; Grid and Dock choose a free cell or region while retaining item layout and alignment.",
                 vec![],
             ),
             op(
                 "ui.widget_paste",
                 target,
-                "Schema 3: insert an immutable UI fragment below a container in one transaction with fresh identities and unique names. Source CSS declarations are preserved per node; incompatible destination-only styles are rejected.",
+                "Current baseline-1: insert an immutable UI fragment below a container in one transaction with fresh identities and unique names. Source CSS declarations are preserved per node; incompatible destination-only styles are rejected.",
                 vec![
                     p(
                         "ui.fragment",
@@ -99,14 +99,14 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.source",
                         Some(Reference),
                         false,
-                        "Legacy current source widget reference in this document; exclusive with ui.fragment",
+                        "Current non-root source widget in this document; clone its subtree into the destination with fresh identities; exclusive with ui.fragment",
                     ),
                 ],
             ),
             op(
                 "ui.widget_duplicate",
                 target,
-                "Schema 3: duplicate selected non-root subtrees in document order beside their sources, atomically. Overlapping descendants are included once; Grid/Dock allocate unoccupied placements.",
+                "Current baseline-1: duplicate selected non-root subtrees in document order beside their sources, atomically. Overlapping descendants are included once; Grid/Dock allocate unoccupied placements.",
                 vec![p(
                     "ui.nodes",
                     Some(List),
@@ -123,7 +123,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "ui.property_set",
                 target,
-                "Set typed name/text/visible, or registered attribute.<key> listed in each widget query property ui.allowed_properties (types, parsed ranges, logical-pixel units and examples). Schema 3/4 placement uses ui.layout_set; arbitrary attribute.style, identity and layout bypass attributes are Unsupported.",
+                "Set typed name/text/visible, or registered attribute.<key> listed in each widget query property ui.allowed_properties (types, parsed ranges, logical-pixel units and examples). Current baseline-1 placement uses ui.layout_set; arbitrary attribute.style, identity and layout bypass attributes are Unsupported.",
                 vec![
                     p(
                         "ui.property_name",
@@ -135,7 +135,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.property_value",
                         None,
                         true,
-                        "Text, boolean or finite numeric value matching the property; schema 3 attribute.* accepts null to remove an override",
+                        "Text, boolean or finite numeric value matching the property; attribute.* accepts null to remove an override",
                     ),
                 ],
             ),
@@ -153,7 +153,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "ui.layout_set",
                 target,
-                "Schema 3 only: atomically replace incoming typed Slot; expected_revision required.",
+                "Current baseline-1: atomically replace incoming typed Slot; expected_revision required.",
                 vec![
                     p(
                         "ui.slot",
@@ -181,14 +181,14 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         ],
     };
     schema.operations.extend([
-        op("behavior.extract_shared",&["behavior.attachment"],"UI5: move an inline definition into a genuine Blueprint Library and replace only this owner's current source with Shared, retaining Slot identity. Invoke Project ExtractDomainArtifact (not ApplySemanticAction), one transaction; source graph refs map to the new Library. Bind resource kinds first. Saved owner baseline is retained.",vec![]),
-        op("ui.resource_instance_create",target,"UI5: add a real referenced UI instance with a fresh persistent UiInstanceId; source body remains in its asset. Exact pins retained. No custom Factory tag bypass.",vec![p("ui.resource",Some(Object),true,"Strict ProjectDomainAssetReference with ui.asset, ui.expected_kind (custom ui) and ui.pinned_revision; discover available UI assets"),p("ui.name",Some(Text),false,"Unique author name"),p("ui.slot",Some(Object),false,"Typed incoming StoredSlot; omitted parent default")]),
-        op("ui.resource_instance_rebind",target,"UI5: replace resource source with a fresh instance identity and empty constructor overrides. Detach caller contents first; no private child-tree copy.",vec![p("ui.resource",Some(Object),true,"Strict typed UI resource reference")]),
-        op("ui.constructor_property_set",target,"UI5: set or reset a declared public constructor Property on the referenced UI endpoint; exact authorized declaration-source signature validates literal type/writability. Runtime handles cannot persist.",vec![p("ui.export",Some(Reference),true,"Full public Property reference of the referenced UI endpoint, discover its public signatures"),p("ui.value",None,true,"Typed ConstructorProperty object using ui.signature (actual public signature + declaration_source) and ui.value (AuthorValue); recursively prefix DTO fields ui.; Null removes override")]),
-        op("ui.public_slot_declare",target,"UI5: declare the target builtin container as a public slot with fresh stable SlotId. Layout and cardinality derive from its actual registry contract. Single keeps a safe empty default panel and cannot bind it privately.",vec![p("ui.name",Some(Text),true,"Unique public slot name")]),
-        op("ui.public_slot_remove",target,"UI5: remove a public slot declaration; Project relation checks reject dangling caller bindings.",vec![p("ui.public_slot",Some(Reference),true,"Full ui.public_slot reference in this document")]),
-        op("ui.slot_content_attach",target,"UI5: move a caller-owned subtree into this ResourceInstance's declared public slot. The ChildLink remains sole ordered placement; target resource body is never flattened. Exact slot/cardinality validated against source.",vec![p("ui.public_slot",Some(Reference),true,"Full ui.public_slot reference of referenced UI asset"),p("ui.child",Some(Reference),true,"Existing caller subtree in current UI document"),p("ui.slot",Some(Object),true,"Complete StoredSlot matching the public slot's actual layout")]),
-        op("ui.slot_content_detach",target,"UI5: move caller slot content back to a local builtin parent without changing its node identity.",vec![p("ui.parent",Some(Reference),true,"Builtin parent reference in this UI document"),p("ui.slot",Some(Object),true,"Complete StoredSlot for local parent")]),
+        op("behavior.extract_shared",&["behavior.attachment"],"Current UI: move an inline definition into a genuine Blueprint Library and replace only this owner's current source with Shared, retaining Slot identity. Invoke Project ExtractDomainArtifact (not ApplySemanticAction), one transaction; source graph refs map to the new Library. Bind resource kinds first. Saved owner baseline is retained.",vec![]),
+        op("ui.resource_instance_create",target,"Current UI: add a real referenced UI instance with a fresh persistent UiInstanceId; source body remains in its asset. Exact pins retained. No custom Factory tag bypass.",vec![p("ui.resource",Some(Object),true,"Strict ProjectDomainAssetReference with ui.asset, ui.expected_kind (custom ui) and ui.pinned_revision; discover available UI assets"),p("ui.name",Some(Text),false,"Unique author name"),p("ui.slot",Some(Object),false,"Typed incoming StoredSlot; omitted parent default")]),
+        op("ui.resource_instance_rebind",target,"Current UI: replace resource source with a fresh instance identity and empty constructor overrides. Detach caller contents first; no private child-tree copy.",vec![p("ui.resource",Some(Object),true,"Strict typed UI resource reference")]),
+        op("ui.constructor_property_set",target,"Current UI: set or reset a declared public constructor Property on the referenced UI endpoint; exact authorized declaration-source signature validates literal type/writability. Runtime handles cannot persist.",vec![p("ui.export",Some(Reference),true,"Full public Property reference of the referenced UI endpoint, discover its public signatures"),p("ui.value",None,true,"Typed ConstructorProperty object using ui.signature (actual public signature + declaration_source) and ui.value (AuthorValue); recursively prefix DTO fields ui.; Null removes override")]),
+        op("ui.public_slot_declare",target,"Current UI: declare the target builtin container as a public slot with fresh stable SlotId. Layout and cardinality derive from its actual registry contract. Single keeps a safe empty default panel and cannot bind it privately.",vec![p("ui.name",Some(Text),true,"Unique public slot name")]),
+        op("ui.public_slot_remove",target,"Current UI: remove a public slot declaration; Project relation checks reject dangling caller bindings.",vec![p("ui.public_slot",Some(Reference),true,"Full ui.public_slot reference in this document")]),
+        op("ui.slot_content_attach",target,"Current UI: move a caller-owned subtree into this ResourceInstance's declared public slot. The ChildLink remains sole ordered placement; target resource body is never flattened. Exact slot/cardinality validated against source.",vec![p("ui.public_slot",Some(Reference),true,"Full ui.public_slot reference of referenced UI asset"),p("ui.child",Some(Reference),true,"Existing caller subtree in current UI document"),p("ui.slot",Some(Object),true,"Complete StoredSlot matching the public slot's actual layout")]),
+        op("ui.slot_content_detach",target,"Current UI: move caller slot content back to a local builtin parent without changing its node identity.",vec![p("ui.parent",Some(Reference),true,"Builtin parent reference in this UI document"),p("ui.slot",Some(Object),true,"Complete StoredSlot for local parent")]),
     ]);
     for op in &mut schema.operations {
         for parameter in &mut op.action.parameters {

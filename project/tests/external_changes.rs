@@ -1,3 +1,4 @@
+#![cfg(not(target_arch = "wasm32"))]
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
@@ -31,12 +32,12 @@ impl ProjectDomainAdapter for BytesAdapter {
             reverse_diff: Default::default(),
         })
     }
-    fn duplicate_document(
+    fn duplicate_document_with_identities(
         &self,
         _: db::AssetId,
         _: db::AssetId,
         bytes: &[u8],
-        _: &BTreeMap<db::AssetId, db::AssetId>,
+        _: &ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         Ok(bytes.to_vec())
     }

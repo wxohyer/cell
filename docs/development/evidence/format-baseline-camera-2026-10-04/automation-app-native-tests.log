@@ -1,0 +1,229 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/project)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/blueprint)
+   Compiling editor_resources v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/resources)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/shared)
+   Compiling eui_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_project)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/effect_runtime)
+   Compiling resource_browser v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/resource_browser)
+   Compiling scene_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/scene)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/ui)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/blueprint)
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/ui)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene_view)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/asset_preview)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/app/cell_editor)
+warning: unused imports: `SceneExecutionReadStep` and `SceneExecutionRead`
+  --> app/cell_editor/src/project_controller.rs:94:39
+   |
+94 | pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
+   |                                       ^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `scene_editor_frontend::scene_execution_view`
+  --> app/cell_editor/src/lib.rs:66:5
+   |
+66 | use scene_editor_frontend::scene_execution_view;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unreachable pattern
+   --> app/cell_editor/src/project_controller/tests/embedded_behavior_tests.rs:137:25
+    |
+136 |                         GraphTarget::Definition { graph, .. } => graph,
+    |                         ------------------------------------- matches all the relevant values
+137 |                         _ => unreachable!(),
+    |                         ^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` on by default
+
+warning: irrefutable `let...else` pattern
+   --> app/cell_editor/src/ui/graph_navigation_tests.rs:117:5
+    |
+117 |     let GraphTarget::Definition { graph, .. } = target else {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: this pattern will always match, so the `else` clause is useless
+    = help: consider removing the `else` clause
+    = note: `#[warn(irrefutable_let_patterns)]` on by default
+
+warning: unused variable: `source`
+   --> app/cell_editor/src/effect_performance_tests.rs:733:13
+    |
+733 |         let source = crate::scene_preview::SnapshotSource(&snapshot);
+    |             ^^^^^^ help: if this is intentional, prefix it with an underscore: `_source`
+    |
+    = note: `#[warn(unused_variables)]` on by default
+
+warning: function `owner` is never used
+  --> app/cell_editor/src/run_compile.rs:95:4
+   |
+95 | fn owner(
+   |    ^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: variant `SceneRun` is never constructed
+  --> app/cell_editor/src/titlebar_toolbar.rs:34:5
+   |
+12 | pub(crate) enum ToolbarOwner {
+   |                 ------------ variant in this enum
+...
+34 |     SceneRun {
+   |     ^^^^^^^^
+   |
+   = note: `ToolbarOwner` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: method `scene_execution_read_gate_busy` is never used
+   --> app/cell_editor/src/project_controller.rs:583:19
+    |
+359 | impl ProjectController {
+    | ---------------------- method in this implementation
+...
+583 |     pub(crate) fn scene_execution_read_gate_busy(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `scene_execution_read` is never used
+  --> app/cell_editor/src/project_controller/scene_execution_read.rs:56:19
+   |
+15 | impl ProjectController {
+   | ---------------------- method in this implementation
+...
+56 |     pub(crate) fn scene_execution_read(
+   |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_editor` (lib test) generated 9 warnings (run `cargo fix --lib -p cell_editor --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 42.93s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-5d6bb158457ac913)
+
+running 79 tests
+test automation::debug_output::tests::private_payloads_and_live_refs_are_never_debug_formatted ... ok
+test automation::debug_output::compound_redaction_tests::nested_text_in_typed_collections_is_opaque_without_size_or_handle_echo ... ok
+test automation::debug_protocol::tests::exact_kernel_lease_roundtrip_and_no_missing_or_raw_identity_defaults ... ok
+test automation::debug_protocol::tests::private_authorization_probe_cannot_be_supplied_by_a_wire_client ... ok
+test automation::debug_protocol::tests::all_declared_private_tools_have_real_runtime_requests_and_require_write ... ok
+test automation::engine::acknowledgement_tests::acknowledge_releases_payload_is_idempotent_and_keeps_original_deadline ... ok
+test automation::engine::acknowledgement_tests::admission_reserves_tombstones_and_backpressure_cannot_block_existing_ack ... ok
+test automation::engine::acknowledgement_tests::encoded_rejected_project_results_with_recovery_diagnostics_cannot_ack_or_expire ... ok
+test automation::engine::acknowledgement_tests::bridge_entrypoint_query_and_prepared_write_use_registered_policy_and_original_revision ... ok
+test automation::engine::acknowledgement_tests::pending_unknown_and_uncertain_outcomes_cannot_be_acknowledged ... ok
+test automation::engine::acknowledgement_tests::tombstones_reject_old_ids_across_generations_without_disclosing_payload ... ok
+test automation::engine::acknowledgement_tests::uuid_aliases_cannot_replay_acked_operations_and_summary_is_bounded ... ok
+test automation::engine::behavior_policy_tests::single_behavior_properties_and_external_fragments_are_excluded ... ok
+test automation::engine::failure_tests::disconnected_client_does_not_cancel_write_and_duplicate_id_never_replays ... ok
+test automation::engine::failure_tests::unknown_provider_outcomes_and_pending_receipts_are_not_expired ... ok
+test automation::engine::hosted_behavior_protocol_tests::ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands ... ok
+test automation::engine::import_engine::tests::formal_import_apply_consumes_same_plan_once_and_unknown_never_cleans_staging ... ok
+test automation::engine::import_engine::tests::independent_staging_admission_rejects_third_job_before_source_io ... ok
+test automation::engine::import_engine::tests::native_source_prepare_is_unpublished_and_explicit_cancel_releases_exact_staging ... ok
+test automation::engine::import_engine::tests::ttl_and_generation_retirement_cleanup_prepared_jobs_without_publication ... ok
+test automation::engine::lifecycle_engine::tests::only_expected_provider_transition_rebinds_its_receipt_and_remains_single_consumption ... ok
+test automation::engine::lifecycle_engine::tests::wrong_sequence_cannot_rebind_old_payload_to_an_unrelated_project ... ok
+test automation::engine::m7_protocol_tests::private_debug_reads_require_distinct_write_grant_before_host_or_private_payload ... ok
+test automation::engine::m7_protocol_tests::public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_project_commands ... ok
+test automation::engine::private_readback::tests::async_authorization_delivers_original_result_without_replaying_control_and_rechecks_grant ... ok
+test automation::engine::private_readback::tests::closure_asset_permission_failure_never_discloses_cached_private_values ... ok
+test automation::engine::private_readback::tests::private_readback_permanent_busy_is_bounded_and_denial_is_not_retried ... ok
+test automation::engine::private_readback::tests::private_readback_retries_busy_at_first_and_later_asset_without_replaying_success ... ok
+test automation::engine::private_readback::tests::retired_run_during_readback_cannot_disclose_or_replay_original_control ... ok
+test automation::engine::private_readback::tests::revoked_write_grant_cannot_read_existing_private_payload_and_ack_does_not_cancel ... ok
+test automation::engine::runtime_engine::tests::closure_preflight_failure_never_calls_runtime_host ... ok
+test automation::engine::runtime_engine::tests::pending_start_project_generation_change_does_not_poll_or_disclose_old_result ... ok
+test automation::engine::runtime_engine::tests::replaced_run_and_revoked_write_grant_reject_before_execution ... ok
+test automation::engine::runtime_engine::tests::runtime_preflight_retired_run_cancels_without_cancelling_other_contexts ... ok
+test automation::engine::runtime_engine::tests::runtime_preflight_uses_one_context_and_retirement_cancels_original_operation ... ok
+test automation::engine::runtime_engine::tests::start_receipt_stays_pending_until_real_host_installation_then_ack ... ok
+test automation::engine::tests::grants_busy_capacity_and_original_scope_are_checked_before_apply ... ok
+test automation::engine::tests::obsolete_request_baseline_is_rejected_before_preparation_or_author_mutation ... ok
+test automation::engine::tests::peer_transport_reconnect_uses_same_host_session_without_opening_another ... ok
+test automation::engine::tests::real_session_prepare_apply_single_consumption_stale_revision_history_and_receipts ... ok
+test automation::engine::tests::save_all_is_one_approved_prepare_then_apply ... ok
+test automation::engine::tests::switching_session_retires_prepared_and_grant_but_retains_terminal_receipt ... ok
+test automation::engine::tests::view_metadata_authorization_runs_before_gui_and_rechecks_exact_revision ... ok
+test automation::lifecycle_protocol::tests::explicit_generation_and_provider_locators_are_required_without_impersonation ... ok
+test automation::mcp::formal_schema_tests::declared_versions_and_query_defaults_match_current_formal_contracts ... ok
+test automation::mcp::tests::initialization_tools_and_errors_are_protocol_only ... ok
+test automation::mcp::tests::mcp_keeps_its_standard_protocol_and_removes_domain_upgrade_tools ... ok
+test automation::mcp::tests::over_budget_stdio_rejected ... ok
+test automation::mcp::tests::receipt_tools_keep_original_operation_when_instance_selection_fails ... ok
+test automation::mcp::tests::receipt_wait_busy_never_retries_retired_or_denied_delivery ... ok
+test automation::mcp::tests::receipt_wait_busy_recovers_original_result_through_pending ... ok
+test automation::mcp::tests::receipt_wait_busy_stops_at_original_timeout_and_zero_reads_once ... ok
+test automation::mcp::tests::receipt_wait_read_fault_keeps_original_id_and_unknown_is_not_replayed ... ok
+test automation::mcp::tests::receipt_wait_stops_on_terminal_state_and_zero_pending_reads_once ... ok
+test automation::mcp::tests::schemas_have_types_and_no_business_binding ... ok
+test automation::native::large_message_tests::real_unix_exchange_roundtrips_large_fragmented_unicode_and_nested_json ... ok
+test automation::native::tests::bounded_lines_reject_unterminated_and_oversized ... ok
+test automation::native::tests::receipt_attach_and_read_errors_keep_original_id_without_replaying_writes ... ok
+test automation::native::tests::receipt_unix_eof_during_attach_or_read_keeps_original_operation ... ok
+test automation::native::tests::unix_transport_uses_host_queue_and_cleans_registration ... ok
+test automation::protocol::preview_tests::preview_action_debug_redacts_value_and_limits_input ... ok
+test automation::protocol::preview_tests::preview_perform_requires_exact_observation_and_has_no_binding_action ... ok
+test automation::protocol::tests::baseline_identity_is_required_for_requests_replies_and_instance_registry ... ok
+test automation::protocol::tests::bounded_encoding_has_exact_budget ... ok
+test automation::protocol::tests::envelope_cannot_accept_self_reported_principal ... ok
+test automation::protocol::tests::reply_correlations_and_removed_migration_methods_are_strict ... ok
+test automation::runtime_protocol::tests::exact_typed_handles_round_trip_and_reject_raw_uuid_or_foreign_owner ... ok
+test automation::runtime_protocol::tests::no_private_variable_or_arbitrary_host_rpc_is_public ... ok
+test automation::runtime_schema::tests::declared_tools_decode_exact_requests_without_source_or_latest_defaults ... ok
+test automation::runtime_schema::tests::stdio_tools_list_publishes_runtime_shapes_and_correct_write_hints ... ok
+test automation::schema::behavior_wire_tests::author_values_and_ports_are_namespaced_semantic_values_not_raw_dtos ... ok
+test automation::schema::graph_address_tests::full_graph_address_and_embedded_ids_are_public_and_keep_formal_serde ... ok
+test automation::schema::program_inventory_tests::dynamic_host_selection_is_a_namespaced_semantic_value_and_flow_mode_is_explicit ... ok
+test automation::schema::program_inventory_tests::formal_templates_and_abi_specs_are_complete_but_not_availability_claims ... ok
+test automation::schema::tests::bridge_schema_preserves_exact_baselines_and_unsupported_variants_are_not_preparable ... ok
+test automation::schema::tests::complete_command_tags_prefixes_and_local_references_are_published ... ok
+test automation::schema::tests::each_formal_command_sample_roundtrips_and_matches_declared_required_fields ... ok
+test automation::schema::tests::slot_wire_uses_semantic_objects_and_integer_grid_indices ... ok
+test automation::engine::acknowledgement_tests::five_hundred_query_prepare_apply_cycles_with_ack_keep_active_slots_free has been running for over 60 seconds
+test automation::engine::acknowledgement_tests::five_hundred_query_prepare_apply_cycles_with_ack_keep_active_slots_free ... ok
+
+test result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 633 filtered out; finished in 64.38s
+

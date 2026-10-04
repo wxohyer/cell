@@ -33,3 +33,5 @@ cargo test --locked -p animation
 ```
 
 状态机、混合树和完整序列编辑器尚不是稳定能力。
+
+贝塞尔预设库的当前文件身份、严格 codec 与验证入口见[贝塞尔预设格式](docs/bezier-preset-format.md)。

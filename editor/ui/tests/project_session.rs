@@ -13,7 +13,7 @@ use cell_semantics::{
 };
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 use db::{AssetKind, AssetPath, AssetRecord, ProjectId, ResourceCatalog};
-use ui_editor::{EditorDocument, UiProjectAdapter, WidgetKind};
+use ui_editor::UiProjectAdapter;
 
 struct Fixture {
     principal: PrincipalContext,
@@ -50,7 +50,6 @@ impl Fixture {
             .unwrap();
         for capability in [
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.resource.create",
             "project.resource.duplicate",
@@ -152,7 +151,7 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         );
         fixture.execute(create_vbox).await;
         let vbox = UiProjectAdapter::new()
-            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .decode_layout(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap()
             .nodes
             .values()
@@ -170,7 +169,7 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         );
         fixture.execute(create_button).await;
         let button = UiProjectAdapter::new()
-            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .decode_layout(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap()
             .nodes
             .values()
@@ -221,6 +220,10 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
                     SemanticValue::Reference(Box::new(widget_ref(fixture.asset, root))),
                 ),
                 (name("ui.index"), SemanticValue::Integer(0)),
+                (
+                    name("ui.layout_policy"),
+                    SemanticValue::Text("reset".into()),
+                ),
             ]),
             4,
         );
@@ -228,12 +231,12 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
 
         let adapter = UiProjectAdapter::new();
         let moved = adapter
-            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .decode_layout(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap();
         assert_eq!(moved.parent_of(button), Some(moved.root));
         fixture.execute(ProjectCommand::Undo).await;
         let nested = adapter
-            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .decode_layout(&fixture.session.state().working_copies[&fixture.asset].bytes)
             .unwrap();
         assert_eq!(nested.parent_of(button), Some(vbox));
         fixture.execute(ProjectCommand::Undo).await;
@@ -254,8 +257,12 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
             .await;
         let saved = &fixture.session.state().working_copies[&fixture.asset];
         assert!(!saved.dirty);
-        let document = adapter.decode(&saved.bytes).unwrap();
-        assert!(eui::UiDocument::parse(&document.to_xml()).is_ok());
+        let document = adapter.decode_layout(&saved.bytes).unwrap();
+        assert!(
+            document
+                .to_ir(&eui::WidgetFactoryRegistry::default(), Default::default())
+                .is_ok()
+        );
         assert!(eui::StyleSheet::parse(&document.stylesheet).is_ok());
         let path: VirtualPath = "project://Content/UI/Form.eui".parse().unwrap();
         assert_eq!(
@@ -278,7 +285,7 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         .await
         .unwrap();
         let reopened_document = adapter
-            .decode(&reopened.state().working_copies[&fixture.asset].bytes)
+            .decode_layout(&reopened.state().working_copies[&fixture.asset].bytes)
             .unwrap();
         assert_eq!(reopened_document.node(button).unwrap().text, "提交");
         assert_eq!(
@@ -287,19 +294,6 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
         );
         assert!(!reopened.history_state().can_undo);
     });
-}
-
-#[test]
-fn thousand_widget_document_roundtrips_without_runtime_widget_authority() {
-    let mut document = EditorDocument::empty("Large UI");
-    for _ in 0..1_000 {
-        document.add_node(document.root, WidgetKind::Label).unwrap();
-    }
-    let adapter = UiProjectAdapter::new();
-    let bytes = adapter.encode(&document).unwrap();
-    let decoded = adapter.decode(&bytes).unwrap();
-    assert_eq!(decoded.nodes.len(), 1_001);
-    assert_eq!(decoded.to_xml(), document.to_xml());
 }
 
 fn widget_ref(asset: db::AssetId, node: ui_editor::NodeId) -> SemanticRef {
@@ -372,10 +366,10 @@ fn dirty_ui_copy_uses_distinct_persistent_ids_shared_by_saved_and_draft_images()
             .clone();
         let adapter = UiProjectAdapter::new();
         let draft = adapter
-            .decode(&f.session.state().working_copies[&copy.id].bytes)
+            .decode_layout(&f.session.state().working_copies[&copy.id].bytes)
             .unwrap();
         let saved = adapter
-            .decode(
+            .decode_layout(
                 &f.session
                     .storage()
                     .read(
@@ -400,99 +394,10 @@ fn dirty_ui_copy_uses_distinct_persistent_ids_shared_by_saved_and_draft_images()
         f.execute(ProjectCommand::Undo).await;
         f.execute(ProjectCommand::Redo).await;
         let restored = adapter
-            .decode(&f.session.state().working_copies[&copy.id].bytes)
+            .decode_layout(&f.session.state().working_copies[&copy.id].bytes)
             .unwrap();
         assert_eq!(restored.root, draft.root);
         assert!(f.session.state().working_copies[&f.asset].dirty);
-    });
-}
-
-#[test]
-fn unsaved_legacy_ui_migrates_through_project_barrier_and_old_write_refs_are_rejected() {
-    pollster::block_on(async {
-        use cell_project::ProjectDomainAdapter;
-        let mut f = Fixture::new().await;
-        let adapter = UiProjectAdapter::new();
-        let mut legacy: serde_json::Value =
-            serde_json::from_slice(&adapter.create_document(f.asset).unwrap()).unwrap();
-        legacy["schema_version"] = 1.into();
-        legacy["root"] = 1.into();
-        legacy["nodes"][0]["id"] = 1.into();
-        let old = serde_json::to_vec(&legacy).unwrap();
-        let mut state = f.session.state().clone();
-        state.working_copies.insert(
-            f.asset,
-            cell_project::ProjectWorkingCopy {
-                domain: "cell.ui".into(),
-                revision: 9,
-                bytes: old.clone().into(),
-                dirty: true,
-            },
-        );
-        // The author format is legacy, but the enclosing session uses the current
-        // persistence contract. Do not inject inline bytes into a Session 3 ref.
-        let stored = ProjectResourceSession::create(
-            MemoryStorage::default(),
-            state,
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(40_000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        f.session = ProjectResourceSession::open(
-            stored.into_storage(),
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(50_000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        f.session
-            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
-            .unwrap();
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.asset])
-            .await
-            .unwrap();
-        assert_eq!(plan.entries().len(), 1);
-        let mapping = plan.entries()[0].identity_map.clone();
-        let result = f.session.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        let copy = &f.session.state().working_copies[&f.asset];
-        assert!(copy.dirty);
-        assert_eq!(copy.revision, 10);
-        let document = adapter.decode(&copy.bytes).unwrap();
-        assert_eq!(
-            mapping["ui/widget/1"],
-            format!("ui/widget/{}", document.root)
-        );
-        let mut action = f.action(
-            document.root,
-            "ui.property_set",
-            BTreeMap::from([
-                (name("ui.property_name"), SemanticValue::Text("text".into())),
-                (
-                    name("ui.property_value"),
-                    SemanticValue::Text("after migration".into()),
-                ),
-            ]),
-            10,
-        );
-        if let ProjectCommand::ApplySemanticAction { request, .. } = &mut action {
-            request.target = SemanticRef::document_path(
-                name("ui.widget"),
-                f.asset.into_raw(),
-                SemanticPath::new("ui/widget/1").unwrap(),
-            );
-        }
-        let request = f.request(action);
-        assert_eq!(
-            f.session.execute(&request).await.status,
-            ProjectCommandStatus::Rejected
-        );
-        assert!(!f.session.history_state().can_undo);
     });
 }
 
@@ -521,8 +426,7 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
         assert_eq!(fixture.session.history_state(), history);
         assert!(!first.dirty);
         assert!(!first.read_only);
-        // Legacy author operations remain available. Schema-wide UI5 discovery
-        // describes migration capabilities, while legacy nodes cannot offer them as current actions.
+        // Current author operations use the same discovery and execution path.
         for operation in [
             "ui.widget_create",
             "ui.widget_delete",
@@ -561,13 +465,18 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
                     .description
                     .as_deref()
                     .unwrap()
-                    .starts_with("UI5:")
+                    .starts_with("Current UI:")
             );
-            assert!(first.snapshot.nodes.iter().all(|node| {
-                node.affordances
+            assert_eq!(
+                first.snapshot.nodes.iter().any(|node| node
+                    .affordances
                     .iter()
-                    .all(|action| action.operation.as_str() != operation)
-            }));
+                    .any(|action| action.operation.as_str() == operation)),
+                matches!(
+                    operation,
+                    "ui.resource_instance_create" | "ui.public_slot_declare"
+                )
+            );
         }
         for operation in blueprint_editor::behavior::behavior_operation_schema().operations {
             assert!(
@@ -579,13 +488,21 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
             );
         }
         assert!(
-            !first
+            first
                 .snapshot
                 .nodes
                 .iter()
                 .any(|node| node.reference.kind.as_str() == "behavior.owner")
         );
-        let root = &first.snapshot.nodes[0];
+        let root = first
+            .snapshot
+            .nodes
+            .iter()
+            .find(|n| {
+                n.reference
+                    == widget_ref(fixture.asset, UiProjectAdapter::initial_root(fixture.asset))
+            })
+            .unwrap();
         assert!(
             root.affordances
                 .iter()
@@ -621,7 +538,7 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
             .await
             .unwrap();
         assert!(dirty.dirty);
-        assert_eq!(dirty.snapshot.nodes.len(), 2);
+        assert_eq!(dirty.snapshot.nodes.len(), 3);
         assert_eq!(dirty.document_revision, 1);
         let mut page = query.clone();
         page.query.limit = Some(1);
@@ -640,7 +557,17 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
             first_page.snapshot.nodes[0].reference,
             second_page.snapshot.nodes[0].reference
         );
-        assert!(second_page.snapshot.next_cursor.is_none());
+        page.query.cursor = second_page.snapshot.next_cursor.clone();
+        let third_page = fixture
+            .session
+            .query_domain(&fixture.principal, &page)
+            .await
+            .unwrap();
+        assert_ne!(
+            second_page.snapshot.nodes[0].reference,
+            third_page.snapshot.nodes[0].reference
+        );
+        assert!(third_page.snapshot.next_cursor.is_none());
         let mut changed_filter = page.clone();
         changed_filter.query.include_descendants = true;
         assert_eq!(
@@ -671,7 +598,7 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
                 .snapshot
                 .nodes
                 .len(),
-            1
+            2
         );
         fixture.execute(ProjectCommand::Redo).await;
         let mut policies = fixture.session.state().catalog.policies.clone();
@@ -723,7 +650,14 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
             .await
             .unwrap();
         assert!(view.dirty && view.read_only);
-        assert_eq!(view.snapshot.nodes.len(), 2);
+        assert_eq!(
+            view.snapshot
+                .nodes
+                .iter()
+                .filter(|n| n.reference.kind.as_str() == "ui.widget")
+                .count(),
+            2
+        );
     });
 }
 
@@ -775,9 +709,16 @@ fn query_loads_saved_content_without_materializing_a_draft_and_enforces_protocol
         let mut query = ProjectDomainQuery::new(f.asset);
         let view = resource.query_domain(&f.principal, &query).await.unwrap();
         assert!(!view.dirty);
-        assert_eq!(view.snapshot.nodes.len(), 2);
+        assert_eq!(
+            view.snapshot
+                .nodes
+                .iter()
+                .filter(|n| n.reference.kind.as_str() == "ui.widget")
+                .count(),
+            2
+        );
         assert!(resource.state().working_copies.is_empty());
-        query.schema_version = 1;
+        query.schema_version = cell_semantics::SEMANTIC_SCHEMA_VERSION + 1;
         assert_eq!(
             resource
                 .query_domain(&f.principal, &query)
@@ -786,7 +727,11 @@ fn query_loads_saved_content_without_materializing_a_draft_and_enforces_protocol
                 .code,
             ProjectErrorCode::Unsupported
         );
-        query.schema_version = 2;
+        assert!(
+            resource.state().working_copies.is_empty(),
+            "rejected future query cannot materialize a draft"
+        );
+        query.schema_version = cell_semantics::SEMANTIC_SCHEMA_VERSION;
         query.query.limit = Some(4097);
         assert_eq!(
             resource
@@ -795,6 +740,10 @@ fn query_loads_saved_content_without_materializing_a_draft_and_enforces_protocol
                 .unwrap_err()
                 .code,
             ProjectErrorCode::InvalidRequest
+        );
+        assert!(
+            resource.state().working_copies.is_empty(),
+            "rejected query budget cannot materialize a draft"
         );
         query.query.limit = None;
         let root = view

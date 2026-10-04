@@ -4,9 +4,7 @@
 //! GPU completion includes driver scheduling/wait overhead; it is not input-to-photon.
 use super::*;
 use crate::command::ProjectSelection;
-use blueprint_editor::{
-    BlueprintEditor, BlueprintNode, BlueprintProjectAdapter, NodeId, NodeTemplate,
-};
+use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeId, NodeTemplate};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,
@@ -92,7 +90,7 @@ pub(super) fn fixture() -> (tempfile::TempDir, CellEditor) {
             destination_key: project.to_string(),
             files: vec![eui_components::ProjectExplorerImportFile {
                 name: "Pan 200.blueprint".into(),
-                bytes: BlueprintProjectAdapter::new().encode(&graph).unwrap(),
+                bytes: crate::run_compile::test_support::encode_graph_for_import(&graph),
             }],
         },
     );
@@ -215,13 +213,12 @@ fn blueprint_pan_performance() {
     let samples = if smoke { 60 } else { 360 };
     let (_temporary, mut app) = fixture();
     let before_context = app.project_controller.blueprint_edit_context().unwrap();
-    let before_document = BlueprintProjectAdapter::new()
-        .encode(
-            &app.project_controller
-                .blueprint_snapshot()
-                .unwrap()
-                .document,
-        )
+    let before_document = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .to_graph_data()
         .unwrap();
     let before_revision = app
         .project_controller
@@ -502,13 +499,11 @@ fn blueprint_pan_performance() {
             before_revision
         );
         assert_eq!(
-            BlueprintProjectAdapter::new()
-                .encode(
-                    &app.project_controller
-                        .blueprint_snapshot()
-                        .unwrap()
-                        .document
-                )
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .to_graph_data()
                 .unwrap(),
             before_document
         );
@@ -516,7 +511,7 @@ fn blueprint_pan_performance() {
             app.project_controller.history_state_for_test(),
             before_history
         );
-        let report = json!({"schema": 2, "benchmark": "whole_cell_editor_blueprint_pan", "profile": if cfg!(debug_assertions) {"debug"} else {"optimized"}, "adapter": format!("{info:?}"), "nodes": 200, "connections": 199, "window_logical_px": [WIDTH, HEIGHT], "scale_factor": 1, "measurement": "offscreen serialized nonblocking poll/yield completion; includes driver scheduling; excludes display/vsync; not GPU timestamp duration", "author_context_document_revision_graph_and_history_projection_unchanged": true, "scenarios": scenarios});
+        let report = json!({"format_generation": "cell-baseline-1", "schema_id": "cell.report.blueprint-pan", "schema_version": 1, "benchmark": "whole_cell_editor_blueprint_pan", "profile": if cfg!(debug_assertions) {"debug"} else {"optimized"}, "adapter": format!("{info:?}"), "nodes": 200, "connections": 199, "window_logical_px": [WIDTH, HEIGHT], "scale_factor": 1, "measurement": "offscreen serialized nonblocking poll/yield completion; includes driver scheduling; excludes display/vsync; not GPU timestamp duration", "author_context_document_revision_graph_and_history_projection_unchanged": true, "scenarios": scenarios});
         let mut report = report;
         report["gpu_diagnostics"] = json!(diagnostics);
         if diagnostics {

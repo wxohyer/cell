@@ -1,4 +1,4 @@
-              <Tab key="scene" title="场景属性"><ScrollView padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content ce-scene-inspector-content">
+              <Tab key="scene" title="场景属性"><ScrollView id="scene-inspector-scroll" padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content ce-scene-inspector-content">
                 <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
                 <Checkbox id="scene-entity-active" text="启用实体"/>
                 <Visibility id="scene-transform-visible" state="collapsed" slot-cross-align="stretch"><Collapse id="scene-transform-group" class="ce-transform-group" bordered="false" size="medium">
@@ -32,5 +32,6 @@
                     </VBox></Content>
                   </CollapseItem>
                 </Collapse></Visibility>
+                <SizeBox height="30" padding="0" slot-cross-align="stretch"><Dropdown id="scene-component-add" class="ce-component-add" label="添加组件" disabled="true"/></SizeBox>
                 <VBox id="scene-component-rows" padding="0" spacing="4" slot-cross-align="stretch"/>
               </VBox></Frame></ScrollView></Tab>

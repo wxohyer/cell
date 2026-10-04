@@ -3,6 +3,9 @@
 #[path = "support/import_graph.rs"]
 mod support;
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
 use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
@@ -26,6 +29,7 @@ async fn create(root: &std::path::Path, seed: u128) -> DesktopProjectSession {
             .await
             .unwrap();
     drop(repository);
+    crate::current_project_fixture::initialize(&root);
     let session = DesktopProjectSession::open(root, ProjectAccessMode::Writable)
         .await
         .unwrap();

@@ -16,25 +16,19 @@ fn navigation(
     ids: &mut SequenceIdGenerator,
     scene: db::AssetId,
 ) {
-    let behavior = ui.behavior.as_mut().unwrap();
-    let target = behavior
-        .definition
+    let attachment = ui.attachment.as_mut().unwrap();
+    let definition = attachment.source.inline_definition_mut().unwrap();
+    let target = definition
         .bindings
         .iter()
         .find(|binding| binding.name == "Play")
         .unwrap()
         .id;
-    behavior
-        .definition
+    definition
         .handlers
         .retain(|handler| handler.target != Some(target));
-    let binding = bind(
-        &mut behavior.definition,
-        ids,
-        "NavigationScene",
-        BindingKind::Resource,
-    );
-    behavior.slot.resources.insert(
+    let binding = bind(definition, ids, "NavigationScene", BindingKind::Resource);
+    attachment.slot.resources.insert(
         binding,
         ProjectDomainAssetReference {
             asset: scene,
@@ -42,7 +36,7 @@ fn navigation(
             pinned_revision: None,
         },
     );
-    let def = &mut behavior.definition;
+    let def = definition;
     let (graph, entry) = handler(def, ids, "ui.activate", Some(target));
     let resource = node(
         def,
@@ -96,26 +90,37 @@ fn emit_navigation(
             })
         })
         .unwrap();
+    let key = f
+        .prepared
+        .programs
+        .iter()
+        .find(|(_, value)| Arc::ptr_eq(value, program))
+        .unwrap()
+        .0;
+    let plan = &f.prepared.binding_plans[key];
+    let object = f.button("Play").into_raw();
     let handler = program
         .handlers
         .iter()
         .find(|handler| {
-            program.graphs[&program.entries[&handler.entry].graph]
-                .nodes
-                .values()
-                .any(|node| {
-                    matches!(
-                        node.kind,
-                        NodeKind::HostTask {
-                            operation: HostOperation::SceneReplace,
-                            ..
-                        }
-                    )
+            handler.host_event == "ui.activate"
+                && handler.target.is_some_and(|binding| {
+                    matches!(plan.bindings.get(&binding), Some(ResolvedBinding::Local(target))
+                if target.object == object && target.owner == plan.binding_owner)
                 })
         })
         .unwrap();
-    let CompiledBinding::Local(target) = program.bindings[&handler.target.unwrap()] else {
+    let ResolvedBinding::Local(local) = plan.bindings[&handler.target.unwrap()] else {
         panic!("UI event target must be local");
+    };
+    let target = LocalSource {
+        owner: SourceOwner {
+            project: local.owner.project,
+            resource: local.owner.asset,
+            definition: plan.definition_source.definition,
+        },
+        kind: local.kind,
+        object: local.object,
     };
     let instance = host.behavior_instance(owner).unwrap().unwrap();
     run.session_mut()
@@ -333,10 +338,16 @@ fn prefab_trial_uses_frozen_model_draws_and_starts_selected_ready_graph_once() {
             .find(|(_, asset)| asset.kind == db::AssetKind::Prefab)
             .unwrap()
             .0;
-        let doc = scene_editor::PrefabProjectAdapter::new_behavior()
+        let doc = scene_editor::PrefabProjectAdapter::new()
             .decode(&f.prepared.frozen.assets[&key].bytes)
             .unwrap();
-        let def = &doc.scene.behavior.as_ref().unwrap().definition;
+        let def = doc
+            .scene
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
         let ready = def
             .handlers
             .iter()
@@ -354,10 +365,11 @@ fn prefab_trial_uses_frozen_model_draws_and_starts_selected_ready_graph_once() {
             project_revision: frozen.project_revision,
             document_revision: frozen.assets[&key].author_revision.unwrap(),
         };
-        let mut prepared = crate::run_compile::prepare_graph_trial(
+        let mut prepared = crate::run_compile::prepare_graph_trial_from_entry(
             Arc::new(frozen),
             &builtin_operation_specs(),
             context,
+            Some(ready.entry),
         )
         .unwrap();
         prepared.scenes = f.prepared.scenes.clone();

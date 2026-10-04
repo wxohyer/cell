@@ -15,7 +15,6 @@ pub(super) struct EndpointDefinition {
     pub source: DefinitionSourceKey,
     pub requirements: Option<LibraryRequirements<cell_project::ProjectDomainAssetReference>>,
     pub resources: BTreeMap<blueprint_editor::BindingId, cell_project::ProjectDomainAssetReference>,
-    pub modern: bool,
     /// Only a concrete attachment has a binding site; library code has no Slot.
     pub binding_owner: Option<BindingOwner>,
 }
@@ -45,26 +44,6 @@ fn asset_for_reference<'a>(
                 .then_some(asset)
         })
         .ok_or_else(|| "精确冻结声明来源缺失".into())
-}
-fn record(
-    input: &FrozenRunInput,
-    asset: &FrozenRunAsset,
-    definition: BlueprintDefinition,
-    modern: bool,
-    resources: BTreeMap<blueprint_editor::BindingId, cell_project::ProjectDomainAssetReference>,
-) -> Result<EndpointDefinition, String> {
-    let source = DefinitionSourceKey {
-        resource: frozen_reference(input, asset.key.asset, asset.key.pinned)?,
-        definition: definition.id,
-    };
-    Ok(EndpointDefinition {
-        definition,
-        source,
-        requirements: None,
-        resources,
-        modern,
-        binding_owner: None,
-    })
 }
 fn resolve_attachment<R, L>(
     input: &FrozenRunInput,
@@ -133,7 +112,6 @@ fn resolve_attachment<R, L>(
         source,
         requirements,
         resources,
-        modern: true,
         binding_owner: Some(BindingOwner {
             project: input.project.into_raw(),
             asset: asset.key.asset.into_raw(),
@@ -147,34 +125,14 @@ pub(super) fn read(
 ) -> Result<Option<EndpointDefinition>, String> {
     Ok(match &asset.kind {
         AssetKind::Blueprint => {
-            let header: serde_json::Value =
-                serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
-            match header["schema_version"].as_u64() {
-                Some(2) => None,
-                Some(3) => {
-                    let doc = blueprint_editor::decode_definition(&asset.bytes)
-                        .map_err(|e| e.to_string())?;
-                    Some(record(
-                        input,
-                        asset,
-                        doc.behavior.definition,
-                        false,
-                        doc.behavior.slot.resources,
-                    )?)
-                }
-                Some(4) => {
-                    let doc = blueprint_editor::decode_program(&asset.bytes)
-                        .map_err(|e| e.to_string())?;
-                    Some(resolve_attachment(
-                        input,
-                        asset,
-                        &doc.attachment,
-                        LibraryHostKind::Blueprint,
-                        Clone::clone,
-                    )?)
-                }
-                _ => return Err("不支持蓝图格式".into()),
-            }
+            let doc = blueprint_editor::decode_program(&asset.bytes).map_err(|e| e.to_string())?;
+            Some(resolve_attachment(
+                input,
+                asset,
+                &doc.attachment,
+                LibraryHostKind::Blueprint,
+                Clone::clone,
+            )?)
         }
         AssetKind::Custom(kind) if kind == "blueprint_library" => {
             let doc = blueprint_editor::library_document::decode_library(&asset.bytes)
@@ -204,43 +162,27 @@ pub(super) fn read(
                 source,
                 requirements: Some(doc.requirements),
                 resources,
-                modern: true,
                 binding_owner: None,
             })
         }
         AssetKind::Custom(kind) if kind == "ui" => {
-            let header: serde_json::Value =
-                serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
-            if header["schema_version"] == 2 {
-                None
-            } else {
-                let doc = ui_editor::UiProjectAdapter::behavior_authoring()
-                    .decode_layout(&asset.bytes)
-                    .map_err(|e| e.to_string())?;
-                if let Some(a) = &doc.attachment {
-                    Some(resolve_attachment(
-                        input,
-                        asset,
-                        a,
-                        LibraryHostKind::Ui,
-                        Clone::clone,
-                    )?)
-                } else if let Some(b) = doc.behavior {
-                    Some(record(input, asset, b.definition, false, b.slot.resources)?)
-                } else {
-                    None
-                }
-            }
+            let doc = ui_editor::UiProjectAdapter::new()
+                .decode_layout(&asset.bytes)
+                .map_err(|e| e.to_string())?;
+            doc.attachment
+                .as_ref()
+                .map(|a| resolve_attachment(input, asset, a, LibraryHostKind::Ui, Clone::clone))
+                .transpose()?
         }
         AssetKind::Scene | AssetKind::Prefab => {
             let prefab = asset.kind == AssetKind::Prefab;
             let doc = if prefab {
-                scene_editor::PrefabProjectAdapter::new_behavior()
+                scene_editor::PrefabProjectAdapter::new()
                     .decode(&asset.bytes)
                     .map_err(|e| e.to_string())?
                     .scene
             } else {
-                scene_editor::SceneProjectAdapter::new_behavior()
+                scene_editor::SceneProjectAdapter::new()
                     .decode(&asset.bytes)
                     .map_err(|e| e.to_string())?
             };
@@ -262,18 +204,6 @@ pub(super) fn read(
                         LibraryHostKind::Scene
                     },
                     reference,
-                )?)
-            } else if let Some(b) = doc.behavior {
-                Some(record(
-                    input,
-                    asset,
-                    b.definition,
-                    false,
-                    b.slot
-                        .resources
-                        .iter()
-                        .map(|(id, r)| (*id, reference(r)))
-                        .collect(),
                 )?)
             } else {
                 None
@@ -465,22 +395,21 @@ fn validate_cache(
     resolved: &CompiledPublicSignature,
 ) -> Result<(), String> {
     let mut actual = resolved.declaration.clone();
-    if let Some(source) = cache.declaration_source {
-        if source.pinned_revision.is_none() {
-            if let Some(actual_source) = &mut actual.declaration_source {
-                actual_source.pinned_revision = None;
-            }
+    let source = cache
+        .declaration_source
+        .ok_or("公开接口缓存缺少完整声明来源")?;
+    if source.pinned_revision.is_none() {
+        if let Some(actual_source) = &mut actual.declaration_source {
+            actual_source.pinned_revision = None;
         }
-        if actual.declaration_source != Some(source)
-            || cache.qualified.project != source.project
-            || cache.qualified.definition != source.definition
-        {
-            return Err("声明来源合同不匹配".into());
-        }
-        actual.qualified.owner_asset = cache.qualified.owner_asset;
-    } else {
-        actual.declaration_source = None;
     }
+    if actual.declaration_source != Some(source)
+        || cache.qualified.project != source.project
+        || cache.qualified.definition != source.definition
+    {
+        return Err("声明来源合同不匹配".into());
+    }
+    actual.qualified.owner_asset = cache.qualified.owner_asset;
     if *cache != actual {
         return Err("公开接口缓存与真实授权声明不匹配".into());
     }
@@ -497,15 +426,11 @@ fn cache_endpoint(
     input: &FrozenRunInput,
     cache: &blueprint_editor::PublicInterfaceSignature,
 ) -> Result<(FrozenResourceRef, blueprint_editor::QualifiedInterface), String> {
-    let (asset, pin) = cache
+    let source = cache
         .declaration_source
-        .map(|s| {
-            (
-                db::AssetId::from_raw(s.asset),
-                s.pinned_revision.map(db::AssetRevisionId::from_raw),
-            )
-        })
-        .unwrap_or((db::AssetId::from_raw(cache.qualified.owner_asset), None));
+        .ok_or("公开接口缓存缺少完整声明来源")?;
+    let asset = db::AssetId::from_raw(source.asset);
+    let pin = source.pinned_revision.map(db::AssetRevisionId::from_raw);
     let resource = frozen_reference(input, asset, pin)?;
     let mut qualified = cache.qualified;
     qualified.owner_asset = asset.into_raw();

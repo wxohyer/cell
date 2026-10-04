@@ -30,7 +30,7 @@ crate 内部按「契约 → 内核 → 接入 → 宿主」单向依赖组织�
 │          retention（delta_journal 未接线）                  │
 ├──────────────────────────────────────────────────────────┤
 │ 领域接入 adapter domain domain_query domain_relations      │
-│          domain_migration author_read resource_read copy   │
+│          author_read resource_read copy   │
 ├──────────────────────────────────────────────────────────┤
 │ 入口管线 import_staging import_graph import_prepare        │
 │          project_import resource_package external_plan     │
@@ -105,8 +105,7 @@ Web 使用 IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；wasm �
 - `ProjectPublisher` 保证唯一 Head（`.cell/HEAD.json`）；提交阶段为
   Prepared → Applying → Applied，回滚为 Reverting → Reverted，恢复验证父 Head 链，
   避免旧日志倒写新内容。
-- 无分块 / 保留依赖的发布写 journal schema 2；含此类依赖（包括 Undo/Redo 激活已有版本）
-  写 schema 3，其不可变目标只能是 `.cell/objects/<前两位>/<完整摘要>`。详见
+- 所有发布写 cell-baseline-1 journal schema 1，含分块/保留依赖（包括 Undo/Redo 激活已有版本），其不可变目标只能是 `.cell/objects/<前两位>/<完整摘要>`。详见
   [有界资源导入暂存](import-staging.md)的「引用式发布」。
 - Applying 先逐块安装并 flush，全部校验后才发布 Content / Head；缺块或损坏不伪装成取消，
   部分安装只留下不可变块，不提前推进版本。
@@ -174,9 +173,9 @@ conflict；Web 经 `WebProjectGenerationChannel`（BroadcastChannel）传播最�
 | `prepared.rs` | 不可改写审阅对象与命令预览 |
 | `authorization.rs` | 授权要求集中判定 |
 | `publication.rs` | `ProjectPublisher`：唯一 Head、两阶段发布与恢复 |
-| `staging.rs` | 提交计划、阶段、恢复报告；`ProjectStaging` 保留为旧格式工具 |
+| `staging.rs` | 提交计划、阶段、恢复报告；当前作品发布辅助，无旧 staging writer |
 | `managed.rs` | 受管状态序列化与可重启格式安装 |
-| `session_refs.rs` | Session schema 3：与领域格式独立版本化的不可变草稿正文 |
+| `session_refs.rs` | Session schema 1：与领域格式独立版本化的不可变草稿正文 |
 | `delta_journal.rs` | 未来持久日志协议模型（未接线） |
 | `retention.rs` | 保守只读可达性盘点，无删除 API |
 | `adapter.rs` | `ProjectResourceAdapter` / `ProjectOperation` 低层资源契约 |
@@ -184,7 +183,6 @@ conflict；Web 经 `WebProjectGenerationChannel`（BroadcastChannel）传播最�
 | `domain_query.rs` | 授权且绑定 Revision 的分页领域发现 |
 | `domain_relations.rs` | 冻结候选 Catalog 上的有预算关系校验描述 |
 | `relation_validation.rs` | 准备 / 发布 / 历史移动共用的候选校验实现 |
-| `domain_migration.rs` | 可重启的项目级作者格式迁移屏障 |
 | `author_read.rs` | 完整作者正文读取，独立于分页语义投影 |
 | `resource_read.rs` | 按确切版本与 role 的单块授权读取 |
 | `copy.rs` | 复制与身份重映射（`pub(crate)`） |
@@ -213,7 +211,6 @@ conflict；Web 经 `WebProjectGenerationChannel`（BroadcastChannel）传播最�
 | `task_host.rs` | 项目 future 的平台调度 |
 | `test_support.rs` | 测试支撑（`cfg(test)`） |
 
-内联测试模块 `domain_epoch_tests.rs`、`import_publication_session_tests.rs`、
 `publication_import_tests.rs`、`relation_publication_tests.rs` 覆盖跨模块协议；
 独立集成测试位于 `project/tests/`（Desktop 与 `web_*` 两组镜像）。
 
@@ -223,8 +220,7 @@ conflict；Web 经 `WebProjectGenerationChannel`（BroadcastChannel）传播最�
 
 - [项目会话、单一 Explorer 与统一事务系统](../../docs/architecture/project-session-explorer.md)
 - [工程容器格式](../../docs/architecture/project-container-format.md)
-- [受管项目状态格式 v2](../../docs/architecture/project-state-format.md)
-- [项目领域格式迁移](../../docs/architecture/project-domain-migration.md)
+- [当前受管项目状态格式](../../docs/architecture/project-state-format.md)
 - [领域查询与准备命令](../../docs/architecture/project-domain-discovery.md)
 - [外部作者文件的接收](../../docs/architecture/project-external-changes.md)
 - [远程项目 Gateway 与会话协议](../../docs/architecture/remote-project-gateway.md)

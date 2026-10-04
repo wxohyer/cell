@@ -105,7 +105,7 @@ Diff 能说明真实变化，失败可恢复，已成功保存的数据能够重
 ### S2a · 所有持久入口共享失败隔离（C02 的紧急修复）
 
 范围：[history.rs](../../project/src/history.rs)、[staging.rs](../../project/src/staging.rs)、
-[content_staging 测试](../../project/tests/content_staging.rs)。
+`project/tests/content_staging.rs`（历史提交 `501b7a09`，当前已删除）。
 
 把普通命令、Checkpoint、Undo/Redo、可信宿主策略写入收敛到同一持久提交边界。
 提交结果明确区分 `NotPublished / Published / RecoveryRequired`，名称为拟议；

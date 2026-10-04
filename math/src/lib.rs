@@ -5,6 +5,7 @@
 //! operates on those types. Asset formats belong to domain-specific tools.
 
 pub mod algorithm;
+pub mod camera_navigation;
 pub mod color;
 pub mod core;
 pub mod geometry;

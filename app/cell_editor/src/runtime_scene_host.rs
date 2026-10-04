@@ -669,6 +669,91 @@ impl RuntimeSceneHost {
             .and_then(|record| record.state.as_ref())
             .ok_or(RuntimeSceneHostError::InvalidHandle)
     }
+    /// Resolve direct symbolic writes before any VM invocation. Computed handles
+    /// remain guarded by RuntimeSceneState's same pose-driver rule at execution.
+    pub(crate) fn validate_camera_pose_drivers(&self) -> std::result::Result<(), String> {
+        self.validate_camera_pose_driver(self.input.frozen.root)
+    }
+    fn validate_camera_pose_driver(&self, key: FrozenAssetKey) -> std::result::Result<(), String> {
+        let Some(prepared) = self
+            .prepared
+            .get(&key)
+            .or_else(|| self.input.scenes.get(&key))
+        else {
+            return Ok(());
+        };
+        let scene = &prepared.source.scene;
+        let Some(camera) = scene.main_camera.and_then(|id| scene.components.get(&id)) else {
+            return Ok(());
+        };
+        let Some(entity) = scene.entities.get(&camera.entity) else {
+            return Ok(());
+        };
+        let controlled = entity
+            .components
+            .iter()
+            .filter_map(|id| scene.components.get(id))
+            .filter_map(|component| {
+                cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind)
+            })
+            .any(|config| config.enabled());
+        if !controlled {
+            return Ok(());
+        }
+        let (Some(program), Some(plan)) = (
+            self.input.programs.get(&key),
+            self.input.binding_plans.get(&key),
+        ) else {
+            return Ok(());
+        };
+        if statically_writes_camera(program, plan, camera.entity) {
+            return Err(format!(
+                "主相机实体 {} 同时由相机控制器与蓝图 Transform 写入驱动，请禁用其中一个驱动者",
+                camera.entity
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn camera_controller_kind(
+        &self,
+    ) -> Option<cell_3d::camera_controller::CameraControllerKind> {
+        let owner = self.active_scene()?;
+        let state = self.state(owner).ok()?;
+        let camera = state.source().scene.main_camera?;
+        state.camera_controller_kind(ProjectedComponentId::Author(camera))
+    }
+    pub(crate) fn camera_navigation(
+        &mut self,
+        intents: Vec<math::camera_navigation::NavigationIntent>,
+    ) -> Result<()> {
+        let Some(owner) = self.active_scene() else {
+            return Ok(());
+        };
+        let Some(camera) = self.state(owner)?.source().scene.main_camera else {
+            return Ok(());
+        };
+        let paused = self.paused;
+        self.mutate_state(owner, |state| {
+            let mut changed = false;
+            for intent in intents {
+                if paused && intent != math::camera_navigation::NavigationIntent::Cancel {
+                    continue;
+                }
+                changed |= state.camera_intent(ProjectedComponentId::Author(camera), intent)?;
+            }
+            Ok(changed)
+        })
+    }
+    pub(crate) fn cancel_camera_navigation(&mut self) {
+        // Lifecycle cancellation must survive stale render data and also retire
+        // old/candidate owners. It clears input only; pose and epoch stay intact.
+        for record in self.records.values_mut() {
+            if let Some(state) = record.state.as_mut() {
+                state.cancel_camera_navigation();
+            }
+        }
+    }
+
     fn mutate_state(
         &mut self,
         owner: OwnerHandle,
@@ -697,23 +782,24 @@ impl RuntimeSceneHost {
         self.records.iter().any(|(_, record)| {
             record.mounted
                 && record.state.as_ref().is_some_and(|state| {
-                    state.is_playing()
-                        && (!state.effect_inputs().is_empty()
-                            || self
-                                .records
-                                .values()
-                                .filter(|target| target.model_owner == record.model_owner)
-                                .flat_map(|target| target.targets.values())
-                                .any(|target| match target {
-                                    Target::Animator(id) => {
-                                        state.animator(*id).is_some_and(|animator| {
-                                            animator.state()
+                    state.camera_navigation_active()
+                        || (state.is_playing()
+                            && (!state.effect_inputs().is_empty()
+                                || self
+                                    .records
+                                    .values()
+                                    .filter(|target| target.model_owner == record.model_owner)
+                                    .flat_map(|target| target.targets.values())
+                                    .any(|target| match target {
+                                        Target::Animator(id) => {
+                                            state.animator(*id).is_some_and(|animator| {
+                                                animator.state()
                                                 == cell_3d::runtime::AnimatorPlaybackState::Playing
                                                 && animator.speed() > 0.
-                                        })
-                                    }
-                                    _ => false,
-                                }))
+                                            })
+                                        }
+                                        _ => false,
+                                    })))
                 })
         })
     }
@@ -1111,6 +1197,10 @@ impl RuntimeSceneHost {
         {
             return Err(RuntimeSceneHostError::Paused);
         }
+        if plan.error.is_none() && matches!(plan.kind, TaskKind::Load | TaskKind::Replace) {
+            self.validate_camera_pose_driver(plan.key)
+                .map_err(preparation)?;
+        }
         self.install_service_live(session, plan.kind, plan.ticket, plan.service_owner)
     }
     pub(crate) fn stage_runtime_owner(
@@ -1373,7 +1463,7 @@ impl ApplicationHost for RuntimeSceneHost {
             .get(&record.key)
             .ok_or("Scene正式绑定计划缺失")?
             .binding_owner;
-        let mut legacy = Vec::new();
+        let mut bound_objects = Vec::new();
         for (source, object) in objects {
             if source.owner != site {
                 return Err("Scene局部对象位点不匹配".into());
@@ -1383,9 +1473,9 @@ impl ApplicationHost for RuntimeSceneHost {
                 .keys()
                 .find(|actual| actual.kind == source.kind && actual.object == source.object)
                 .ok_or("Scene真实目标未准备")?;
-            legacy.push((*actual, *object));
+            bound_objects.push((*actual, *object));
         }
-        self.bind_objects(owner, &legacy)
+        self.bind_objects(owner, &bound_objects)
     }
     fn bind_objects(
         &mut self,
@@ -2009,10 +2099,10 @@ impl RuntimeSceneHost {
 }
 fn decode_scene(asset: &FrozenRunAsset) -> Result<SceneDocument> {
     match asset.kind {
-        db::AssetKind::Scene => scene_editor::SceneProjectAdapter::new_behavior()
+        db::AssetKind::Scene => scene_editor::SceneProjectAdapter::new()
             .decode(&asset.bytes)
             .map_err(preparation),
-        db::AssetKind::Prefab => scene_editor::PrefabProjectAdapter::new_behavior()
+        db::AssetKind::Prefab => scene_editor::PrefabProjectAdapter::new()
             .decode(&asset.bytes)
             .map(|document| document.scene)
             .map_err(preparation),
@@ -2182,10 +2272,6 @@ fn append_prefab_projection_candidate(
     output.model_nodes = output
         .model_nodes
         .checked_add(source.model_nodes)
-        .ok_or(RuntimeSceneHostError::Budget)?;
-    output.legacy_light_count = output
-        .legacy_light_count
-        .checked_add(source.legacy_light_count)
         .ok_or(RuntimeSceneHostError::Budget)?;
     let limits = ProjectionLimits::default();
     if output.entities.len() > limits.max_expanded_entities
@@ -2460,4 +2546,22 @@ impl SourceAllocationBudget {
         }
         Ok(())
     }
+}
+
+fn statically_writes_camera(
+    program: &CompiledProgram,
+    plan: &InstanceBindingPlan,
+    entity: SceneEntityId,
+) -> bool {
+    program.graphs.values().any(|graph|graph.nodes.values().any(|node| {
+        if !matches!(node.kind,NodeKind::HostCommand{operation:HostOperation::SceneSetTransform,..}) {return false;}
+        let Some((source,_))=node.inputs.get("entity") else {return false;};
+        let Some(source)=graph.nodes.get(source) else {return false;};
+        let binding=match source.kind {
+            NodeKind::GetBinding{binding,..}=>Some(binding),
+            NodeKind::GetVariable{variable,..}=>plan.variable_bindings.get(&variable).copied(),
+            _=>None,
+        };
+        matches!(binding.and_then(|id|plan.bindings.get(&id)),Some(ResolvedBinding::Local(local)) if local.kind==ObjectKind::Entity && local.object==entity.into_raw() && local.owner==plan.binding_owner)
+    }))
 }

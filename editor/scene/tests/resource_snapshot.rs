@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "support/current_project.rs"]
+mod current_project;
+
 use std::{cell::Cell, sync::Arc};
 
 use cell_3d::{asset::*, document::SceneDocument};
@@ -61,7 +64,9 @@ impl Fixture {
                 .await
                 .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
@@ -164,7 +169,6 @@ impl Fixture {
                     SemanticValue::Text("mesh_renderer".into()),
                 ),
                 ("scene.model", SemanticValue::Text(model.to_string())),
-                ("scene.materials", SemanticValue::List(vec![])),
             ],
         );
         f
@@ -1221,7 +1225,6 @@ async fn add_independent_model(f: &mut Fixture) -> AssetId {
                 SemanticValue::Text("mesh_renderer".into()),
             ),
             ("scene.model", SemanticValue::Text(model.to_string())),
-            ("scene.materials", SemanticValue::List(vec![])),
         ],
     );
     model

@@ -221,7 +221,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     Ok(change) => change,
                     Err(error) => return self.edit_failure(command, error),
                 };
-                if let Err(error) = self.ensure_change_epoch(&change).await {
+                if let Err(error) = self.validate_change_documents(&change).await {
                     return self.edit_failure(command, error);
                 }
                 for requirement in change.authorization_requirements(false) {
@@ -392,6 +392,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .flatten()
                     .ok_or(RecoveryLogError::Precondition)?;
                 self.recovery_log = Some(RecoveryLog::new(RecoveryHeader {
+                    format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+                    schema_version: 1,
                     project: self.state.catalog.project_id,
                     base_head,
                     session: self.edit_session,

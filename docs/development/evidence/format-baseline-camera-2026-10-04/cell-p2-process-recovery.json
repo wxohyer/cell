@@ -1,0 +1,117 @@
+{
+  "format_generation": "cell-baseline-1",
+  "schema_version": 1,
+  "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+  "seconds": 1.4622770000005403,
+  "binary": {
+    "path": "/Volumes/App/worktrees/format-baseline/Cell/target/debug/examples/process_recovery_probe",
+    "sha256": "4b9d8d70a5a1fa9038ec6dd55f7c89ee1155afe09d2e4b58613af8a3c11c97ec"
+  },
+  "cases": [
+    {
+      "case": "save-content",
+      "kill": {
+        "boundary": "content",
+        "occurrence": 1,
+        "path": "Content/sample.bin",
+        "pid": 36602,
+        "returncode": -9,
+        "seconds_to_kill": 0.08270512499984761
+      },
+      "recovered": {
+        "content": "dirty draft",
+        "drafts": [
+          {
+            "bytes": "dirty draft",
+            "dirty": false,
+            "revision": 7
+          }
+        ],
+        "epoch": 1,
+        "generation": 1,
+        "session_schema": 1
+      },
+      "repeat_recovery_unchanged": true
+    },
+    {
+      "case": "save-head",
+      "kill": {
+        "boundary": "head",
+        "occurrence": 1,
+        "path": ".cell/HEAD.json",
+        "pid": 36605,
+        "returncode": -9,
+        "seconds_to_kill": 0.099613207999937
+      },
+      "recovered": {
+        "content": "dirty draft",
+        "drafts": [
+          {
+            "bytes": "dirty draft",
+            "dirty": false,
+            "revision": 7
+          }
+        ],
+        "epoch": 1,
+        "generation": 1,
+        "session_schema": 1
+      },
+      "repeat_recovery_unchanged": true
+    },
+    {
+      "case": "save-archive",
+      "kill": {
+        "boundary": "archive",
+        "occurrence": 1,
+        "path": ".cell/publication/archive/01a10571-b4f8-7862-8a08-dcec67b193b4.json",
+        "pid": 36611,
+        "returncode": -9,
+        "seconds_to_kill": 0.11560875000031956
+      },
+      "recovered": {
+        "content": "dirty draft",
+        "drafts": [
+          {
+            "bytes": "dirty draft",
+            "dirty": false,
+            "revision": 7
+          }
+        ],
+        "epoch": 1,
+        "generation": 1,
+        "session_schema": 1
+      },
+      "repeat_recovery_unchanged": true
+    },
+    {
+      "case": "save-remove-journal",
+      "kill": {
+        "boundary": "remove-journal",
+        "occurrence": 1,
+        "path": ".cell/publication/journal/01a10571-b5ae-7d22-ba29-4e447ea635a7.json",
+        "pid": 36615,
+        "returncode": -9,
+        "seconds_to_kill": 0.19263204100025177
+      },
+      "recovered": {
+        "content": "dirty draft",
+        "drafts": [
+          {
+            "bytes": "dirty draft",
+            "dirty": false,
+            "revision": 7
+          }
+        ],
+        "epoch": 1,
+        "generation": 1,
+        "session_schema": 1
+      },
+      "repeat_recovery_unchanged": true
+    }
+  ],
+  "notes": [
+    "SIGKILL proves process termination recovery, not power-loss durability.",
+    "Only fresh current-baseline projects are created; no historical project conversion occurs.",
+    "Fixtures contain saved plus dirty bytes; independent format-baseline tests cover zero-write rejection."
+  ]
+}

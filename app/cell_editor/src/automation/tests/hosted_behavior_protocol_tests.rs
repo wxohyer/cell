@@ -15,6 +15,8 @@ pub(super) fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
 fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
     app.dispatch(
         Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
@@ -124,38 +126,12 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
     )
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::behavior_authoring()))
+        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
         .unwrap();
     let mut app = Automation::start(Arc::new(|| {})).unwrap();
-    let initial_revision = pollster::block_on(session.query_assets(
-        cell_project::ProjectAssetQuery::new(session.manifest().project_id),
-    ))
-    .unwrap()
-    .project_revision;
-    let ticket = run(
-        &mut app,
-        &session,
-        Request::MigrationPrepare {
-            assets: vec![],
-            label: "公开协议升级宿主格式epoch".into(),
-            expected_revision: initial_revision,
-        },
-    );
-    let upgraded = run(
-        &mut app,
-        &session,
-        Request::MigrationApply {
-            migration: ticket["migration"].as_str().unwrap().into(),
-        },
-    );
-    assert!(
-        matches!(upgraded["status"].as_str(), Some("applied" | "validated")),
-        "{upgraded}"
-    );
-    app.take_completed_results();
     for kind in [db::AssetKind::Custom("ui".into()), db::AssetKind::Scene] {
         let revision = pollster::block_on(session.query_assets(
             cell_project::ProjectAssetQuery::new(session.manifest().project_id),
@@ -330,21 +306,21 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
             ]),
         );
         let view = query(&mut app, &session, asset);
-        let source = view
+        let inventory = view
             .snapshot
             .nodes
             .iter()
-            .find(|node| node.reference == owner)
-            .unwrap();
-        let inventory = source
-            .properties
-            .get(&"ui.behavior_events".parse().unwrap())
-            .or_else(|| {
+            .find_map(|source| {
                 source
                     .properties
-                    .get(&"behavior.host_events".parse().unwrap())
+                    .get(&"ui.behavior_owner_events".parse().unwrap())
+                    .or_else(|| {
+                        source
+                            .properties
+                            .get(&"behavior.host_events".parse().unwrap())
+                    })
             })
-            .expect("formal host events must be publicly discoverable");
+            .expect("formal current owner events must be publicly discoverable");
         let SemanticValue::List(events) = &inventory.value else {
             panic!("host events are a list")
         };

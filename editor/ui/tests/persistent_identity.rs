@@ -1,90 +1,128 @@
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
-use ui_editor::{EditorDocument, UiProjectAdapter, WidgetKind};
+use ui_editor::{
+    UiProjectAdapter,
+    layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode},
+};
 
-#[test]
-fn compact_schema_two_reopens_and_saves_readable_json_without_changing_identity() {
+fn fixture() -> (UiProjectAdapter, LayoutDocument, ui_editor::UiNodeId) {
     let adapter = UiProjectAdapter::new();
-    let mut document = EditorDocument::empty("中文界面");
+    let registry = eui::WidgetFactoryRegistry::default();
+    let mut document = LayoutDocument::new("中文界面", UiLayoutNode::new("OverlayPanel"));
+    let mut node = UiLayoutNode::new("Button");
+    node.text = "保存".into();
     let child = document
-        .add_node(document.root, WidgetKind::Button)
+        .add_node(
+            document.root,
+            0,
+            node,
+            eui::OverlaySlot::default().into(),
+            &registry,
+            LayoutBudget::default(),
+        )
         .unwrap();
-    document.node_mut(child).unwrap().text = "保存".into();
-    let original: serde_json::Value =
-        serde_json::from_slice(&adapter.encode(&document).unwrap()).unwrap();
-    let compact = serde_json::to_vec(&original).unwrap();
-
-    let decoded = adapter.decode(&compact).unwrap();
-    assert_eq!(decoded, document);
-    let readable = adapter.encode(&decoded).unwrap();
-    let text = std::str::from_utf8(&readable).unwrap();
-    assert!(text.starts_with("{\n  \"schema_version\": 2,"));
-    assert!(!text.ends_with('\n'));
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&readable).unwrap(),
-        original
-    );
-    let reopened = adapter.decode(&readable).unwrap();
+    (adapter, document, child)
+}
+#[test]
+fn current_compact_and_pretty_roundtrip_keep_identity_and_reject_all_old_generations() {
+    let (adapter, document, child) = fixture();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["format_generation"], "cell-baseline-1");
+    assert_eq!(value["schema_id"], "cell.ui");
+    assert_eq!(value["schema_version"], 1);
+    let compact = serde_json::to_vec(&value).unwrap();
+    let reopened = adapter.decode_layout(&compact).unwrap();
     assert_eq!(reopened, document);
-    assert_eq!(reopened.root, document.root);
-    assert!(reopened.nodes.contains_key(&child));
-    assert_eq!(adapter.encode(&reopened).unwrap(), readable);
-}
-
-#[test]
-fn schema_two_pretty_output_cannot_exceed_the_reopen_byte_budget() {
-    let adapter = UiProjectAdapter::new();
-    let mut document = EditorDocument::empty("budget");
-    document.title = "x".repeat(ui_editor::layout_document::LayoutBudget::default().max_bytes);
-    let error = adapter.encode(&document).unwrap_err();
-    assert_eq!(error.code, cell_project::ProjectErrorCode::AdapterFailure);
+    assert_eq!(adapter.encode_layout(&reopened).unwrap(), bytes);
+    assert_eq!(reopened.nodes[&child].text, "保存");
+    for version in 1..=5 {
+        let mut old = value.clone();
+        old.as_object_mut().unwrap().remove("format_generation");
+        old.as_object_mut().unwrap().remove("schema_id");
+        old["schema_version"] = version.into();
+        assert!(
+            adapter
+                .decode_layout(&serde_json::to_vec(&old).unwrap())
+                .is_err()
+        );
+    }
+    for (field, wrong) in [
+        ("format_generation", "cell-baseline-0"),
+        ("schema_id", "cell.scene"),
+    ] {
+        let mut invalid = value.clone();
+        invalid[field] = wrong.into();
+        assert!(
+            adapter
+                .decode_layout(&serde_json::to_vec(&invalid).unwrap())
+                .is_err()
+        );
+    }
+    let mut old = value;
+    old["behavior"] = serde_json::json!({});
     assert!(
-        error
-            .message
-            .contains("encoded legacy UI byte budget exceeded")
+        adapter
+            .decode_layout(&serde_json::to_vec(&old).unwrap())
+            .is_err()
     );
 }
-
 #[test]
-fn deletion_branch_reopen_and_copy_do_not_reuse_widget_identity() {
-    let adapter = UiProjectAdapter::new();
-    let mut document = EditorDocument::empty("identity");
-    let before = document.clone();
-    let first = document
-        .add_node(document.root, WidgetKind::Button)
+fn deletion_branch_reopen_and_copy_never_reuse_persistent_identity() {
+    let (adapter, mut document, first) = fixture();
+    let registry = eui::WidgetFactoryRegistry::default();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let mut branch = document.clone();
+    document
+        .delete_subtree(first, &registry, Default::default())
         .unwrap();
-    let bytes = adapter.encode(&document).unwrap();
-    assert!(document.remove_node(first));
-    assert_ne!(
-        document
-            .add_node(document.root, WidgetKind::Button)
-            .unwrap(),
-        first
-    );
-    let mut branch = before;
-    assert_ne!(
-        branch.add_node(branch.root, WidgetKind::Button).unwrap(),
-        first
-    );
-    let mut reopened = adapter.decode(&bytes).unwrap();
-    assert!(reopened.remove_node(first));
-    assert_ne!(
-        reopened
-            .add_node(reopened.root, WidgetKind::Button)
-            .unwrap(),
-        first
-    );
-    let mut ids = SequenceIdGenerator::default();
+    let next = document
+        .add_node(
+            document.root,
+            0,
+            UiLayoutNode::new("Button"),
+            eui::OverlaySlot::default().into(),
+            &registry,
+            Default::default(),
+        )
+        .unwrap();
+    assert_ne!(next, first);
+    branch
+        .delete_subtree(first, &registry, Default::default())
+        .unwrap();
+    let mut reopened = adapter.decode_layout(&bytes).unwrap();
+    reopened
+        .delete_subtree(first, &registry, Default::default())
+        .unwrap();
+    let mut ids = SequenceIdGenerator::new(800_000);
     let source = ids.generate();
     let destination = ids.generate();
     let copied = adapter
-        .duplicate_document(source, destination, &bytes, &Default::default())
+        .duplicate_document_with_identities(
+            source,
+            destination,
+            &bytes,
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: std::clone::Clone::clone(&Default::default()),
+                ..Default::default()
+            },
+        )
         .unwrap();
-    let copied_again = adapter
-        .duplicate_document(source, destination, &bytes, &Default::default())
-        .unwrap();
-    assert_eq!(copied, copied_again);
-    let copied = adapter.decode(&copied).unwrap();
+    assert_eq!(
+        copied,
+        adapter
+            .duplicate_document_with_identities(
+                source,
+                destination,
+                &bytes,
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: std::clone::Clone::clone(&Default::default()),
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+    );
+    let copied = adapter.decode_layout(&copied).unwrap();
     assert!(
         copied
             .nodes
@@ -92,49 +130,25 @@ fn deletion_branch_reopen_and_copy_do_not_reuse_widget_identity() {
             .all(|id| !document.nodes.contains_key(id) && *id != first)
     );
 }
-
 #[test]
-fn legacy_mapping_is_asset_scoped_stable_and_rejects_duplicate_ids() {
-    let adapter = UiProjectAdapter::new();
-    let mut ids = SequenceIdGenerator::default();
-    let asset = ids.generate();
-    let document = EditorDocument::empty("legacy");
-    let mut old: serde_json::Value =
-        serde_json::from_slice(&adapter.encode(&document).unwrap()).unwrap();
-    old["schema_version"] = 1.into();
-    old["root"] = 1.into();
-    old["nodes"][0]["id"] = 1.into();
-    let bytes = serde_json::to_vec(&old).unwrap();
-    assert!(adapter.decode(&bytes).is_err());
-    let migrated = adapter.migrate_document(asset, &bytes).unwrap().unwrap();
-    assert_eq!(
-        migrated.bytes,
-        adapter
-            .migrate_document(asset, &bytes)
-            .unwrap()
-            .unwrap()
-            .bytes
-    );
-    assert_ne!(
-        migrated.bytes,
-        adapter
-            .migrate_document(ids.generate(), &bytes)
-            .unwrap()
-            .unwrap()
-            .bytes
-    );
-    assert!(
-        adapter
-            .migrate_document(asset, &migrated.bytes)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(migrated.identity_map.len(), 1);
-    let duplicate = old["nodes"][0].clone();
-    old["nodes"].as_array_mut().unwrap().push(duplicate);
-    assert!(
-        adapter
-            .migrate_document(asset, &serde_json::to_vec(&old).unwrap())
-            .is_err()
-    );
+fn current_clipboard_generation_and_typed_node_payload_are_mandatory() {
+    let (_, doc, child) = fixture();
+    let registry = eui::WidgetFactoryRegistry::default();
+    let budget = LayoutBudget::default();
+    let text = doc
+        .copy_fragment(&[child], &registry, budget)
+        .unwrap()
+        .encode(&registry, budget)
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["schema_id"], "cell.ui.fragment");
+    assert_eq!(v["schema_version"], 1);
+    for field in ["format_generation", "schema_id"] {
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove(field);
+        assert!(
+            ui_editor::layout_document::LayoutFragment::decode(&old.to_string(), &registry, budget)
+                .is_err()
+        );
+    }
 }

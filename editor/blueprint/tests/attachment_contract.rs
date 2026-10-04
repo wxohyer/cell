@@ -1,5 +1,4 @@
-//! New attachment wire contracts are explicit. Old documents remain legacy
-//! until their domain's migration command selects a new document schema.
+// Current attachment wire explicitly separates its source and instance Slot.
 use blueprint_definition::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
@@ -27,15 +26,15 @@ fn attachment_wire_keeps_shared_source_separate_and_rejects_inline_body_aliases(
     let mut invalid = encoded;
     invalid["source"]["definition_body"] = serde_json::to_value(&definition).unwrap();
     assert!(serde_json::from_value::<BehaviorAttachment<u64, u64>>(invalid).is_err());
-    let legacy: EmbeddedBehavior<u64, u64> = EmbeddedBehavior {
+    let bundle: EmbeddedBehavior<u64, u64> = EmbeddedBehavior {
         definition,
         slot: Default::default(),
     };
-    let bytes = serde_json::to_vec(&legacy).unwrap();
+    let bytes = serde_json::to_vec(&bundle).unwrap();
     assert!(serde_json::from_slice::<BehaviorAttachment<u64, u64>>(&bytes).is_err());
     assert_eq!(
         serde_json::from_slice::<EmbeddedBehavior<u64, u64>>(&bytes).unwrap(),
-        legacy
+        bundle
     );
 }
 

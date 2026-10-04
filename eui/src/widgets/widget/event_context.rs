@@ -42,6 +42,7 @@ pub struct EventContext<'a> {
     preserve_activation_focus: bool,
     semantic_activation: bool,
     overlay_keyboard_target: bool,
+    window_focused: bool,
     output: EventOutput,
 }
 
@@ -85,6 +86,7 @@ impl<'a> EventContext<'a> {
             preserve_activation_focus: false,
             semantic_activation: false,
             overlay_keyboard_target: false,
+            window_focused: true,
             output: EventOutput::default(),
         }
     }
@@ -104,6 +106,12 @@ impl<'a> EventContext<'a> {
         self.overlay_keyboard_target
     }
 
+    pub fn is_window_focused(&self) -> bool {
+        self.window_focused
+    }
+    pub(crate) fn set_window_focused(&mut self, focused: bool) {
+        self.window_focused = focused;
+    }
     /// Explicit assistive activation of this target, independent of keyboard focus.
     pub fn is_semantic_activation(&self) -> bool {
         self.semantic_activation

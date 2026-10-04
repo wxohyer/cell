@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use cell_project::{
     CandidateAssetKey, ImportAssetIdentity, ImportAssetTarget, ImportCandidateAsset,
     ImportCandidateBlob, ImportCandidateGraph, ImportDocumentContext, ProjectCommandError,
-    ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectErrorCode,
-    StagedBlob,
+    ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
+    ProjectDomainAssetReference, ProjectErrorCode, StagedBlob,
 };
 use cell_semantics::{SemanticActionRequest, SemanticName};
 use db::{AssetId, AssetKind, AssetPath, BlobId, BlobReference};
@@ -88,29 +88,26 @@ impl ProjectDomainAdapter for TestAdapter {
     fn packages_with_referenced_assets(&self, kind: &AssetKind) -> bool {
         self.package_owner && *kind == AssetKind::Model
     }
-    fn prepare_package_document(
+    fn prepare_package_document_with_identities(
         &self,
         _: AssetId,
         bytes: &[u8],
         context: &ImportDocumentContext<'_>,
-        assets: &BTreeMap<AssetId, ImportAssetIdentity>,
+        identities: &ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         let mut document: TestDocument = serde_json::from_slice(bytes).map_err(invalid)?;
         document.asset = Some(context.identity.asset);
         for reference in document.bindings.values_mut() {
-            let pinned = reference.revision.is_some();
-            *reference = *assets
-                .get(&reference.asset)
-                .ok_or_else(|| invalid("missing package mapping"))?;
-            if !pinned {
-                reference.revision = None;
+            if !identities.assets.contains_key(&reference.asset) {
+                return Err(invalid("missing package mapping"));
             }
+            *reference = identities.remap(*reference)?;
         }
         for reference in &mut document.direct_assets {
-            *reference = assets
+            *reference = *identities
+                .assets
                 .get(reference)
-                .ok_or_else(|| invalid("missing package mapping"))?
-                .asset;
+                .ok_or_else(|| invalid("missing package mapping"))?;
         }
         Ok(document.bytes())
     }

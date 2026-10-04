@@ -28,56 +28,31 @@ pub(super) fn decode_owner_graph(
             project_definition(&library.definition, requested)
         }
         "cell.blueprint" => {
-            let schema = serde_json::from_slice::<serde_json::Value>(bytes)
-                .ok()
-                .and_then(|v| v.get("schema_version").and_then(|v| v.as_u64()));
-            if schema == Some(4) {
-                let document = blueprint_editor::decode_program(bytes).map_err(invalid)?;
-                let definition = document.attachment.inline_definition().ok_or_else(|| {
-                    error(
-                        ProjectSessionErrorCode::Unsupported,
-                        "共享图请打开其 Blueprint Library；宿主仅编辑实例绑定",
-                    )
-                })?;
-                let mut projection = project_definition(
-                    definition,
-                    requested.or(Some(GraphTarget::Definition {
-                        definition: definition.id,
-                        graph: document.main_graph,
-                    })),
-                )?;
-                projection.attachment_slot = Some(document.attachment.slot_id);
-                return Ok(projection);
-            }
-            let adapter = blueprint_editor::BlueprintProjectAdapter::new();
-            let (graph, editor) = adapter.decode_graph(bytes, requested).map_err(invalid)?;
-            let definition = if matches!(graph, GraphTarget::Definition { .. }) {
-                Some(Arc::new(
-                    adapter
-                        .decode_definition(bytes)
-                        .map_err(invalid)?
-                        .behavior
-                        .definition,
-                ))
-            } else {
-                None
-            };
-            Ok(AuthorGraphProjection {
-                graph,
-                editor,
+            let document = blueprint_editor::decode_program(bytes).map_err(invalid)?;
+            let definition = document.attachment.inline_definition().ok_or_else(|| {
+                error(
+                    ProjectSessionErrorCode::Unsupported,
+                    "共享图请打开其 Blueprint Library；宿主仅编辑实例绑定",
+                )
+            })?;
+            let mut projection = project_definition(
                 definition,
-                attachment_slot: None,
-            })
+                requested.or(Some(GraphTarget::Definition {
+                    definition: definition.id,
+                    graph: document.main_graph,
+                })),
+            )?;
+            projection.attachment_slot = Some(document.attachment.slot_id);
+            Ok(projection)
         }
         "cell.ui" => {
-            let document = ui_editor::UiProjectAdapter::layout_authoring()
+            let document = ui_editor::UiProjectAdapter::new()
                 .decode_layout(bytes)
                 .map_err(invalid)?;
             let definition = document
                 .attachment
                 .as_ref()
                 .and_then(|a| a.inline_definition())
-                .or_else(|| document.behavior.as_ref().map(|b| &b.definition))
                 .ok_or_else(|| {
                     error(
                         ProjectSessionErrorCode::NotFound,
@@ -89,14 +64,13 @@ pub(super) fn decode_owner_graph(
             Ok(projection)
         }
         "cell.scene" => {
-            let document = scene_editor::SceneProjectAdapter::new_behavior()
+            let document = scene_editor::SceneProjectAdapter::new()
                 .decode(bytes)
                 .map_err(invalid)?;
             let definition = document
                 .attachment
                 .as_ref()
                 .and_then(|a| a.inline_definition())
-                .or_else(|| document.behavior.as_ref().map(|b| &b.definition))
                 .ok_or_else(|| {
                     error(
                         ProjectSessionErrorCode::NotFound,
@@ -118,7 +92,7 @@ pub(super) fn decode_owner_graph(
             Ok(projection)
         }
         "cell.prefab" => {
-            let document = scene_editor::PrefabProjectAdapter::new_behavior()
+            let document = scene_editor::PrefabProjectAdapter::new()
                 .decode(bytes)
                 .map_err(invalid)?;
             let definition = document
@@ -126,7 +100,6 @@ pub(super) fn decode_owner_graph(
                 .attachment
                 .as_ref()
                 .and_then(|a| a.inline_definition())
-                .or_else(|| document.scene.behavior.as_ref().map(|b| &b.definition))
                 .ok_or_else(|| {
                     error(
                         ProjectSessionErrorCode::NotFound,
@@ -252,7 +225,7 @@ pub(super) fn spatial_local_choices(
         error(ProjectSessionErrorCode::InvalidRequest, e.to_string())
     };
     if domain == "cell.ui" {
-        let layout = ui_editor::UiProjectAdapter::layout_authoring()
+        let layout = ui_editor::UiProjectAdapter::new()
             .decode_layout(bytes)
             .map_err(invalid)?;
         if layout.nodes.len() > 8192 {
@@ -272,11 +245,11 @@ pub(super) fn spatial_local_choices(
             .collect());
     }
     let scene = match domain {
-        "cell.scene" => scene_editor::SceneProjectAdapter::new_behavior()
+        "cell.scene" => scene_editor::SceneProjectAdapter::new()
             .decode(bytes)
             .map_err(invalid)?,
         "cell.prefab" => {
-            scene_editor::PrefabProjectAdapter::new_behavior()
+            scene_editor::PrefabProjectAdapter::new()
                 .decode(bytes)
                 .map_err(invalid)?
                 .scene
@@ -331,7 +304,7 @@ mod reuse_projection_tests {
     #[test]
     fn program_attachment_and_library_keep_real_graph_and_definition_identity() {
         let asset: db::AssetId = cell_id::SystemIdGenerator.generate();
-        let adapter = blueprint_editor::BlueprintProjectAdapter::reuse_authoring();
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
         let bytes = adapter.create_document(asset).unwrap();
         let document = blueprint_editor::decode_program(&bytes).unwrap();
         let definition = document.attachment.inline_definition().unwrap();
@@ -344,14 +317,13 @@ mod reuse_projection_tests {
                 graph: document.main_graph,
             }
         );
-        let library = blueprint_editor::BlueprintLibraryDocument {
-            schema_version: 4,
-            definition: definition.clone(),
-            requirements: blueprint_editor::LibraryRequirements {
+        let library = blueprint_editor::BlueprintLibraryDocument::new(
+            definition.clone(),
+            blueprint_editor::LibraryRequirements {
                 host_kind: blueprint_editor::LibraryHostKind::Blueprint,
                 bindings: Default::default(),
             },
-        };
+        );
         let bytes = blueprint_editor::library_document::encode_library(&library).unwrap();
         let projected = decode_owner_graph("cell.blueprint_library", &bytes, None).unwrap();
         assert_eq!(projected.definition.as_ref().unwrap().as_ref(), definition);
@@ -365,7 +337,7 @@ mod reuse_projection_tests {
     fn shared_host_does_not_display_a_fabricated_or_copied_author_graph() {
         let asset: db::AssetId = cell_id::SystemIdGenerator.generate();
         let library: db::AssetId = cell_id::SystemIdGenerator.generate();
-        let adapter = blueprint_editor::BlueprintProjectAdapter::reuse_authoring();
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
         let mut document =
             blueprint_editor::decode_program(&adapter.create_document(asset).unwrap()).unwrap();
         let id = document.attachment.source.definition_id();

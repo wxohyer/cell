@@ -37,7 +37,6 @@ impl CellEditor {
                     .blueprint_edit_context()
                     .map(|c| HierarchyContext {
                         subdocument: match c.graph {
-                            blueprint_editor::GraphTarget::LegacyMain => None,
                             blueprint_editor::GraphTarget::Definition { definition, graph } => {
                                 Some((definition.into_raw(), graph.into_raw()))
                             }

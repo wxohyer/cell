@@ -2,11 +2,18 @@
 """Loopback-only deterministic streaming fixture for browser transport tests."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time
+import json
+
+CURRENT_ROUTE = "/cell-baseline-1/v1/projects"
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = b'{"schema_version":1,"projects":[]}'
+        path = self.path.split("?", 1)[0]
+        if path not in {CURRENT_ROUTE, "/ok" + CURRENT_ROUTE, "/large" + CURRENT_ROUTE, "/slow" + CURRENT_ROUTE}:
+            self.send_error(404, "Unknown format baseline route")
+            return
+        body = json.dumps({"format_generation": "cell-baseline-1", "schema_version": 1, "projects": []}).encode()
         if self.path.startswith('/large/'):
             body = b' ' * 1024 + body
         self.send_response(200)

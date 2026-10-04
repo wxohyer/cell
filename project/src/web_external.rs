@@ -16,7 +16,8 @@ pub struct WebProjectGenerationChannel {
 
 impl WebProjectGenerationChannel {
     pub fn open(project: ProjectId) -> Result<Self, wasm_bindgen::JsValue> {
-        let channel = BroadcastChannel::new(&format!("cell-project-generation:{project}"))?;
+        let channel =
+            BroadcastChannel::new(&format!("cell-baseline-1-project-generation:{project}"))?;
         let observed_generation = Rc::new(Cell::new(0));
         let observed = observed_generation.clone();
         let listener = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {

@@ -128,10 +128,7 @@ pub fn apply(
                 definition: id,
                 graph,
             },
-        ) = parse_graph_target(&request.target).ok_or_else(|| fail("full graph required"))?
-        else {
-            return Err(fail("definition graph required"));
-        };
+        ) = parse_graph_target(&request.target).ok_or_else(|| fail("full graph required"))?;
         if owner != document || id != definition.id {
             return Err(fail("foreign graph"));
         }

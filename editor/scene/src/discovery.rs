@@ -35,7 +35,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.gaussian_instantiate",
                 parent,
-                "Create an entity with a Transform and typed Gaussian renderer in Scene v5.",
+                "Create an entity with a Transform and typed Gaussian renderer in the current Scene format.",
                 vec![
                     p(
                         "scene.gaussian",
@@ -69,7 +69,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.effect_add",
                 entity,
-                "Add a complete typed Effect binding in Scene v4.",
+                "Add a complete typed Effect binding in the current Scene format.",
                 vec![p(
                     "scene.effect",
                     Some(Text),
@@ -91,7 +91,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.parametric_mesh_create",
                 parent,
-                "Create Entity, Transform and one versioned parametric Mesh in Scene v9; Y-up meters, X length/Z width/Y height. Full combination budgets apply.",
+                "Create Entity, Transform and one versioned parametric Mesh in the current Scene format; Y-up meters, X length/Z width/Y height. Full combination budgets apply.",
                 vec![
                     p("scene.name", Some(Text), true, "Name"),
                     p(
@@ -122,7 +122,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.curve_create",
                 parent,
-                "Create Entity, Transform and Bezier/NURBS Free/Circle author component in Scene v9.",
+                "Create Entity, Transform and Bezier/NURBS Free/Circle author component.",
                 vec![
                     p("scene.name", Some(Text), true, "Name"),
                     p(
@@ -188,7 +188,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.area_light_create",
                 parent,
-                "Create one entity, Transform and rectangular AreaLight in Scene v8.",
+                "Create one entity, Transform and rectangular AreaLight.",
                 vec![
                     p("scene.name", Some(Text), true, "Name"),
                     p(
@@ -206,10 +206,47 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 ],
             ),
             op(
+                "scene.camera_add",
+                entity,
+                "Add a Camera with complete optics to an existing entity in one transaction.",
+                vec![p(
+                    "scene.camera",
+                    Some(Text),
+                    true,
+                    "Validated complete SceneCamera JSON, max 4 KiB",
+                )],
+            ),
+            op(
                 "scene.camera_create",
                 parent,
-                "Create one entity, Transform and Camera in Scene v8.",
+                "Create one entity, Transform and Camera.",
                 vec![
+                    p("scene.name", Some(Text), true, "Name"),
+                    p(
+                        "scene.camera",
+                        Some(Text),
+                        true,
+                        "Validated SceneCamera JSON, max 4 KiB",
+                    ),
+                    p(
+                        "scene.initial_transform",
+                        Some(Text),
+                        true,
+                        "Complete SceneTransform JSON",
+                    ),
+                ],
+            ),
+            op(
+                "scene.controlled_camera_create",
+                parent,
+                "Create Entity, Transform, Camera and a typed controller in one transaction; preserve existing main Camera.",
+                vec![
+                    p(
+                        "scene.camera_controller",
+                        Some(Text),
+                        true,
+                        "Validated complete CameraControllerConfig JSON, max 16 KiB",
+                    ),
                     p("scene.name", Some(Text), true, "Name"),
                     p(
                         "scene.camera",
@@ -263,12 +300,6 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                     true,
                     "Camera SceneComponentId string or null",
                 )],
-            ),
-            op(
-                "scene.light_convert_legacy",
-                component,
-                "Explicitly replace a unitless legacy light with supplied physical values.",
-                light_parameters(),
             ),
             op(
                 "scene.entity_create",
@@ -367,25 +398,19 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.component_add",
                 entity,
-                "Renderer requires model/materials; animator accepts controller/clips; camera and custom.<name> have defaults. Legacy light is available only before Scene v8.",
+                "Renderer requires model; animator accepts controller/clips; camera and custom.<name> have defaults.",
                 vec![
                     p(
                         "scene.component_kind",
                         Some(Text),
                         true,
-                        "mesh_renderer, skinned_mesh_renderer, animator, camera, custom.<name>; legacy light only before v8",
+                        "mesh_renderer, skinned_mesh_renderer, animator, camera, custom.<name>",
                     ),
                     p(
                         "scene.model",
                         Some(Text),
                         false,
                         "Required for renderers; typed AssetId string",
-                    ),
-                    p(
-                        "scene.materials",
-                        Some(List),
-                        false,
-                        "AssetId strings; empty when omitted",
                     ),
                     p(
                         "scene.controller",
@@ -405,7 +430,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.component_property_set",
                 component,
-                "Animator autoplay/speed; Camera field_of_view/near/far; Light intensity/range; Custom key/value.",
+                "Animator autoplay/speed; Custom key/value.",
                 vec![
                     p("scene.property_name", Some(Text), true, "Property key"),
                     p(
@@ -448,7 +473,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.material_binding_set",
                 component,
-                "Set or remove a stable material target in Scene v2; one instance or Renderer only.",
+                "Set or remove a stable material target in the current Scene format; one instance or Renderer only.",
                 vec![
                     p(
                         "scene.binding_mode",
@@ -505,6 +530,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
     schema
         .operations
         .extend(blueprint_editor::behavior::behavior_operation_schema().operations);
+    crate::camera_controller_editing::register(&mut schema);
     schema
 }
 fn light_parameters() -> Vec<cell_semantics::SemanticParameter> {
@@ -572,16 +598,8 @@ pub(crate) fn referenced_assets(
     }
     for component in scene.components.values() {
         match &component.kind {
-            C::MeshRenderer {
-                model, materials, ..
-            }
-            | C::SkinnedMeshRenderer {
-                model, materials, ..
-            } => {
+            C::MeshRenderer { model, .. } | C::SkinnedMeshRenderer { model, .. } => {
                 add(*model, Some(db::AssetKind::Model));
-                for id in materials {
-                    add(*id, Some(db::AssetKind::Material));
-                }
             }
             C::Animator {
                 controller, clips, ..
@@ -597,15 +615,8 @@ pub(crate) fn referenced_assets(
                 *source,
                 Some(db::AssetKind::Custom("gaussian-splat".into())),
             ),
-            C::PrefabInstance {
-                prefab, overrides, ..
-            } => {
+            C::PrefabInstance { prefab, .. } => {
                 add(*prefab, Some(db::AssetKind::Prefab));
-                for value in overrides {
-                    if let SceneValue::Asset(id) = value.value {
-                        add(id, None);
-                    }
-                }
             }
             C::Custom { properties, .. } => {
                 for value in properties.values() {

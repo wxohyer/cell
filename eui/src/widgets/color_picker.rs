@@ -690,9 +690,20 @@ impl Widget for ColorPicker {
         _delta_seconds: f32,
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
+        let previous_drag = self.dragging;
         let event = ColorPicker::update_interaction(self, interaction);
+        let started = previous_drag.is_none() && self.dragging.is_some();
+        let completed = matches!(event, ColorPickerEvent::Completed(_));
+        let cancelled = previous_drag.is_some() && self.dragging.is_none() && !completed;
         let action = match event {
-            ColorPickerEvent::None => return WidgetUpdate::default(),
+            ColorPickerEvent::None => {
+                return if cancelled {
+                    WidgetUpdate::default()
+                        .with_action(UiAction::new(self.id, UiActionKind::EditCancelled))
+                } else {
+                    WidgetUpdate::default()
+                };
+            }
             ColorPickerEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
             ColorPickerEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
             ColorPickerEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
@@ -710,7 +721,24 @@ impl Widget for ColorPicker {
                     source: None,
                 }),
         };
-        WidgetUpdate::default().with_action(action)
+        let mut update = WidgetUpdate::default();
+        if started {
+            update
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::EditStarted));
+        }
+        update.actions.push(action);
+        if completed {
+            update
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::EditConfirmed));
+        }
+        if cancelled {
+            update
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::EditCancelled));
+        }
+        update
     }
 
     fn is_focusable(&self) -> bool {
@@ -864,8 +892,16 @@ impl Widget for ColorPicker {
         if self.inline_palette || !self.open {
             return None;
         }
+        let cancelled = self.dragging.is_some();
         self.set_open(false);
-        Some(WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed)))
+        let mut update =
+            WidgetUpdate::default().with_action(UiAction::new(self.id, UiActionKind::Closed));
+        if cancelled {
+            update
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::EditCancelled));
+        }
+        Some(update)
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {
@@ -1484,5 +1520,52 @@ mod tests {
         assert!(picker.is_popup_visible());
         assert!(picker.overlay_descriptor().is_some());
         assert_eq!(picker.color(), value);
+    }
+    #[test]
+    fn retained_color_drag_emits_one_ordered_edit_lifecycle() {
+        let mut picker = ColorPicker::new();
+        picker.set_inline_palette(true);
+        let id = picker.id();
+        let mut runtime = crate::UiRuntime::new(crate::UiScene::new(picker));
+        let size = Vec2::new(300., 300.);
+        runtime.update(size);
+        let bounds = runtime
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<ColorPicker>()
+                    .unwrap()
+                    .palette_bounds
+            })
+            .unwrap();
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(bounds.min + Vec2::new(10., 10.));
+        input.primary_pressed();
+        for i in 20..40 {
+            input.pointer_moved(bounds.min + Vec2::new(i as f32, 20.));
+        }
+        input.primary_released();
+        let actions = runtime
+            .update_with_input(size, &input.next_frame_with_delta(None, 0.))
+            .actions;
+        assert_eq!(actions.first().unwrap().kind, UiActionKind::EditStarted);
+        assert_eq!(actions.last().unwrap().kind, UiActionKind::EditConfirmed);
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::EditStarted)
+                .count(),
+            1
+        );
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::EditConfirmed)
+                .count(),
+            1
+        );
+        assert!(actions.iter().any(|a| a.kind == UiActionKind::ValueChanged));
+        assert!(actions.iter().any(|a| a.kind == UiActionKind::Completed));
+        assert!(actions.iter().all(|a| a.source == id));
     }
 }

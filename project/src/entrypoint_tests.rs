@@ -13,7 +13,7 @@ struct Fixture {
     assets: Vec<AssetId>,
 }
 impl Fixture {
-    async fn new(legacy: bool) -> Self {
+    async fn new(unsupported_main: bool) -> Self {
         let mut ids = SequenceIdGenerator::new(12_500_000);
         let principal = PrincipalContext::new(ids.generate());
         let mut catalog = ResourceCatalog::new(ids.generate(), "entrypoint policy");
@@ -64,7 +64,8 @@ impl Fixture {
                 },
             );
         }
-        let entries = if legacy {
+        // This is current-format data; the Host may later tighten its role policy.
+        let entries = if unsupported_main {
             std::collections::BTreeMap::from([("main".into(), assets[3])])
         } else {
             Default::default()
@@ -237,7 +238,7 @@ fn policy_registration_is_idempotent_and_changes_invalidate_prepared_without_aut
 }
 
 #[test]
-fn policy_gates_dry_run_history_and_restore_but_allows_unrelated_legacy_repair() {
+fn policy_gates_dry_run_history_and_restore_but_requires_explicit_current_main_repair() {
     pollster::block_on(async {
         let mut f = Fixture::new(true).await;
         f.policy(kinds());
@@ -248,8 +249,8 @@ fn policy_gates_dry_run_history_and_restore_but_allows_unrelated_legacy_repair()
             name: "ordinary".into(),
         };
         assert_eq!(
-            f.execute(folder).await.status,
-            ProjectCommandStatus::Applied
+            f.execute(folder.clone()).await.status,
+            ProjectCommandStatus::Unsupported
         );
         let mut dry = f.request(main(Some(f.assets[4])));
         dry.dry_run = true;
@@ -435,14 +436,18 @@ fn current_query_tracks_set_undo_redo_and_rejects_permissions_stale_versions_and
 }
 
 #[test]
-fn target_kind_changes_are_validated_without_gating_identical_legacy_entries() {
+fn all_declared_targets_are_validated_even_when_unchanged() {
     pollster::block_on(async {
         let mut f = Fixture::new(true).await;
         f.policy(kinds());
         let before = f.session.state.clone();
-        f.session
-            .validate_entrypoint_transition(&before, &before)
-            .unwrap();
+        assert_eq!(
+            f.session
+                .validate_entrypoint_transition(&before, &before)
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::Unsupported
+        );
         let mut candidate = before.clone();
         candidate.catalog.assets.get_mut(&f.assets[3]).unwrap().kind = AssetKind::Prefab;
         assert_eq!(

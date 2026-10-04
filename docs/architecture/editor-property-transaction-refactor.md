@@ -1,5 +1,7 @@
 # 三编辑器单属性事务局部化设计
 
+> 格式代际说明（2026-10-04）：本文保留当时设计与数字；其中旧格式兼容、epoch 屏障和迁移方案已被[当前格式基线](format-baseline.md)取代，不是当前可调用 API。
+
 > 当前实施状态以[纠正记录](../development/property-refactor-correction.md)为准。
 > 下列 R1a–R7g 叙述为早期过程记录，未通过完整验收；其中关系证书和 Journal 会话接入已撤下。
 

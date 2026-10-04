@@ -1,0 +1,96 @@
+warning: methods `edit_document`, `edit_document_for_owner`, `snapshot`, and `snapshot_for_owner` are never used
+   --> editor/scene/src/project_adapter.rs:421:19
+    |
+ 34 | impl SceneProjectAdapter {
+    | ------------------------ methods in this implementation
+...
+421 |     pub(crate) fn edit_document(
+    |                   ^^^^^^^^^^^^^
+...
+431 |     pub(crate) fn edit_document_for_owner(
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^
+...
+540 |     fn snapshot(
+    |        ^^^^^^^^
+...
+549 |     pub(crate) fn snapshot_for_owner(
+    |                   ^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` on by default
+
+warning: `scene_editor` (lib) generated 1 warning
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+warning: fields `sequence`, `project`, `project_revision`, `session_generation`, and `author_cursor` are never read
+  --> app/cell_editor/src/application_run_control.rs:48:9
+   |
+47 | pub(crate) struct RunStartIdentity {
+   |                   ---------------- fields in this struct
+48 |     pub sequence: u64,
+   |         ^^^^^^^^
+49 |     pub project: db::ProjectId,
+   |         ^^^^^^^
+50 |     pub project_revision: cell_project::ProjectRevision,
+   |         ^^^^^^^^^^^^^^^^
+51 |     pub session_generation: u64,
+   |         ^^^^^^^^^^^^^^^^^^
+52 |     pub author_cursor: Option<cell_project::ProjectEditCursor>,
+   |         ^^^^^^^^^^^^^
+   |
+   = note: `RunStartIdentity` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+   = note: `#[warn(dead_code)]` on by default
+
+warning: field `sequence` is never read
+   --> app/cell_editor/src/runtime_scene_host.rs:187:9
+    |
+186 | pub(crate) struct RuntimeInstallPlan {
+    |                   ------------------ field in this struct
+187 |     pub sequence: u64,
+    |         ^^^^^^^^
+
+warning: method `diagnostics` is never used
+   --> app/cell_editor/src/runtime_scene_host.rs:602:19
+    |
+248 | impl RuntimeSceneHost {
+    | --------------------- method in this implementation
+...
+602 |     pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
+    |                   ^^^^^^^^^^^
+
+warning: methods `image`, `observer`, `bounds`, and `budget_deferred` are never used
+   --> app/cell_editor/src/runtime_scene_surface.rs:68:12
+    |
+ 33 | impl RuntimeScenePresentation {
+    | ----------------------------- methods in this implementation
+...
+ 68 |     pub fn image(&self) -> ExternalImageId {
+    |            ^^^^^
+...
+ 71 |     pub fn observer(&self) -> OrbitCamera {
+    |            ^^^^^^^^
+...
+ 74 |     pub fn bounds(&self) -> Rect {
+    |            ^^^^^^
+...
+195 |     pub fn budget_deferred(&self) -> bool {
+    |            ^^^^^^^^^^^^^^^
+
+warning: method `ui_behavior_graph` is never used
+   --> app/cell_editor/src/project_controller/ui_author.rs:798:12
+    |
+184 | impl ProjectController {
+    | ---------------------- method in this implementation
+...
+798 |     pub fn ui_behavior_graph(
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: method `debug_current_lease` is never used
+   --> app/cell_editor/src/ui/debugger.rs:606:19
+    |
+553 | impl CellEditor {
+    | --------------- method in this implementation
+...
+606 |     pub(super) fn debug_current_lease(&self) -> Option<cell_runtime::DebugTaskLease> {
+    |                   ^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_editor` (lib) generated 6 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.15s

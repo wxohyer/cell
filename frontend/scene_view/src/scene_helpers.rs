@@ -131,6 +131,65 @@ impl ProjectedHelpers {
         result
     }
 
+    /// View-only Orbit guide for the selected Camera. It adds neither geometry nor hit targets
+    /// to the authored scene and shares the same scaled-parent-independent optical pose.
+    pub fn add_selected_orbit_pivot(
+        &mut self,
+        document: &SceneDocument,
+        projection: &SceneProjection,
+        camera: StaticCamera,
+        size: Vec2,
+        selected: Option<SceneEntityId>,
+    ) {
+        let Some(entity) = selected.and_then(|id| document.entities.get(&id)) else {
+            return;
+        };
+        let Some(config) =
+            entity
+                .components
+                .iter()
+                .find_map(|id| match &document.components[id].kind {
+                    cell_3d::document::SceneComponentKind::OrbitCameraController(v)
+                        if v.enabled =>
+                    {
+                        Some(v)
+                    }
+                    _ => None,
+                })
+        else {
+            return;
+        };
+        let Some(projected) = projection
+            .cameras
+            .iter()
+            .find(|c| c.entity == ProjectedEntityId::Author(entity.id))
+        else {
+            return;
+        };
+        let Ok(pose) = crate::scene_camera::authored_pose(projected, size) else {
+            return;
+        };
+        let pivot = std::array::from_fn(|axis| {
+            pose.eye[axis] + pose.scene.forward[axis] * config.focus_distance
+        });
+        world_line(&mut self.mesh, camera, size, pose.eye, pivot, COLOR_CAMERA);
+        if let Some((p, _)) = project(camera, size, pivot) {
+            circle(&mut self.mesh, p, 5., COLOR_CAMERA);
+            line(
+                &mut self.mesh,
+                p - Vec2::new(8., 0.),
+                p + Vec2::new(8., 0.),
+                COLOR_CAMERA,
+            );
+            line(
+                &mut self.mesh,
+                p - Vec2::new(0., 8.),
+                p + Vec2::new(0., 8.),
+                COLOR_CAMERA,
+            );
+        }
+    }
+
     pub fn hit(&self, point: Vec2) -> Option<SceneEntityId> {
         self.entries
             .iter()
@@ -474,7 +533,7 @@ mod tests {
             projection::{ProjectedComponentId, ProjectedLight},
         };
         let mut ids = SequenceIdGenerator::new(1);
-        let mut document = SceneDocument::new_light_camera("helpers");
+        let mut document = SceneDocument::new("helpers");
         let entity = document.create_entity(&mut ids, None, "Point").unwrap();
         let component = document
             .add_component(
@@ -522,5 +581,60 @@ mod tests {
         }));
         assert_eq!(helpers.hit(Vec2::new(100., 50.)), Some(entity));
         assert_eq!(helpers.hit(Vec2::new(150., 50.)), None);
+    }
+    #[test]
+    fn selected_orbit_pivot_is_bounded_view_geometry_without_author_or_hit_target_changes() {
+        use cell_3d::document::{SceneCamera, SceneComponentKind};
+        let mut ids = SequenceIdGenerator::new(991744);
+        let mut document = SceneDocument::new("Orbit helper");
+        let entity = document.create_entity(&mut ids, None, "Camera").unwrap();
+        document
+            .add_component(
+                &mut ids,
+                entity,
+                SceneCamera::perspective_default().into_component(),
+            )
+            .unwrap();
+        document
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::OrbitCameraController(
+                    cell_3d::camera_controller::OrbitCameraController {
+                        focus_distance: 2.,
+                        ..Default::default()
+                    },
+                ),
+            )
+            .unwrap();
+        let author = serde_json::to_vec(&document).unwrap();
+        let projection = cell_3d::projection::project_static_scene(
+            &document,
+            &Default::default(),
+            Default::default(),
+            &|| false,
+        )
+        .unwrap();
+        let size = Vec2::splat(512.);
+        let camera = render::three_d::OrbitCamera::default()
+            .camera(size)
+            .unwrap();
+        let mut helpers = ProjectedHelpers::new(&document, &projection, camera, size);
+        let before = helpers.mesh.vertices.len();
+        let targets = helpers.entries.len();
+        helpers.add_selected_orbit_pivot(&document, &projection, camera, size, None);
+        assert_eq!(helpers.mesh.vertices.len(), before);
+        helpers.add_selected_orbit_pivot(&document, &projection, camera, size, Some(entity));
+        assert!(helpers.mesh.vertices.len() > before);
+        assert!(helpers.mesh.vertices.len() <= before + 138);
+        assert_eq!(helpers.entries.len(), targets);
+        assert_eq!(serde_json::to_vec(&document).unwrap(), author);
+        assert!(
+            helpers
+                .mesh
+                .vertices
+                .iter()
+                .all(|v| v.position.iter().all(|c| c.is_finite()))
+        );
     }
 }

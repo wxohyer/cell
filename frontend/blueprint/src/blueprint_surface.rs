@@ -5101,7 +5101,7 @@ mod tests {
     fn edit_context() -> BlueprintEditContext {
         use cell_id::IdGeneratorExt;
         BlueprintEditContext {
-            graph: blueprint_editor::GraphTarget::LegacyMain,
+            graph: crate::test_support::current_graph(&BlueprintEditor::new()),
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),

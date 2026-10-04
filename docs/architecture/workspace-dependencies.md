@@ -171,7 +171,6 @@ flowchart LR
     p21 -->|"normal"| p16
     p23 -->|"normal"| p10
     p23 -->|"normal"| p11
-    p24 -->|"normal"| p11
     p24 -->|"normal"| p16
     p24 -->|"normal"| p18
     p24 -->|"normal"| p22
@@ -260,6 +259,7 @@ flowchart LR
     p41 -->|"dev"| p14
     p41 -->|"dev"| p16
     p41 -->|"normal"| p19
+    p41 -->|"normal"| p21
     p41 -->|"normal"| p22
     p41 -->|"normal"| p24
     p41 -->|"normal"| p25
@@ -326,3 +326,7 @@ flowchart LR
     p47 -->|"normal"| p32
     p47 -->|"normal"| p37
 ```
+
+## Reviewed edge reasons
+
+- `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.

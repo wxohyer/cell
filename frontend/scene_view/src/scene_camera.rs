@@ -403,7 +403,7 @@ mod eligibility_tests {
     fn author_guard_rejects_disabled_ancestor_even_with_cached_camera_but_runtime_overrides_remain_valid()
      {
         let mut ids = SequenceIdGenerator::new(22001);
-        let mut scene = SceneDocument::new_parametric("Camera eligibility");
+        let mut scene = SceneDocument::new("Camera eligibility");
         let parent = scene.create_entity(&mut ids, None, "Parent").unwrap();
         let entity = scene
             .create_entity(&mut ids, Some(parent), "Camera")
@@ -564,7 +564,7 @@ mod fallback_tests {
     #[test]
     fn no_main_uses_explicit_editor_seed_even_with_ordinary_cameras_and_rejects_mismatch() {
         let mut ids = SequenceIdGenerator::new(96001);
-        let mut scene = SceneDocument::new_parametric("Fallback");
+        let mut scene = SceneDocument::new("Fallback");
         let size = Vec2::splat(512.);
         let seed = EditorViewSnapshot::from_observer(OrbitCamera::default(), size).unwrap();
         assert_eq!(

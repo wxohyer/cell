@@ -9,7 +9,6 @@ pub(crate) const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
     "project.settings.edit",
     "asset.view",
     "project.resource.reconcile",
-    "project.migrate",
     "project.resource.create",
     "project.resource.rename",
     "project.resource.move",

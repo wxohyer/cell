@@ -1,7 +1,6 @@
 //! Current entrypoint authority and immutable composition policies.
 use super::*;
 use db::{AssetId, AssetKind, ProjectId, ReversibleOperation};
-use std::collections::BTreeSet;
 
 const MAX_POLICIES: usize = 128;
 const MAX_KINDS: usize = 64;
@@ -187,30 +186,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(())
     }
 
-    /// Validate only changed roles/target kinds so legacy configuration can be repaired
-    /// without blocking unrelated author edits. Clearing an entry is always permitted.
+    /// Revalidate every declared role in the complete candidate. Explicit repair/clear
+    /// is legal; an unchanged invalid current entry cannot bypass registered policies.
     pub(super) fn validate_entrypoint_transition(
         &self,
         before: &ProjectResourceState,
         candidate: &ProjectResourceState,
     ) -> Result<(), ProjectCommandError> {
-        let roles: BTreeSet<_> = before
-            .entrypoints
-            .keys()
-            .chain(candidate.entrypoints.keys())
-            .collect();
-        for role in roles {
-            let old = before.entrypoints.get(role);
-            let new = candidate.entrypoints.get(role);
-            let kind_changed = old == new
-                && new.is_some_and(|id| {
-                    before.catalog.assets.get(id).map(|a| &a.kind)
-                        != candidate.catalog.assets.get(id).map(|a| &a.kind)
-                });
-            if old != new || kind_changed {
-                if let Some(asset) = new {
-                    self.validate_entrypoint_target(role, *asset, candidate)?;
-                }
+        for (role, asset) in &candidate.entrypoints {
+            let changed = before.entrypoints.get(role) != Some(asset)
+                || before.catalog.assets.get(asset).map(|a| &a.kind)
+                    != candidate.catalog.assets.get(asset).map(|a| &a.kind);
+            if self.entrypoint_policies.contains_key(role) || changed {
+                self.validate_entrypoint_target(role, *asset, candidate)?;
             }
         }
         Ok(())
@@ -237,6 +225,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .apply(&mut candidate)
                 .map_err(|e| error(ProjectErrorCode::InvalidRequest, e.to_string()))?;
             self.validate_entrypoint_transition(&self.state, &candidate)?;
+        } else {
+            self.validate_entrypoint_transition(&self.state, &self.state)?;
         }
         Ok(())
     }

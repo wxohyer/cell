@@ -261,14 +261,17 @@ impl ScenePreview {
         Ok(())
     }
     pub fn display_request(&self) -> cell_3d::display::DisplayRequest {
-        self.display_request.unwrap_or_else(|| {
-            render::three_d::ResolvedRenderPlan::legacy_request(
-                Default::default(),
-                None,
-                cell_3d::display::ViewPurpose::SceneEdit,
-            )
+        use cell_3d::display::*;
+        self.display_request.unwrap_or(DisplayRequest {
+            shading: ShadingMode::UnlitTextured,
+            tone_mapping: false,
+            lighting: LightingSource::None,
+            shadows: false,
+            studio_ibl: false,
+            ..DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit)
         })
     }
+
     pub fn display_shadow_status(&self) -> Option<render::three_d::DirectionalShadowStatus> {
         self.gpu.as_ref().map(|gpu| gpu.view.shadow_status())
     }
@@ -283,13 +286,7 @@ impl ScenePreview {
         })
     }
     pub fn resolved_display_plan(&self) -> Result<render::three_d::ResolvedRenderPlan, String> {
-        let request = self.display_request.unwrap_or_else(|| {
-            render::three_d::ResolvedRenderPlan::legacy_request(
-                Default::default(),
-                None,
-                cell_3d::display::ViewPurpose::SceneEdit,
-            )
-        });
+        let request = self.display_request();
         render::three_d::ResolvedRenderPlan::resolve(
             request,
             Default::default(),
@@ -1189,13 +1186,20 @@ impl ScenePreview {
         let mut helper_mesh = gpu.accepted_source.as_ref().map_or_else(
             render::three_d::GizmoMesh::default,
             |source| {
-                crate::scene_helpers::ProjectedHelpers::new(
+                let mut helpers = crate::scene_helpers::ProjectedHelpers::new(
                     &source.scene,
                     &display_projection,
                     camera,
                     size,
-                )
-                .mesh
+                );
+                helpers.add_selected_orbit_pivot(
+                    &source.scene,
+                    &display_projection,
+                    camera,
+                    size,
+                    self.selected,
+                );
+                helpers.mesh
             },
         );
         helper_mesh

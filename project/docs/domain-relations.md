@@ -5,7 +5,7 @@ Project 检查资源权限和保存版本，领域检查该成员确实属于所
 通用框架不依赖 Scene、Model、UI 或渲染类型。
 
 此能力默认关闭。Scene/Prefab Adapter 已显式启用，v2 稳定成员绑定的格式与项目屏障见
-[领域格式](../../three_d/docs/material-bindings-v2.md)；材质编辑与预览仍按后续批次交付。
+[领域格式](../../three_d/docs/material-bindings.md)；材质编辑与预览仍按后续批次交付。
 
 ## 领域协议
 
@@ -57,7 +57,7 @@ Adapter 的 `validates_relations()` 返回 `true` 后，Project 调用 `validate
 | 作者读取、语义查询、文档重开 | 同一领域根和保存依赖规则，读取前后固定 Head |
 | 领域迁移 | 准备与应用检查候选，描述守护进入可恢复迁移记录与最终发布日志 |
 
-校验结果保存读取资产、描述摘要/长度及最低项目 epoch。准备命令将资产读取加入授权需求，应用时再次授权。
+校验结果保存读取资产、描述摘要/长度及所读对象证据。准备命令将资产读取加入授权需求，应用时再次授权。
 发布把已存在的描述加入只读 retained targets，新对象由不可变写入目标保护。
 已存在的 CAS 描述不会被相同字节的工作副本偷偷修复：它必须通过原对象完整性检查。
 这些守护在进入 Applying、安装内容及恢复时继续生效，不能只依靠准备阶段的一次读取。
@@ -66,24 +66,9 @@ Adapter 的 `validates_relations()` 返回 `true` 后，Project 调用 `validate
 恢复可能完成已经审阅的发布，不等同于取消操作。描述仍损坏时不能推进 Head；
 修复损坏后只继续日志中的确切候选，不重新计算另一组领域绑定。
 
-未超过 epoch 4 的领域迁移沿用 schema 1（无关系证据）或 schema 2（含证据）。
-目标 epoch 5 使用 schema 3 并持久化 target_epoch=5，旧恢复器不能忽略新目标后按旧版本恢复。
-pending 与恢复共用版本规则；已完成的意图不会阻止再次迁移或重开。
-
-`minimum_document_epoch(bytes)` 默认调用原 `minimum_project_epoch()`，让兼容多个作者格式的
-领域按每份正文声明要求。启用关系校验的候选保存 baseline、不同作者正文以及已加载的
-精确版本均累计要求；写入、Undo/Redo 和领域读取需满足当前 Head 屏障。
-原始 content 读取也检查已注册 Adapter 的正文要求，此检查不依赖关系校验的 opt-in。
-显式迁移用该要求计算 target_epoch，准备时不写入；当前支持 Head 2–9，新建仍为 4。
-基本内嵌行为格式最低 epoch 8，其迁移 Intent 使用 schema 6 和 `target_epoch=8`；旧 writer 的
-Head、Journal 和 Intent 版本接受范围均拒绝这一屏障。既有文档不因打开或注册 Adapter 自动升级。
-第一条屏障 Journal 即声明目标 epoch，Journal/Head 祖先链不得倒退。epoch 5 继续使用
-既有引用式 Session 格式，不升级 db 资源描述或引入具体领域数据。
-
-项目 MetadataOnly 打开仍先恢复通用状态、随后注册 Adapter，不声称打开项目即全量领域验收。
-受信宿主替换策略不改领域正文/版本，因此不调用需要用户读取授权的关系检查；
-之后的领域读写使用新策略重新授权。未注册/未启用的领域不会自动获得关系保障，
-新作者格式须声明其项目 epoch，并通过显式迁移阻止旧写入者绕过协议。
+当前正文与所有精确保存描述使用各领域唯一当前 codec；项目不按功能或旧文件版本分支。
+MetadataOnly 打开先预检当前通用格式，随后注册 Adapter，不声明已全量校验所有领域正文。
+受信宿主替换策略不改领域正文；之后的领域读写仍使用新策略重新授权。
 
 ## 预算与验证
 
@@ -107,14 +92,12 @@ cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_d
 ```
 
 项目集成使用小型成员引用领域，独立于三维格式；覆盖保存版与草稿、无索引入边、联合复制、
-精确版本、Undo/Redo、各作者读取入口、迁移、权限及故障恢复。
+精确版本、Undo/Redo、各作者读取入口、权限及故障恢复。
 Web 回归使用真实 Chrome/IndexedDB，关闭该测试数据库的连接后只读重开，检查保存依赖与
 baseline/draft 不变量；不把此存储测试算作编辑器页面或画布的视觉验收。
 构建和测试的实际结果由[本批实施进度](../../docs/development/three-d-implementation-progress.md)
 记录，GUI 与三维材质效果另行验收。
 
-M3 动态 Pin、Handle/Resource、函数和任务要求 epoch 9，迁移 Intent schema 7。
-新版行为适配器以 9 为新建/迁移目标，保持原正文 schema 3/4/6；正文已有 basic 字段
-仍可声明最低 8。Head 和恢复 Intent 在任何作者修改前拒绝不兼容 writer，不依赖旧 decoder
-是否忽略未知 JSON 字段。只读 `author_cursor` 端口在 memory-first provider 中返回完整
-Session/seq，在 published-only provider 中为 None，用于运行闭包的一致性复核。
+当前行为格式保留动态 Pin、Handle/Resource、Function/Task 和完整身份。
+只读 `author_cursor` 在 memory-first provider 中返回完整 Session/seq，published-only provider 为 None，
+用于运行闭包的一致性复核。

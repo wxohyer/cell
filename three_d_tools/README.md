@@ -11,6 +11,7 @@ KSplat 支持 0.0 压缩 0/1、0.1 压缩 0/1/2 与 0–2 阶球谐，完整分�
 支持范围、预算与不支持的普通点云/压缩格式见[模型预览器](../docs/development/model-previewer.md)。
 
 首个实现为 [静态 glTF/GLB 档案](docs/static-gltf.md)，由 scene_editor 接入包含 Prefab 与来源 baseline 的项目候选图。
-完整验证正在实施，进度与验收见
-[实施记录](../docs/development/three-d-implementation-progress.md)。
+输出描述、导入候选和Cell身份侧车均采用必填 `cell-baseline-1`、明确格式身份、版本1；
+不按灯光、Skin、动画选择文件版本，不读取或补齐旧侧车。第三方glTF、PNG等格式版本仍由
+来源解析器处理。纯转换、项目与视觉验收见[实施记录](../docs/development/three-d-implementation-progress.md)。
 当前固定格式见[Cell 静态资源 v1](../three_d/docs/asset-format-v1.md)。

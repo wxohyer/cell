@@ -1,4 +1,5 @@
 //! One retained declarative section per author component instance.
+use crate::inspector_camera_controller::ControllerControls;
 use crate::inspector_material::*;
 use crate::inspector_parameters::{ParameterControls, ParameterIntent};
 use crate::inspector_parametric::ParametricControls;
@@ -21,6 +22,10 @@ type Target = (ProjectId, AssetId, SceneEntityId, SceneComponentId);
 type Key = FieldRowKey<Target>;
 struct ComponentView {
     collapse: WidgetId,
+    remove: WidgetId,
+    controller: ControllerControls,
+    can_remove: bool,
+    frame_can_remove: bool,
     summary: WidgetId,
     summary_visible: WidgetId,
     material_visible: WidgetId,
@@ -48,6 +53,20 @@ pub struct ComponentInspectors {
     rows: KeyedFieldRows<Target>,
     views: BTreeMap<Key, ComponentView>,
     order: Vec<Key>,
+    add: Option<WidgetId>,
+    capability_version: Option<(ProjectId, AssetId, cell_project::ProjectRevision, u64)>,
+    capabilities: Option<cell_semantics::SemanticSnapshot>,
+    management_actions: BTreeMap<String, ParameterAction>,
+    management_frame: BTreeMap<String, ParameterAction>,
+    management_signature: Option<(
+        ProjectId,
+        AssetId,
+        cell_project::ProjectRevision,
+        u64,
+        SceneEntityId,
+        bool,
+    )>,
+    management_generation: u64,
 }
 impl ComponentInspectors {
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
@@ -63,7 +82,161 @@ impl ComponentInspectors {
             rows: KeyedFieldRows::new_stretched(container),
             views: BTreeMap::new(),
             order: Vec::new(),
+            add: output.id("scene-component-add"),
+            capability_version: None,
+            capabilities: None,
+            management_actions: BTreeMap::new(),
+            management_frame: BTreeMap::new(),
+            management_signature: None,
+            management_generation: 0,
         })
+    }
+    fn sync_capabilities(&mut self, snapshot: Option<&SceneResourceSnapshot>) {
+        let version = snapshot.map(|s| {
+            (
+                s.project,
+                s.scene_asset,
+                s.project_revision,
+                s.author_revision,
+            )
+        });
+        if version == self.capability_version {
+            return;
+        }
+        self.capability_version = version;
+        self.capabilities = snapshot.and_then(|snapshot| {
+            let is_prefab = snapshot
+                .provenance
+                .as_ref()
+                .is_some_and(|proof| proof.root_domain == "cell.prefab");
+            let mut capabilities = scene_editor::SceneProjectAdapter::new()
+                .current_authoring_snapshot(
+                    snapshot.project,
+                    snapshot.scene_asset,
+                    &snapshot.scene,
+                    snapshot.author_revision,
+                    is_prefab,
+                )
+                .ok()?;
+            // This disposable menu projection retains only exact targets and formal affordances.
+            // The resource snapshot remains the only author-body display basis.
+            capabilities
+                .nodes
+                .retain(|node| node.reference.kind.as_str().starts_with("scene."));
+            for node in &mut capabilities.nodes {
+                node.properties.clear();
+                node.relations.clear();
+            }
+            Some(capabilities)
+        });
+    }
+    fn sync_management(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        snapshot: Option<&SceneResourceSnapshot>,
+        selected: Option<SceneEntityId>,
+        writable: bool,
+    ) {
+        let signature = snapshot.zip(selected).map(|(s, e)| {
+            (
+                s.project,
+                s.scene_asset,
+                s.project_revision,
+                s.author_revision,
+                e,
+                writable,
+            )
+        });
+        if self.management_signature == signature {
+            return;
+        }
+        self.management_signature = signature;
+        self.management_generation = self.management_generation.wrapping_add(1);
+        self.management_actions.clear();
+        let mut entries = Vec::new();
+        let mut add_label = "添加组件";
+        if let Some((snapshot, entity)) = snapshot.zip(selected) {
+            if let Some(owner) = snapshot.scene.entities.get(&entity) {
+                if let Some(anchor) = owner
+                    .components
+                    .iter()
+                    .filter_map(|id| snapshot.scene.component(*id))
+                    .find(|c| matches!(c.kind, SceneComponentKind::Transform(_)))
+                {
+                    let capability = self.capabilities.as_ref().and_then(|caps| {
+                        caps.nodes.iter().find(|node| {
+                            node.reference == scene_editor::entity_ref(snapshot.scene_asset, entity)
+                        })
+                    });
+                    let allows = |name: &str| {
+                        capability.is_some_and(|node| {
+                            node.affordances
+                                .iter()
+                                .any(|action| action.operation.as_str() == name)
+                        })
+                    };
+                    let mut choices = Vec::new();
+                    if allows("scene.camera_add") {
+                        choices.push((
+                            "camera",
+                            "相机 Camera",
+                            "cell/resources/camera",
+                            ParameterIntent::AddCamera,
+                        ));
+                    }
+                    if allows("scene.camera_controller_add") {
+                        add_label = "添加控制器";
+                        for kind in cell_3d::camera_controller::CameraControllerKind::ALL {
+                            choices.push((
+                                crate::inspector_camera_controller::key(kind),
+                                crate::inspector_camera_controller::name(kind),
+                                crate::inspector_camera_controller::icon(kind),
+                                ParameterIntent::AddCameraController(kind),
+                            ));
+                        }
+                    }
+                    for (key, label, icon, intent) in choices {
+                        let key = format!("{}:{key}", self.management_generation);
+                        let item = eui::NavigationMenuItem::new(&key, label)
+                            .with_icon_ref(IconRef::from_static(icon));
+                        entries.push(eui::MenuEntry::Item(item));
+                        if writable {
+                            self.management_actions.insert(
+                                key,
+                                ParameterAction {
+                                    version: (
+                                        snapshot.project,
+                                        snapshot.scene_asset,
+                                        snapshot.project_revision,
+                                        snapshot.author_revision,
+                                    ),
+                                    entity,
+                                    component: anchor.id,
+                                    kind: anchor.kind.clone(),
+                                    intent,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(id) = self.add {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let dropdown = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
+                    dropdown.set_open(false);
+                    dropdown.set_label(add_label);
+                    dropdown.menu_mut().clear();
+                    for entry in entries {
+                        dropdown
+                            .push(entry)
+                            .expect("unique registered component choice");
+                    }
+                    dropdown.set_disabled(self.management_actions.is_empty());
+                });
+        }
     }
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         let mut outputs = self.rows.outputs_mut();
@@ -79,6 +252,9 @@ impl ComponentInspectors {
             .find(|view| view.supports_material)
     }
     pub fn control_id(&self, component: Option<SceneComponentId>, name: &str) -> Option<WidgetId> {
+        if name == "scene-component-add" {
+            return self.add;
+        }
         let view = match component {
             Some(component) => self
                 .order
@@ -89,17 +265,18 @@ impl ComponentInspectors {
         }?;
         match name {
             "scene-component-group" => Some(view.collapse),
+            "scene-component-remove" => Some(view.remove),
             "scene-component-summary" => Some(view.summary),
             "scene-material-tabs" => Some(view.ids.tabs),
             "scene-material-slot" => Some(view.ids.slot),
-            "scene-material-enable" => Some(view.ids.enable),
             "scene-material-state" => Some(view.ids.state),
             "scene-material-select" => view.bindings.control_ids().map(|ids| ids.0),
             "scene-material-pin" => view.bindings.control_ids().map(|ids| ids.1),
             _ => view
                 .parameters
                 .control_id(name)
-                .or_else(|| view.parametric.control_id(name)),
+                .or_else(|| view.parametric.control_id(name))
+                .or_else(|| view.controller.control_id(name)),
         }
     }
     pub fn sync_parametric_preview(
@@ -165,8 +342,15 @@ impl ComponentInspectors {
         context: Option<&MaterialContext>,
         status: MaterialTextStatus<'_>,
         pointer_down: bool,
-        upgrade_available: bool,
+        author_ready: bool,
     ) -> Result<(), DeclarativeError> {
+        self.sync_capabilities(snapshot);
+        self.sync_management(
+            ui,
+            snapshot,
+            selected,
+            author_ready && status.writable && !status.preview_blocked && !status.author_pending,
+        );
         let components = snapshot
             .zip(selected)
             .and_then(|(snapshot, entity)| {
@@ -232,6 +416,10 @@ impl ComponentInspectors {
                     key.clone(),
                     ComponentView {
                         collapse: output.id("scene-component-group").unwrap(),
+                        remove: output.id("scene-component-remove").unwrap(),
+                        controller: ControllerControls::new(output)?,
+                        can_remove: false,
+                        frame_can_remove: false,
                         summary: output.id("scene-component-summary").unwrap(),
                         summary_visible: output.id("scene-component-summary-visible").unwrap(),
                         material_visible: output.id("scene-component-material").unwrap(),
@@ -262,26 +450,35 @@ impl ComponentInspectors {
                         | SceneComponentKind::PrefabInstance { .. }
                 );
             let name = crate::inspector::component_name(&component.kind);
-            let icon = crate::inspector_parametric::component_icon(&component.kind)
-                .map(IconRef::from_static)
-                .or_else(|| match component.kind {
-                    SceneComponentKind::PointLight(_) => {
-                        Some(IconRef::from_static("cell/resources/light-point"))
-                    }
-                    SceneComponentKind::DirectionalLight(_) => {
-                        Some(IconRef::from_static("cell/resources/light-sun"))
-                    }
-                    SceneComponentKind::SpotLight(_) => {
-                        Some(IconRef::from_static("cell/resources/light-spot"))
-                    }
-                    SceneComponentKind::AreaLight(_) => {
-                        Some(IconRef::from_static("cell/resources/light-area"))
-                    }
-                    SceneComponentKind::Camera { .. } => {
-                        Some(IconRef::from_static("cell/resources/camera"))
-                    }
-                    _ => None,
-                });
+            let icon =
+                cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind)
+                    .map(|config| {
+                        IconRef::from_static(crate::inspector_camera_controller::icon(
+                            config.kind(),
+                        ))
+                    })
+                    .or_else(|| {
+                        crate::inspector_parametric::component_icon(&component.kind)
+                            .map(IconRef::from_static)
+                            .or_else(|| match component.kind {
+                                SceneComponentKind::PointLight(_) => {
+                                    Some(IconRef::from_static("cell/resources/light-point"))
+                                }
+                                SceneComponentKind::DirectionalLight(_) => {
+                                    Some(IconRef::from_static("cell/resources/light-sun"))
+                                }
+                                SceneComponentKind::SpotLight(_) => {
+                                    Some(IconRef::from_static("cell/resources/light-spot"))
+                                }
+                                SceneComponentKind::AreaLight(_) => {
+                                    Some(IconRef::from_static("cell/resources/light-area"))
+                                }
+                                SceneComponentKind::Camera { .. } => {
+                                    Some(IconRef::from_static("cell/resources/camera"))
+                                }
+                                _ => None,
+                            })
+                    });
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view.collapse, |widget| {
@@ -314,7 +511,10 @@ impl ComponentInspectors {
             }
             view.parameter_version = Some((snapshot.project_revision, snapshot.author_revision));
             view.parameter_kind = component.kind.clone();
-            let editable = crate::inspector_parametric::is_parametric(&component.kind)
+            let controller =
+                cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind);
+            let editable = controller.is_some()
+                || crate::inspector_parametric::is_parametric(&component.kind)
                 || matches!(
                     component.kind,
                     SceneComponentKind::PointLight(_)
@@ -336,17 +536,94 @@ impl ComponentInspectors {
                             eui::WidgetVisibility::Visible
                         });
                 });
+            let capability = self.capabilities.as_ref().and_then(|caps| {
+                caps.nodes.iter().find(|node| {
+                    node.reference
+                        == scene_editor::component_ref(
+                            snapshot.scene_asset,
+                            component.entity,
+                            component.id,
+                        )
+                })
+            });
+            let allows = |operation: &str| {
+                capability.is_some_and(|node| {
+                    node.affordances
+                        .iter()
+                        .any(|action| action.operation.as_str() == operation)
+                })
+            };
+            let writable = author_ready
+                && status.writable
+                && !status.preview_blocked
+                && !status.author_pending;
+            view.can_remove = writable && allows("scene.component_remove");
+            let has_controller =
+                snapshot
+                    .scene
+                    .entities
+                    .get(&component.entity)
+                    .is_some_and(|owner| {
+                        owner.components.iter().any(|id| {
+                            cell_3d::camera_controller::CameraControllerConfig::from_component(
+                                &snapshot.scene.components[id].kind,
+                            )
+                            .is_some()
+                        })
+                    });
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(view.remove, |widget| {
+                    let dropdown = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
+                    dropdown.set_disabled(!view.can_remove);
+                    let label = if matches!(component.kind, SceneComponentKind::Camera { .. })
+                        && has_controller
+                    {
+                        "移除相机及控制器"
+                    } else {
+                        "移除组件"
+                    };
+                    if dropdown.item_label("remove") != Some(label) {
+                        dropdown.set_open(false);
+                        dropdown.menu_mut().clear();
+                        dropdown
+                            .push(eui::MenuEntry::item("remove", label))
+                            .expect("one component removal command");
+                    }
+                });
+            view.controller.sync(
+                ui,
+                &component.kind,
+                writable && allows("scene.camera_controller_set"),
+                pointer_down || status.author_pending,
+                allows("scene.camera_controller_replace"),
+            );
             view.parameters.sync(
                 ui,
                 &component.kind,
-                status.writable && !status.preview_blocked && !status.author_pending,
+                author_ready
+                    && status.writable
+                    && !status.preview_blocked
+                    && !status.author_pending,
                 snapshot.scene.main_camera == Some(component.id),
+                self.capabilities.as_ref().is_some_and(|caps| {
+                    caps.nodes.iter().any(|node| {
+                        node.reference == scene_editor::scene_root_ref(snapshot.scene_asset)
+                            && node
+                                .affordances
+                                .iter()
+                                .any(|action| action.operation.as_str() == "scene.camera_main_set")
+                    })
+                }),
                 pointer_down || status.author_pending,
             );
             view.parametric.sync(
                 ui,
                 &component.kind,
-                status.writable && !status.preview_blocked && !status.author_pending,
+                author_ready
+                    && status.writable
+                    && !status.preview_blocked
+                    && !status.author_pending,
                 pointer_down || status.author_pending,
             );
             view.parametric
@@ -381,7 +658,7 @@ impl ComponentInspectors {
                 },
             );
             view.bindings.sync(ui, presented, changed, &text)?;
-            sync_widgets(ui, view.ids, presented, changed, upgrade_available, text);
+            sync_widgets(ui, view.ids, presented, changed, text);
         }
         if focus_handoff.is_some_and(|owner| {
             self.order
@@ -406,26 +683,69 @@ impl ComponentInspectors {
             )
         })
     }
+    /// Resolve an edit lifecycle against the same frozen frame target as its scalar updates.
+    /// Does not fabricate a value event or infer completion from aggregate pointer state.
+    pub fn parameter_edit_target(&self, source: WidgetId) -> Option<ParameterAction> {
+        self.order.iter().find_map(|key| {
+            let view = self.views.get(key)?;
+            if !view.parameters.owns_parameter_edit(source)
+                && !view.parametric.owns_parameter_edit(source)
+                && !view.controller.owns_parameter_edit(source)
+            {
+                return None;
+            }
+            let (revision, author, kind) = view.parameter_frame.as_ref()?;
+            let (project, asset, entity, component) = key.targets[0];
+            Some(ParameterAction {
+                version: (project, asset, *revision, *author),
+                entity,
+                component,
+                kind: kind.clone(),
+                intent: ParameterIntent::BeginEdit,
+            })
+        })
+    }
     pub fn parameter_action(&mut self, action: &UiAction) -> Option<ParameterAction> {
+        if Some(action.source) == self.add && action.kind == eui::UiActionKind::Activated {
+            let eui::UiActionValue::Text(key) = &action.value else {
+                return None;
+            };
+            let frame = self.management_frame.get(key)?;
+            let current = self.management_actions.get(key)?;
+            return (frame.version == current.version
+                && frame.entity == current.entity
+                && frame.component == current.component
+                && frame.kind == current.kind)
+                .then(|| frame.clone());
+        }
         self.order.iter().find_map(|key| {
             let view = self.views.get_mut(key)?;
-            let intent = view.parameters.action(action).or_else(|| {
-                if let Some(enabled) = view.parametric.edit_controls_action(action) {
-                    Some(ParameterIntent::EditCurveControls(enabled))
-                } else if let Some(point) = view.parametric.point_selection(action) {
-                    Some(ParameterIntent::SelectCurveControlPoint(point))
-                } else if view.parametric.is_make_editable(action) {
-                    Some(ParameterIntent::MakeCurveEditable)
-                } else {
-                    view.parametric.action(action).map(|intent| match intent {
-                        crate::inspector_parametric::ParametricIntent::Toggle(
-                            crate::inspector_parametric::GeometryToggle::Closed,
-                            closed,
-                        ) => ParameterIntent::SetCurveClosed(closed),
-                        _ => ParameterIntent::Parametric(intent),
-                    })
-                }
-            })?;
+            let removal = action.source == view.remove
+                && action.kind == eui::UiActionKind::Activated
+                && view.frame_can_remove
+                && view.can_remove
+                && matches!(&action.value,eui::UiActionValue::Text(value) if value == "remove");
+            let intent = removal
+                .then_some(ParameterIntent::RemoveComponent)
+                .or_else(|| view.controller.action(action))
+                .or_else(|| view.parameters.action(action))
+                .or_else(|| {
+                    if let Some(enabled) = view.parametric.edit_controls_action(action) {
+                        Some(ParameterIntent::EditCurveControls(enabled))
+                    } else if let Some(point) = view.parametric.point_selection(action) {
+                        Some(ParameterIntent::SelectCurveControlPoint(point))
+                    } else if view.parametric.is_make_editable(action) {
+                        Some(ParameterIntent::MakeCurveEditable)
+                    } else {
+                        view.parametric.action(action).map(|intent| match intent {
+                            crate::inspector_parametric::ParametricIntent::Toggle(
+                                crate::inspector_parametric::GeometryToggle::Closed,
+                                closed,
+                            ) => ParameterIntent::SetCurveClosed(closed),
+                            _ => ParameterIntent::Parametric(intent),
+                        })
+                    }
+                })?;
             let (revision, author_revision, kind) = view.parameter_frame.as_ref()?;
             let (project, asset, entity, component) = key.targets[0];
             Some(ParameterAction {
@@ -445,7 +765,9 @@ impl ComponentInspectors {
         pressed: bool,
         cancelled: bool,
     ) {
+        self.management_frame = self.management_actions.clone();
         for view in self.views.values_mut() {
+            view.frame_can_remove = view.can_remove;
             view.parametric.begin_frame();
             view.parameter_frame = view
                 .parameter_version
@@ -467,12 +789,14 @@ impl ComponentInspectors {
     pub fn cancel_parameter_edits(&self, ui: &mut DeclarativeUi) {
         for view in self.views.values() {
             view.parameters.cancel_author_drafts(ui);
+            view.controller.cancel_author_drafts(ui);
             view.parametric.cancel_author_drafts(ui);
         }
     }
     pub fn has_unconfirmed_parameter_edit(&self, scene: &eui::UiScene) -> bool {
         self.views.values().any(|view| {
             view.parameters.has_unconfirmed_author_draft(scene)
+                || view.controller.has_unconfirmed_author_draft(scene)
                 || view.parametric.has_unconfirmed_author_draft(scene)
         })
     }

@@ -25,7 +25,7 @@ impl BlueprintInspectorMetadata {
     }
 
     /// The Host must obtain this definition through the authorized owner read
-    /// at the supplied revision. Legacy documents have no declaration context.
+    /// at the supplied revision.
     pub fn new(
         context: BlueprintEditContext,
         definition: Arc<BlueprintDefinition>,
@@ -34,10 +34,7 @@ impl BlueprintInspectorMetadata {
         let GraphTarget::Definition {
             definition: owner,
             graph,
-        } = context.graph
-        else {
-            return Err("此文档需要显式升级内嵌蓝图格式后才能选择运行声明".into());
-        };
+        } = context.graph;
         if definition.id != owner || !definition.graphs.iter().any(|value| value.id == graph) {
             return Err("声明上下文不属于当前蓝图定义和图".into());
         }
@@ -108,23 +105,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_and_foreign_declarations_cannot_supply_reference_choices() {
+    fn foreign_declarations_cannot_supply_reference_choices() {
         let (context, definition, _) = fixture();
         assert!(BlueprintInspectorMetadata::new(context, definition.clone(), vec![]).is_ok());
-        let mut legacy = context;
-        legacy.graph = GraphTarget::LegacyMain;
-        assert!(
-            BlueprintInspectorMetadata::new(legacy, definition.clone(), vec![])
-                .unwrap_err()
-                .contains("升级")
-        );
         let mut foreign = context;
-        if let GraphTarget::Definition { graph, .. } = context.graph {
-            foreign.graph = GraphTarget::Definition {
-                definition: SequenceIdGenerator::new(840_000).generate(),
-                graph,
-            };
-        }
+        let GraphTarget::Definition { graph, .. } = context.graph;
+        foreign.graph = GraphTarget::Definition {
+            definition: SequenceIdGenerator::new(840_000).generate(),
+            graph,
+        };
         assert!(BlueprintInspectorMetadata::new(foreign, definition, vec![]).is_err());
     }
 

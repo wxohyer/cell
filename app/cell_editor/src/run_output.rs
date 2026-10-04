@@ -217,7 +217,7 @@ impl RunOutputPanel {
             error,
         );
     }
-    /// Adapter for legacy Blueprint/Scene output; never reads process stdout.
+    /// Publishes structured Blueprint/Scene Host output with its actual run/source identity; never reads process stdout.
     pub(crate) fn publish_console(
         &mut self,
         origin: OutputSource,

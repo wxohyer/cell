@@ -19,7 +19,7 @@ async fn web_settings_share_the_native_command_and_manifest_publication() {
         .query_project_settings(query(session.revision().unwrap()))
         .await
         .unwrap();
-    assert!(!view.requires_upgrade);
+
     let mut settings = view.settings.clone();
     settings.name = "Web settings".into();
     settings.author = "Web".into();

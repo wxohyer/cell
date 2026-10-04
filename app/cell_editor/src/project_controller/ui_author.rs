@@ -24,7 +24,6 @@ pub struct UiAuthorSnapshot {
     pub document_revision: u64,
     pub document: Option<LayoutDocument>,
     pub dirty: bool,
-    pub migration_required: bool,
     #[cfg(feature = "memory-authoring-test")]
     pub edit_cursor: Option<cell_project::ProjectEditCursor>,
 }
@@ -111,20 +110,10 @@ fn decode_ui_author_snapshot(
         ));
     }
     let adapter = ui_editor::UiProjectAdapter::new();
-    let schema: serde_json::Value = serde_json::from_slice(&document.bytes)
-        .map_err(|error| failure(ProjectSessionErrorCode::InvalidRequest, error.to_string()))?;
-    let legacy = schema["schema_version"].as_u64() == Some(2);
     let layout =
-        if legacy {
-            adapter.decode(&document.bytes).map_err(|error| {
-                failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
-            })?;
-            None
-        } else {
-            Some(adapter.decode_layout(&document.bytes).map_err(|error| {
-                failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
-            })?)
-        };
+        Some(adapter.decode_layout(&document.bytes).map_err(|error| {
+            failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
+        })?);
     Ok(Arc::new(UiAuthorSnapshot {
         project,
         asset,
@@ -132,7 +121,6 @@ fn decode_ui_author_snapshot(
         document_revision: document.revision,
         document: layout,
         dirty: document.dirty,
-        migration_required: legacy,
         #[cfg(feature = "memory-authoring-test")]
         edit_cursor,
     }))
@@ -293,7 +281,6 @@ impl ProjectController {
             return error.into();
         }
         match self.ui_snapshot() {
-            Some(s) if s.migration_required => "旧版 UI：请明确迁移到容器布局后编辑".into(),
             Some(s) => format!(
                 "UI · Revision {}{}",
                 s.project_revision.value(),
@@ -460,7 +447,7 @@ impl ProjectController {
         let Some(document) = &snapshot.document else {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidRequest,
-                "请先显式迁移 UI 作者格式",
+                "当前 UI 作者映像尚未就绪",
             );
         };
         if document.root != intent.root
@@ -489,8 +476,7 @@ impl ProjectController {
             let definition = document
                 .attachment
                 .as_ref()
-                .and_then(|a| a.inline_definition())
-                .or_else(|| document.behavior.as_ref().map(|b| &b.definition));
+                .and_then(|a| a.inline_definition());
             let Some(definition) = definition else {
                 return scene_controller_error(
                     ProjectSessionErrorCode::InvalidRequest,
@@ -509,12 +495,7 @@ impl ProjectController {
                             "事件绑定已变化",
                         );
                     };
-                    let slot = document
-                        .attachment
-                        .as_ref()
-                        .map(|a| &a.slot)
-                        .or_else(|| document.behavior.as_ref().map(|b| &b.slot))
-                        .unwrap();
+                    let slot = document.attachment.as_ref().map(|a| &a.slot).unwrap();
                     let handler = definition
                         .handlers
                         .iter()
@@ -606,13 +587,10 @@ impl ProjectController {
                 ..Default::default()
             };
         }
-        let mut arguments = BTreeMap::from([
-            (
-                name("behavior.host_event"),
-                SemanticValue::Text(intent.host_event.clone()),
-            ),
-            (name("behavior.event_outputs"), SemanticValue::Bool(true)),
-        ]);
+        let mut arguments = BTreeMap::from([(
+            name("behavior.host_event"),
+            SemanticValue::Text(intent.host_event.clone()),
+        )]);
         if let Some(target) = intent.target {
             if let Some(widget) = document.nodes.get(&target) {
                 let label = match intent.host_event.as_str() {
@@ -666,9 +644,6 @@ impl ProjectController {
         let Some(document) = snapshot.document.as_ref() else {
             return Ok(None);
         };
-        if document.schema_version != 5 {
-            return Ok(None);
-        }
         let Some(session) = self.session.as_ref() else {
             return Ok(None);
         };
@@ -847,7 +822,10 @@ impl ProjectController {
     /// Copy only the current authorized snapshot; no command or history is produced.
     pub fn ui_copy_fragment(&self, nodes: &[UiNodeId]) -> Result<String, String> {
         let snapshot = self.current_ui_snapshot().map_err(|error| error.status)?;
-        let document = snapshot.document.as_ref().ok_or("请先显式迁移旧版 UI")?;
+        let document = snapshot
+            .document
+            .as_ref()
+            .ok_or("当前 UI 作者映像尚未就绪")?;
         let registry = eui::WidgetFactoryRegistry::default();
         let budget = LayoutBudget::default();
         document
@@ -868,7 +846,7 @@ impl ProjectController {
         let Some(document) = snapshot.document.as_ref() else {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidRequest,
-                "请先显式迁移旧版 UI",
+                "当前 UI 作者映像尚未就绪",
             );
         };
         let registry = eui::WidgetFactoryRegistry::default();
@@ -1039,7 +1017,7 @@ impl ProjectController {
         let Some(d) = &s.document else {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidRequest,
-                "请先显式迁移旧版 UI",
+                "当前 UI 作者映像尚未就绪",
             );
         };
         let node = node.unwrap_or(d.root);
@@ -1071,12 +1049,7 @@ impl ProjectController {
             Ok(s) => s,
             Err(e) => return e,
         };
-        if s.migration_required {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidRequest,
-                "请先显式迁移旧版 UI",
-            );
-        }
+
         if !s.dirty {
             return outcome("UI 已保存");
         }
@@ -1088,21 +1061,7 @@ impl ProjectController {
             "保存 UI",
         )
     }
-    pub fn ui_migrate_layout(&mut self) -> ProjectControllerOutcome {
-        let s = match self.current_ui_snapshot() {
-            Ok(s) => s,
-            Err(e) => return e,
-        };
-        if !s.migration_required {
-            return outcome("UI 已使用容器布局");
-        }
-        self.execute_ui_command(
-            ProjectCommand::MigrateDomains {
-                assets: vec![s.asset],
-            },
-            "迁移 UI 容器布局",
-        )
-    }
+
     fn execute_ui_command(
         &mut self,
         command: ProjectCommand,
@@ -1154,15 +1113,6 @@ impl ProjectController {
                         }
                     };
                     check()?;
-                    // The format barrier uses the same opaque prepare/apply port as Agent;
-                    // its backup/history archive is separate from ordinary author Undo.
-                    if let ProjectCommand::MigrateDomains { assets } = command {
-                        let prepared = session
-                            .prepare_domain_migration(assets, label.clone(), revision)
-                            .await?;
-                        check()?;
-                        return session.apply_domain_migration(prepared).await;
-                    }
                     let prepared = session
                         .prepare_command(command, label.clone(), revision)
                         .await?;

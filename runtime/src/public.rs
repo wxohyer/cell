@@ -93,41 +93,6 @@ pub(crate) fn port_type(ty: PinType) -> RuntimeResult<ValueType> {
         }
     })
 }
-/// Only an annotation added by an exact same-endpoint Inline producer is legacy compatible.
-/// Shared code, new ABI/data and changed pins never enter this projection.
-fn legacy_inline_signature_matches(
-    expected: &PublicInterfaceSignature,
-    actual: &PublicInterfaceSignature,
-    code: Option<DefinitionSourceKey>,
-    endpoint: FrozenResourceRef,
-) -> bool {
-    if expected == actual {
-        return true;
-    }
-    if expected.validate_legacy().is_err() || endpoint.kind == ResourceKind::BlueprintLibrary {
-        return false;
-    }
-    let Some(code) = code
-        .filter(|code| code.resource == endpoint && code.definition == actual.qualified.definition)
-    else {
-        return false;
-    };
-    let Some(origin) = actual.declaration_source else {
-        return false;
-    };
-    if origin.project != code.resource.project
-        || origin.asset != code.resource.resource
-        || origin.definition != code.definition
-        || origin.pinned_revision.is_some_and(
-            |pin| !matches!(endpoint.version,ResourceVersion::Published{revision} if revision==pin),
-        )
-    {
-        return false;
-    }
-    let mut projected = actual.clone();
-    projected.declaration_source = None;
-    projected.validate_legacy().is_ok() && &projected == expected
-}
 // Reserve a small failure receipt for every accepted ticket, even when output budgets fail.
 const RECEIPT_RESERVE: usize = 256;
 fn lease_bytes(lease: &PublicEndpointLease) -> usize {
@@ -308,7 +273,7 @@ impl RunSession {
             .binding_plan
             .as_ref()
             .and_then(|plan| plan.imports.get(&import));
-        let legacy = caller_record.program.imports.get(&import);
+        let declared = caller_record.program.imports.get(&import);
         let (resource, signature, definition_source, binding_owner, compiled_signature) =
             if let Some(resolved) = planned {
                 let mut signature = resolved.signature.declaration.clone();
@@ -320,10 +285,10 @@ impl RunSession {
                     Some(resolved.binding_owner),
                     Some(resolved.signature.clone()),
                 )
-            } else if let Some(legacy) = legacy {
+            } else if let Some(declared) = declared {
                 (
-                    legacy.resource,
-                    legacy.signature.clone(),
+                    declared.resource,
+                    declared.signature.clone(),
                     None,
                     None,
                     caller_record
@@ -399,14 +364,7 @@ impl RunSession {
                     .program
                     .public_interfaces
                     .get(&qualified.export)
-                    .is_some_and(|export| {
-                        legacy_inline_signature_matches(
-                            &signature,
-                            &export.signature,
-                            record.program.definition_source,
-                            resource,
-                        )
-                    })
+                    .is_some_and(|export| &signature == &export.signature)
                 {
                     matches.push(candidate);
                 }

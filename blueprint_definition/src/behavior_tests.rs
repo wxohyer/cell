@@ -70,6 +70,7 @@ fn all_behavior_identities_and_literal_references_remap_deterministically() {
         target: Some(local),
         host_event: "host.ready".into(),
     });
+    definition.main_event_graph = Some(graph);
     let source = EmbeddedBehavior {
         definition,
         slot: BehaviorSlot {

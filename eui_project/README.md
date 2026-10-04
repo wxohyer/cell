@@ -9,6 +9,9 @@
 它使用正式 ProjectSession 和平台用户目录提供器；同步 Desktop 验证宿主不是正式应用的异步
 控制器。Web 空宿主明确显示未打开写会话；正式 Web 流程仍由 `cell_editor` 组合。
 
+Explorer 视图偏好只使用 `cell-baseline-1 / cell.explorer_view_state / 1`，独立缓存命名空间
+`cell-baseline-1/explorer`。缺失/错误头和未知版本只读拒绝，不修改旧文件，也不进入作品历史。
+
 三个编辑器保留自己的领域工具栏和布局。这里不包含领域 Adapter、页面 Scaffold 或第二套
 事务/历史。正式应用的异步执行器为 `cell_project::task_host::ProjectTaskHost`。
 

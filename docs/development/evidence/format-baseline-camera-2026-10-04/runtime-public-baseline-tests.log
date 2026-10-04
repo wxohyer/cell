@@ -1,0 +1,25 @@
+    Blocking waiting for file lock on build directory
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/blueprint_definition)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/blueprint)
+   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/runtime)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.57s
+     Running unittests src/lib.rs (target/debug/deps/cell_runtime-398a237d3540474f)
+
+running 14 tests
+test public_slot::tests::duplicate_or_over_budget_slot_manifest_is_atomic ... ok
+test public::tests::retained_public_reply_is_charged_and_not_lost_when_ready_queue_is_full ... ok
+test public::tests::returned_reference_retired_while_reply_waits_resumes_caller_with_error ... ok
+test public_slot::tests::public_slot_requires_declared_exact_ui_source_owner_and_generation ... ok
+test public::tests::public_reply_budget_fault_is_deliverable_and_closing_caller_reclaims_registry ... ok
+test tests::public_property_exact_source_signature_and_parent_only_preparing_setter ... ok
+test tests::runtime_directory_lists_exact_owners_and_only_explicit_public_properties ... ok
+test tests::vm_public_setter_waits_for_target_fifo_and_resumes_before_mount_without_deadlock ... ok
+test tests::closing_foreign_public_task_target_returns_failure_and_reclaims_waiting_caller ... ok
+test tests::public_signal_uses_exact_source_and_stable_port_mapping_with_fresh_receiver_invocations ... ok
+test tests::closing_public_task_caller_cancels_foreign_callee_timer_without_running_it ... ok
+test tests::public_function_queued_call_returns_stable_ports_and_selects_exact_historical_source ... ok
+test tests::ui_create_public_initialization_then_mount_runs_ready_after_the_injected_value ... ok
+test tests::async_public_task_uses_target_fifo_stable_multiports_pause_and_real_causal_link ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 0.00s
+

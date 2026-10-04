@@ -87,6 +87,11 @@ pub struct CommandReportSummary {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct CommandPerformanceReport {
+    #[serde(deserialize_with = "baseline_generation")]
+    pub format_generation: String,
+    #[serde(deserialize_with = "commandperformancereport_schema")]
+    pub schema_id: String,
+    #[serde(deserialize_with = "baseline_version")]
     pub schema: u32,
     pub scenario: String,
     pub profile: String,
@@ -129,6 +134,8 @@ impl CommandPerformanceReport {
                 .map(|sample| sample.timings.legacy_transaction_wall_us / 1_000.0),
         );
         Self {
+            format_generation: "cell-baseline-1".into(),
+            schema_id: "cell.command_performance_report".into(),
             schema: COMMAND_REPORT_SCHEMA_VERSION,
             scenario: scenario.into(),
             profile: profile.into(),
@@ -236,6 +243,11 @@ pub struct ReportSummary {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct PerformanceReport {
+    #[serde(deserialize_with = "baseline_generation")]
+    pub format_generation: String,
+    #[serde(deserialize_with = "performancereport_schema")]
+    pub schema_id: String,
+    #[serde(deserialize_with = "baseline_version")]
     pub schema: u32,
     pub scenario: String,
     pub profile: String,
@@ -303,6 +315,8 @@ impl PerformanceReport {
         let interval_over_120hz_percent = (!interval_values.is_empty())
             .then(|| over_budget_percent(&interval_values, 1_000.0 / 120.0));
         Some(Self {
+            format_generation: "cell-baseline-1".into(),
+            schema_id: "cell.performance_report".into(),
             schema: REPORT_SCHEMA_VERSION,
             scenario: scenario.into(),
             profile: profile.into(),
@@ -592,5 +606,99 @@ mod tests {
         assert!(!report.is_complete());
         assert_eq!(report.summary.completed, 0);
         assert!(report.summary.local_edit_compute_ms.is_none());
+    }
+}
+
+fn commandperformancereport_schema<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<String, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(de)?;
+    if value != "cell.command_performance_report" {
+        return Err(serde::de::Error::custom("unsupported Cell format identity"));
+    }
+    Ok(value)
+}
+
+fn baseline_generation<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(de)?;
+    if value != "cell-baseline-1" {
+        return Err(serde::de::Error::custom(
+            "unsupported Cell format generation",
+        ));
+    }
+    Ok(value)
+}
+
+fn performancereport_schema<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+    let value = <String as serde::Deserialize>::deserialize(de)?;
+    if value != "cell.performance_report" {
+        return Err(serde::de::Error::custom("unsupported Cell format identity"));
+    }
+    Ok(value)
+}
+
+fn baseline_version<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u32, D::Error> {
+    let value = <u32 as serde::Deserialize>::deserialize(de)?;
+    if value != 1 {
+        return Err(serde::de::Error::custom("unsupported Cell format version"));
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod baseline_codec_tests {
+    use super::*;
+    #[test]
+    fn performance_reports_require_explicit_distinct_current_envelopes() {
+        let command = CommandPerformanceReport::new("command", "debug", BTreeMap::new(), 0, vec![]);
+        let frame = PerformanceReport::new(
+            "frame",
+            "debug",
+            BTreeMap::new(),
+            0,
+            vec![FrameSample {
+                sequence: 1,
+                frame_ms: 1.0,
+                frame_interval_ms: None,
+                stages_ms: BTreeMap::new(),
+                counters: BTreeMap::new(),
+            }],
+        )
+        .unwrap();
+        let command_json = serde_json::to_value(&command).unwrap();
+        let frame_json = serde_json::to_value(&frame).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CommandPerformanceReport>(command_json.clone()).unwrap(),
+            command
+        );
+        assert_eq!(
+            serde_json::from_value::<PerformanceReport>(frame_json.clone()).unwrap(),
+            frame
+        );
+        for field in ["format_generation", "schema_id", "schema"] {
+            let mut invalid = command_json.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<CommandPerformanceReport>(invalid).is_err());
+            let mut invalid = frame_json.clone();
+            invalid.as_object_mut().unwrap().remove(field);
+            assert!(serde_json::from_value::<PerformanceReport>(invalid).is_err());
+        }
+        for (field, value) in [
+            ("format_generation", serde_json::json!("old")),
+            ("schema", serde_json::json!(2)),
+        ] {
+            let mut invalid = command_json.clone();
+            invalid[field] = value.clone();
+            assert!(serde_json::from_value::<CommandPerformanceReport>(invalid).is_err());
+            let mut invalid = frame_json.clone();
+            invalid[field] = value;
+            assert!(serde_json::from_value::<PerformanceReport>(invalid).is_err());
+        }
+        let mut invalid = frame_json.clone();
+        invalid["schema_id"] = command_json["schema_id"].clone();
+        assert!(serde_json::from_value::<PerformanceReport>(invalid).is_err());
+        let mut invalid = command_json;
+        invalid["schema_id"] = frame_json["schema_id"].clone();
+        assert!(serde_json::from_value::<CommandPerformanceReport>(invalid).is_err());
     }
 }

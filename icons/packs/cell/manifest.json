@@ -1,4 +1,6 @@
 {
+  "format_generation": "cell-baseline-1",
+  "schema_id": "cell.icon_pack",
   "schema_version": 1,
   "namespace": "cell",
   "icons": [
@@ -4301,6 +4303,102 @@
           "source": {
             "kind": "svg",
             "path": "assets/resources/variants/16/mesh-uv-sphere.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/camera-orbit",
+      "category": "resources",
+      "tags": [
+        "camera",
+        "controller",
+        "camera-orbit"
+      ],
+      "description": "围绕焦点的轨道相机控制器",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/camera-orbit.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/camera-orbit.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/camera-planar",
+      "category": "resources",
+      "tags": [
+        "camera",
+        "controller",
+        "camera-planar"
+      ],
+      "description": "保持世界上方向的平面漫游相机控制器",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/camera-planar.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/camera-planar.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/camera-fly",
+      "category": "resources",
+      "tags": [
+        "camera",
+        "controller",
+        "camera-fly"
+      ],
+      "description": "按完整相机朝向移动的自由飞行控制器",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/camera-fly.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/camera-fly.svg"
           }
         }
       ],

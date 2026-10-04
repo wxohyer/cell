@@ -78,6 +78,7 @@ pub struct ImportRecipe {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportRecord {
+    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub recipe: ImportRecipe,
@@ -102,6 +103,7 @@ pub struct ImportedObjectDraft {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportRecordDraft {
+    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub recipe: ImportRecipe,
@@ -151,7 +153,10 @@ impl ImportRecord {
         Ok(bytes)
     }
     pub fn validate(&self) -> AssetResult<()> {
-        if self.schema_id != IMPORT_RECORD_KIND || self.schema_version != 1 {
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_id != IMPORT_RECORD_KIND
+            || self.schema_version != crate::CURRENT_SCHEMA_VERSION
+        {
             return Err(AssetError::Unsupported);
         }
         self.source_map.validate().map_err(provenance)?;
@@ -159,7 +164,7 @@ impl ImportRecord {
         require(
             matches!(
                 self.recipe.format.as_str(),
-                "gltf.static.v1" | "gltf.static.v2" | "gltf.animated.v1"
+                "gltf.static.v2" | "gltf.animated.v1"
             ),
             "import recipe profile",
         )?;
@@ -345,17 +350,17 @@ impl ImportRecord {
             expected_targets == actual_targets,
             "source map and import outcomes disagree",
         )?;
-        if matches!(
-            self.recipe.format.as_str(),
-            "gltf.static.v2" | "gltf.animated.v1"
-        ) {
+        {
             let profile_ok = if self.recipe.format == "gltf.animated.v1" {
-                self.report
-                    .importer
-                    .profile
-                    .starts_with("cell.gltf-animated-")
+                matches!(
+                    self.report.importer.profile.as_str(),
+                    "cell.gltf-animated-v1" | "cell.gltf-animated-punctual-v1"
+                )
             } else {
-                self.report.importer.profile == "cell.static-gltf-v2"
+                matches!(
+                    self.report.importer.profile.as_str(),
+                    "cell.static-gltf-v2" | "cell.gltf-punctual-v1"
+                )
             };
             require(profile_ok, "Prefab recipe importer profile")?;
             let lookup = |locator: &str| {
@@ -453,13 +458,19 @@ impl ImportRecordDraft {
             return Err(AssetError::Budget);
         }
         let draft: Self = serde_json::from_slice(bytes)?;
-        if draft.schema_id != "cell.import_record_draft" || draft.schema_version != 1 {
+        if draft.format_generation != crate::FORMAT_GENERATION
+            || draft.schema_id != "cell.import_record_draft"
+            || draft.schema_version != crate::CURRENT_SCHEMA_VERSION
+        {
             return Err(AssetError::Unsupported);
         }
         Ok(draft)
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
-        if self.schema_id != "cell.import_record_draft" || self.schema_version != 1 {
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_id != "cell.import_record_draft"
+            || self.schema_version != crate::CURRENT_SCHEMA_VERSION
+        {
             return Err(AssetError::Unsupported);
         }
         let bytes = serde_json::to_vec_pretty(self)?;
@@ -469,7 +480,10 @@ impl ImportRecordDraft {
         Ok(bytes)
     }
     pub fn resolve(&self, bindings: &BTreeMap<String, AssetRef>) -> AssetResult<ImportRecord> {
-        if self.schema_id != "cell.import_record_draft" || self.schema_version != 1 {
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_id != "cell.import_record_draft"
+            || self.schema_version != crate::CURRENT_SCHEMA_VERSION
+        {
             return Err(AssetError::Unsupported);
         }
         if self.objects.len() > MAX_ITEMS {
@@ -529,6 +543,7 @@ impl ImportRecordDraft {
         }
         require(used.len() == bindings.len(), "unused baseline binding")?;
         let record = ImportRecord {
+            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: IMPORT_RECORD_KIND.into(),
             schema_version: 1,
             recipe: self.recipe.clone(),

@@ -18,7 +18,9 @@ const MAX_SCENE_AUTHOR_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SceneFragment {
-    version: u32,
+    format_generation: String,
+    schema_id: String,
+    schema_version: u32,
     pub(crate) source_project: ProjectId,
     source_scene: AssetId,
     document: SceneDocument,
@@ -62,12 +64,7 @@ fn capture(
     entities: &[SceneEntityId],
 ) -> Result<SceneDocument, ProjectCommandError> {
     let roots = scene_selection_roots(scene, entities)?;
-    if let Some(slot) = scene
-        .behavior
-        .as_ref()
-        .map(|behavior| &behavior.slot)
-        .or_else(|| scene.attachment.as_ref().map(|attachment| &attachment.slot))
-    {
+    if let Some(slot) = scene.attachment.as_ref().map(|attachment| &attachment.slot) {
         let mut selected = BTreeSet::new();
         let mut pending = roots.clone();
         while let Some(id) = pending.pop() {
@@ -124,7 +121,9 @@ pub fn copy_scene_fragment(
     entities: &[SceneEntityId],
 ) -> Result<String, ProjectCommandError> {
     let payload = serde_json::to_string(&SceneFragment {
-        version: 1,
+        format_generation: cell_3d::FORMAT_GENERATION.into(),
+        schema_id: "cell.scene_fragment".into(),
+        schema_version: 1,
         source_project: project,
         source_scene: asset,
         document: capture(scene, entities)?,
@@ -137,7 +136,7 @@ pub fn copy_scene_fragment(
 }
 
 fn validate_fragment_document(scene: &SceneDocument) -> Result<(), ProjectCommandError> {
-    if scene.behavior.is_some() || scene.attachment.is_some() {
+    if scene.attachment.is_some() {
         return Err(invalid(
             "Scene subtree fragments cannot contain owner-level behavior",
         ));
@@ -158,7 +157,10 @@ pub(crate) fn decode_scene_fragment(payload: &str) -> Result<SceneFragment, Proj
         return Err(invalid("Scene fragment exceeds the byte budget"));
     }
     let fragment: SceneFragment = serde_json::from_str(payload).map_err(invalid)?;
-    if fragment.version != 1 {
+    if fragment.schema_version != 1
+        || fragment.format_generation != cell_3d::FORMAT_GENERATION
+        || fragment.schema_id != "cell.scene_fragment"
+    {
         return Err(invalid("unsupported Scene fragment version"));
     }
     validate_fragment_document(&fragment.document)?;
@@ -220,11 +222,6 @@ fn insert<G: IdGenerator>(
     destination_asset: Option<AssetId>,
     ids: &mut G,
 ) -> Result<Vec<SceneEntityId>, ProjectCommandError> {
-    if source.schema_version > destination.schema_version {
-        return Err(invalid(
-            "Scene fragment requires a newer destination Scene schema; migrate explicitly first",
-        ));
-    }
     for parent in placements.values().flatten() {
         if !destination.entities.contains_key(parent) {
             return Err(invalid(
@@ -349,15 +346,11 @@ fn insert<G: IdGenerator>(
             SceneComponentKind::PrefabInstance {
                 instance,
                 local_to_entity,
-                overrides,
                 ..
             } => {
                 *instance = instances[instance];
                 for entity in local_to_entity.values_mut() {
                     *entity = rewrite_entity(*entity, &entities, destination, same_scene)?;
-                }
-                for property in overrides {
-                    rewrite_value(&mut property.value, &entities, destination, same_scene)?;
                 }
             }
             SceneComponentKind::Custom { properties, .. } => {
@@ -465,12 +458,8 @@ pub(crate) fn delete_scene_entities(
             SceneComponentKind::Custom { properties, .. } => properties.values().any(removed_value),
             SceneComponentKind::PrefabInstance {
                 local_to_entity,
-                overrides,
                 ..
-            } => {
-                local_to_entity.values().any(removed)
-                    || overrides.iter().any(|item| removed_value(&item.value))
-            }
+            } => local_to_entity.values().any(removed),
             _ => false,
         };
         if referenced {

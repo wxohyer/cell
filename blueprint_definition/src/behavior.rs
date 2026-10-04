@@ -531,7 +531,7 @@ impl<R, L> EmbeddedBehavior<R, L> {
         validate_behavior_slot(&self.definition, &self.slot, limits)
     }
 }
-/// Shared by legacy inline bodies and resolved attachments. This validates symbols,
+/// Shared by pure Definition/Slot bundles and resolved attachments. This validates symbols,
 /// not resource authorization or concrete host object capabilities.
 pub fn validate_behavior_slot<R, L>(
     definition: &BlueprintDefinition,

@@ -3,7 +3,7 @@ use eui::{PointerState, TextEditState};
 use ui_editor::layout_document::{LayoutBudget, LayoutDocument, UiLayoutNode};
 fn fixture() -> (PreparedUiDocument, UiNodeId, UiNodeId, UiNodeId) {
     let registry = WidgetFactoryRegistry::new();
-    let mut doc = LayoutDocument::new_behavior_document("Counter", UiLayoutNode::new("VBox"));
+    let mut doc = LayoutDocument::new("Counter", UiLayoutNode::new("VBox"));
     let root = doc.root;
     let mut children = Vec::new();
     for (index, tag) in ["Label", "Button", "TextInput"].into_iter().enumerate() {
@@ -418,41 +418,80 @@ fn runtime_capacity_rejects_host_write_and_rolls_back_input_without_partial_even
     );
 }
 #[test]
-fn schema_two_static_ui_materializes_without_migrating_author_bytes_or_losing_coordinates() {
+fn current_ui_materializes_without_writing_author_bytes_or_losing_slots() {
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
     let asset = SystemIdGenerator.generate();
     let adapter = ui_editor::UiProjectAdapter::new();
-    let mut document = adapter
-        .decode(&cell_project::ProjectDomainAdapter::create_document(&adapter, asset).unwrap())
-        .unwrap();
+    let registry = WidgetFactoryRegistry::new();
+    let mut document = LayoutDocument::new("Static", UiLayoutNode::new("AnchorPanel"));
+    let mut label = UiLayoutNode::new("Label");
+    label.text = "author".into();
+    let slot: ui_editor::layout_document::StoredSlot = eui::AnchorSlot {
+        x: eui::AnchorAxis::Point {
+            at: 0.,
+            offset: 12.25,
+        },
+        y: eui::AnchorAxis::Point {
+            at: 0.,
+            offset: 24.75,
+        },
+        ..Default::default()
+    }
+    .into();
     let node = document
-        .add_node(document.root, ui_editor::WidgetKind::Label)
+        .add_node(
+            document.root,
+            0,
+            label,
+            slot,
+            &registry,
+            LayoutBudget::default(),
+        )
         .unwrap();
-    document.node_mut(node).unwrap().position = Vec2::new(12.25, 24.75);
-    document.node_mut(node).unwrap().text = "legacy".into();
-    let before = adapter.encode(&document).unwrap();
-    let prepared = PreparedUiDocument::decode(
-        asset,
-        &before,
-        7,
-        &WidgetFactoryRegistry::new(),
-        LayoutBudget::default(),
-    )
-    .unwrap();
-    assert_eq!(prepared.schema_version, 2);
+    let before = adapter.encode_layout(&document).unwrap();
+    let prepared =
+        PreparedUiDocument::decode(asset, &before, 7, &registry, LayoutBudget::default()).unwrap();
+    assert_eq!(prepared.schema_version, 1);
     let mut ui = instance(&prepared);
-    assert_eq!(ui.get_text(node).unwrap(), "legacy");
+    assert_eq!(ui.get_text(node).unwrap(), "author");
     ui.set_text(node, "run").unwrap();
-    assert_eq!(adapter.encode(&document).unwrap(), before);
+    assert_eq!(adapter.encode_layout(&document).unwrap(), before);
     assert_eq!(
-        adapter
-            .decode(&before)
-            .unwrap()
-            .node(node)
-            .unwrap()
-            .position,
-        Vec2::new(12.25, 24.75)
+        adapter.decode_layout(&before).unwrap().layout(node),
+        Some(&slot)
     );
+}
+
+#[test]
+fn runtime_preparation_rejects_pre_baseline_and_unknown_headers() {
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    let asset = SystemIdGenerator.generate();
+    let adapter = ui_editor::UiProjectAdapter::new();
+    let document = LayoutDocument::new("Headers", UiLayoutNode::new("OverlayPanel"));
+    let before = adapter.encode_layout(&document).unwrap();
+    let current = String::from_utf8(before.clone()).unwrap();
+    let missing = current
+        .lines()
+        .filter(|line| !line.contains("format_generation"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let wrong_generation = current.replace("cell-baseline-1", "cell-baseline-old");
+    let unknown_version = current.replace("\"schema_version\": 1", "\"schema_version\": 99");
+    let wrong_kind = current.replace("\"cell.ui\"", "\"cell.scene\"");
+    for rejected in [missing, wrong_generation, unknown_version, wrong_kind] {
+        assert_ne!(rejected.as_bytes(), before);
+        assert!(
+            PreparedUiDocument::decode(
+                asset,
+                rejected.as_bytes(),
+                7,
+                &WidgetFactoryRegistry::new(),
+                LayoutBudget::default()
+            )
+            .is_err()
+        );
+    }
+    assert_eq!(adapter.encode_layout(&document).unwrap(), before);
 }
 
 #[test]

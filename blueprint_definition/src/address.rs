@@ -1,10 +1,9 @@
 use crate::{BlueprintPinId, DefinitionId, GraphId, NodeId};
 use serde::{Deserialize, Serialize};
 
-/// LegacyMain is an explicit schema-2 compatibility target, never a new graph alias.
+/// Complete author graph identity; no implicit standalone graph alias.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub enum GraphTarget {
-    LegacyMain,
     Definition {
         definition: DefinitionId,
         graph: GraphId,
@@ -21,18 +20,13 @@ pub struct GraphAddress<P, A> {
 impl GraphTarget {
     pub fn graph_path(self) -> String {
         match self {
-            Self::LegacyMain => "graph/main".into(),
             Self::Definition { definition, graph } => {
                 format!("behavior/{definition}/graphs/{graph}")
             }
         }
     }
     pub fn node_path(self, node: NodeId) -> String {
-        let segment = if self == Self::LegacyMain {
-            "node"
-        } else {
-            "nodes"
-        };
+        let segment = "nodes";
         format!("{}/{segment}/{node}", self.graph_path())
     }
     pub fn pin_path(self, node: NodeId, pin: BlueprintPinId) -> String {
@@ -40,7 +34,6 @@ impl GraphTarget {
     }
     pub fn parse_graph_path(path: &str) -> Option<Self> {
         let result = match path.split('/').collect::<Vec<_>>().as_slice() {
-            ["graph", "main"] => Self::LegacyMain,
             ["behavior", definition, "graphs", graph] => Self::Definition {
                 definition: definition.parse().ok()?,
                 graph: graph.parse().ok()?,
@@ -54,11 +47,7 @@ impl GraphTarget {
         let node = id.parse().ok()?;
         let (graph, segment) = prefix.rsplit_once('/')?;
         let target = Self::parse_graph_path(graph)?;
-        let expected = if target == Self::LegacyMain {
-            "node"
-        } else {
-            "nodes"
-        };
+        let expected = "nodes";
         (segment == expected && target.node_path(node) == path).then_some((target, node))
     }
     pub fn parse_pin_path(path: &str) -> Option<(Self, NodeId, BlueprintPinId)> {

@@ -427,6 +427,7 @@ pub fn requested_attachment_source_requirements<R, L>(
     require_resource_sources(references, descriptors)
 }
 /// One candidate, one Project command; Shared selection never copies Library code.
+
 pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     revision: u64,
@@ -435,27 +436,6 @@ pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Se
     descriptors: &cell_project::ProjectDomainDescriptors,
     host: &impl BehaviorHost<R, L>,
     reference: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
-) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
-    apply_attachment_request_with_sources_mode(
-        document,
-        revision,
-        current,
-        request,
-        descriptors,
-        host,
-        reference,
-        false,
-    )
-}
-pub fn apply_attachment_request_with_sources_mode<R: Clone + Serialize, L: Clone + Serialize>(
-    document: CellId,
-    revision: u64,
-    current: Option<&BehaviorAttachment<R, L>>,
-    request: &SemanticActionRequest,
-    descriptors: &cell_project::ProjectDomainDescriptors,
-    host: &impl BehaviorHost<R, L>,
-    reference: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
-    main_events: bool,
 ) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
     let old = if let Some(a) = current.filter(|a| a.inline_definition().is_none()) {
         Some(crate::attachment_resolution::resolve_attachment_definition(
@@ -471,15 +451,7 @@ pub fn apply_attachment_request_with_sources_mode<R: Clone + Serialize, L: Clone
         definition: &s.definition,
     });
     if request.operation.as_str() != "behavior.source_set" {
-        return apply_attachment_request_mode(
-            document,
-            revision,
-            current,
-            request,
-            resolved,
-            host,
-            main_events,
-        );
+        return apply_attachment_request(document, revision, current, request, resolved, host);
     }
     if request.expected_revision != Some(revision) || request.dry_run {
         return Err(fail(
@@ -728,6 +700,7 @@ pub fn apply_attachment_request_with_sources_mode<R: Clone + Serialize, L: Clone
         reverse_diff: diff_complete_snapshots(&after, &before).map_err(|e| fail(e.to_string()))?,
     })
 }
+
 pub fn apply_attachment_request<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     revision: u64,
@@ -735,17 +708,6 @@ pub fn apply_attachment_request<R: Clone + Serialize, L: Clone + Serialize>(
     request: &SemanticActionRequest,
     resolved: Option<ResolvedAttachmentDefinition<'_>>,
     host: &impl BehaviorHost<R, L>,
-) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
-    apply_attachment_request_mode(document, revision, current, request, resolved, host, false)
-}
-pub fn apply_attachment_request_mode<R: Clone + Serialize, L: Clone + Serialize>(
-    document: CellId,
-    revision: u64,
-    current: Option<&BehaviorAttachment<R, L>>,
-    request: &SemanticActionRequest,
-    resolved: Option<ResolvedAttachmentDefinition<'_>>,
-    host: &impl BehaviorHost<R, L>,
-    main_events: bool,
 ) -> Result<AttachmentApplyResult<R, L>, ProjectCommandError> {
     cell_project::validate_domain_request(&attachment_operation_schema(), request)?;
     if request.expected_revision != Some(revision) {
@@ -781,14 +743,14 @@ pub fn apply_attachment_request_mode<R: Clone + Serialize, L: Clone + Serialize>
             None
         }
         Some(a) if matches!(a.source, BehaviorSource::Inline { .. }) => {
-            let legacy = EmbeddedBehavior {
+            let body = EmbeddedBehavior {
                 definition: a.inline_definition().unwrap().clone(),
                 slot: a.slot.clone(),
             };
             let applied = crate::behavior::apply_behavior_request(
                 document,
                 revision,
-                Some(&legacy),
+                Some(&body),
                 request,
                 host,
             )?;
@@ -799,13 +761,7 @@ pub fn apply_attachment_request_mode<R: Clone + Serialize, L: Clone + Serialize>
         None => {
             let applied =
                 crate::behavior::apply_behavior_request(document, revision, None, request, host)?;
-            let mut behavior = applied.behavior;
-            if main_events && let Some(body) = &mut behavior {
-                let main = body.definition.graphs[0].id;
-                body.definition =
-                    crate::main_event_graph::plan_main_event_graph(&body.definition, main)?
-                        .definition;
-            }
+            let behavior = applied.behavior;
             behavior.map(|body| BehaviorAttachment::from_inline(SystemIdGenerator.generate(), body))
         }
         Some(a) => {

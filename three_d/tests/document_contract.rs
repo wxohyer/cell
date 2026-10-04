@@ -2,8 +2,8 @@ use cell_3d::document::{PrefabDocument, PrefabDocumentError, SceneDocument, Scen
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use db::AssetId;
 
-// Fixed v1 field order, ID prefixes and namespace-derived Prefab identity from the
-// pre-extraction Scene/Prefab contract. These fixtures are independent of the codec.
+// Fixed current field order, ID prefixes and namespace-derived Prefab identity.
+// These fixtures are independent of the codec and include the mandatory baseline header.
 #[test]
 fn scene_v1_bytes_and_identity_are_preserved() {
     let fixture = include_str!("fixtures/scene-v1.json").trim();

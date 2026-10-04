@@ -1581,10 +1581,7 @@ mod material_bindings_gpu {
             document.validate().unwrap();
             source.blocks.insert(BlobId::for_bytes(&bytes), bytes);
             source.models.insert(model, document.clone());
-            let mut definition = PrefabDocument::new(prefab.asset, "Shared triangle")
-                .migrate_material_bindings()
-                .unwrap()
-                .unwrap();
+            let mut definition = PrefabDocument::new(prefab.asset, "Shared triangle");
             let definition_entity = definition.root;
             let definition_renderer = definition
                 .scene
@@ -1593,7 +1590,6 @@ mod material_bindings_gpu {
                     definition_entity,
                     SceneComponentKind::MeshRenderer {
                         model: model.asset,
-                        materials: vec![],
                         material_bindings: vec![],
                         cast_shadows: false,
                         receive_shadows: false,
@@ -1601,7 +1597,6 @@ mod material_bindings_gpu {
                 )
                 .unwrap();
             let mut scene = SceneDocument::new("Material GPU acceptance");
-            scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
             let entities = [-0.5, 0.5].map(|x| {
                 let entity = scene
                     .instantiate_prefab(&mut ids, None, prefab.asset, "Instance")
@@ -4139,7 +4134,7 @@ async fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_dep
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut ids = SequenceIdGenerator::new(887_000);
-    let mut scene = SceneDocument::new_parametric("Generated GPU");
+    let mut scene = SceneDocument::new("Generated GPU");
     let cube_entity = scene.create_entity(&mut ids, None, "Cube").unwrap();
     let cube = ids.generate();
     scene

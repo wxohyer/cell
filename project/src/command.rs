@@ -21,8 +21,6 @@ pub enum ProjectCommand {
     RefreshProjectSettings {
         expected_manifest: db::BlobId,
     },
-    /// Explicit migration barrier; never performed implicitly by settings save.
-    UpgradeProjectSettings,
     CreateFolder {
         parent: ProjectEntryRef,
         name: String,
@@ -83,9 +81,6 @@ pub enum ProjectCommand {
     CommitWorkingCopy {
         asset: AssetId,
         message: String,
-    },
-    MigrateDomains {
-        assets: Vec<AssetId>,
     },
     Undo,
     Redo,

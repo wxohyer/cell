@@ -7,7 +7,7 @@ use crate::{
     run_input::{FrozenRunInput, RunReadPolicy},
     runtime_ui_host::RuntimeUiHost,
 };
-use cell_id::SequenceIdGenerator;
+use cell_id::{IdGenerator, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::*;
 use cell_storage::MemoryStorage;
@@ -117,11 +117,50 @@ async fn execute(session: &mut Session, principal: &PrincipalContext, command: P
         .await;
     assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
 }
-fn behavior(ids: &mut SequenceIdGenerator) -> SceneEmbeddedBehavior {
-    SceneEmbeddedBehavior {
-        definition: blueprint_editor::BlueprintDefinition::new(ids.generate()),
+fn behavior(ids: &mut SequenceIdGenerator) -> SceneBehaviorAttachment {
+    SceneBehaviorAttachment {
+        slot_id: ids.generate(),
+        source: blueprint_editor::BehaviorSource::Inline {
+            definition: blueprint_editor::BlueprintDefinition::new(ids.generate()),
+        },
         slot: Default::default(),
     }
+}
+fn install_trial_handler(
+    attachment: &mut SceneBehaviorAttachment,
+    host_event: &str,
+    ids: &mut SequenceIdGenerator,
+) {
+    use blueprint_editor::*;
+    let definition = attachment.inline_definition_mut().unwrap();
+    let graph = ids.generate();
+    let entry = ids.generate();
+    let event = ids.generate();
+    let mut data = GraphData::default();
+    data.nodes
+        .push(NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]));
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: host_event.into(),
+        locals: vec![],
+        data,
+    });
+    definition.events.push(EventDeclaration {
+        host_event: None,
+        entry: None,
+        id: event,
+        name: host_event.into(),
+        parameters: vec![],
+    });
+    definition.main_event_graph = Some(graph);
+    definition.handlers.push(EventHandlerDeclaration {
+        id: ids.generate(),
+        event,
+        graph,
+        entry,
+        target: None,
+        host_event: host_event.into(),
+    });
 }
 async fn fixture() -> Fixture {
     fixture_impl(false).await
@@ -135,7 +174,6 @@ async fn fixture_impl(trial: bool) -> Fixture {
     let mut catalog = ResourceCatalog::new(project, "Runtime Scene proof");
     for capability in [
         "asset.view",
-        "project.migrate",
         "project.checkpoint",
         "project.domain.edit",
         "project.domain.commit",
@@ -152,45 +190,21 @@ async fn fixture_impl(trial: bool) -> Fixture {
             .unwrap();
     }
     let mut prefab_doc = PrefabDocument::new(prefab, "Engine");
-    prefab_doc = prefab_doc.migrate_behavior().unwrap().unwrap();
-    prefab_doc.scene.behavior = Some(behavior(&mut ids));
+    prefab_doc.scene.attachment = Some(behavior(&mut ids));
     if trial {
-        use blueprint_editor::*;
-        let definition = &mut prefab_doc.scene.behavior.as_mut().unwrap().definition;
-        let graph = ids.generate();
-        let entry = ids.generate();
-        let event = ids.generate();
-        let mut data = GraphData::default();
-        data.nodes
-            .push(NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]));
-        definition.graphs.push(GraphDefinition {
-            id: graph,
-            name: "Prefab Trial".into(),
-            locals: vec![],
-            data,
-        });
-        definition.events.push(EventDeclaration {
-            host_event: None,
-            entry: None,
-            id: event,
-            name: "prefab.ready".into(),
-            parameters: vec![],
-        });
-        definition.handlers.push(EventHandlerDeclaration {
-            id: ids.generate(),
-            event,
-            graph,
-            entry,
-            target: None,
-            host_event: "prefab.ready".into(),
-        });
+        install_trial_handler(
+            prefab_doc.scene.attachment.as_mut().unwrap(),
+            "prefab.ready",
+            &mut ids,
+        );
     }
+
     let entity = prefab_doc.root;
-    let mut scene = SceneDocument::new("Lesson")
-        .migrate_behavior()
-        .unwrap()
-        .unwrap();
-    scene.behavior = Some(behavior(&mut ids));
+    let mut scene = SceneDocument::new("Lesson");
+    scene.attachment = Some(behavior(&mut ids));
+    if trial {
+        install_trial_handler(scene.attachment.as_mut().unwrap(), "scene.ready", &mut ids);
+    }
     scene
         .instantiate_prefab(&mut ids, None, prefab, "Engine A")
         .unwrap();
@@ -203,7 +217,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
             AssetKind::Scene,
             "Scenes/Lesson.scene",
             "cell.scene",
-            scene_editor::SceneProjectAdapter::new_behavior()
+            scene_editor::SceneProjectAdapter::new()
                 .encode(&scene)
                 .unwrap(),
         ),
@@ -212,7 +226,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
             AssetKind::Prefab,
             "Prefabs/Engine.prefab",
             "cell.prefab",
-            scene_editor::PrefabProjectAdapter::new_behavior()
+            scene_editor::PrefabProjectAdapter::new()
                 .encode(&prefab_doc)
                 .unwrap(),
         ),
@@ -254,17 +268,11 @@ async fn fixture_impl(trial: bool) -> Fixture {
     .await
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
         .unwrap();
-    execute(
-        &mut session,
-        &principal,
-        ProjectCommand::MigrateDomains { assets: vec![] },
-    )
-    .await;
     // Establish a real nonzero history and confirmed author version through the formal Command path.
     let command = scene_editor::plan_scene_scalar_edit(
         root,
@@ -1136,10 +1144,16 @@ fn explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_sc
             asset: f.prefab,
             pinned: None,
         };
-        let document = scene_editor::PrefabProjectAdapter::new_behavior()
+        let document = scene_editor::PrefabProjectAdapter::new()
             .decode(&f.prepared.frozen.assets[&key].bytes)
             .unwrap();
-        let definition = &document.scene.behavior.as_ref().unwrap().definition;
+        let definition = document
+            .scene
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap();
         let mut frozen = f.prepared.frozen.as_ref().clone();
         frozen.root = key;
         let context = crate::blueprint_actions::BlueprintEditContext {
@@ -1193,5 +1207,302 @@ fn explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_sc
         drop(render);
         run.stop(&mut host);
         assert_eq!(serde_json::to_vec(f.session.state()).unwrap(), before);
+    });
+}
+
+// A direct symbolic-analysis fixture reuses actual current compiled graph, definition source,
+// endpoint and complete per-slot BindingOwner identities. It never invokes a VM or publishes.
+fn direct_camera_writer(
+    prototype: &CompiledProgram,
+    prototype_plan: &InstanceBindingPlan,
+    entity: SceneEntityId,
+    variable: bool,
+    ids: &mut SequenceIdGenerator,
+) -> (
+    CompiledProgram,
+    InstanceBindingPlan,
+    blueprint_editor::BindingId,
+) {
+    let mut program = prototype.clone();
+    let mut plan = prototype_plan.clone();
+    assert_eq!(program.definition_source, Some(plan.definition_source));
+    assert_eq!(program.owner.project, plan.binding_owner.project);
+    assert_eq!(program.owner.resource, plan.binding_owner.asset);
+    let graph_id = *program
+        .graphs
+        .keys()
+        .next()
+        .expect("real current trial graph");
+    let binding = ids.generate();
+    let var = ids.generate();
+    program.required_bindings.insert(
+        binding,
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::Entity,
+        },
+    );
+    plan.bindings.insert(
+        binding,
+        ResolvedBinding::Local(OwnerLocalSource {
+            owner: plan.binding_owner,
+            kind: ObjectKind::Entity,
+            object: entity.into_raw(),
+        }),
+    );
+    let mut graph = program.graphs[&graph_id].as_ref().clone();
+    let source_id = ids.next_raw().to_string();
+    let writer_id = ids.next_raw().to_string();
+    let source_kind = if variable {
+        program
+            .variables
+            .insert(var, (ValueType::Handle, Value::None));
+        plan.variable_bindings.insert(var, binding);
+        NodeKind::GetVariable {
+            variable: var,
+            ty: ValueType::Handle,
+        }
+    } else {
+        NodeKind::GetBinding {
+            binding,
+            ty: ValueType::Handle,
+        }
+    };
+    graph.add_node(Node::new(source_id.clone(), source_kind));
+    let spec = builtin_operation_specs()
+        .into_iter()
+        .find(|s| s.operation == HostOperation::SceneSetTransform)
+        .unwrap();
+    let mut writer = Node::new(
+        writer_id.clone(),
+        NodeKind::HostCommand {
+            operation: spec.operation,
+            inputs: spec.inputs.iter().map(|p| (p.name.clone(), p.ty)).collect(),
+            outputs: spec
+                .outputs
+                .iter()
+                .map(|p| (p.name.clone(), p.ty))
+                .collect(),
+        },
+    );
+    writer
+        .inputs
+        .insert("entity".into(), (source_id, "out".into()));
+    for name in ["translation", "rotation_euler_degrees", "scale"] {
+        let id = ids.next_raw().to_string();
+        graph.add_node(Node::new(
+            id.clone(),
+            NodeKind::Const {
+                value: Value::Vector(if name == "scale" { [1.; 3] } else { [0.; 3] }),
+            },
+        ));
+        writer.inputs.insert(name.into(), (id, "out".into()));
+    }
+    graph.add_node(writer);
+    let entry = program
+        .entries
+        .values()
+        .find(|entry| entry.graph == graph_id)
+        .expect("current authored prefab.ready entry");
+    graph
+        .nodes
+        .get_mut(&entry.node)
+        .unwrap()
+        .execution_outputs
+        .insert("then".into(), writer_id);
+    program.graphs.insert(graph_id, Arc::new(graph));
+    (program, plan, binding)
+}
+#[test]
+fn direct_symbolic_camera_pose_analysis_checks_full_owner_entity_and_object_kind() {
+    pollster::block_on(async {
+        let f = fixture_impl(true).await;
+        let key = FrozenAssetKey {
+            asset: f.root,
+            pinned: None,
+        };
+        let entity = f.prepared.scenes[&key].source.scene.roots[0];
+        let prototype = &f.prepared.programs[&key];
+        let plan = &f.prepared.binding_plans[&key];
+        let foreign = f.prepared.binding_plans[&FrozenAssetKey {
+            asset: f.prefab,
+            pinned: None,
+        }]
+            .binding_owner;
+        let before = f.session.state().clone();
+        let history = f.session.history_state();
+        let mut ids = SequenceIdGenerator::new(75_990_000);
+        for variable in [false, true] {
+            let (program, mut plan, binding) =
+                direct_camera_writer(prototype, plan, entity, variable, &mut ids);
+            assert!(statically_writes_camera(&program, &plan, entity));
+            let local = match plan.bindings[&binding] {
+                ResolvedBinding::Local(local) => local,
+                _ => unreachable!(),
+            };
+            let other_entity = f.prepared.scenes[&FrozenAssetKey {
+                asset: f.root,
+                pinned: None,
+            }]
+                .source
+                .scene
+                .roots[1];
+            plan.bindings.insert(
+                binding,
+                ResolvedBinding::Local(OwnerLocalSource {
+                    object: other_entity.into_raw(),
+                    ..local
+                }),
+            );
+            assert!(!statically_writes_camera(&program, &plan, entity));
+            let document = &f.prepared.scenes[&key].source.scene;
+            let component = *document.entities[&entity]
+                .components
+                .iter()
+                .find(|id| {
+                    matches!(
+                        document.components[id].kind,
+                        SceneComponentKind::Transform(_)
+                    )
+                })
+                .unwrap();
+            plan.bindings.insert(
+                binding,
+                ResolvedBinding::Local(OwnerLocalSource {
+                    kind: ObjectKind::Component,
+                    object: component.into_raw(),
+                    ..local
+                }),
+            );
+            let mut component_program = program.clone();
+            component_program.required_bindings.insert(
+                binding,
+                CompiledBindingRequirement::Local {
+                    object_kind: ObjectKind::Component,
+                },
+            );
+            assert!(!statically_writes_camera(&component_program, &plan, entity));
+            plan.bindings.insert(
+                binding,
+                ResolvedBinding::Local(OwnerLocalSource {
+                    owner: foreign,
+                    ..local
+                }),
+            );
+            assert!(!statically_writes_camera(&program, &plan, entity));
+        }
+        assert_eq!(f.session.state(), &before);
+        assert_eq!(f.session.history_state(), history);
+    });
+}
+#[test]
+fn camera_pose_preflight_reports_direct_write_conflict_before_runtime_start_and_allows_disabled_controller()
+ {
+    pollster::block_on(async {
+        let f = fixture_impl(true).await;
+        let key = FrozenAssetKey {
+            asset: f.root,
+            pinned: None,
+        };
+        let prefab_key = FrozenAssetKey {
+            asset: f.prefab,
+            pinned: None,
+        };
+        let entity = f.prepared.scenes[&key].source.scene.roots[0];
+        let before = f.session.state().clone();
+        let history = f.session.history_state();
+        let mut ids = SequenceIdGenerator::new(76_990_000);
+        let (program, plan, _) = direct_camera_writer(
+            &f.prepared.programs[&key],
+            &f.prepared.binding_plans[&key],
+            entity,
+            false,
+            &mut ids,
+        );
+        let mut prefab = scene_editor::PrefabProjectAdapter::new()
+            .decode(&f.prepared.frozen.assets[&prefab_key].bytes)
+            .unwrap();
+        let mut input = Arc::try_unwrap(f.prepared).ok().expect("unique input");
+        // Prefab remains a legal reusable definition: ordinary camera/controller, no main.
+        prefab
+            .scene
+            .add_component(
+                &mut ids,
+                f.entity,
+                SceneComponentKind::Camera {
+                    projection: CameraProjection::Perspective,
+                    field_of_view: 60.,
+                    orthographic_height: 10.,
+                    near: 0.1,
+                    far: 1000.,
+                },
+            )
+            .unwrap();
+        prefab
+            .scene
+            .add_component(
+                &mut ids,
+                f.entity,
+                SceneComponentKind::OrbitCameraController(Default::default()),
+            )
+            .unwrap();
+        assert!(prefab.scene.main_camera.is_none());
+        prefab.validate_metadata().unwrap();
+        prefab.validate().unwrap();
+        Arc::make_mut(&mut Arc::make_mut(input.scenes.get_mut(&prefab_key).unwrap()).source)
+            .scene = prefab.scene;
+        let mut host = RuntimeSceneHost::new(Arc::new(input));
+        assert!(host.validate_camera_pose_drivers().is_ok());
+        let input = Arc::get_mut(&mut host.input).unwrap();
+        input.programs.insert(key, Arc::new(program));
+        input.binding_plans.insert(key, plan);
+        let snapshot =
+            Arc::make_mut(&mut Arc::make_mut(input.scenes.get_mut(&key).unwrap()).source);
+        let camera = snapshot
+            .scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::Camera {
+                    projection: CameraProjection::Perspective,
+                    field_of_view: 60.,
+                    orthographic_height: 10.,
+                    near: 0.1,
+                    far: 1000.,
+                },
+            )
+            .unwrap();
+        let controller = snapshot
+            .scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::OrbitCameraController(Default::default()),
+            )
+            .unwrap();
+        snapshot.scene.set_main_camera(Some(camera)).unwrap();
+        snapshot.scene.validate_metadata().unwrap();
+        snapshot.scene.validate().unwrap();
+        let error = host.validate_camera_pose_drivers().unwrap_err();
+        assert!(
+            error.contains("相机控制器") && error.contains("蓝图 Transform"),
+            "{error}"
+        );
+        assert!(host.records.is_empty());
+        assert!(host.active.is_none());
+        let input = Arc::get_mut(&mut host.input).unwrap();
+        let snapshot =
+            Arc::make_mut(&mut Arc::make_mut(input.scenes.get_mut(&key).unwrap()).source);
+        if let SceneComponentKind::OrbitCameraController(value) =
+            &mut snapshot.scene.components.get_mut(&controller).unwrap().kind
+        {
+            value.enabled = false;
+        } else {
+            unreachable!()
+        }
+        snapshot.scene.validate_metadata().unwrap();
+        assert!(host.validate_camera_pose_drivers().is_ok());
+        assert!(host.records.is_empty());
+        assert_eq!(f.session.state(), &before);
+        assert_eq!(f.session.history_state(), history);
     });
 }

@@ -2,8 +2,9 @@
 
 当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
 Project Adapter、语义发现与编辑位于 [`scene_editor`](../../editor/scene/README.md)。
-默认 v1 格式和项目事务行为保留；显式迁移可采用[稳定材质绑定 v2](../../three_d/docs/material-bindings-v2.md)，
-需要项目 epoch 5。新格式的关系/复制/恢复与预览/编辑 UI 分批交付。
+当前唯一格式为 `cell-baseline-1` / schema 1，使用[当前稳定材质绑定](../../three_d/docs/material-bindings.md)。
+完整参数化几何、四灯、Camera 与控制器均属于当前基线，旧格式/转换/epoch 门禁已删除。
+[格式登记与相机运行合同](format-baseline.md)给出当前支持边界。
 
 > 状态：Scene 内核与单根 Prefab Definition 已实现；完整 Viewport、定义自动传播、嵌套/variant
 > 和 Unpack 仍是后续方向。当前格式/能力见[Prefab Definition](prefab-definition.md)。现有

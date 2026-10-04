@@ -39,7 +39,7 @@ async fn browser_fetch_deadline_covers_body_and_body_budget_is_enforced() {
         let config = HttpRemoteProjectConfig::new(&format!("http://127.0.0.1:18093/{prefix}/"))
             .unwrap()
             .with_timeout(Duration::from_millis(200))
-            .with_body_limits(1024, 64);
+            .with_body_limits(1024, 128);
         let gateway = HttpRemoteProjectGateway::new(config).unwrap();
         let result = gateway.list_projects().await;
         match expected {

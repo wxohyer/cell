@@ -221,7 +221,7 @@ fn demo_startup_adopts_saved_scene_without_replacing_an_open_project() {
 
 #[cfg(feature = "scene-demo")]
 #[test]
-fn material_controller_migrates_explicitly_edits_one_instance_and_preserves_history() {
+fn material_controller_edits_one_instance_and_preserves_history() {
     let temporary = tempfile::tempdir().unwrap();
     let mut controller = ProjectController::new();
     controller.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
@@ -245,30 +245,9 @@ fn material_controller_migrates_explicitly_edits_one_instance_and_preserves_hist
         .target
         .clone();
     assert_eq!(snapshot.scene.schema_version, 1);
+    assert_eq!(snapshot.scene.format_generation, db::CELL_FORMAT_GENERATION);
     controller.select_scene_entity(left);
-    let initial = controller.scene_set_material_binding(target.clone(), SceneMaterialValue::None);
-    let outcomes = drain_scene_tasks(&mut controller, initial);
-    assert!(outcomes.iter().any(|o| o.error_code.is_some()));
-    assert_eq!(scene_document(&controller, asset).schema_version, 1);
-    open_scene_for_test(&mut controller, asset);
-    let initial = controller.scene_enable_material_bindings();
-    let outcomes = drain_scene_tasks(&mut controller, initial);
-    assert!(
-        outcomes.iter().all(|o| o.error_code.is_none()),
-        "{outcomes:?}"
-    );
-    assert_eq!(
-        controller.scene_snapshot().unwrap().scene.schema_version,
-        cell_3d::document::SCENE_EFFECTS_SCHEMA_VERSION
-    );
     let revision = scene_revision(&controller);
-    assert!(
-        controller
-            .scene_enable_material_bindings()
-            .error_code
-            .is_none()
-    );
-    assert_eq!(scene_revision(&controller), revision);
     let options = controller.scene_material_options().unwrap();
     assert_eq!(options.len(), 2);
     let value = SceneMaterialValue::Material(cell_3d::asset::AssetRef {
@@ -545,7 +524,8 @@ fn scene_tool_invalid_preferences_fall_back_and_write_failures_are_visible() {
     let (_temporary, project, provider, mut controller) =
         browser_state_controller("ToolsInvalid", Duration::ZERO);
     for bytes in [
-        br#"{"schema_version":2,"state":{}}"#.to_vec(),
+        br#"{"schema_version":1,"state":{}}"#.to_vec(),
+        br#"{"format_generation":"cell-baseline-1","schema_id":"cell.scene-tool-state","schema_version":2,"state":{}}"#.to_vec(),
         br#"not json"#.to_vec(),
         vec![b' '; 16385],
     ] {
@@ -1861,7 +1841,15 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
         },
     });
     drain_scene_tasks(&mut controller, created);
-    let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+    let node = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|n| n.template == blueprint_editor::NodeTemplate::Text)
+        .unwrap()
+        .id;
 
     let opened = controller.open_document(project, ui_asset);
     drain_scene_tasks(&mut controller, opened);
@@ -2583,7 +2571,6 @@ fn already_published_edit_is_consumed_after_switch_without_selecting_in_the_wron
         key,
         label: "Published test".into(),
         select_created: true,
-        migration: None,
         result: Ok(Some(result)),
     });
     assert!(

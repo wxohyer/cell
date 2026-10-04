@@ -1,14 +1,17 @@
 (
+                format_generation: "cell-baseline-1",
+                schema_id: "cell.input_config",
+                schema_version: 1,
                 contexts: [(
                     name: "cell-editor-shortcuts",
                     priority: 1000,
                     enabled: true,
                     actions: [
-                        (name: "blueprint.canvas.pan_pixel_scroll", kind: axis2_d, bindings: [(type: "pointer_scroll", unit: "pixel", sensitivity: 1.0)]),
-                        (name: "blueprint.canvas.pan_trackpad", kind: axis2_d, bindings: [(type: "touchpad_swipe", sensitivity: 1.0)]),
-                        (name: "blueprint.canvas.zoom_wheel", kind: axis1_d, bindings: [(type: "pointer_scroll", unit: "line", sensitivity: 1.0)]),
-                        (name: "blueprint.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
-                        (name: "ui.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.pan_pixel_scroll", kind: axis2d, bindings: [(type: "pointer_scroll", unit: "pixel", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.pan_trackpad", kind: axis2d, bindings: [(type: "touchpad_swipe", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.zoom_wheel", kind: axis1d, bindings: [(type: "pointer_scroll", unit: "line", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.zoom_pinch", kind: axis1d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
+                        (name: "ui.canvas.zoom_pinch", kind: axis1d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
                         (name: "editor.confirm", bindings: [(type: "keyboard", key: "Enter")]),
                         (name: "editor.cancel", bindings: [(type: "keyboard", key: "Escape")]),
                         (name: "editor.delete", bindings: [(type: "keyboard", key: "Delete"), (type: "keyboard", key: "Backspace")]),

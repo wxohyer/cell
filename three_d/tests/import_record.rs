@@ -28,11 +28,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
-        Self::with_root_name(ROOT_NAME)
-    }
-
-    fn with_root_name(root_name: &str) -> Self {
+    fn source_fixture_with_root_name(root_name: &str) -> Self {
         let root = br#"{"asset":{"version":"2.0"},"scenes":[{"name":"default"},{"name":"selected"}],"scene":0}"#.to_vec();
         let dependency = vec![11, 13, 17, 19, 23, 29, 31, 37];
         let snapshot_digest = source_snapshot_digest([
@@ -65,7 +61,7 @@ impl Fixture {
             .map(|entry| (&entry.locator, &entry.source.object))
             .collect();
         let sidecar_bytes = serde_json::to_vec(&serde_json::json!({
-            "schema_id": "cell.gltf_sidecar", "schema_version": 1,
+            "format_generation":"cell-baseline-1", "schema_id": "cell.gltf_sidecar", "schema_version": 1,
             "snapshot_digest": snapshot_digest, "project_namespace": "fixture-package",
             "entries": entries,
         }))
@@ -161,10 +157,11 @@ impl Fixture {
             output_blobs: blocks.len() as u64,
         };
         let draft = ImportRecordDraft {
+            format_generation: cell_3d::FORMAT_GENERATION.into(),
             schema_id: "cell.import_record_draft".into(),
             schema_version: 1,
             recipe: ImportRecipe {
-                format: "gltf.static.v1".into(),
+                format: "gltf.static.v2".into(),
                 root_name: root_name.into(),
                 selected_scene: 1,
                 snapshot_digest,
@@ -175,7 +172,7 @@ impl Fixture {
             importer: ImporterIdentity {
                 name: "fixture.converter".into(),
                 version: "1.0".into(),
-                profile: "gltf.static.v1".into(),
+                profile: "cell.static-gltf-v2".into(),
             },
             objects,
             warnings: vec![],
@@ -193,8 +190,12 @@ impl Fixture {
         self.draft.resolve(&self.bindings).unwrap()
     }
 
-    fn v2() -> Self {
-        let mut fixture = Self::new();
+    fn new() -> Self {
+        Self::with_root_name(ROOT_NAME)
+    }
+
+    fn with_root_name(root_name: &str) -> Self {
+        let mut fixture = Self::source_fixture_with_root_name(root_name);
         fixture.draft.recipe.format = "gltf.static.v2".into();
         fixture.draft.importer.profile = "cell.static-gltf-v2".into();
         fixture.draft.recipe.sidecar.extend([
@@ -231,7 +232,7 @@ impl Fixture {
             .map(|entry| (&entry.locator, &entry.source.object))
             .collect();
         let bytes = serde_json::to_vec(&serde_json::json!({
-            "schema_id": "cell.gltf_sidecar", "schema_version": 2,
+            "format_generation":"cell-baseline-1", "schema_id": "cell.gltf_sidecar", "schema_version": 1,
             "snapshot_digest": fixture.draft.recipe.snapshot_digest,
             "project_namespace": "fixture-package", "entries": entries,
         }))
@@ -291,22 +292,8 @@ fn update_target(
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_records() {
-    let old = Fixture::new();
-    let old_bytes = old.record().encode().unwrap();
-    assert_eq!(
-        ImportRecord::decode(&old_bytes).unwrap().encode().unwrap(),
-        old_bytes
-    );
-    assert!(
-        old.draft
-            .recipe
-            .sidecar
-            .iter()
-            .all(|entry| !entry.locator.starts_with("generated/prefab/"))
-    );
-
-    let fixture = Fixture::v2();
+fn current_records_pin_distinct_model_and_generated_prefab() {
+    let fixture = Fixture::new();
     let record = fixture.record();
     assert_eq!(record.recipe.format, "gltf.static.v2");
     assert_eq!(record.report.importer.profile, "cell.static-gltf-v2");
@@ -332,7 +319,7 @@ fn v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_record
     );
     let retained: serde_json::Value =
         serde_json::from_slice(&fixture.payloads["source/sidecar"]).unwrap();
-    assert_eq!(retained["schema_version"], 2);
+    assert_eq!(retained["schema_version"], 1);
     assert!(retained["entries"]["generated/prefab/scene/0"].is_object());
     assert!(retained["entries"]["generated/prefab/scene/1"].is_object());
     record
@@ -350,8 +337,8 @@ fn v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_record
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v2_requires_the_selected_scene_model_and_generated_prefab_outcomes() {
-    let fixture = Fixture::v2();
+fn current_requires_the_selected_scene_model_and_generated_prefab_outcomes() {
+    let fixture = Fixture::new();
     let mut profile = fixture.record();
     profile.report.importer.profile = "cell.static-gltf-v1".into();
     assert!(profile.validate().is_err());
@@ -391,8 +378,8 @@ fn v2_requires_the_selected_scene_model_and_generated_prefab_outcomes() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v2_root_targets_must_be_distinct_assets_and_have_pinned_baselines() {
-    let fixture = Fixture::v2();
+fn current_root_targets_must_be_distinct_assets_and_have_pinned_baselines() {
+    let fixture = Fixture::new();
     for identity in [
         source("selected-scene"),
         source("generated-selected-prefab"),
@@ -429,8 +416,8 @@ fn v2_root_targets_must_be_distinct_assets_and_have_pinned_baselines() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v2_generated_prefab_outcome_cannot_claim_lossy_fidelity() {
-    let fixture = Fixture::v2();
+fn current_generated_prefab_outcome_cannot_claim_lossy_fidelity() {
+    let fixture = Fixture::new();
     let mut lossy = fixture.record();
     let outcome = lossy
         .report
@@ -456,7 +443,10 @@ fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baselin
     let from_compact = ImportRecordDraft::decode(&compact_draft).unwrap();
     assert_eq!(from_compact, fixture.draft);
     let encoded_draft = from_compact.encode().unwrap();
-    assert!(encoded_draft.starts_with(b"{\n  \"schema_id\": "));
+    assert!(
+        encoded_draft
+            .starts_with(b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": ")
+    );
     assert_eq!(encoded_draft.last(), Some(&b'}'));
     assert_eq!(
         encoded_draft,
@@ -470,7 +460,9 @@ fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baselin
     let from_compact = ImportRecord::decode(&compact).unwrap();
     assert_eq!(from_compact, record);
     let encoded = from_compact.encode().unwrap();
-    assert!(encoded.starts_with(b"{\n  \"schema_id\": "));
+    assert!(
+        encoded.starts_with(b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": ")
+    );
     assert_eq!(encoded.last(), Some(&b'}'));
     assert_eq!(encoded, serde_json::to_vec_pretty(&record).unwrap());
     let reopened = ImportRecord::decode(&encoded).unwrap();
@@ -478,8 +470,8 @@ fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baselin
     assert_eq!(reopened.encode().unwrap(), encoded);
     assert_eq!(reopened.recipe.selected_scene, 1);
     assert_eq!(reopened.recipe.root_name, ROOT_NAME);
-    assert_eq!(reopened.source_map.mappings.len(), 3);
-    assert_eq!(reopened.report.statistics.output_assets, 2);
+    assert_eq!(reopened.source_map.mappings.len(), 4);
+    assert_eq!(reopened.report.statistics.output_assets, 3);
     for reference in reopened.references() {
         assert!(reference.revision.is_some());
         assert!(
@@ -491,7 +483,7 @@ fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baselin
     }
     assert_eq!(
         reopened.references().len(),
-        2,
+        3,
         "several local objects share one pinned model baseline"
     );
     let manifest: Vec<_> = reopened
@@ -769,4 +761,46 @@ fn wire_records_reject_unknown_fields_schemas_and_oversized_descriptors() {
     let oversized = vec![b' '; MAX_DESCRIPTOR_BYTES + 1];
     assert!(ImportRecord::decode(&oversized).is_err());
     assert!(ImportRecordDraft::decode(&oversized).is_err());
+}
+
+#[test]
+fn current_record_and_draft_reject_old_generation_and_old_static_recipe() {
+    let fixture = Fixture::new();
+    for original in [
+        serde_json::to_value(fixture.record()).unwrap(),
+        serde_json::to_value(&fixture.draft).unwrap(),
+    ] {
+        let mut old = original.clone();
+        old.as_object_mut().unwrap().remove("format_generation");
+        let bytes = serde_json::to_vec(&old).unwrap();
+        assert!(ImportRecord::decode(&bytes).is_err());
+        assert!(ImportRecordDraft::decode(&bytes).is_err());
+        let mut wrong = original;
+        wrong["format_generation"] = "old".into();
+        let bytes = serde_json::to_vec(&wrong).unwrap();
+        assert!(ImportRecord::decode(&bytes).is_err());
+        assert!(ImportRecordDraft::decode(&bytes).is_err());
+    }
+    let mut old = fixture.draft.clone();
+    old.recipe.format = "gltf.static.v1".into();
+    assert!(old.resolve(&fixture.bindings).is_err());
+    for (recipe, profile) in [
+        ("gltf.static.v2", "cell.static-gltf-v2"),
+        ("gltf.static.v2", "cell.gltf-punctual-v1"),
+        ("gltf.animated.v1", "cell.gltf-animated-v1"),
+        ("gltf.animated.v1", "cell.gltf-animated-punctual-v1"),
+    ] {
+        let mut current = fixture.draft.clone();
+        current.recipe.format = recipe.into();
+        current.importer.profile = profile.into();
+        current
+            .resolve(&fixture.bindings)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+    let mut unknown = fixture.draft.clone();
+    unknown.recipe.format = "gltf.animated.v1".into();
+    unknown.importer.profile = "cell.gltf-animated-unknown".into();
+    assert!(unknown.resolve(&fixture.bindings).is_err());
 }

@@ -2,8 +2,7 @@ use super::*;
 fn refreshing_ui5() -> (RuntimeUiHost, ApplicationRun, UiNodeId, UiNodeId) {
     use ui_editor::layout_document::{LayoutDocument, UiLayoutNode};
     let registry = WidgetFactoryRegistry::default();
-    let mut document =
-        LayoutDocument::new_resource_document("live control", UiLayoutNode::new("OverlayPanel"));
+    let mut document = LayoutDocument::new("live control", UiLayoutNode::new("OverlayPanel"));
     let root = document.root;
     let mut nodes = Vec::new();
     for (index, (tag, text, left)) in [
@@ -43,9 +42,7 @@ fn refreshing_ui5() -> (RuntimeUiHost, ApplicationRun, UiNodeId, UiNodeId) {
                 .unwrap(),
         );
     }
-    let bytes = UiProjectAdapter::composition_authoring()
-        .encode_layout(&document)
-        .unwrap();
+    let bytes = UiProjectAdapter::new().encode_layout(&document).unwrap();
     let mut ids = SystemIdGenerator;
     let project = ids.generate();
     let asset = ids.generate();

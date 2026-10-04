@@ -23,7 +23,7 @@ fn action(
 
 #[test]
 fn ui_fragment_actions_are_headless_and_reject_stale_foreign_and_ambiguous_requests() {
-    let adapter = UiProjectAdapter::layout_authoring();
+    let adapter = UiProjectAdapter::new();
     let registry = WidgetFactoryRegistry::default();
     let budget = LayoutBudget::default();
     let mut ids = SequenceIdGenerator::new(300);
@@ -120,10 +120,10 @@ fn ui_fragment_actions_are_headless_and_reject_stale_foreign_and_ambiguous_reque
 }
 
 #[test]
-fn ui_fragment_discovery_preserves_legacy_paste_without_advertising_batch_duplicate() {
+fn ui_fragment_discovery_advertises_paste_and_batch_duplicate() {
     for operation in ["ui.widget_paste", "ui.widget_duplicate"] {
         assert!(
-            UiProjectAdapter::layout_authoring()
+            UiProjectAdapter::new()
                 .operation_schema()
                 .unwrap()
                 .operations
@@ -137,7 +137,7 @@ fn ui_fragment_discovery_preserves_legacy_paste_without_advertising_batch_duplic
                 .operations
                 .iter()
                 .any(|item| item.action.operation.as_str() == operation),
-            operation == "ui.widget_paste"
+            true
         );
     }
 }

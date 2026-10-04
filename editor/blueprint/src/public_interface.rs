@@ -49,7 +49,7 @@ pub fn validate_interface_imports_parts<R, L>(
     validate_interface_imports_parts_checked(definition, slot, descriptors, reference, false)
 }
 /// Only a real resolved Shared attachment uses declaration-source templates.
-/// Legacy and ordinary concrete imports retain complete endpoint equality.
+/// Concrete imports require complete endpoint equality.
 pub fn validate_interface_imports_template_parts<R, L>(
     definition: &BlueprintDefinition,
     slot: &BehaviorSlot<R, L>,
@@ -485,10 +485,7 @@ pub fn enrich_public_interface_query(
             definition: definition.id,
             export: export.id,
         };
-        match public_interface_signature(definition, qualified).and_then(|signature| {
-            signature.validate_legacy()?;
-            Ok(signature)
-        }) {
+        match public_interface_signature(definition, qualified) {
             Ok(signature) => {
                 node.properties.insert(
                     name("behavior.public_state"),

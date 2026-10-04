@@ -16,7 +16,10 @@ use crate::{
     image_decode::ImageRaster,
 };
 
-const VERSION: u32 = 1;
+pub const THUMBNAIL_CACHE_SCHEMA_VERSION: u32 = 1;
+const VERSION: u32 = THUMBNAIL_CACHE_SCHEMA_VERSION;
+const INDEX_SCHEMA_ID: &str = "cell.thumbnail_index";
+const OBJECT_SCHEMA_ID: &str = "cell.thumbnail_object";
 const GENERATOR: u32 = 1;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_DEPENDENCIES: usize = 256;
@@ -61,7 +64,10 @@ impl CacheLimits {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Index {
+    format_generation: String,
+    schema_id: String,
     version: u32,
     generator: u32,
     project: String,
@@ -72,7 +78,10 @@ struct Index {
     content_key: String,
 }
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ObjectHeader {
+    format_generation: String,
+    schema_id: String,
     version: u32,
     content_key: String,
     width: u32,
@@ -84,18 +93,18 @@ fn digest(bytes: impl AsRef<[u8]>) -> String {
 }
 fn index_path(key: ThumbnailIdentity) -> Result<VirtualPath, StorageError> {
     let name = digest(format!(
-        "cell.thumbnail.index.v1:{}:{}:{}:{}",
+        "cell-baseline-1.thumbnail.index.v1:{}:{}:{}:{}",
         key.project, key.asset, key.revision, key.profile
     ));
     VirtualPath::new(
         StorageScheme::Cache,
-        format!("thumbnails/v1/index/{name}.json"),
+        format!("thumbnails/cell-baseline-1/v1/index/{name}.json"),
     )
 }
 fn object_path(key: &str) -> Result<VirtualPath, StorageError> {
     VirtualPath::new(
         StorageScheme::Cache,
-        format!("thumbnails/v1/objects/{key}.cthumb"),
+        format!("thumbnails/cell-baseline-1/v1/objects/{key}.cthumb"),
     )
 }
 fn invalid(operation: &'static str, message: impl ToString) -> StorageError {
@@ -106,7 +115,7 @@ fn invalid(operation: &'static str, message: impl ToString) -> StorageError {
 }
 fn content_key(identity: ThumbnailIdentity, dependencies: &[(String, String)]) -> String {
     let mut value = format!(
-        "cell.thumbnail.rgba.v1:{}:{}:{}:{}:{}:{}",
+        "cell-baseline-1.thumbnail.rgba.v1:{}:{}:{}:{}:{}:{}",
         VERSION, GENERATOR, identity.project, identity.asset, identity.revision, identity.profile
     );
     for (asset, revision) in dependencies {
@@ -165,7 +174,9 @@ pub async fn load<S: AsyncStorage + ?Sized>(
     let Ok(index) = serde_json::from_slice::<Index>(&index_bytes) else {
         return Ok(None);
     };
-    if index.version != VERSION
+    if index.format_generation != db::CELL_FORMAT_GENERATION
+        || index.schema_id != INDEX_SCHEMA_ID
+        || index.version != VERSION
         || index.generator != GENERATOR
         || index.project != identity.project.to_string()
         || index.asset != identity.asset.to_string()
@@ -214,7 +225,9 @@ pub async fn load<S: AsyncStorage + ?Sized>(
         return Ok(None);
     };
     let pixels = &bytes[4 + len..];
-    if header.version != VERSION
+    if header.format_generation != db::CELL_FORMAT_GENERATION
+        || header.schema_id != OBJECT_SCHEMA_ID
+        || header.version != VERSION
         || header.content_key != index.content_key
         || header.pixel_hash != digest(pixels)
     {
@@ -257,6 +270,8 @@ pub async fn save<S: AsyncStorage + ?Sized>(
         .collect();
     let content_key = content_key(identity, &dependencies);
     let header = ObjectHeader {
+        format_generation: db::CELL_FORMAT_GENERATION.into(),
+        schema_id: OBJECT_SCHEMA_ID.into(),
         version: VERSION,
         content_key: content_key.clone(),
         width: raster.width,
@@ -272,6 +287,8 @@ pub async fn save<S: AsyncStorage + ?Sized>(
         .write_atomic_async(&object_path(&content_key)?, &object, context)
         .await?;
     let index = Index {
+        format_generation: db::CELL_FORMAT_GENERATION.into(),
+        schema_id: INDEX_SCHEMA_ID.into(),
         version: VERSION,
         generator: GENERATOR,
         project: identity.project.to_string(),
@@ -295,7 +312,10 @@ async fn prune<S: AsyncStorage + ?Sized>(
     store: &S,
     limits: CacheLimits,
 ) -> Result<(), StorageError> {
-    let objects = VirtualPath::new(StorageScheme::Cache, "thumbnails/v1/objects")?;
+    let objects = VirtualPath::new(
+        StorageScheme::Cache,
+        "thumbnails/cell-baseline-1/v1/objects",
+    )?;
     let mut entries = match store.list_async(&objects).await {
         Ok(value) => value
             .into_iter()
@@ -318,7 +338,7 @@ async fn prune<S: AsyncStorage + ?Sized>(
         bytes = bytes.saturating_sub(entry.len);
         count -= 1;
     }
-    let indices = VirtualPath::new(StorageScheme::Cache, "thumbnails/v1/index")?;
+    let indices = VirtualPath::new(StorageScheme::Cache, "thumbnails/cell-baseline-1/v1/index")?;
     let mut entries = match store.list_async(&indices).await {
         Ok(value) => value
             .into_iter()
@@ -476,6 +496,119 @@ mod tests {
     }
 
     #[test]
+    fn index_and_object_headers_reject_missing_wrong_and_future_identity_without_writes() {
+        pollster::block_on(async {
+            let (identity, catalog, _, _) = fixture();
+            let store = MemoryStorage::default();
+            let ctx = OperationContext::default();
+            save(
+                &store,
+                identity,
+                &BTreeMap::new(),
+                &raster(),
+                &ctx,
+                CacheLimits::NATIVE,
+            )
+            .await
+            .unwrap();
+            let ip = index_path(identity).unwrap();
+            let index = store.read_async(&ip, &ctx).await.unwrap();
+            let decoded: Index = serde_json::from_slice(&index).unwrap();
+            let op = object_path(&decoded.content_key).unwrap();
+            let object = store.read_async(&op, &ctx).await.unwrap();
+            for is_index in [true, false] {
+                let header_len = u32::from_le_bytes(object[..4].try_into().unwrap()) as usize;
+                let header = if is_index {
+                    serde_json::from_slice::<serde_json::Value>(&index).unwrap()
+                } else {
+                    serde_json::from_slice(&object[4..4 + header_len]).unwrap()
+                };
+                let mut invalid = Vec::new();
+                for field in ["format_generation", "schema_id", "version"] {
+                    let mut value = header.clone();
+                    value.as_object_mut().unwrap().remove(field);
+                    invalid.push(value);
+                }
+                for (field, value) in [
+                    ("format_generation", serde_json::json!("old")),
+                    (
+                        "schema_id",
+                        serde_json::json!(if is_index {
+                            OBJECT_SCHEMA_ID
+                        } else {
+                            INDEX_SCHEMA_ID
+                        }),
+                    ),
+                    ("version", serde_json::json!(2)),
+                ] {
+                    let mut value_header = header.clone();
+                    value_header[field] = value;
+                    invalid.push(value_header);
+                }
+                for value in invalid {
+                    let json = serde_json::to_vec(&value).unwrap();
+                    let bad = if is_index {
+                        json
+                    } else {
+                        let mut result = (json.len() as u32).to_le_bytes().to_vec();
+                        result.extend(json);
+                        result.extend(&object[4 + header_len..]);
+                        result
+                    };
+                    let path = if is_index { &ip } else { &op };
+                    store.write_atomic_async(path, &bad, &ctx).await.unwrap();
+                    assert!(
+                        load(&store, identity, &catalog, &ctx)
+                            .await
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert_eq!(store.read_async(path, &ctx).await.unwrap(), bad);
+                }
+                store.write_atomic_async(&ip, &index, &ctx).await.unwrap();
+                store.write_atomic_async(&op, &object, &ctx).await.unwrap();
+            }
+            assert!(
+                load(&store, identity, &catalog, &ctx)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        });
+    }
+    #[test]
+    fn old_thumbnail_namespace_is_never_read_or_removed_by_current_cache() {
+        pollster::block_on(async {
+            let (identity, catalog, _, _) = fixture();
+            let store = MemoryStorage::default();
+            let ctx = OperationContext::default();
+            let old =
+                VirtualPath::new(StorageScheme::Cache, "thumbnails/v1/index/old.json").unwrap();
+            store
+                .write_atomic_async(&old, b"old-cache", &ctx)
+                .await
+                .unwrap();
+            assert!(
+                load(&store, identity, &catalog, &ctx)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            save(
+                &store,
+                identity,
+                &BTreeMap::new(),
+                &raster(),
+                &ctx,
+                CacheLimits::NATIVE,
+            )
+            .await
+            .unwrap();
+            assert_eq!(store.read_async(&old, &ctx).await.unwrap(), b"old-cache");
+        });
+    }
+
+    #[test]
     fn generator_version_mismatch_is_a_cache_miss() {
         pollster::block_on(async {
             let (identity, catalog, dependency, dep_revision) = fixture();
@@ -544,7 +677,10 @@ mod tests {
             .await
             .unwrap();
             prune(&store, limits).await.unwrap();
-            for path in ["thumbnails/v1/objects", "thumbnails/v1/index"] {
+            for path in [
+                "thumbnails/cell-baseline-1/v1/objects",
+                "thumbnails/cell-baseline-1/v1/index",
+            ] {
                 let entries = store
                     .list_async(&VirtualPath::new(StorageScheme::Cache, path).unwrap())
                     .await
@@ -598,8 +734,8 @@ mod tests {
                     .as_ref(),
                 raster().pixels.as_ref()
             );
-            assert!(root.join("thumbnails/v1/index").is_dir());
-            assert!(root.join("thumbnails/v1/objects").is_dir());
+            assert!(root.join("thumbnails/cell-baseline-1/v1/index").is_dir());
+            assert!(root.join("thumbnails/cell-baseline-1/v1/objects").is_dir());
         });
     }
 }

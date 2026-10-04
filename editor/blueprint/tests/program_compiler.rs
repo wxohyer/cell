@@ -1,8 +1,11 @@
+#[path = "support/current.rs"]
+mod current;
 use blueprint::*;
 use blueprint_definition::NodeId as AuthorNodeId;
 use blueprint_definition::NodeTemplate as T;
 use blueprint_editor::*;
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+use current::*;
 use std::{collections::BTreeMap, sync::Arc};
 fn fixture() -> (SequenceIdGenerator, BlueprintDefinition, SourceOwner) {
     let mut ids = SequenceIdGenerator::new(810_000);
@@ -71,9 +74,43 @@ fn compile(
     owner: SourceOwner,
     module: CompileModuleKind,
 ) -> Result<CompiledProgram, ProgramCompileError> {
+    let mut authored = def.clone();
+    if let CompileModuleKind::Blueprint { main_graph } = module {
+        if authored.handlers.is_empty()
+            && !authored
+                .interfaces
+                .iter()
+                .any(|i| i.graph == Some(main_graph))
+        {
+            if let Some(entry) = authored
+                .graph(main_graph)
+                .and_then(|g| g.nodes.iter().find(|n| n.template == T::BeginPlay))
+                .map(|n| n.id)
+            {
+                let mut ids = SequenceIdGenerator::new(89_910_000);
+                let event = ids.generate();
+                authored.main_event_graph = Some(main_graph);
+                authored.events.push(EventDeclaration {
+                    id: event,
+                    name: "Ready fixture".into(),
+                    parameters: vec![],
+                    host_event: Some("blueprint.ready".into()),
+                    entry: Some(entry),
+                });
+                authored.handlers.push(EventHandlerDeclaration {
+                    id: ids.generate(),
+                    event,
+                    graph: main_graph,
+                    entry,
+                    target: None,
+                    host_event: "blueprint.ready".into(),
+                });
+            }
+        }
+    }
     compile_program(CompileProgramInput {
         owner,
-        definition: def,
+        definition: &authored,
         initial_values: &BTreeMap::new(),
         bindings: &BTreeMap::new(),
         host_specs: &builtin_operation_specs(),
@@ -109,6 +146,7 @@ fn formal_widget_handler_fixture() -> (
         name: "Activate".into(),
         parameters: vec![],
     });
+    definition.main_event_graph = Some(graph);
     definition.handlers.push(EventHandlerDeclaration {
         id: ids.generate(),
         event,
@@ -273,7 +311,7 @@ fn formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contra
 }
 
 #[test]
-fn legacy_ui_targeted_handler_still_requires_resolved_binding_with_exact_owner_and_kind() {
+fn concrete_ui_targeted_handler_requires_resolved_binding_with_exact_owner_and_kind() {
     let (definition, owner, _, binding) = formal_widget_handler_fixture();
     let compile = |bindings: &BTreeMap<BindingId, CompiledBinding>| {
         compile_program(CompileProgramInput {
@@ -497,6 +535,23 @@ fn partial_transform_presets_create_one_candidate_and_preserve_live_other_compon
             .unwrap();
         value.property = NodeProperty::Vector([10., 20., 30.]);
         wire(&mut next.definition, graph, entry, "then", setter, "exec");
+        let event = ids.generate();
+        next.definition.main_event_graph = Some(graph);
+        next.definition.events.push(EventDeclaration {
+            id: event,
+            name: "Ready".into(),
+            parameters: vec![],
+            host_event: Some("blueprint.ready".into()),
+            entry: Some(entry),
+        });
+        next.definition.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph,
+            entry,
+            target: None,
+            host_event: "blueprint.ready".into(),
+        });
         let program = Arc::new(
             compile_program(CompileProgramInput {
                 owner,
@@ -690,14 +745,21 @@ fn two_event_entries_compile_and_execute_shared_instance_counter_with_full_sourc
         data_type: PinType::Number,
         default: AuthorValue::Number(0.),
     });
+    let g = ids.generate();
+    def.graphs.push(GraphDefinition {
+        locals: vec![],
+        id: g,
+        name: "Events".into(),
+        data: GraphData::default(),
+    });
+    def.main_event_graph = Some(g);
     for index in 0..2 {
-        let g = ids.generate();
-        def.graphs.push(GraphDefinition {
+        /* def.graphs.push(GraphDefinition {
             locals: Vec::new(),
             id: g,
             name: format!("event{index}"),
             data: GraphData::default(),
-        });
+        }); */
         let event = ids.generate();
         def.events.push(EventDeclaration {
             host_event: None,
@@ -731,6 +793,7 @@ fn two_event_entries_compile_and_execute_shared_instance_counter_with_full_sourc
         wire(&mut def, g, get, "out", add_node, "a");
         wire(&mut def, g, one, "value", add_node, "b");
         wire(&mut def, g, add_node, "result", set, "value");
+        def.main_event_graph = Some(g);
         def.handlers.push(EventHandlerDeclaration {
             id: ids.generate(),
             event,
@@ -847,6 +910,7 @@ fn shared_event_parameter_fixture() -> (
         data_type: PinType::Number,
         default: AuthorValue::Number(0.),
     });
+    def.main_event_graph = Some(graph);
     let port = ids.generate();
     for index in 0..2 {
         let event = ids.generate();
@@ -1085,7 +1149,7 @@ fn shared_graph_unconnected_parameter_does_not_block_an_unrelated_event() {
     assert_eq!(def, before);
 }
 #[test]
-fn incomplete_program_is_saveable_but_not_executable_and_new_floor_is_nine() {
+fn incomplete_program_is_saveable_but_not_executable() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
@@ -1097,50 +1161,28 @@ fn incomplete_program_is_saveable_but_not_executable_and_new_floor_is_nine() {
     add(&mut ids, &mut def, g, T::BeginPlay);
     let node = add(&mut ids, &mut def, g, T::GetVariable);
     def.validate(Default::default()).unwrap();
-    assert_eq!(required_behavior_epoch(&def), 9);
+
     assert!(
         compile(&def, owner, CompileModuleKind::Blueprint { main_graph: g })
             .unwrap_err()
             .message
             .contains("no selected")
     );
-    let document = StandaloneBlueprintDocument {
-        schema_version: 3,
+    let document = AuthorProgramFixture {
+        slot_id: cell_id::SystemIdGenerator.generate(),
+        schema_version: 1,
         behavior: EmbeddedBehavior {
             definition: def.clone(),
             slot: BehaviorSlot::default(),
         },
         main_graph: g,
-        legacy_view: None,
     };
-    let bytes = encode_definition(&document).unwrap();
-    assert_eq!(decode_definition(&bytes).unwrap(), document);
-    assert_eq!(
-        BlueprintProjectAdapter::definition_authoring().minimum_project_epoch(),
-        9
-    );
+    let bytes = fixture_encode(&document).unwrap();
+    assert_eq!(fixture_decode(&bytes).unwrap(), document);
+
     def.graphs[0].data.nodes.retain(|n| n.id != node);
-    assert_eq!(required_behavior_epoch(&def), 8);
 }
-#[test]
-fn old_schema_and_legacy_startup_labels_preserve_author_bytes() {
-    let (mut ids, _, owner) = fixture();
-    let adapter = BlueprintProjectAdapter::new();
-    let asset = db::AssetId::from_raw(owner.resource);
-    let bytes = adapter.create_document(asset).unwrap();
-    let mut editor = adapter.decode(&bytes).unwrap();
-    editor.add_node(T::BeginPlay, math::Vec2::ZERO);
-    let before = adapter.encode(&editor).unwrap();
-    let program = compile_legacy_program(owner.project, owner.resource, &editor).unwrap();
-    assert_eq!(program.startup.len(), 1);
-    assert_eq!(adapter.encode(&editor).unwrap(), before);
-    assert!(
-        NodeTemplate::LEGACY_ALL
-            .iter()
-            .all(|t| !t.requires_definition_context())
-    );
-    let _: cell_id::CellId = ids.next_raw();
-}
+
 #[test]
 fn functions_reject_transitive_waits_and_recursive_calls() {
     let (mut ids, mut def, owner) = fixture();
@@ -1254,7 +1296,6 @@ fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
     assert_eq!(runtime.outputs.len(), 24);
     assert_eq!(program.sources.pins.len(), 24);
 }
-use cell_project::ProjectDomainAdapter;
 #[test]
 fn function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_ports() {
     let (mut ids, mut def, owner) = fixture();
@@ -1331,7 +1372,7 @@ fn function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_
     assert_eq!(outputs[&output_b], Value::Str("Hello Cell".into()));
 }
 #[test]
-fn legacy_writer_and_fragment_reject_implicit_program_symbol_transfer() {
+fn current_program_and_fragment_reject_incomplete_symbol_transfer() {
     let (mut ids, mut def, _) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
@@ -1410,7 +1451,7 @@ fn legacy_writer_and_fragment_reject_implicit_program_symbol_transfer() {
     );
 }
 #[test]
-fn all_templates_roundtrip_as_definition_preserving_legacy_static_pin_encoding() {
+fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
     let (mut ids, mut def, _) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
@@ -1422,81 +1463,27 @@ fn all_templates_roundtrip_as_definition_preserving_legacy_static_pin_encoding()
     for template in T::ALL {
         add(&mut ids, &mut def, g, template);
     }
-    let mut legacy_def = def.clone();
-    legacy_def.graphs[0].data.nodes.retain(|node| {
-        !matches!(
-            node.property,
-            NodeProperty::Collection(_) | NodeProperty::Local(_)
-        )
-    });
-    let legacy = StandaloneBlueprintDocument {
-        schema_version: 3,
-        behavior: EmbeddedBehavior {
-            definition: legacy_def,
-            slot: BehaviorSlot::default(),
-        },
-        main_graph: g,
-        legacy_view: None,
-    };
-    let legacy_bytes = encode_definition(&legacy).unwrap();
-    assert_eq!(decode_definition(&legacy_bytes).unwrap(), legacy);
-    assert_eq!(
-        encode_definition(&decode_definition(&legacy_bytes).unwrap()).unwrap(),
-        legacy_bytes,
-        "ordinary old format save must not upgrade or alter bytes"
-    );
-    let json: serde_json::Value = serde_json::from_slice(&legacy_bytes).unwrap();
-    let nodes = json["behavior"]["definition"]["graphs"][0]["data"]["nodes"]
-        .as_array()
-        .unwrap();
-    for node in nodes.iter().take(T::LEGACY_ALL.len()) {
-        assert!(node.get("dynamic_pins").is_none());
-    }
-    assert_eq!(
-        BlueprintProjectAdapter::definition_authoring()
-            .minimum_document_epoch(&legacy_bytes)
-            .unwrap(),
-        10
-    );
-    let illegal = StandaloneBlueprintDocument {
-        behavior: EmbeddedBehavior {
-            definition: def.clone(),
-            slot: BehaviorSlot::default(),
-        },
-        ..legacy
-    };
-    assert!(
-        encode_definition(&illegal)
-            .unwrap_err()
-            .message
-            .contains("NeedsMigration")
-    );
-    let modern = BlueprintProgramDocument {
-        schema_version: 4,
+    let program = BlueprintProgramDocument {
+        format_generation: "cell-baseline-1".into(),
+        schema_id: "cell.blueprint_program".into(),
+        schema_version: 1,
         attachment: BehaviorAttachment {
             slot_id: ids.generate(),
             source: BehaviorSource::Inline { definition: def },
             slot: BehaviorSlot::default(),
         },
         main_graph: g,
-        legacy_view: None,
     };
-    let bytes = encode_program(&modern).unwrap();
-    assert_eq!(decode_program(&bytes).unwrap(), modern);
+    let bytes = encode_program(&program).unwrap();
+    assert_eq!(decode_program(&bytes).unwrap(), program);
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let nodes = json["attachment"]["source"]["definition"]["graphs"][0]["data"]["nodes"]
         .as_array()
         .unwrap();
     assert_eq!(nodes.len(), T::ALL.len());
-    for node in nodes.iter().take(T::LEGACY_ALL.len()) {
+    for node in nodes.iter().take(T::BASIC_ALL.len()) {
         assert!(node.get("dynamic_pins").is_none());
     }
-    assert_eq!(
-        BlueprintProjectAdapter::reuse_authoring()
-            .minimum_document_epoch(&bytes)
-            .unwrap(),
-        11
-    );
 }
 
 #[test]
@@ -1639,56 +1626,6 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
     );
 }
 #[test]
-fn explicit_ready_in_other_graph_supersedes_empty_legacy_main_startup() {
-    let (mut ids, mut def, owner) = fixture();
-    let main = ids.generate();
-    let ready = ids.generate();
-    for g in [main, ready] {
-        def.graphs.push(GraphDefinition {
-            locals: Vec::new(),
-            id: g,
-            name: g.to_string(),
-            data: GraphData::default(),
-        });
-    }
-    let event = ids.generate();
-    def.events.push(EventDeclaration {
-        host_event: None,
-        entry: None,
-        id: event,
-        name: "ready".into(),
-        parameters: vec![],
-    });
-    let entry = add(&mut ids, &mut def, ready, T::BeginPlay);
-    let handler = ids.generate();
-    def.handlers.push(EventHandlerDeclaration {
-        id: handler,
-        event,
-        graph: ready,
-        entry,
-        target: None,
-        host_event: "blueprint.ready".into(),
-    });
-    let program = compile(
-        &def,
-        owner,
-        CompileModuleKind::Blueprint { main_graph: main },
-    )
-    .unwrap();
-    assert_eq!(program.startup, vec![EntryKey::Handler(handler)]);
-    def.handlers.clear();
-    assert!(
-        compile(
-            &def,
-            owner,
-            CompileModuleKind::Blueprint { main_graph: main }
-        )
-        .unwrap_err()
-        .message
-        .contains("exactly one BeginPlay")
-    );
-}
-#[test]
 fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped_geometry() {
     let (mut ids, mut def, _) = fixture();
     let callee = ids.generate();
@@ -1769,18 +1706,18 @@ fn nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow
             kind,
         });
         def.validate(Default::default()).unwrap();
-        let document = StandaloneBlueprintDocument {
-            schema_version: 3,
+        let document = AuthorProgramFixture {
+            slot_id: cell_id::SystemIdGenerator.generate(),
+            schema_version: 1,
             behavior: EmbeddedBehavior {
                 definition: def.clone(),
                 slot: BehaviorSlot::default(),
             },
             main_graph: g,
-            legacy_view: None,
         };
-        let bytes = encode_definition(&document).unwrap();
-        assert_eq!(decode_definition(&bytes).unwrap(), document);
-        assert_eq!(required_behavior_epoch(&def), 9);
+        let bytes = fixture_encode(&document).unwrap();
+        assert_eq!(fixture_decode(&bytes).unwrap(), document);
+
         let program = compile(&def, owner, CompileModuleKind::Blueprint { main_graph: g }).unwrap();
         let runtime_ty = if ty == PinType::Handle {
             ValueType::Handle
@@ -1887,19 +1824,16 @@ fn copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_ne
             assert!(!map.ports.contains_key(&port));
         }
     }
-    let doc = StandaloneBlueprintDocument {
-        schema_version: 3,
+    let doc = AuthorProgramFixture {
+        slot_id: cell_id::SystemIdGenerator.generate(),
+        schema_version: 1,
         behavior: EmbeddedBehavior {
             definition: copied.definition,
             slot: BehaviorSlot::default(),
         },
         main_graph: map.graphs[&caller],
-        legacy_view: None,
     };
-    assert_eq!(
-        decode_definition(&encode_definition(&doc).unwrap()).unwrap(),
-        doc
-    );
+    assert_eq!(fixture_decode(&fixture_encode(&doc).unwrap()).unwrap(), doc);
 }
 #[test]
 fn compile_initial_value_aggregate_is_checked_before_materializing_runtime_defaults() {
@@ -2034,7 +1968,14 @@ fn direct_event_output_fixture() -> (
     let entry = def.handlers[1].entry;
     let then_pin = pin(&def, graph, entry, "then");
     let edges = def.graph(graph).unwrap().connections.clone();
-    blueprint_editor::behavior::enable_event_outputs(&mut def, graph, &[]).unwrap();
+    blueprint_editor::author_signature::configure_node(
+        &mut def,
+        graph,
+        entry,
+        NodeProperty::None,
+        &[],
+    )
+    .unwrap();
     assert_eq!(pin(&def, graph, entry, "then"), then_pin);
     assert_eq!(def.graph(graph).unwrap().connections, edges);
     let parameter = def
@@ -2054,7 +1995,7 @@ fn direct_event_output_fixture() -> (
         }
     }
     data.nodes.retain(|node| node.id != parameter);
-    assert_eq!(required_behavior_epoch(&def), 13);
+
     def.validate(Default::default()).unwrap();
     (ids, def, owner, graph, port, variable)
 }
@@ -2175,12 +2116,12 @@ fn direct_event_output_rejects_other_entry_and_keeps_payload_through_delay() {
 }
 
 #[test]
-fn generic_signature_refresh_keeps_legacy_parameterless_start_encoding() {
+fn generic_signature_refresh_keeps_parameterless_start_inventory() {
     let (mut ids, mut def, _) = fixture();
     let graph = ids.generate();
     def.graphs.push(GraphDefinition {
         id: graph,
-        name: "legacy".into(),
+        name: "Parameterless entry".into(),
         locals: vec![],
         data: GraphData::default(),
     });
@@ -2188,7 +2129,6 @@ fn generic_signature_refresh_keeps_legacy_parameterless_start_encoding() {
     let before = def.clone();
     author_signature::configure_node(&mut def, graph, entry, NodeProperty::None, &[]).unwrap();
     assert_eq!(def, before);
-    assert_eq!(required_behavior_epoch(&def), 8);
 }
 
 #[test]
@@ -2217,6 +2157,7 @@ fn direct_event_value_prints_numeric_payload_through_host_message_channel() {
             data_type: PinType::Number,
         }],
     });
+    definition.main_event_graph = Some(graph);
     definition.handlers.push(EventHandlerDeclaration {
         id: handler,
         event,
@@ -2225,7 +2166,14 @@ fn direct_event_value_prints_numeric_payload_through_host_message_channel() {
         target: None,
         host_event: "behavior.custom".into(),
     });
-    blueprint_editor::behavior::enable_event_outputs(&mut definition, graph, &[]).unwrap();
+    blueprint_editor::author_signature::configure_node(
+        &mut definition,
+        graph,
+        begin,
+        NodeProperty::None,
+        &[],
+    )
+    .unwrap();
     wire(&mut definition, graph, begin, "then", print, "exec");
     wire(
         &mut definition,

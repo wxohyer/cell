@@ -110,7 +110,15 @@ fn unrelated_verified_blueprint_edit_preserves_image_pixels() {
             .iter()
             .all(|outcome| outcome.error_code.is_none())
     );
-    let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+    let node = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|n| n.template == blueprint_editor::NodeTemplate::Float)
+        .unwrap()
+        .id;
     let image = import(&mut controller, &["Unchanged.png"])[0];
     controller.set_visible_images(&[image]);
     wait_image(&mut controller, image);

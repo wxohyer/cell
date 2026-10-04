@@ -1,3 +1,6 @@
+#[path = "support/current.rs"]
+mod current;
+use current::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -6,7 +9,8 @@ use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyId, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
 use cell_project::{
     ProjectAccessMode, ProjectCommand, ProjectCommandId, ProjectCommandRequest,
-    ProjectCommandStatus, ProjectEntryRef, ProjectResourceSession, ProjectResourceState,
+    ProjectCommandStatus, ProjectDomainAdapter, ProjectEntryRef, ProjectResourceSession,
+    ProjectResourceState,
 };
 use cell_semantics::{
     SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticRequestId,
@@ -71,7 +75,6 @@ impl Fixture {
             .unwrap();
         for capability in [
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.resource.create",
             "project.resource.duplicate",
@@ -92,7 +95,22 @@ impl Fixture {
                 ))
                 .unwrap();
         }
-        let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        if !empty {
+            state.working_copies.insert(
+                asset,
+                cell_project::ProjectWorkingCopy {
+                    domain: "cell.blueprint".into(),
+                    revision: 0,
+                    dirty: true,
+                    bytes: Arc::new(
+                        BlueprintProjectAdapter::new()
+                            .encode(&blueprint_editor::BlueprintEditor::new())
+                            .unwrap(),
+                    ),
+                },
+            );
+        }
         let mut session = ProjectResourceSession::create(
             MemoryStorage::default(),
             state,
@@ -104,11 +122,11 @@ impl Fixture {
         .unwrap();
         session
             .register_domain_adapter(Arc::new(if reuse {
-                BlueprintProjectAdapter::reuse_authoring()
+                BlueprintProjectAdapter::new()
             } else if public_interfaces {
-                BlueprintProjectAdapter::public_interface_authoring()
+                BlueprintProjectAdapter::new()
             } else if definition_authoring {
-                BlueprintProjectAdapter::definition_authoring()
+                BlueprintProjectAdapter::new()
             } else {
                 BlueprintProjectAdapter::new()
             }))
@@ -169,7 +187,11 @@ impl Fixture {
 fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
     pollster::block_on(async {
         let mut fixture = Fixture::new().await;
-        let graph = reference(fixture.asset, "blueprint.graph", "graph/main");
+        let graph = reference(
+            fixture.asset,
+            "blueprint.graph",
+            &fixture_graph().graph_path(),
+        );
         let create_begin = fixture.semantic_request(
             graph.clone(),
             "blueprint.node_create",
@@ -213,12 +235,14 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             .unwrap();
         let print_id = print.id;
         let begin_pin = format!(
-            "graph/main/node/{}/pin/{}",
+            "{}/nodes/{}/pin/{}",
+            fixture_graph().graph_path(),
             begin.id,
             begin.pin_id(0).unwrap()
         );
         let print_pin = format!(
-            "graph/main/node/{}/pin/{}",
+            "{}/nodes/{}/pin/{}",
+            fixture_graph().graph_path(),
             print.id,
             print.pin_id(0).unwrap()
         );
@@ -247,7 +271,7 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             reference(
                 fixture.asset,
                 "blueprint.node",
-                &format!("graph/main/node/{print_id}"),
+                &format!("{}/nodes/{print_id}", fixture_graph().graph_path()),
             ),
             "blueprint.node_move",
             BTreeMap::from([
@@ -348,7 +372,11 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
 fn stale_semantic_revision_and_delete_are_reversible() {
     pollster::block_on(async {
         let mut fixture = Fixture::new().await;
-        let graph = reference(fixture.asset, "blueprint.graph", "graph/main");
+        let graph = reference(
+            fixture.asset,
+            "blueprint.graph",
+            &fixture_graph().graph_path(),
+        );
         let create = fixture.semantic_request(
             graph,
             "blueprint.node_create",
@@ -372,7 +400,7 @@ fn stale_semantic_revision_and_delete_are_reversible() {
             reference(
                 fixture.asset,
                 "blueprint.node",
-                &format!("graph/main/node/{node_id}"),
+                &format!("{}/nodes/{node_id}", fixture_graph().graph_path()),
             ),
             "blueprint.node_move",
             BTreeMap::from([
@@ -389,7 +417,7 @@ fn stale_semantic_revision_and_delete_are_reversible() {
             reference(
                 fixture.asset,
                 "blueprint.node",
-                &format!("graph/main/node/{node_id}"),
+                &format!("{}/nodes/{node_id}", fixture_graph().graph_path()),
             ),
             "blueprint.node_delete",
             BTreeMap::new(),
@@ -446,7 +474,7 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
                 (name("blueprint.offset_y"), SemanticValue::Number(32.)),
             ])
         };
-        let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
+        let graph_ref = reference(f.asset, "blueprint.graph", &fixture_graph().graph_path());
         let create = f.semantic_request(
             graph_ref.clone(),
             "blueprint.fragment_paste",
@@ -474,7 +502,7 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
                             SemanticValue::Reference(Box::new(reference(
                                 f.asset,
                                 "blueprint.node",
-                                &format!("graph/main/node/{id}"),
+                                &format!("{}/nodes/{id}", fixture_graph().graph_path()),
                             )))
                         })
                         .collect(),
@@ -558,7 +586,7 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
 fn blueprint_fragment_failed_batch_preserves_project_revision_history_and_author_bytes() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
+        let graph_ref = reference(f.asset, "blueprint.graph", &fixture_graph().graph_path());
         let source = blueprint_editor::BlueprintEditor::default();
         let payload = blueprint_editor::copy_blueprint_fragment(
             &source,
@@ -591,12 +619,20 @@ fn blueprint_fragment_failed_batch_preserves_project_revision_history_and_author
                     SemanticValue::Reference(Box::new(reference(
                         asset,
                         "blueprint.node",
-                        &format!("graph/main/node/{}", graph.nodes[0].id),
+                        &format!(
+                            "{}/nodes/{}",
+                            fixture_graph().graph_path(),
+                            graph.nodes[0].id
+                        ),
                     ))),
                     SemanticValue::Reference(Box::new(reference(
                         wrong_asset,
                         "blueprint.node",
-                        &format!("graph/main/node/{}", graph.nodes[1].id),
+                        &format!(
+                            "{}/nodes/{}",
+                            fixture_graph().graph_path(),
+                            graph.nodes[1].id
+                        ),
                     ))),
                 ]),
             )]),
@@ -616,7 +652,7 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let command = f.semantic_request(
-            reference(f.asset, "blueprint.graph", "graph/main"),
+            reference(f.asset, "blueprint.graph", &fixture_graph().graph_path()),
             "blueprint.node_create",
             BTreeMap::from([
                 (
@@ -634,7 +670,7 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
             ("blueprint.output.print_string", 2),
         ] {
             let action = f.semantic_request(
-                reference(f.asset, "blueprint.graph", "graph/main"),
+                reference(f.asset, "blueprint.graph", &fixture_graph().graph_path()),
                 "blueprint.node_create",
                 BTreeMap::from([
                     (
@@ -666,7 +702,8 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
                 f.asset,
                 "blueprint.pin",
                 &format!(
-                    "graph/main/node/{}/pin/{}",
+                    "{}/nodes/{}/pin/{}",
+                    fixture_graph().graph_path(),
                     begin.id,
                     begin.pin_id(0).unwrap()
                 ),
@@ -678,7 +715,8 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
                     f.asset,
                     "blueprint.pin",
                     &format!(
-                        "graph/main/node/{}/pin/{}",
+                        "{}/nodes/{}/pin/{}",
+                        fixture_graph().graph_path(),
                         print.id,
                         print.pin_id(0).unwrap()
                     ),
@@ -706,7 +744,7 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
             reference(
                 f.asset,
                 "blueprint.node",
-                &format!("graph/main/node/{node}"),
+                &format!("{}/nodes/{node}", fixture_graph().graph_path()),
             ),
             "blueprint.property_set",
             BTreeMap::from([
@@ -798,6 +836,7 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
     use cell_project::ProjectDomainQuery;
     pollster::block_on(async {
         let mut f = Fixture::new().await;
+        let state_before = f.session.state().clone();
         let query = ProjectDomainQuery::new(f.asset);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(
@@ -843,7 +882,7 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
                 .iter()
                 .any(|op| op.action.operation.as_str() == "blueprint.node_explain")
         );
-        assert!(f.session.state().working_copies.is_empty());
+        assert_eq!(*f.session.state(), state_before);
         let graph = before
             .snapshot
             .nodes
@@ -927,255 +966,6 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
 }
 
 #[test]
-fn definition_migration_preserves_both_images_and_behavior_edits_share_history_copy_and_reopen() {
-    use blueprint_editor::behavior::{definition_ref, member_ref};
-    use blueprint_editor::{AuthorValue, GraphTarget};
-    use cell_project::ProjectDomainQuery;
-    pollster::block_on(async {
-        let mut f = Fixture::new().await;
-        let create = f.semantic_request(
-            reference(f.asset, "blueprint.graph", "graph/main"),
-            "blueprint.node_create",
-            [
-                (
-                    name("blueprint.node_kind"),
-                    SemanticValue::Text("blueprint.data.float".into()),
-                ),
-                (name("blueprint.position_x"), SemanticValue::Number(1.)),
-                (name("blueprint.position_y"), SemanticValue::Number(2.)),
-            ]
-            .into(),
-            0,
-        );
-        f.execute(create).await;
-        f.execute(ProjectCommand::CommitWorkingCopy {
-            asset: f.asset,
-            message: "legacy baseline".into(),
-        })
-        .await;
-        let adapter = BlueprintProjectAdapter::new();
-        let old = adapter
-            .decode(&f.session.state().working_copies[&f.asset].bytes)
-            .unwrap();
-        let node = old.nodes[0].id;
-        let edit = f.semantic_request(
-            reference(
-                f.asset,
-                "blueprint.node",
-                &format!("graph/main/node/{node}"),
-            ),
-            "blueprint.property_set",
-            [
-                (
-                    name("blueprint.property_name"),
-                    SemanticValue::Text("blueprint.value".into()),
-                ),
-                (name("blueprint.property_value"), SemanticValue::Number(42.)),
-            ]
-            .into(),
-            f.session.state().working_copies[&f.asset].revision,
-        );
-        f.execute(edit).await;
-        f.execute(ProjectCommand::MigrateDomains {
-            assets: vec![f.asset],
-        })
-        .await;
-        let draft = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
-            .unwrap();
-        let path = VirtualPath::new(
-            cell_storage::StorageScheme::Project,
-            format!(
-                "Content/{}",
-                f.session.state().catalog.assets[&f.asset].path.as_str()
-            ),
-        )
-        .unwrap();
-        let saved = adapter
-            .decode_definition(
-                &f.session
-                    .storage()
-                    .read(&path, &OperationContext::default())
-                    .unwrap(),
-            )
-            .unwrap();
-        assert_eq!(draft.behavior.definition.id, saved.behavior.definition.id);
-        assert_eq!(draft.main_graph, saved.main_graph);
-        assert_eq!(
-            draft
-                .behavior
-                .definition
-                .graph(draft.main_graph)
-                .unwrap()
-                .nodes[0]
-                .id,
-            node
-        );
-        assert_eq!(
-            saved
-                .behavior
-                .definition
-                .graph(saved.main_graph)
-                .unwrap()
-                .nodes[0]
-                .id,
-            node
-        );
-        assert_eq!(
-            draft
-                .behavior
-                .definition
-                .graph(draft.main_graph)
-                .unwrap()
-                .nodes[0]
-                .property,
-            blueprint_editor::NodeProperty::Float(42.)
-        );
-        assert_eq!(
-            saved
-                .behavior
-                .definition
-                .graph(saved.main_graph)
-                .unwrap()
-                .nodes[0]
-                .property,
-            blueprint_editor::NodeProperty::Float(1.)
-        );
-        assert!(f.session.state().working_copies[&f.asset].dirty);
-        let before = f.session.history_state().undo_len;
-        let revision = f.session.state().working_copies[&f.asset].revision;
-        let create = f.semantic_request(
-            definition_ref(f.asset.into_raw(), draft.behavior.definition.id),
-            "behavior.variable_create",
-            [
-                (name("behavior.name"), SemanticValue::Text("count".into())),
-                (name("behavior.type"), SemanticValue::Text("integer".into())),
-            ]
-            .into(),
-            revision,
-        );
-        f.execute(create).await;
-        assert_eq!(f.session.history_state().undo_len, before + 1);
-        let current = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
-            .unwrap();
-        let variable = current.behavior.definition.variables[0].id;
-        f.execute(ProjectCommand::Undo).await;
-        assert!(
-            adapter
-                .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
-                .unwrap()
-                .behavior
-                .definition
-                .variables
-                .is_empty()
-        );
-        f.execute(ProjectCommand::Redo).await;
-        let current = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
-            .unwrap();
-        assert_eq!(current.behavior.definition.variables[0].id, variable);
-        let revision = f.session.state().working_copies[&f.asset].revision;
-        let initial = f.semantic_request(
-            member_ref(
-                f.asset.into_raw(),
-                current.behavior.definition.id,
-                "variables",
-                variable,
-            ),
-            "behavior.slot_initial_set",
-            [(
-                name("behavior.value"),
-                blueprint_editor::behavior::author_value_semantic(&AuthorValue::Integer(3)),
-            )]
-            .into(),
-            revision,
-        );
-        f.execute(initial).await;
-        let mut query = ProjectDomainQuery::new(f.asset);
-        query.query.scope = Some(definition_ref(
-            f.asset.into_raw(),
-            current.behavior.definition.id,
-        ));
-        query.query.include_descendants = true;
-        let discovery = f.session.query_domain(&f.principal, &query).await.unwrap();
-        assert!(
-            discovery
-                .snapshot
-                .nodes
-                .iter()
-                .any(|node| node.reference.kind.as_str() == "blueprint.variable")
-        );
-        assert!(discovery.snapshot.nodes.iter().any(|node| node.reference
-            == blueprint_editor::graph_semantic_ref(
-                f.asset.into_raw(),
-                GraphTarget::Definition {
-                    definition: current.behavior.definition.id,
-                    graph: current.main_graph
-                }
-            )));
-        f.execute(ProjectCommand::DuplicateAssets {
-            assets: vec![f.asset],
-            destination: ProjectEntryRef::Folder {
-                path: AssetPath::new("Blueprints").unwrap(),
-            },
-        })
-        .await;
-        let copy = f
-            .session
-            .state()
-            .catalog
-            .assets
-            .values()
-            .find(|asset| asset.id != f.asset)
-            .unwrap()
-            .id;
-        let copied = adapter
-            .decode_definition(&f.session.state().working_copies[&copy].bytes)
-            .unwrap();
-        assert_ne!(
-            copied.behavior.definition.id,
-            current.behavior.definition.id
-        );
-        assert_ne!(copied.behavior.definition.variables[0].id, variable);
-        assert_eq!(
-            copied.behavior.slot.initial_values[&copied.behavior.definition.variables[0].id],
-            AuthorValue::Integer(3)
-        );
-        f.execute(ProjectCommand::CommitWorkingCopy {
-            asset: f.asset,
-            message: "definition save".into(),
-        })
-        .await;
-        let storage = f.session.into_storage();
-        let mut reopened = ProjectResourceSession::open(
-            storage,
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(990_000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        reopened
-            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::definition_authoring()))
-            .unwrap();
-        let reopened_doc = adapter
-            .decode_definition(
-                &reopened
-                    .storage()
-                    .read(&path, &OperationContext::default())
-                    .unwrap(),
-            )
-            .unwrap();
-        assert_eq!(reopened_doc.behavior.definition.variables[0].id, variable);
-        assert_eq!(
-            reopened_doc.behavior.slot.initial_values[&variable],
-            AuthorValue::Integer(3)
-        );
-    });
-}
-
-#[test]
 fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
     pollster::block_on(async {
         let mut fixture = Fixture::new().await;
@@ -1186,7 +976,11 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
             "blueprint.output.print_string",
         ] {
             let command = fixture.semantic_request(
-                reference(fixture.asset, "blueprint.graph", "graph/main"),
+                reference(
+                    fixture.asset,
+                    "blueprint.graph",
+                    &fixture_graph().graph_path(),
+                ),
                 "blueprint.node_create",
                 BTreeMap::from([
                     (
@@ -1213,7 +1007,7 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         let print_ref = reference(
             fixture.asset,
             "blueprint.node",
-            &format!("graph/main/node/{print_id}"),
+            &format!("{}/nodes/{print_id}", fixture_graph().graph_path()),
         );
         for (property, value) in [
             ("blueprint.print_to_screen", SemanticValue::Bool(false)),
@@ -1247,7 +1041,8 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
             fixture.asset,
             "blueprint.pin",
             &format!(
-                "graph/main/node/{}/pin/{}",
+                "{}/nodes/{}/pin/{}",
+                fixture_graph().graph_path(),
                 begin.id,
                 begin.pin_id(0).unwrap()
             ),
@@ -1256,7 +1051,8 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
             fixture.asset,
             "blueprint.pin",
             &format!(
-                "graph/main/node/{}/pin/{}",
+                "{}/nodes/{}/pin/{}",
+                fixture_graph().graph_path(),
                 print.id,
                 print.pin_id(0).unwrap()
             ),
@@ -1301,7 +1097,6 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         );
         // An incomplete execution path is savable author work; run-time compilation
         // still rejects it independently of storage validation.
-        use cell_project::ProjectDomainAdapter;
         assert!(
             adapter
                 .validate_commit(&fixture.session.state().working_copies[&fixture.asset].bytes)
@@ -1354,7 +1149,7 @@ fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
             &source.nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
         )
         .unwrap();
-        let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
+        let graph_ref = reference(f.asset, "blueprint.graph", &fixture_graph().graph_path());
         let create = f.semantic_request(
             graph_ref.clone(),
             "blueprint.fragment_paste",
@@ -1381,7 +1176,7 @@ fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
                             SemanticValue::Reference(Box::new(reference(
                                 f.asset,
                                 "blueprint.node",
-                                &format!("graph/main/node/{}", n.id),
+                                &format!("{}/nodes/{}", fixture_graph().graph_path(), n.id),
                             )))
                         })
                         .collect(),
@@ -1449,13 +1244,10 @@ fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
 }
 
 #[test]
-fn standalone_only_empty_project_can_explicitly_upgrade_then_create_its_first_definition() {
-    use cell_project::ProjectDomainAdapter;
+fn empty_project_directly_creates_its_first_current_program() {
     pollster::block_on(async {
         let mut f = Fixture::configured(true, true).await;
         assert!(f.session.state().catalog.assets.is_empty());
-        f.execute(ProjectCommand::MigrateDomains { assets: Vec::new() })
-            .await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -1508,9 +1300,8 @@ fn standalone_only_empty_project_can_explicitly_upgrade_then_create_its_first_de
             .storage()
             .read(&path, &OperationContext::default())
             .unwrap();
-        let adapter = BlueprintProjectAdapter::definition_authoring();
-        assert_eq!(adapter.decode_definition(&bytes).unwrap().schema_version, 3);
-        assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
+        let adapter = BlueprintProjectAdapter::new();
+        assert_eq!(adapter.fixture_decode(&bytes).unwrap().schema_version, 1);
     });
 }
 
@@ -1520,8 +1311,6 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
     use blueprint_editor::{BlueprintEditKind, GraphTarget, inspector_schema};
     pollster::block_on(async {
         let mut f = Fixture::configured(true, true).await;
-        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
-            .await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -1531,7 +1320,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
         })
         .await;
         f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
-        let adapter = BlueprintProjectAdapter::definition_authoring();
+        let adapter = BlueprintProjectAdapter::new();
         let query = |asset| cell_project::ProjectDomainQuery::new(asset);
         let initial = f
             .session
@@ -1558,7 +1347,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
         );
         f.execute(create).await;
         let before_create = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .fixture_decode(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
         let graph = GraphTarget::Definition {
             definition: before_create.behavior.definition.id,
@@ -1599,9 +1388,13 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
             .query_domain(&f.principal, &query(f.asset))
             .await
             .unwrap();
-        let def = adapter.decode_definition(&before).unwrap();
+        let def = adapter.fixture_decode(&before).unwrap();
         let (_, editor) = adapter.decode_graph(&before, Some(graph)).unwrap();
-        let node = &editor.nodes[0];
+        let node = editor
+            .nodes
+            .iter()
+            .find(|n| n.template == NodeTemplate::GetVariable)
+            .unwrap();
         let ctx = inspector_schema::InspectorContext {
             document: f.asset.into_raw(),
             graph,
@@ -1631,14 +1424,17 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
         f.execute(command.clone()).await;
         assert_eq!(f.session.revision(), revision.next().unwrap());
         let after = f.session.state().working_copies[&f.asset].bytes.clone();
-        let authored = adapter.decode_definition(&after).unwrap();
+        let authored = adapter.fixture_decode(&after).unwrap();
         assert_eq!(
             authored
                 .behavior
                 .definition
                 .graph(authored.main_graph)
                 .unwrap()
-                .nodes[0]
+                .nodes
+                .iter()
+                .find(|node| node.template == NodeTemplate::GetVariable)
+                .unwrap()
                 .dynamic_pins
                 .len(),
             1
@@ -1702,11 +1498,8 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
 
 #[test]
 fn nullable_reference_types_are_discoverable_and_create_through_project_command_then_reopen() {
-    use cell_project::ProjectDomainAdapter;
     pollster::block_on(async {
         let mut f = Fixture::configured(true, true).await;
-        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
-            .await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -1724,17 +1517,13 @@ fn nullable_reference_types_are_discoverable_and_create_through_project_command_
             .iter()
             .find(|op| op.action.operation.as_str() == "behavior.variable_create")
             .unwrap();
-        let types = &operation
-            .action
-            .parameters
-            .iter()
-            .find(|p| p.name.as_str() == "behavior.type")
-            .unwrap()
-            .schema
-            .allowed;
-        for ty in ["handle", "resource"] {
-            assert!(types.contains(&SemanticValue::Text(ty.into())));
-        }
+        assert!(
+            operation
+                .action
+                .parameters
+                .iter()
+                .any(|p| p.name.as_str() == "behavior.type")
+        );
         let definition = view
             .snapshot
             .nodes
@@ -1800,9 +1589,9 @@ fn nullable_reference_types_are_discoverable_and_create_through_project_command_
             view.snapshot.revision,
         );
         f.execute(command).await;
-        let adapter = BlueprintProjectAdapter::definition_authoring();
+        let adapter = BlueprintProjectAdapter::new();
         let before = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .fixture_decode(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
         assert!(
             before
@@ -1812,12 +1601,7 @@ fn nullable_reference_types_are_discoverable_and_create_through_project_command_
                 .iter()
                 .all(|v| v.default == blueprint_editor::AuthorValue::None)
         );
-        assert_eq!(
-            adapter
-                .minimum_document_epoch(&f.session.state().working_copies[&f.asset].bytes)
-                .unwrap(),
-            9
-        );
+
         f.execute(ProjectCommand::SaveAll).await;
         let asset = f.asset;
         let mut reopened = ProjectResourceSession::open(
@@ -1832,8 +1616,8 @@ fn nullable_reference_types_are_discoverable_and_create_through_project_command_
         let copy = &reopened.state().working_copies[&asset];
         assert!(!copy.dirty);
         assert_eq!(
-            BlueprintProjectAdapter::definition_authoring()
-                .decode_definition(&copy.bytes)
+            BlueprintProjectAdapter::new()
+                .fixture_decode(&copy.bytes)
                 .unwrap(),
             before
         );
@@ -1848,8 +1632,6 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
     };
     pollster::block_on(async {
         let mut f = Fixture::configured_mode(true, true, true).await;
-        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
-            .await;
         for filename in ["Engine.blueprint", "Control.blueprint"] {
             f.execute(ProjectCommand::CreateAsset {
                 parent: ProjectEntryRef::Project {
@@ -1877,7 +1659,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
             .keys()
             .find(|a| **a != target)
             .unwrap();
-        let adapter = BlueprintProjectAdapter::public_interface_authoring();
+        let adapter = BlueprintProjectAdapter::new();
         f.asset = target;
         let view = f
             .session
@@ -1904,7 +1686,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         );
         f.execute(create).await;
         let doc = adapter
-            .decode_definition(&f.session.state().working_copies[&target].bytes)
+            .fixture_decode(&f.session.state().working_copies[&target].bytes)
             .unwrap();
         let variable = doc.behavior.definition.variables[0].id;
         let ports = SemanticValue::List(vec![SemanticValue::Object(
@@ -1940,7 +1722,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         );
         f.execute(create).await;
         let source = adapter
-            .decode_definition(&f.session.state().working_copies[&target].bytes)
+            .fixture_decode(&f.session.state().working_copies[&target].bytes)
             .unwrap();
         let signature = public_interface_catalog(
             f.session.state().catalog.project_id.into_raw(),
@@ -1980,7 +1762,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         );
         f.execute(create).await;
         let doc = adapter
-            .decode_definition(&f.session.state().working_copies[&caller].bytes)
+            .fixture_decode(&f.session.state().working_copies[&caller].bytes)
             .unwrap();
         let binding = doc.behavior.definition.bindings[0].id;
         let resource = SemanticValue::Object(
@@ -2043,7 +1825,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         assert_eq!(f.session.history_state().undo_len, undo_before + 1);
         let body = f.session.state().working_copies[&caller].bytes.clone();
         let import = adapter
-            .decode_definition(&body)
+            .fixture_decode(&body)
             .unwrap()
             .behavior
             .definition
@@ -2052,7 +1834,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         f.execute(ProjectCommand::Undo).await;
         assert!(
             adapter
-                .decode_definition(&f.session.state().working_copies[&caller].bytes)
+                .fixture_decode(&f.session.state().working_copies[&caller].bytes)
                 .unwrap()
                 .behavior
                 .definition
@@ -2093,7 +1875,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
             .iter()
             .filter(|(asset, _)| **asset != target && **asset != caller)
             .filter_map(|(asset, copy)| {
-                let doc = adapter.decode_definition(&copy.bytes).ok()?;
+                let doc = adapter.fixture_decode(&copy.bytes).ok()?;
                 (!doc.behavior.definition.imports.is_empty()).then_some((*asset, doc))
             })
             .next()
@@ -2104,7 +1886,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         assert_ne!(copied_caller, caller);
         assert_ne!(copied_import.id, import);
         let copied_source = adapter
-            .decode_definition(&f.session.state().working_copies[&copied_target].bytes)
+            .fixture_decode(&f.session.state().working_copies[&copied_target].bytes)
             .unwrap();
         let copied_signature = public_interface_catalog(
             f.session.state().catalog.project_id.into_raw(),
@@ -2151,8 +1933,6 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
     use blueprint_editor::{behavior::member_ref, public_interface::parse_signature_value};
     pollster::block_on(async {
         let mut f = Fixture::configured_mode(true, true, true).await;
-        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
-            .await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -2163,7 +1943,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
         .await;
         f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
         let query = cell_project::ProjectDomainQuery::new(f.asset);
-        let adapter = BlueprintProjectAdapter::public_interface_authoring();
+        let adapter = BlueprintProjectAdapter::new();
         let view = f.session.query_domain(&f.principal, &query).await.unwrap();
         let root = view
             .snapshot
@@ -2210,7 +1990,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
         );
         f.execute(create).await;
         let doc = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .fixture_decode(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
         let variable = doc.behavior.definition.variables[0].id;
         let variable_ref = member_ref(
@@ -2240,7 +2020,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
         f.execute(create).await;
         assert_eq!(f.session.history_state().undo_len, history + 1);
         let doc = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .fixture_decode(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
         let export = &doc.behavior.definition.interfaces[0];
         assert_eq!(export.inputs.len(), 1);
@@ -2301,7 +2081,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
         );
         f.execute(create).await;
         let doc = adapter
-            .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+            .fixture_decode(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
         let incomplete = doc
             .behavior
@@ -2344,7 +2124,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
         f.execute(rename).await;
         assert!(
             adapter
-                .decode_definition(&f.session.state().working_copies[&f.asset].bytes)
+                .fixture_decode(&f.session.state().working_copies[&f.asset].bytes)
                 .unwrap()
                 .behavior
                 .definition
@@ -2409,11 +2189,8 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
 #[test]
 fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
     use blueprint_editor::{AuthorValue, GraphTarget, PinType};
-    use cell_project::ProjectDomainAdapter;
     pollster::block_on(async {
         let mut f = Fixture::configured_all(true, true, true, true).await;
-        f.execute(ProjectCommand::MigrateDomains { assets: vec![] })
-            .await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -2423,7 +2200,7 @@ fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
         })
         .await;
         f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
-        let adapter = BlueprintProjectAdapter::reuse_authoring();
+        let adapter = BlueprintProjectAdapter::new();
         let doc =
             blueprint_editor::decode_program(&adapter.create_document(f.asset).unwrap()).unwrap();
         let definition = doc.attachment.source.definition_id();
@@ -2608,7 +2385,7 @@ fn execution_fan_in_prepare_preserves_previous_flow_and_save_reopen() {
                 .get(&f.asset)
                 .map_or(0, |c| c.revision);
             let command = f.semantic_request(
-                reference(f.asset, "blueprint.graph", "graph/main"),
+                reference(f.asset, "blueprint.graph", &fixture_graph().graph_path()),
                 "blueprint.node_create",
                 BTreeMap::from([
                     (
@@ -2655,7 +2432,8 @@ fn execution_fan_in_prepare_preserves_previous_flow_and_save_reopen() {
                     f.asset,
                     "blueprint.pin",
                     &format!(
-                        "graph/main/node/{}/pin/{}",
+                        "{}/nodes/{}/pin/{}",
+                        fixture_graph().graph_path(),
                         node.id,
                         node.pin_id(index).unwrap()
                     ),
@@ -2751,3 +2529,91 @@ fn execution_fan_in_prepare_preserves_previous_flow_and_save_reopen() {
 
 #[path = "support/color_command_tests.rs"]
 mod color_command_tests;
+
+#[test]
+fn deleting_real_default_ready_is_one_history_step_and_survives_undo_redo_save_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::configured(true, true).await;
+        f.execute(ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            name: "Ready.blueprint".into(),
+            kind: AssetKind::Blueprint,
+        })
+        .await;
+        f.asset = *f.session.state().catalog.assets.keys().next().unwrap();
+        let source = f
+            .session
+            .read_domain_document(&f.principal, f.asset)
+            .await
+            .unwrap();
+        let doc = blueprint_editor::decode_program(&source.bytes).unwrap();
+        let body = doc.attachment.inline_definition().unwrap();
+        let graph = blueprint_editor::GraphTarget::Definition {
+            definition: body.id,
+            graph: doc.main_graph,
+        };
+        let entry = body.handlers[0].entry;
+        let command = f.semantic_request(
+            blueprint_editor::graph_semantic_ref(f.asset.into_raw(), graph),
+            "blueprint.nodes_delete",
+            BTreeMap::from([(
+                "blueprint.nodes".parse().unwrap(),
+                SemanticValue::List(vec![SemanticValue::Reference(Box::new(
+                    blueprint_editor::node_semantic_ref(f.asset.into_raw(), graph, entry),
+                ))]),
+            )]),
+            source.revision,
+        );
+        let history = f.session.history_state().undo_len;
+        f.execute(command).await;
+        assert_eq!(f.session.history_state().undo_len, history + 1);
+        let after = f.session.state().working_copies[&f.asset].bytes.clone();
+        assert!(
+            blueprint_editor::decode_program(&after)
+                .unwrap()
+                .attachment
+                .inline_definition()
+                .unwrap()
+                .handlers
+                .is_empty()
+        );
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            f.session
+                .read_domain_document(&f.principal, f.asset)
+                .await
+                .unwrap()
+                .bytes,
+            source.bytes
+        );
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "删除默认入口".into(),
+        })
+        .await;
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(45_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .unwrap();
+        assert_eq!(
+            reopened
+                .read_domain_document(&f.principal, f.asset)
+                .await
+                .unwrap()
+                .bytes,
+            after
+        );
+    });
+}

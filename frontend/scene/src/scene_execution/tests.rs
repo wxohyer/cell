@@ -112,7 +112,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let effect_version = version();
     let texture_version = version();
     let mut scene = SceneDocument::new("Small FX frame fixture");
-    scene.schema_version = 4;
+    scene.schema_version = 1;
     let entity = scene.create_entity(&mut ids, None, "Engine").unwrap();
     scene
         .set_transform(
@@ -188,7 +188,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model: model_version.asset,
-                    materials: vec![],
+
                     material_bindings: vec![],
                     cast_shadows: false,
                     receive_shadows: false,
@@ -599,7 +599,7 @@ fn separate_animators_keep_independent_authored_clips_and_speeds() {
             second,
             SceneComponentKind::MeshRenderer {
                 model,
-                materials: vec![],
+
                 material_bindings: vec![],
                 cast_shadows: false,
                 receive_shadows: false,

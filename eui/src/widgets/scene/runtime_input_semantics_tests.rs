@@ -44,9 +44,24 @@ fn runtime_stock_semantic_bool_activate_and_numeric_value_use_canonical_actions(
                 action: SemanticsAction::SetValue(text.into()),
             },
         );
-        assert_eq!(frame.actions.len(), 1);
-        assert_eq!(frame.actions[0].kind, UiActionKind::ValueChanged);
-        assert_eq!(frame.actions[0].value, UiActionValue::Number(value));
+        if id == number {
+            assert_eq!(
+                frame.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+                vec![
+                    UiActionKind::EditStarted,
+                    UiActionKind::ValueChanged,
+                    UiActionKind::EditConfirmed
+                ]
+            );
+        } else {
+            assert_eq!(frame.actions.len(), 1);
+        }
+        let changed = frame
+            .actions
+            .iter()
+            .find(|a| a.kind == UiActionKind::ValueChanged)
+            .unwrap();
+        assert_eq!(changed.value, UiActionValue::Number(value));
     }
     let frame = scene.update_with_semantics_action(
         size,

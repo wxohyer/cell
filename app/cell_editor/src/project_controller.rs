@@ -71,9 +71,9 @@ use crate::editor_registry::{EditorKind, EditorRegistry};
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 use resource_browser::{BrowserProjection, decode_browser_state, encode_browser_state};
 
-const SCENE_TOOL_STATE_KEY: &str = "scene-viewport-tools-v1";
+const SCENE_TOOL_STATE_KEY: &str = "cell-baseline-1-scene-viewport-tools";
 
-const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
+const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "cell-baseline-1-project-browser-view";
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
@@ -81,7 +81,6 @@ mod effects;
 mod images;
 mod material_previews;
 mod model_previews;
-mod scene_execution_read;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 pub use asset_preview::material_data::MaterialPreviewData;
 pub use asset_preview::model_data::{
@@ -91,7 +90,6 @@ use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
 use material_previews::MaterialPreviewState;
 use model_previews::ModelPreviewState;
-pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
 
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
@@ -275,8 +273,7 @@ enum ProjectTaskEvent {
     },
     PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
     PackageImportCompleted {
-        migration: cell_project::ProjectCommandResult,
-        result: Option<Result<cell_project::ProjectCommandResult, ProjectSessionPortError>>,
+        result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
     Blueprint(BlueprintTaskEvent),
     Ui(UiTaskEvent),
@@ -331,7 +328,6 @@ enum ProjectTaskEvent {
         key: SceneRequestKey,
         label: String,
         select_created: bool,
-        migration: Option<cell_project::ProjectCommandResult>,
         result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
     },
     #[cfg(feature = "memory-authoring-test")]
@@ -359,15 +355,18 @@ enum ProjectTaskFailure {
 }
 
 impl ProjectController {
-    #[cfg(test)]
-    pub(crate) fn use_legacy_ui_authoring_for_test(&self) {
-        self.session
-            .as_ref()
-            .expect("test project session")
-            .configure_domain_adapter(Arc::new(
-                ui_editor::UiProjectAdapter::composition_authoring(),
-            ))
-            .expect("test legacy UI registration");
+    /// Current editable Scene source for the formal frozen ApplicationRun preparation.
+    /// This only reads the authoritative projection; it owns no second runtime read scheduler.
+    pub(crate) fn scene_execution_source(&self) -> Result<Arc<SceneResourceSnapshot>, String> {
+        self.current_scene_snapshot()
+            .map_err(|error| error.status)?;
+        if self.has_pending_author_operation() {
+            return Err("请等待已提交的场景操作完成".into());
+        }
+        self.scene
+            .snapshot
+            .clone()
+            .ok_or_else(|| "场景尚未就绪".into())
     }
     pub(crate) fn application_resource_cache(
         &self,
@@ -592,14 +591,8 @@ impl ProjectController {
 
     /// Runtime has its own task host, but shares the Session's exclusive resource-read gate.
     /// Let cancelled/previous editor readers drain before starting the next runtime batch.
-    pub(crate) fn scene_execution_read_gate_busy(&self) -> bool {
-        self.has_pending_operation()
-            || self.images.is_pending()
-            || self.asset_thumbnails.read_in_flight()
-            || self.material_previews.is_pending()
-            || self.model_previews.is_pending()
-    }
 
+    #[cfg(test)]
     pub fn set_scene_payload_loading_suspended(&mut self, suspended: bool) {
         self.scene.payload_loading_suspended = suspended;
     }
@@ -921,63 +914,6 @@ impl ProjectController {
             SceneEditRequest::SetMaterialBinding { target, value },
             "设置场景材质",
             false,
-        )
-    }
-
-    pub fn scene_enable_effects(&mut self) -> ProjectControllerOutcome {
-        if self.has_pending_operation() {
-            return scene_controller_error(ProjectSessionErrorCode::Busy, "项目忙碌，请稍候");
-        }
-        if !self.can_modify_project() {
-            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
-        }
-        let snapshot = match self.current_scene_snapshot() {
-            Ok(s) => s,
-            Err(e) => return self.reject_stale_scene_input(e),
-        };
-        if snapshot.scene.schema_version >= cell_3d::document::SCENE_EFFECTS_SCHEMA_VERSION {
-            return outcome("场景已支持特效绑定");
-        }
-        self.execute(
-            ProjectCommand::MigrateDomains {
-                assets: vec![snapshot.scene_asset],
-            },
-            "升级场景格式至特效版本（保留备份、归档旧历史）",
-            CommandCompletionEffects::default(),
-        )
-    }
-    pub fn scene_enable_material_bindings(&mut self) -> ProjectControllerOutcome {
-        if self.has_pending_operation() {
-            return scene_controller_error(
-                ProjectSessionErrorCode::Busy,
-                "项目操作正在进行，请稍候",
-            );
-        }
-        if !self.can_modify_project() {
-            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
-        }
-        let snapshot = match self.current_scene_snapshot() {
-            Ok(snapshot) => snapshot,
-            Err(error) => return self.reject_stale_scene_input(error),
-        };
-        match snapshot.scene.migrate_material_bindings() {
-            Ok(Some(_)) => {}
-            Ok(None) => return outcome("场景已启用材质覆盖"),
-            Err(error) => {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::InvalidRequest,
-                    error.to_string(),
-                );
-            }
-        }
-        // Explicit migration uses the existing saved+draft backup and history archive protocol.
-        // The command captures this asset; an editor switch cannot migrate another Scene.
-        self.execute(
-            ProjectCommand::MigrateDomains {
-                assets: vec![snapshot.scene_asset],
-            },
-            "启用场景材质覆盖",
-            CommandCompletionEffects::default(),
         )
     }
 
@@ -1770,12 +1706,6 @@ impl ProjectController {
             Ok(snapshot) => snapshot.project_revision,
             Err(error) => return self.reject_stale_scene_input(error),
         };
-        let migrate_gaussian = matches!(&request, SceneEditRequest::InstantiateGaussian { .. })
-            && self
-                .scene
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.scene.schema_version < 5);
         let key = self.scene_request_key().expect("validated Scene identity");
         let session = self.session.as_ref().unwrap().clone();
         let generation = self.scene.generation.clone();
@@ -1785,47 +1715,6 @@ impl ProjectController {
         self.scene.error = Some(format!("{pending_label}…"));
         let result = self.dispatch_task(
             move || async move {
-                let migration = if migrate_gaussian {
-                    match session
-                        .execute_command(
-                            ProjectCommand::MigrateDomains {
-                                assets: vec![key.scene],
-                            },
-                            "升级场景格式以放置高斯模型（保留迁移备份）".into(),
-                        )
-                        .await
-                    {
-                        Ok(result) => Some(result),
-                        Err(error) => {
-                            return ProjectTaskEvent::SceneEditCompleted {
-                                key,
-                                label,
-                                select_created,
-                                migration: None,
-                                result: Err(error),
-                            };
-                        }
-                    }
-                } else {
-                    None
-                };
-                if migration.as_ref().is_some_and(|result| {
-                    !matches!(
-                        result.status,
-                        ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
-                    )
-                }) {
-                    return ProjectTaskEvent::SceneEditCompleted {
-                        key,
-                        label,
-                        select_created,
-                        migration,
-                        result: Ok(None),
-                    };
-                }
-                let revision = migration
-                    .as_ref()
-                    .map_or(revision, |result| result.revision);
                 let result = async {
                     let cancelled = || {
                         ProjectSessionPortError::new(
@@ -1863,7 +1752,6 @@ impl ProjectController {
                     key,
                     label,
                     select_created,
-                    migration,
                     result,
                 }
             },
@@ -3255,29 +3143,14 @@ impl ProjectController {
                 }
                 Err(error) => scene_port_outcome(error),
             },
-            ProjectTaskEvent::PackageImportCompleted { migration, result } => {
-                let migration_applied = matches!(
-                    migration.status,
-                    ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
-                );
-                let migrated = self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                    result: migration,
-                    label: "准备资源包项目格式".into(),
+            ProjectTaskEvent::PackageImportCompleted { result } => match result {
+                Ok(result) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                    result,
+                    label: "导入资源包".into(),
                     effects: CommandCompletionEffects::default(),
-                });
-                if !migration_applied {
-                    return migrated;
-                }
-                match result {
-                    Some(Ok(result)) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                        result,
-                        label: "导入资源包".into(),
-                        effects: CommandCompletionEffects::default(),
-                    }),
-                    Some(Err(error)) => self.apply_task_failure(ProjectTaskFailure::Session(error)),
-                    None => migrated,
-                }
-            }
+                }),
+                Err(error) => self.apply_task_failure(ProjectTaskFailure::Session(error)),
+            },
             ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
             #[cfg(feature = "scene-demo")]
@@ -3750,7 +3623,6 @@ impl ProjectController {
                 key,
                 label,
                 select_created,
-                migration,
                 result,
             } => {
                 if self.scene.pending == Some(key) {
@@ -3761,25 +3633,6 @@ impl ProjectController {
                     .as_ref()
                     .is_some_and(|session| session.manifest().project_id == key.project);
                 let current = self.scene_request_is_current(key);
-                let migration_outcome = migration.map(|migration| {
-                    let applied = matches!(
-                        migration.status,
-                        ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
-                    );
-                    let outcome = self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                        result: migration,
-                        label: "升级场景格式以放置高斯模型".into(),
-                        effects: CommandCompletionEffects::default(),
-                    });
-                    (applied, outcome)
-                });
-                if migration_outcome
-                    .as_ref()
-                    .is_some_and(|(applied, _)| !*applied)
-                {
-                    return migration_outcome.unwrap().1;
-                }
-                let mut migration_outcome = migration_outcome.map(|(_, outcome)| outcome);
                 match result {
                     Ok(Some(result)) if same_project => {
                         // A published edit must always update the one Browser/history projection,
@@ -3799,9 +3652,6 @@ impl ProjectController {
                     }
                     Ok(Some(_)) => outcome("原项目操作已完成，当前项目保持不变"),
                     Ok(None) => {
-                        if let Some(outcome) = migration_outcome.take() {
-                            return outcome;
-                        }
                         if current {
                             self.invalidate_scene_snapshot();
                         }
@@ -4272,11 +4122,11 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(blueprint_editor::BlueprintProjectAdapter::event_output_authoring()),
-        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::event_output_authoring()),
-        Arc::new(ui_editor::UiProjectAdapter::event_output_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::parametric_authoring()),
-        Arc::new(scene_editor::PrefabProjectAdapter::parametric_authoring()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
+        Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
+        Arc::new(ui_editor::UiProjectAdapter::new()),
+        Arc::new(scene_editor::SceneProjectAdapter::new()),
+        Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
@@ -4385,7 +4235,10 @@ fn model_from_project_snapshot(
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StoredSceneToolState {
+    format_generation: String,
+    schema_id: String,
     schema_version: u32,
     state: FloatingToolPanelState,
 }
@@ -4393,6 +4246,8 @@ struct StoredSceneToolState {
 fn encode_scene_tool_state(state: &FloatingToolPanelState) -> Result<Vec<u8>, String> {
     state.validate().map_err(|error| error.to_string())?;
     serde_json::to_vec(&StoredSceneToolState {
+        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+        schema_id: "cell.scene-tool-state".into(),
         schema_version: 1,
         state: *state,
     })
@@ -4405,7 +4260,10 @@ fn decode_scene_tool_state(bytes: &[u8]) -> Result<FloatingToolPanelState, Strin
     }
     let stored: StoredSceneToolState =
         serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-    if stored.schema_version != 1 {
+    if stored.format_generation != db::CELL_FORMAT_GENERATION
+        || stored.schema_id != "cell.scene-tool-state"
+        || stored.schema_version != 1
+    {
         return Err("不支持的偏好版本".into());
     }
     stored.state.validate().map_err(|error| error.to_string())?;

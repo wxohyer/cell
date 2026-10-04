@@ -65,11 +65,6 @@ pub(crate) fn apply<G: IdGenerator>(
     request: &SemanticActionRequest,
     ids: &mut G,
 ) -> Result<(), ProjectCommandError> {
-    if scene.schema_version < cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION {
-        return Err(invalid(
-            "parametric authoring requires explicit Scene/Prefab v9 migration",
-        ));
-    }
     match request.operation.as_str() {
         "scene.parametric_mesh_create" | "scene.curve_create" => {
             let kind = if request.operation.as_str() == "scene.parametric_mesh_create" {

@@ -1,0 +1,3632 @@
+{
+  "format_generation": "cell-baseline-1",
+  "schema_id": "cell.format_registry",
+  "schema_version": 1,
+  "formats": [
+    {
+      "schema_id": "cell-project",
+      "schema_version": 1,
+      "owner": "db/src/project_layout.rs",
+      "type": "ProjectManifest",
+      "generation_field": "format_generation",
+      "version_field": "format_version",
+      "identity_field": "format",
+      "identity_mode": "wire_field",
+      "version_constant": "PROJECT_FORMAT_VERSION",
+      "constant_source": "db/src/project_layout.rs",
+      "identity_constant": "PROJECT_FORMAT",
+      "codec_sources": [
+        "db/src/project_layout.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.resource_catalog",
+      "schema_version": 1,
+      "owner": "db/src/resource.rs",
+      "type": "ResourceCatalog",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "CATALOG_SCHEMA_VERSION",
+      "constant_source": "db/src/resource.rs",
+      "codec_sources": [
+        "db/src/resource.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "db/src/resource_repository.rs",
+          "type": "Version"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.project_head",
+      "schema_version": 1,
+      "owner": "project/src/publication.rs",
+      "type": "ProjectHead",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "HEAD_SCHEMA_VERSION",
+      "constant_source": "project/src/publication.rs",
+      "codec_sources": [
+        "project/src/publication.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "db/src/resource_repository.rs",
+          "type": "Head"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.publication_journal",
+      "schema_version": 1,
+      "owner": "project/src/publication.rs",
+      "type": "Journal",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "SCHEMA",
+      "constant_source": "project/src/publication.rs",
+      "codec_sources": [
+        "project/src/publication.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.session",
+      "schema_version": 1,
+      "owner": "project/src/session_refs.rs",
+      "type": "Record",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/session_refs.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "project/src/publication.rs",
+          "type": "SessionHeader"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.delta_journal",
+      "schema_version": 1,
+      "owner": "project/src/delta_journal.rs",
+      "type": "DeltaJournalRecord",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "DELTA_JOURNAL_SCHEMA_VERSION",
+      "constant_source": "project/src/delta_journal.rs",
+      "codec_sources": [
+        "project/src/delta_journal.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.recovery",
+      "schema_version": 1,
+      "owner": "project/src/session_recovery.rs",
+      "type": "RecoveryHeader",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/session_recovery.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.write_lease",
+      "schema_version": 1,
+      "owner": "project/src/lease.rs",
+      "type": "ProjectWriteLeaseRecord",
+      "generation_field": "format_generation",
+      "version_field": "version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "LEASE_FORMAT_VERSION",
+      "constant_source": "project/src/lease.rs",
+      "codec_sources": [
+        "project/src/lease.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.resource_package",
+      "schema_version": 1,
+      "owner": "project/src/resource_package.rs",
+      "type": "Package",
+      "generation_field": "format_generation",
+      "version_field": "schema",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "codec_sources": [
+        "project/src/resource_package.rs"
+      ],
+      "version_literal": 1
+    },
+    {
+      "schema_id": "cell.project_user_state",
+      "schema_version": 1,
+      "owner": "project/src/store.rs",
+      "type": "StoredUserState",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/store.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.remote",
+      "schema_version": 1,
+      "owner": "project/src/remote_http.rs",
+      "type": "RemoteProjectListResponse",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "REMOTE_PROJECT_API_VERSION",
+      "constant_source": "project/src/remote_http.rs",
+      "codec_sources": [
+        "project/src/remote_http.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteCreateProjectRequest"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteOpenSessionRequest"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteOpenSessionResponse"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteCommandRequest"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteCommandResponse"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteStateResponse"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteUserStateRequest"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteUserStateResponse"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteEmptyRequest"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteEmptyResponse"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemotePrepareCommandRequest"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemotePrepareCommandResponse"
+        },
+        {
+          "owner": "project/src/remote_http.rs",
+          "type": "RemoteApplyPreparedRequest"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.scene",
+      "schema_version": 1,
+      "owner": "three_d/src/document/scene.rs",
+      "type": "SceneDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "SCENE_DOCUMENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/document/scene.rs",
+      "codec_sources": [
+        "three_d/src/document/scene.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "three_d/src/document/scene_codec.rs",
+          "type": "StoredScene"
+        }
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.prefab",
+      "schema_version": 1,
+      "owner": "three_d/src/document/prefab.rs",
+      "type": "PrefabDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "SCENE_DOCUMENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/document/scene.rs",
+      "codec_sources": [
+        "three_d/src/document/prefab.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.model",
+      "schema_version": 1,
+      "owner": "three_d/src/asset/mod.rs",
+      "type": "AssetDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/asset/mod.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.material",
+      "schema_version": 1,
+      "owner": "three_d/src/asset/mod.rs",
+      "type": "AssetDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/asset/mod.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.texture",
+      "schema_version": 1,
+      "owner": "three_d/src/asset/mod.rs",
+      "type": "AssetDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/asset/mod.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.animation",
+      "schema_version": 1,
+      "owner": "three_d/src/asset/mod.rs",
+      "type": "AssetDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/asset/mod.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.effect",
+      "schema_version": 1,
+      "owner": "three_d/src/asset/mod.rs",
+      "type": "AssetDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/asset/mod.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.import_record",
+      "schema_version": 1,
+      "owner": "three_d/src/import_record.rs",
+      "type": "ImportRecord",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/import_record.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.source_map",
+      "schema_version": 1,
+      "owner": "three_d/src/provenance.rs",
+      "type": "SourceMap",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "PROVENANCE_SCHEMA_VERSION",
+      "constant_source": "three_d/src/provenance.rs",
+      "codec_sources": [
+        "three_d/src/provenance.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.import_report",
+      "schema_version": 1,
+      "owner": "three_d/src/provenance.rs",
+      "type": "ImportReport",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "PROVENANCE_SCHEMA_VERSION",
+      "constant_source": "three_d/src/provenance.rs",
+      "codec_sources": [
+        "three_d/src/provenance.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.gltf_sidecar",
+      "schema_version": 1,
+      "owner": "three_d_tools/src/types.rs",
+      "type": "SourceSidecar",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "identity_source": "three_d_tools/src/source.rs",
+      "codec_sources": [
+        "three_d_tools/src/types.rs",
+        "three_d_tools/src/source.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.blueprint_program",
+      "schema_version": 1,
+      "owner": "editor/blueprint/src/program_document.rs",
+      "type": "BlueprintProgramDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "BLUEPRINT_PROGRAM_SCHEMA_VERSION",
+      "constant_source": "editor/blueprint/src/program_document.rs",
+      "codec_sources": [
+        "editor/blueprint/src/program_document.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.blueprint_library",
+      "schema_version": 1,
+      "owner": "blueprint_definition/src/attachment.rs",
+      "type": "BlueprintLibraryDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "BLUEPRINT_LIBRARY_SCHEMA_VERSION",
+      "constant_source": "blueprint_definition/src/attachment.rs",
+      "codec_sources": [
+        "blueprint_definition/src/attachment.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.blueprint_fragment",
+      "schema_version": 1,
+      "owner": "editor/blueprint/src/fragment.rs",
+      "type": "BlueprintFragment",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "FRAGMENT_SCHEMA_VERSION",
+      "constant_source": "editor/blueprint/src/fragment.rs",
+      "codec_sources": [
+        "editor/blueprint/src/fragment.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.ui",
+      "schema_version": 1,
+      "owner": "editor/ui/src/layout_document.rs",
+      "type": "LayoutDocument",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "LAYOUT_DOCUMENT_SCHEMA_VERSION",
+      "constant_source": "editor/ui/src/layout_document.rs",
+      "codec_sources": [
+        "editor/ui/src/layout_document.rs",
+        "editor/ui/src/layout_document/composition.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "editor/ui/src/layout_document/composition.rs",
+          "type": "ResourceDocument"
+        },
+        {
+          "owner": "editor/ui/src/font_edit_cache.rs",
+          "type": "Image"
+        }
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.ui.fragment",
+      "schema_version": 1,
+      "owner": "editor/ui/src/layout_document/fragment.rs",
+      "type": "LayoutFragment",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "editor/ui/src/layout_document/fragment.rs"
+      ],
+      "related_types": [
+        {
+          "owner": "editor/ui/src/layout_document/fragment.rs",
+          "type": "ResourceFragment"
+        }
+      ]
+    },
+    {
+      "schema_id": "cell.scene_fragment",
+      "schema_version": 1,
+      "owner": "editor/scene/src/fragment.rs",
+      "type": "SceneFragment",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "editor/scene/src/fragment.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.semantic_snapshot",
+      "schema_version": 1,
+      "owner": "semantics/src/node.rs",
+      "type": "SemanticSnapshot",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "SEMANTIC_SCHEMA_VERSION",
+      "constant_source": "semantics/src/lib.rs",
+      "codec_sources": [
+        "semantics/src/node.rs"
+      ],
+      "decode_policy": "strict_deserialize"
+    },
+    {
+      "schema_id": "cell.control_settings",
+      "schema_version": 1,
+      "owner": "core/src/control/persistence.rs",
+      "type": "SettingsSnapshot",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "SETTINGS_SCHEMA_VERSION",
+      "constant_source": "core/src/control/persistence.rs",
+      "codec_sources": [
+        "core/src/control/persistence.rs",
+        "core/src/control/registry.rs"
+      ],
+      "decode_policy": "strict_deserialize"
+    },
+    {
+      "schema_id": "cell.performance_report",
+      "schema_version": 1,
+      "owner": "perf/src/lib.rs",
+      "type": "PerformanceReport",
+      "generation_field": "format_generation",
+      "version_field": "schema",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "REPORT_SCHEMA_VERSION",
+      "constant_source": "perf/src/lib.rs",
+      "codec_sources": [
+        "perf/src/lib.rs"
+      ],
+      "decode_policy": "strict_deserialize"
+    },
+    {
+      "schema_id": "cell.command_performance_report",
+      "schema_version": 1,
+      "owner": "perf/src/lib.rs",
+      "type": "CommandPerformanceReport",
+      "generation_field": "format_generation",
+      "version_field": "schema",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "COMMAND_REPORT_SCHEMA_VERSION",
+      "constant_source": "perf/src/lib.rs",
+      "codec_sources": [
+        "perf/src/lib.rs"
+      ],
+      "decode_policy": "strict_deserialize"
+    },
+    {
+      "schema_id": "cell.icon_pack",
+      "schema_version": 1,
+      "owner": "icons/src/lib.rs",
+      "type": "Manifest",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "icons/src/lib.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.project_browser_state",
+      "schema_version": 1,
+      "owner": "frontend/resource_browser/src/lib.rs",
+      "type": "StoredProjectBrowserViewState",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "BROWSER_STATE_SCHEMA_VERSION",
+      "constant_source": "frontend/resource_browser/src/lib.rs",
+      "codec_sources": [
+        "frontend/resource_browser/src/lib.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.automation_request",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "type": "Envelope",
+      "generation_field": "format_generation",
+      "version_field": "version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "PROTOCOL_VERSION",
+      "constant_source": "app/cell_editor/src/automation/protocol.rs",
+      "codec_sources": [
+        "app/cell_editor/src/automation/protocol.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.automation_reply",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "type": "ResponseEnvelope",
+      "generation_field": "format_generation",
+      "version_field": "version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "PROTOCOL_VERSION",
+      "constant_source": "app/cell_editor/src/automation/protocol.rs",
+      "codec_sources": [
+        "app/cell_editor/src/automation/protocol.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.automation_instance",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "type": "Instance",
+      "generation_field": "format_generation",
+      "version_field": "protocol",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "PROTOCOL_VERSION",
+      "constant_source": "app/cell_editor/src/automation/protocol.rs",
+      "codec_sources": [
+        "app/cell_editor/src/automation/protocol.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.resource_import",
+      "schema_version": 1,
+      "owner": "three_d/src/asset/draft.rs",
+      "type": "ResourceImportDraft",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/asset/draft.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.prefab_import",
+      "schema_version": 1,
+      "owner": "three_d/src/document/prefab_import.rs",
+      "type": "PrefabImportDraft",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/document/prefab_import.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.scene-tool-state",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/project_controller.rs",
+      "type": "StoredSceneToolState",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/project_controller.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.import_record_draft",
+      "schema_version": 1,
+      "owner": "three_d/src/import_record.rs",
+      "type": "ImportRecordDraft",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/import_record.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.write_lease_heartbeat",
+      "schema_version": 1,
+      "owner": "project/src/lease.rs",
+      "type": "LeaseHeartbeatRecord",
+      "generation_field": "format_generation",
+      "version_field": "version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "LEASE_FORMAT_VERSION",
+      "constant_source": "project/src/lease.rs",
+      "codec_sources": [
+        "project/src/lease.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.import_staging",
+      "schema_version": 1,
+      "owner": "project/src/import_staging.rs",
+      "type": "RunState",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/import_staging.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.web_project_index",
+      "schema_version": 1,
+      "owner": "project/src/web_session.rs",
+      "type": "StoredWebProjectIndex",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "INDEX_SCHEMA_VERSION",
+      "constant_source": "project/src/web_session.rs",
+      "codec_sources": [
+        "project/src/web_session.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.project_retention_report",
+      "schema_version": 1,
+      "owner": "project/src/retention.rs",
+      "type": "ProjectRetentionReport",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_literal": 1,
+      "codec_sources": [
+        "project/src/retention.rs"
+      ],
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.automation_capabilities",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "type": null,
+      "generation_field": "format_generation",
+      "version_field": "protocol",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "PROTOCOL_VERSION",
+      "constant_source": "app/cell_editor/src/automation/protocol.rs",
+      "codec_sources": [
+        "app/cell_editor/src/automation/protocol.rs"
+      ],
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.report.blueprint-pan",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/ui/blueprint_pan_perf.rs",
+      "type": null,
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/ui/blueprint_pan_perf.rs"
+      ],
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.fx-acceptance-report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "type": null,
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/effect_acceptance.rs"
+      ],
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.fx-performance-report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/effect_performance_tests.rs",
+      "type": null,
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/effect_performance_tests.rs"
+      ],
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.three-d-acceptance-report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "type": null,
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "version_literal": 1,
+      "codec_sources": [
+        "app/cell_editor/src/three_d_acceptance.rs"
+      ],
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.editor_fragment",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/ui/basic_edit.rs",
+      "type": "FragmentEnvelope",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "version",
+      "codec_sources": [
+        "app/cell_editor/src/ui/basic_edit.rs"
+      ],
+      "version_literal": 1
+    },
+    {
+      "schema_id": "cell.scene_display_panel",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/ui/scene_display_panel.rs",
+      "type": "Preference",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema",
+      "codec_sources": [
+        "app/cell_editor/src/ui/scene_display_panel.rs"
+      ],
+      "version_literal": 1
+    },
+    {
+      "schema_id": "cell.thumbnail_index",
+      "schema_version": 1,
+      "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
+      "type": "Index",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "version",
+      "codec_sources": [
+        "frontend/asset_preview/src/thumbnail_cache.rs"
+      ],
+      "version_constant": "THUMBNAIL_CACHE_SCHEMA_VERSION",
+      "constant_source": "frontend/asset_preview/src/thumbnail_cache.rs"
+    },
+    {
+      "schema_id": "cell.thumbnail_object",
+      "schema_version": 1,
+      "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
+      "type": "ObjectHeader",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "version",
+      "codec_sources": [
+        "frontend/asset_preview/src/thumbnail_cache.rs"
+      ],
+      "version_constant": "THUMBNAIL_CACHE_SCHEMA_VERSION",
+      "constant_source": "frontend/asset_preview/src/thumbnail_cache.rs"
+    },
+    {
+      "schema_id": "cell.automation_cli_reply",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
+      "type": null,
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "codec_sources": [
+        "app/cell_editor/src/bin/cell_editor_bridge.rs"
+      ],
+      "version_literal": 1,
+      "decode_policy": "output_only"
+    },
+    {
+      "schema_id": "cell.bezier_preset_library",
+      "schema_version": 1,
+      "owner": "animation/src/io/mod.rs",
+      "type": "BezierPresetLibrary",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "codec_sources": [
+        "animation/src/io/mod.rs"
+      ],
+      "version_constant": "PRESET_LIBRARY_SCHEMA_VERSION",
+      "constant_source": "animation/src/io/mod.rs"
+    },
+    {
+      "schema_id": "cell.input_config",
+      "schema_version": 1,
+      "owner": "input/src/config.rs",
+      "type": "StoredInputConfig",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "codec_sources": [
+        "input/src/config.rs"
+      ],
+      "version_constant": "INPUT_SCHEMA_VERSION",
+      "constant_source": "input/src/config.rs"
+    },
+    {
+      "schema_id": "cell.explorer_view_state",
+      "schema_version": 1,
+      "owner": "eui_project/src/harness.rs",
+      "type": "StoredExplorerViewState",
+      "generation_field": "format_generation",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_field": "schema_version",
+      "codec_sources": [
+        "eui_project/src/harness.rs"
+      ],
+      "version_literal": 1
+    }
+  ],
+  "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
+  "non_envelope_version_types": [
+    {
+      "owner": "blueprint/src/program.rs",
+      "type": "HostOperationSpec",
+      "reason": "Host operation ABI declaration, carried inside program/runtime protocol"
+    },
+    {
+      "owner": "blueprint_definition/src/signature.rs",
+      "type": "HostSignature",
+      "reason": "Host operation signature ABI, nested author declaration"
+    },
+    {
+      "owner": "blueprint_definition/src/types.rs",
+      "type": "HostCallProperty",
+      "reason": "Host call operation version, nested author property"
+    },
+    {
+      "owner": "editor/ui/src/font_edit_cache.rs",
+      "type": "Root",
+      "reason": "Derived parse cache projection; current cell.ui Image owns the byte header validation"
+    },
+    {
+      "owner": "eui_components/src/floating_tool_panel.rs",
+      "type": "FloatingToolPanelState",
+      "reason": "Inner personal view-state DTO; owned StoredSceneToolState and display preference envelopes"
+    },
+    {
+      "owner": "frontend/shared/src/lib.rs",
+      "type": "ParsedTemplate",
+      "reason": "Non-serialized in-memory parsed declarative EUI template grammar"
+    },
+    {
+      "owner": "frontend/ui/src/prepared_scene.rs",
+      "type": "PreparedUiDocument",
+      "reason": "Non-serialized prepared view derived from current UI authority"
+    },
+    {
+      "owner": "project/src/asset_query.rs",
+      "type": "ProjectAssetQuery",
+      "reason": "Nested query DTO, Session/Automation/Remote owns the transport envelope"
+    },
+    {
+      "owner": "project/src/asset_query.rs",
+      "type": "ProjectAssetPage",
+      "reason": "Nested query reply DTO, Session/Automation/Remote owns the transport envelope"
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "type": "ProjectDomainSchema",
+      "reason": "Nested domain operation descriptor, not an independent file envelope"
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "type": "ProjectDomainQuery",
+      "reason": "Nested query DTO inside the formal project/automation protocol"
+    },
+    {
+      "owner": "project/src/history.rs",
+      "type": "StoredProjectResourceState",
+      "reason": "Internal state/history DTO, current Session reference record owns storage header"
+    },
+    {
+      "owner": "project/src/snapshot.rs",
+      "type": "ProjectSnapshot",
+      "reason": "Nested project snapshot inside formal RemoteStateResponse/Automation reply"
+    }
+  ],
+  "codec_entrypoint_audit": [
+    {
+      "owner": "db/src/project_layout.rs",
+      "format": "cell-project",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "db/src/resource.rs",
+      "format": "cell.resource_catalog",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "format": "cell.project_head",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "format": "cell.publication_journal",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/session_refs.rs",
+      "format": "cell.session",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/delta_journal.rs",
+      "format": "cell.delta_journal",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "format": "cell.recovery",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "format": "cell.write_lease",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/resource_package.rs",
+      "format": "cell.resource_package",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/store.rs",
+      "format": "cell.project_user_state",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "format": "cell.remote",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "three_d/src/document/scene.rs",
+      "format": "cell.scene",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/document/prefab.rs",
+      "format": "cell.prefab",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "format": "cell.model",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "format": "cell.material",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "format": "cell.texture",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "format": "cell.animation",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "format": "cell.effect",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/import_record.rs",
+      "format": "cell.import_record",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/provenance.rs",
+      "format": "cell.source_map",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "three_d/src/provenance.rs",
+      "format": "cell.import_report",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "three_d_tools/src/types.rs",
+      "format": "cell.gltf_sidecar",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "editor/blueprint/src/program_document.rs",
+      "format": "cell.blueprint_program",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "blueprint_definition/src/attachment.rs",
+      "format": "cell.blueprint_library",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "editor/blueprint/src/fragment.rs",
+      "format": "cell.blueprint_fragment",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "editor/ui/src/layout_document.rs",
+      "format": "cell.ui",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "editor/ui/src/layout_document/fragment.rs",
+      "format": "cell.ui.fragment",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "editor/scene/src/fragment.rs",
+      "format": "cell.scene_fragment",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "semantics/src/node.rs",
+      "format": "cell.semantic_snapshot",
+      "policy": "strict_deserialize"
+    },
+    {
+      "owner": "core/src/control/persistence.rs",
+      "format": "cell.control_settings",
+      "policy": "strict_deserialize"
+    },
+    {
+      "owner": "perf/src/lib.rs",
+      "format": "cell.performance_report",
+      "policy": "strict_deserialize"
+    },
+    {
+      "owner": "perf/src/lib.rs",
+      "format": "cell.command_performance_report",
+      "policy": "strict_deserialize"
+    },
+    {
+      "owner": "icons/src/lib.rs",
+      "format": "cell.icon_pack",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "frontend/resource_browser/src/lib.rs",
+      "format": "cell.project_browser_state",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "format": "cell.automation_request",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "format": "cell.automation_reply",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "format": "cell.automation_instance",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "three_d/src/asset/draft.rs",
+      "format": "cell.resource_import",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "three_d/src/document/prefab_import.rs",
+      "format": "cell.prefab_import",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller.rs",
+      "format": "cell.scene-tool-state",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "three_d/src/import_record.rs",
+      "format": "cell.import_record_draft",
+      "policy": "decode_then_validate"
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "format": "cell.write_lease_heartbeat",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/import_staging.rs",
+      "format": "cell.import_staging",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/web_session.rs",
+      "format": "cell.web_project_index",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "project/src/retention.rs",
+      "format": "cell.project_retention_report",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "format": "cell.automation_capabilities",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/ui/blueprint_pan_perf.rs",
+      "format": "cell.report.blueprint-pan",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "format": "cell.fx-acceptance-report",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/effect_performance_tests.rs",
+      "format": "cell.fx-performance-report",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "format": "cell.three-d-acceptance-report",
+      "policy": "output_only"
+    },
+    {
+      "owner": "app/cell_editor/src/ui/basic_edit.rs",
+      "format": "cell.editor_fragment",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/ui/scene_display_panel.rs",
+      "format": "cell.scene_display_panel",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
+      "format": "cell.thumbnail_index",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
+      "format": "cell.thumbnail_object",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
+      "format": "cell.automation_cli_reply",
+      "policy": "output_only"
+    },
+    {
+      "owner": "animation/src/io/mod.rs",
+      "format": "cell.bezier_preset_library",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "input/src/config.rs",
+      "format": "cell.input_config",
+      "policy": "fixed_role_decode_and_validate"
+    },
+    {
+      "owner": "eui_project/src/harness.rs",
+      "format": "cell.explorer_view_state",
+      "policy": "fixed_role_decode_and_validate"
+    }
+  ],
+  "serialization_boundary_audit": [
+    {
+      "owner": "app/cell_editor/src/format_registry.rs",
+      "function": "current_inventory",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/camera_controller_editing.rs",
+      "function": "arguments",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/camera_controller_editing.rs",
+      "function": "config",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "animation/src/io/mod.rs",
+      "function": "load_bezier_presets",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.bezier_preset_library"
+      ]
+    },
+    {
+      "owner": "animation/src/io/mod.rs",
+      "function": "save_bezier_presets",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.bezier_preset_library"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "pump",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "pump",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "pump",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "pump",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "observation_asset",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "bridge_domain_view",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/engine.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_value",
+      "count": 4,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/import_engine.rs",
+      "function": "complete_import",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/import_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/import_protocol.rs",
+      "function": "strict_destination",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/lifecycle_engine.rs",
+      "function": "poll_lifecycle",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/lifecycle_protocol.rs",
+      "function": "strict_locator",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/lifecycle_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/mcp.rs",
+      "function": "tools",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/mcp.rs",
+      "function": "call_inner",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/mcp.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/mcp.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/mcp.rs",
+      "function": "write_rpc",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "serve",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "serve",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "start",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "instances",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "exchange",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/native.rs",
+      "function": "exchange",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "function": "flush",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.automation_request",
+        "cell.automation_reply",
+        "cell.automation_instance",
+        "cell.automation_capabilities"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/protocol.rs",
+      "function": "from",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.automation_request",
+        "cell.automation_reply",
+        "cell.automation_instance",
+        "cell.automation_capabilities"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/schema.rs",
+      "function": "bundle",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.automation_cli_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
+      "function": "run",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.automation_cli_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/bin/cell_editor_bridge.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.automation_cli_reply"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/bin/image_browser_acceptance.rs",
+      "function": "main",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "function": "generate",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.fx-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "function": "attach_effect",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.fx-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "function": "import_fixtures",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.fx-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "function": "append_interop",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.fx-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "function": "mechanical_only_glb",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.fx-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/effect_acceptance.rs",
+      "function": "mechanical_only_glb",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.fx-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/effect_reference.rs",
+      "function": "ribbon",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/effect_reference.rs",
+      "function": "restyle",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/image_browser_acceptance.rs",
+      "function": "generate",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/model_preview_fixtures.rs",
+      "function": "skinned_fixture",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/model_preview_fixtures.rs",
+      "function": "skinned_fixture",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::to_string",
+      "count": 6,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "graph_attachment_receipt",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "attachment_receipt_matches",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_moved_blueprint",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_moved_blueprint",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/run_input.rs",
+      "function": "resolve_asset",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/runtime_scene_host.rs",
+      "function": "descriptor",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_petrol_engine_courseware",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_s1",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_s1",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_model_library",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_engine_mvp",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_s5",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_s7",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "generate_s6",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.three-d-acceptance-report"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/automation_host.rs",
+      "function": "actual_gltf_prepared_impact_is_authorized_for_import_and_same_opaque_apply",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/automation_runtime.rs",
+      "function": "run_regions_public_observation_uses_live_table_without_author_writes_or_retired_access",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/basic_edit.rs",
+      "function": "encode_author_fragment",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.editor_fragment"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/basic_edit.rs",
+      "function": "decode_author_fragment",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.editor_fragment"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/behavior_reuse.rs",
+      "function": "poll_library_read",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/behavior_slots.rs",
+      "function": "entries",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/behavior_slots.rs",
+      "function": "poll_behavior_slots",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/behavior_slots.rs",
+      "function": "poll_behavior_slots",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/blueprint_pan_perf.rs",
+      "function": "blueprint_pan_performance",
+      "serde_call": "serde_json::to_string_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.report.blueprint-pan"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/blueprint_pan_perf.rs",
+      "function": "blueprint_pan_performance",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.report.blueprint-pan"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/scene_display_panel.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.scene_display_panel"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/scene_display_panel.rs",
+      "function": "persist_display_panel_preferences",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.scene_display_panel"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/ui/ui_resource_author.rs",
+      "function": "consume_ui_resource_read",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/ui/ui_resource_author.rs",
+      "function": "consume_ui_resource_read",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "db/src/project_layout.rs",
+      "function": "open_current",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell-project"
+      ]
+    },
+    {
+      "owner": "db/src/project_layout.rs",
+      "function": "materialize",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell-project"
+      ]
+    },
+    {
+      "owner": "db/src/resource_repository.rs",
+      "function": "open",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "db/src/resource_repository.rs",
+      "function": "persist_catalog",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "db/src/resource_repository.rs",
+      "function": "ensure_unmanaged",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/attachment_authoring.rs",
+      "function": "metadata",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/attachment_authoring.rs",
+      "function": "enrich_attachment_slot_requirements",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/attachment_authoring.rs",
+      "function": "enrich_attachment_slot_types",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/author_signature.rs",
+      "function": "apply_typed_node_property",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/behavior.rs",
+      "function": "metadata",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/behavior.rs",
+      "function": "bind_event_handler",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/behavior.rs",
+      "function": "ensure_event_handler",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/fragment.rs",
+      "function": "copy_blueprint_fragment",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.blueprint_fragment"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/fragment.rs",
+      "function": "decode_fragment",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.blueprint_fragment"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/library_authoring.rs",
+      "function": "append_snapshot",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/library_authoring.rs",
+      "function": "append_snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/library_authoring.rs",
+      "function": "apply",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/library_document.rs",
+      "function": "decode_library",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/library_document.rs",
+      "function": "encode_library",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/library_project_adapter.rs",
+      "function": "query_snapshot_with_project",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/local_authoring.rs",
+      "function": "append_snapshot",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/program_document.rs",
+      "function": "decode_program",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/program_document.rs",
+      "function": "encode_program",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/project_adapter.rs",
+      "function": "replay_confirmed_property_for_graph",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/project_adapter.rs",
+      "function": "replay_confirmed_property_for_graph",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "definition_from_owner_bytes",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "definition_from_owner_bytes",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "signature_value",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "parse_signature_value",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "resolve_endpoint_definition",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "resolve_endpoint_definition",
+      "serde_call": "serde_json::from_value",
+      "count": 3,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "pin_type_semantic",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/public_interface.rs",
+      "function": "parse_pin_type_semantic",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/semantics.rs",
+      "function": "node_snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/semantics.rs",
+      "function": "node_property_value",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/type_authoring.rs",
+      "function": "append_snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/editing.rs",
+      "function": "prepare_scene_edit",
+      "serde_call": "serde_json::to_string",
+      "count": 16,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/effect_bindings.rs",
+      "function": "component_for_target",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/fragment.rs",
+      "function": "capture",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.scene_fragment"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/fragment.rs",
+      "function": "copy_scene_fragment",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.scene_fragment"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/fragment.rs",
+      "function": "decode_scene_fragment",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.scene_fragment"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/fragment.rs",
+      "function": "insert",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.scene_fragment"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/glb_import.rs",
+      "function": "declares_node_animation",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_bindings.rs",
+      "function": "validate",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/parametric_editing.rs",
+      "function": "payload",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/parametric_editing.rs",
+      "function": "properties",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/prefab.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/prefab.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/resource_adapter.rs",
+      "function": "prepare_import_document",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/resource_snapshot.rs",
+      "function": "with_scalar_author_body",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/resource_snapshot.rs",
+      "function": "describe_plan",
+      "serde_call": "serde_json::from_slice",
+      "count": 3,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/author_commands.rs",
+      "function": "properties_set",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/font_edit_cache.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/font_edit_cache.rs",
+      "function": "try_font_edit",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_document/composition.rs",
+      "function": "encode_resource_document",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/layout_document/composition.rs",
+      "function": "decode_resource_document",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/layout_document/fragment.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.ui.fragment"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/layout_document/fragment.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.ui.fragment"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/project_adapter.rs",
+      "function": "query_snapshot_with_project",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/project_adapter.rs",
+      "function": "bound_ui_query_projections",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/resource_actions.rs",
+      "function": "apply_resource_request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/resource_actions.rs",
+      "function": "resource",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/resource_relations.rs",
+      "function": "exports_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/resource_relations.rs",
+      "function": "instance_contract",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "eui/src/export.rs",
+      "function": "write_gltf",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "eui_project/src/harness.rs",
+      "function": "restored_tree_state",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.explorer_view_state"
+      ]
+    },
+    {
+      "owner": "eui_project/src/harness.rs",
+      "function": "save_tree_state",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.explorer_view_state"
+      ]
+    },
+    {
+      "owner": "eui_project/src/harness.rs",
+      "function": "explorer_state_current_codec_reopens_and_bad_headers_do_not_rewrite",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.explorer_view_state"
+      ]
+    },
+    {
+      "owner": "eui_project/src/harness.rs",
+      "function": "explorer_state_current_codec_reopens_and_bad_headers_do_not_rewrite",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.explorer_view_state"
+      ]
+    },
+    {
+      "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
+      "function": "load",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.thumbnail_index",
+        "cell.thumbnail_object"
+      ]
+    },
+    {
+      "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
+      "function": "save",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.thumbnail_index",
+        "cell.thumbnail_object"
+      ]
+    },
+    {
+      "owner": "frontend/resource_browser/src/lib.rs",
+      "function": "encode_browser_state",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_browser_state"
+      ]
+    },
+    {
+      "owner": "frontend/resource_browser/src/lib.rs",
+      "function": "decode_browser_state",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_browser_state"
+      ]
+    },
+    {
+      "owner": "frontend/scene_view/src/scene_camera.rs",
+      "function": "<module>",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "icons/src/lib.rs",
+      "function": "from_manifest",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.icon_pack"
+      ]
+    },
+    {
+      "owner": "input/src/config.rs",
+      "function": "from_ron_str",
+      "serde_call": "ron::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.input_config"
+      ]
+    },
+    {
+      "owner": "input/src/config.rs",
+      "function": "parse_key_code",
+      "serde_call": "ron::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.input_config"
+      ]
+    },
+    {
+      "owner": "input/src/config.rs",
+      "function": "parse_mouse_button",
+      "serde_call": "ron::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.input_config"
+      ]
+    },
+    {
+      "owner": "perf/src/lib.rs",
+      "function": "write_json",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.performance_report",
+        "cell.command_performance_report"
+      ]
+    },
+    {
+      "owner": "project/src/asset_query.rs",
+      "function": "flush",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/asset_query.rs",
+      "function": "asset_page",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/delta_journal.rs",
+      "function": "compute_checksum",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.delta_journal"
+      ]
+    },
+    {
+      "owner": "project/src/delta_journal.rs",
+      "function": "replay_payload",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.delta_journal"
+      ]
+    },
+    {
+      "owner": "project/src/delta_journal.rs",
+      "function": "persist_delta_journal",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.delta_journal"
+      ]
+    },
+    {
+      "owner": "project/src/delta_journal.rs",
+      "function": "load_delta_journal",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.delta_journal"
+      ]
+    },
+    {
+      "owner": "project/src/delta_journal.rs",
+      "function": "replay_payload_roundtrips_typed_operations_and_applies_atomically",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.delta_journal"
+      ]
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "query",
+      "serde_call": "serde_json::to_vec",
+      "count": 4,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "query",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "query",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "validate_domain_request",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_relations.rs",
+      "function": "query_fingerprint",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/entrypoint.rs",
+      "function": "register_entrypoint_policy",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/external_plan.rs",
+      "function": "prepare",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/history.rs",
+      "function": "authoritative_receipt",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/history.rs",
+      "function": "authoritative_receipt",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/history.rs",
+      "function": "retention_report",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/import_staging.rs",
+      "function": "write_import_manifest",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.import_staging"
+      ]
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "function": "create_owner_file",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.write_lease",
+        "cell.write_lease_heartbeat"
+      ]
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "function": "read_record",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.write_lease",
+        "cell.write_lease_heartbeat"
+      ]
+    },
+    {
+      "owner": "project/src/lease.rs",
+      "function": "write_heartbeat_if_owner",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.write_lease",
+        "cell.write_lease_heartbeat"
+      ]
+    },
+    {
+      "owner": "project/src/project_import.rs",
+      "function": "validate",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "readable_json_bytes",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "head_with_image",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "prepare_checked_current",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "journals",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "preflight",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "validate_current_state_headers",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "finish",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "includes",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "validate_journal",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "journal",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "archive",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "write_journal",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "validate_manifest_image",
+      "serde_call": "serde_json::from_slice",
+      "count": 3,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "validate_manifest_image",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/publication.rs",
+      "function": "publication_metadata_and_ancestors_are_not_domain_targets",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_head",
+        "cell.publication_journal"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "query_domain",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "prepare_command",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "request_store_json",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "request_store_json",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "request_session_json",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "request_session_json",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "decode_store_response",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "decode_session_response",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "store_status_error",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/remote_http.rs",
+      "function": "session_status_error",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.remote"
+      ]
+    },
+    {
+      "owner": "project/src/resource_package.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.resource_package"
+      ]
+    },
+    {
+      "owner": "project/src/resource_package.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.resource_package"
+      ]
+    },
+    {
+      "owner": "project/src/resource_read.rs",
+      "function": "verify_head",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/resource_read.rs",
+      "function": "verify_head",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/retention.rs",
+      "function": "project_retention_report",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_retention_report"
+      ]
+    },
+    {
+      "owner": "project/src/retention.rs",
+      "function": "retains_history_pending_publication_and_undo_but_reports_orphan_without_writes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_retention_report"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "new",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "push",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "append_record",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "read_record",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_refs.rs",
+      "function": "matches",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.session"
+      ]
+    },
+    {
+      "owner": "project/src/session_refs.rs",
+      "function": "persist_with_encoding",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.session"
+      ]
+    },
+    {
+      "owner": "project/src/session_refs.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.session"
+      ]
+    },
+    {
+      "owner": "project/src/session_refs.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.session"
+      ]
+    },
+    {
+      "owner": "project/src/settings.rs",
+      "function": "read_manifest",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/staging.rs",
+      "function": "commit_resource_state",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/staging.rs",
+      "function": "commit_resource_state",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "project/src/store.rs",
+      "function": "encode_user_state",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_user_state"
+      ]
+    },
+    {
+      "owner": "project/src/store.rs",
+      "function": "decode_user_state",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.project_user_state"
+      ]
+    },
+    {
+      "owner": "project/src/web_session.rs",
+      "function": "read",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.web_project_index"
+      ]
+    },
+    {
+      "owner": "project/src/web_session.rs",
+      "function": "write",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.web_project_index"
+      ]
+    },
+    {
+      "owner": "project/src/web_session.rs",
+      "function": "create",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.web_project_index"
+      ]
+    },
+    {
+      "owner": "project/src/web_session.rs",
+      "function": "open",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.web_project_index"
+      ]
+    },
+    {
+      "owner": "project/src/web_session.rs",
+      "function": "open_with_lease",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.web_project_index"
+      ]
+    },
+    {
+      "owner": "three_d/src/asset/draft.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.resource_import"
+      ]
+    },
+    {
+      "owner": "three_d/src/asset/draft.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.resource_import"
+      ]
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.model",
+        "cell.material",
+        "cell.texture",
+        "cell.animation",
+        "cell.effect"
+      ]
+    },
+    {
+      "owner": "three_d/src/asset/mod.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.model",
+        "cell.material",
+        "cell.texture",
+        "cell.animation",
+        "cell.effect"
+      ]
+    },
+    {
+      "owner": "three_d/src/asset/verified_decode.rs",
+      "function": "primitive_fingerprint",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/asset/verified_decode.rs",
+      "function": "mip_fingerprint",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/document/prefab_import.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.prefab_import"
+      ]
+    },
+    {
+      "owner": "three_d/src/document/prefab_import.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.prefab_import"
+      ]
+    },
+    {
+      "owner": "three_d/src/effects/validate.rs",
+      "function": "validate",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/import_record.rs",
+      "function": "source_snapshot_digest",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.import_record",
+        "cell.import_record_draft"
+      ]
+    },
+    {
+      "owner": "three_d/src/import_record.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.import_record",
+        "cell.import_record_draft"
+      ]
+    },
+    {
+      "owner": "three_d/src/import_record.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.import_record",
+        "cell.import_record_draft"
+      ]
+    },
+    {
+      "owner": "three_d/src/parametric/generation.rs",
+      "function": "fingerprint_mesh",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/parametric/generation.rs",
+      "function": "fingerprint_mesh",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/parametric/generation.rs",
+      "function": "fingerprint_curve",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/parametric/generation.rs",
+      "function": "fingerprint_curve",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/provenance.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.source_map",
+        "cell.import_report"
+      ]
+    },
+    {
+      "owner": "three_d/src/provenance.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.source_map",
+        "cell.import_report"
+      ]
+    },
+    {
+      "owner": "three_d_tools/src/importer.rs",
+      "function": "import_gltf",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d_tools/src/source.rs",
+      "function": "parse_root",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.gltf_sidecar"
+      ]
+    },
+    {
+      "owner": "three_d_tools/src/source.rs",
+      "function": "new",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.gltf_sidecar"
+      ]
+    }
+  ]
+}

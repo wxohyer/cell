@@ -16,8 +16,8 @@
 - `sources/textures/*.png`：程序素材或已验证的外部 atlas 来源副本。
 - `evidence/effects-manifest.json`：来源摘要、过滤记录、资源/Scene 身份、重开检查及未验收项目。
 
-工程始终使用 `ProjectLifecycleCommands::Create` 创建，Scene/Prefab 经 `MigrateDomains`
-显式升级到效果 schema 4 / 项目 epoch 7。Texture 描述符、像素 Blob 和 Effect 候选在同一
+工程始终使用 `ProjectLifecycleCommands::Create` 创建，直接采用 `cell-baseline-1` 的完整 v1，
+Scene/Prefab 不再经旧格式迁移或 epoch 升级。Texture 描述符、像素 Blob 和 Effect 候选在同一
 `ImportCandidateGraph` 中经 `effect_import_candidate`、正式暂存/准备/发布协议原子导入。
 场景放置、Animator、速度和 Effect 绑定均经过 Project Command；不直接写 `Content`、Catalog 或 Head。
 

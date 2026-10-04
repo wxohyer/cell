@@ -125,64 +125,6 @@ impl ProjectDomainAdapter for Adapter {
         Ok(serde_json::to_vec(&doc).unwrap())
     }
 }
-struct LegacyAdapter;
-impl ProjectDomainAdapter for LegacyAdapter {
-    fn prepare_package_document(
-        &self,
-        _: AssetId,
-        bytes: &[u8],
-        context: &ImportDocumentContext<'_>,
-        assets: &BTreeMap<AssetId, ImportAssetIdentity>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut doc = decode(bytes);
-        doc.owner = context.identity.asset;
-        for reference in &mut doc.references {
-            if let Some(identity) = assets.get(&reference.asset) {
-                reference.asset = identity.asset;
-                if reference.revision.is_some() {
-                    reference.revision = identity.revision;
-                }
-            }
-        }
-        Ok(serde_json::to_vec(&doc).unwrap())
-    }
-    fn domain(&self) -> cell_semantics::SemanticName {
-        Adapter.domain()
-    }
-    fn supports(&self, k: &AssetKind) -> bool {
-        Adapter.supports(k)
-    }
-    fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        unreachable!()
-    }
-    fn apply_action(
-        &self,
-        _: AssetId,
-        _: &[u8],
-        _: u64,
-        _: &cell_semantics::SemanticActionRequest,
-    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        unreachable!()
-    }
-    fn validate_document(&self, b: &[u8]) -> Result<(), ProjectCommandError> {
-        Adapter.validate_document(b)
-    }
-    fn referenced_assets(
-        &self,
-        b: &[u8],
-    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
-        Adapter.referenced_assets(b)
-    }
-    fn duplicate_document(
-        &self,
-        _: AssetId,
-        _: AssetId,
-        b: &[u8],
-        _: &BTreeMap<AssetId, AssetId>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        Ok(b.to_vec())
-    }
-}
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
 struct Fixture {
     session: Session,
@@ -200,7 +142,7 @@ fn object_path(blob: BlobId) -> VirtualPath {
     .unwrap()
 }
 impl Fixture {
-    async fn new(legacy: bool) -> Self {
+    async fn new() -> Self {
         let mut ids = SequenceIdGenerator::new(3_100_000);
         let principal = PrincipalContext::new(ids.generate());
         let assets = [ids.generate(), ids.generate(), ids.generate()];
@@ -349,13 +291,7 @@ impl Fixture {
         )
         .await
         .unwrap();
-        session
-            .register_domain_adapter(if legacy {
-                Arc::new(LegacyAdapter)
-            } else {
-                Arc::new(Adapter)
-            })
-            .unwrap();
+        session.register_domain_adapter(Arc::new(Adapter)).unwrap();
         Self {
             session,
             principal,
@@ -397,7 +333,7 @@ impl Fixture {
 #[test]
 fn copy_saved_dirty_and_historical_pins_share_complete_map_through_undo_and_reopen() {
     pollster::block_on(async {
-        let mut f = Fixture::new(false).await;
+        let mut f = Fixture::new().await;
         let before = f.session.state().clone();
         let request = f.copy_request();
         let names = NamespacedIdGenerator::new(*request.command_id.as_raw());
@@ -475,21 +411,6 @@ fn copy_saved_dirty_and_historical_pins_share_complete_map_through_undo_and_reop
     });
 }
 #[test]
-fn legacy_copy_adapter_rejects_pins_without_changing_head_or_history() {
-    pollster::block_on(async {
-        let mut f = Fixture::new(true).await;
-        let before = f.session.state().clone();
-        let history = f.session.history_state();
-        let revision = f.session.revision();
-        let request = f.copy_request();
-        let error = f.session.prepare_command(&request).await.err().unwrap();
-        assert_eq!(error.code, ProjectErrorCode::Unsupported);
-        assert_eq!(f.session.state(), &before);
-        assert_eq!(f.session.history_state(), history);
-        assert_eq!(f.session.revision(), revision);
-    });
-}
-#[test]
 fn exact_identity_map_never_combines_new_asset_with_old_or_latest_revision() {
     let mut ids = SequenceIdGenerator::new(3_400_000);
     let source = ids.generate();
@@ -550,7 +471,7 @@ fn exact_identity_map_never_combines_new_asset_with_old_or_latest_revision() {
 #[test]
 fn missing_dirty_only_pinned_image_rejects_before_publication() {
     pollster::block_on(async {
-        let mut f = Fixture::new(false).await;
+        let mut f = Fixture::new().await;
         let before = f.session.state().clone();
         let revision = f.session.revision();
         let history = f.session.history_state();
@@ -566,75 +487,9 @@ fn missing_dirty_only_pinned_image_rejects_before_publication() {
 }
 
 #[test]
-fn legacy_package_delegation_checks_source_exact_revision_before_remapping() {
-    let mut ids = SequenceIdGenerator::new(3_500_000);
-    let owner = ids.generate();
-    let target = ids.generate();
-    let asset = ids.generate();
-    let copied = ids.generate();
-    let old = ids.generate();
-    let new = ids.generate();
-    let other = ids.generate();
-    let mut map = ProjectDocumentIdentityMap {
-        destination_project: None,
-        assets: BTreeMap::from([(owner, target), (asset, copied)]),
-        revisions: BTreeMap::from([((asset, old), new)]),
-    };
-    let bytes = serde_json::to_vec(&Document {
-        owner,
-        text: "package".into(),
-        references: vec![ImportAssetIdentity {
-            asset,
-            revision: Some(old),
-        }],
-    })
-    .unwrap();
-    let bindings = BTreeMap::new();
-    let context = ImportDocumentContext {
-        destination_project: None,
-        identity: ImportAssetIdentity {
-            asset: target,
-            revision: None,
-        },
-        kind: &AssetKind::Binary,
-        blobs: &[],
-        bindings: &bindings,
-    };
-    let copied_doc = decode(
-        &LegacyAdapter
-            .prepare_package_document_with_identities(owner, &bytes, &context, &map)
-            .unwrap(),
-    );
-    assert_eq!(copied_doc.owner, target);
-    assert_eq!(
-        copied_doc.references,
-        vec![ImportAssetIdentity {
-            asset: copied,
-            revision: Some(new)
-        }]
-    );
-    map.revisions = BTreeMap::from([((asset, other), new)]);
-    assert_eq!(
-        LegacyAdapter
-            .prepare_package_document_with_identities(owner, &bytes, &context, &map)
-            .unwrap_err()
-            .code,
-        ProjectErrorCode::Unsupported
-    );
-    map.revisions.insert((asset, old), ids.generate());
-    assert_eq!(
-        LegacyAdapter
-            .prepare_package_document_with_identities(owner, &bytes, &context, &map)
-            .unwrap_err()
-            .code,
-        ProjectErrorCode::Unsupported
-    );
-}
-
-#[test]
 fn source_only_dependency_is_authorized_and_retained_in_prepared_copy_requirements() {
     pollster::block_on(async {
-        let mut f = Fixture::new(false).await;
+        let mut f = Fixture::new().await;
         let before = f.session.state().clone();
         let request = f.copy_request();
         let plan = f.session.prepare_command(&request).await.unwrap();

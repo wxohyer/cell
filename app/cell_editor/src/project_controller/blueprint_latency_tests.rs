@@ -408,7 +408,7 @@ fn attachment_receipt_rejects_changed_slot_other_graph_and_owner_before_local_re
         expected_revision: Some(baseline.document_revision),
         dry_run: false,
     };
-    let applied = BlueprintProjectAdapter::reuse_authoring()
+    let applied = BlueprintProjectAdapter::new()
         .apply_action(
             asset,
             &source.document.bytes,

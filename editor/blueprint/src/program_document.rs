@@ -1,21 +1,28 @@
-//! Schema 4 program attachments. Ordinary schema 2/3 saves never enter this codec.
+//! Current Blueprint program format. Its required identity rejects all pre-baseline files.
 use crate::*;
 use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErrorCode};
 use serde::{Deserialize, Serialize};
+pub const BLUEPRINT_PROGRAM_SCHEMA_ID: &str = "cell.blueprint_program";
+pub const BLUEPRINT_PROGRAM_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BlueprintProgramDocument {
+    pub format_generation: String,
+    pub schema_id: String,
     pub schema_version: u32,
     pub attachment: BehaviorAttachment<ProjectDomainAssetReference, NoLocalTarget>,
     pub main_graph: GraphId,
-    pub legacy_view: Option<LegacyViewSeed>,
 }
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 impl BlueprintProgramDocument {
     pub fn validate(&self) -> Result<(), ProjectCommandError> {
-        if self.schema_version != 4 {
+        if self.format_generation != blueprint_definition::FORMAT_GENERATION
+            || self.schema_id != BLUEPRINT_PROGRAM_SCHEMA_ID
+            || self.schema_version != BLUEPRINT_PROGRAM_SCHEMA_VERSION
+        {
             return Err(invalid("unsupported Blueprint program schema"));
         }
         blueprint_definition::validate_unresolved_attachment(&self.attachment, Default::default())
@@ -38,26 +45,19 @@ impl BlueprintProgramDocument {
                 ));
             }
         }
-        if self.legacy_view.is_some_and(|s| {
-            !s.zoom.is_finite() || s.zoom <= 0. || s.origin.iter().any(|x| !x.is_finite())
-        }) {
-            return Err(invalid("invalid legacy view"));
-        }
         Ok(())
     }
-    pub fn from_legacy(
-        document: StandaloneBlueprintDocument,
-        slot_id: BehaviorSlotId,
-    ) -> Result<Self, ProjectCommandError> {
-        document.validate()?;
-        let result = Self {
-            schema_version: 4,
-            attachment: BehaviorAttachment::from_inline(slot_id, document.behavior),
-            main_graph: document.main_graph,
-            legacy_view: document.legacy_view,
-        };
-        result.validate()?;
-        Ok(result)
+    pub fn new(
+        attachment: BehaviorAttachment<ProjectDomainAssetReference, NoLocalTarget>,
+        main_graph: GraphId,
+    ) -> Self {
+        Self {
+            format_generation: blueprint_definition::FORMAT_GENERATION.into(),
+            schema_id: BLUEPRINT_PROGRAM_SCHEMA_ID.into(),
+            schema_version: BLUEPRINT_PROGRAM_SCHEMA_VERSION,
+            attachment,
+            main_graph,
+        }
     }
 }
 pub fn decode_program(bytes: &[u8]) -> Result<BlueprintProgramDocument, ProjectCommandError> {

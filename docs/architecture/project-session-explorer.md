@@ -76,8 +76,8 @@ Snapshot：2026-09-05。下表描述当前实现；历史实施步骤不作为�
 | Desktop 项目会话 | 已实现 MetadataOnly 只读、可写 ProjectResourceSession、规范化路径 Registry、非抢占单写者租约和动态 ExplorerSnapshot | 大项目延迟加载与结构化外部变化合并仍未实现 |
 | 资源目录 | `ResourceCatalog`、显式文件夹投影、tombstone、AssetRecord、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | 文件夹仍以规范化路径为身份；延迟子树与增量索引待大项目阶段 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调；Web Session 通过 Web Locks 持有跨 Tab 写租约 | 大文件分块和外部写入结构化合并仍未实现 |
-| 操作历史 | Implemented：资源与 Blueprint/UI/Scene 领域写操作接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | 旧工程历史迁移另立范围 |
-| 旧工程事务 | 旧 `ProjectRepository` 仍使用整项目快照式 `History` | 需要迁移到操作式历史，不能作为新架构继续扩展 |
+| 操作历史 | Implemented：资源与 Blueprint/UI/Scene 领域写操作接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | 当前新项目保留同一历史与恢复；旧项目已退出支持 |
+| 格式代际 | 当前仅 `cell-baseline-1` / 1；旧 ProjectRepository 与旧格式转换删除 | 作者历史/事务恢复继续由 ProjectSession 维护 |
 | 语义协议 | Implemented：Action、expected Revision、Diff、Provider、三个领域 ProjectAdapter 和统一 EditorRegistry 已组合 | 新领域按同一契约注册 |
 | TreeView | M3A/v1 已支持稳定 key、图标、辅助文字、Badge、Tooltip、Activated、右键目标和键盘导航；M4C 的内联重命名由 ProjectExplorer v1 组合 TextInput | ProjectBrowser 已组合自己的重命名输入和右键菜单；完整 Tooltip 与指针拖放仍未接入 |
 | ProjectExplorer v1 | 已实现纯 ViewModel、10k 模型、Preview/Pinned、写工具栏、二次删除确认、内联重命名、Undo/Redo、Pending/Error 状态和声明式 factory | 作为迁移基础保留；旧的全文件树和单击 Preview 不再是现行产品行为 |

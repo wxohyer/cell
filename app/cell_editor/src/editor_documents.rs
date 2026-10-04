@@ -503,17 +503,16 @@ impl EditorDocuments {
                                     .attachment
                                     .as_ref()
                                     .and_then(|a| a.inline_definition())
-                                    .or_else(|| layout.behavior.as_ref().map(|b| &b.definition))
                             })
                             .and_then(|definition_data| {
-                                if let blueprint_editor::GraphTarget::Definition {
+                                if let Some(blueprint_editor::GraphTarget::Definition {
                                     definition,
                                     graph,
-                                } = current
+                                }) = current
                                     && definition == definition_data.id
                                     && definition_data.graphs.iter().any(|entry| entry.id == graph)
                                 {
-                                    Some(current)
+                                    current
                                 } else {
                                     definition_data
                                         .main_event_graph
@@ -593,7 +592,6 @@ impl EditorDocuments {
                                     .attachment
                                     .as_ref()
                                     .and_then(|a| a.inline_definition())
-                                    .or_else(|| layout.behavior.as_ref().map(|b| &b.definition))
                                     .is_none_or(|definition| definition.graphs.is_empty())
                             })
                     {
@@ -1014,6 +1012,7 @@ impl EditorDocuments {
             _ => None,
         }
     }
+    #[cfg(test)]
     pub(crate) fn active_scene_observer(&self) -> Option<render::three_d::OrbitCamera> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Scene(SceneDocumentView { preview, .. }) => Some(preview.orbit),
@@ -1404,19 +1403,6 @@ impl EditorDocuments {
                 })
                 .flatten()
         })
-    }
-    /// Resource work for the same visible panes that encode_gpu_frame will visit. Execution
-    /// state is not inspected here; the exclusive runtime host chooses its own demand instead.
-    pub(crate) fn suspend_gpu_preparation(&mut self) {
-        for record in self.records.values_mut() {
-            match &mut record.surface {
-                Surface::Scene(SceneDocumentView { preview, .. }) => {
-                    preview.suspend_gpu_preparation()
-                }
-                Surface::Preview(document) => document.suspend_gpu_preparation(),
-                _ => {}
-            }
-        }
     }
     pub(crate) fn scene_gpu_frame_demand(&self, ui: &DeclarativeUi) -> eui_winit::FrameDemand {
         let mut demand = eui_winit::FrameDemand::default();

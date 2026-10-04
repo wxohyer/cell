@@ -214,7 +214,6 @@ pub struct SceneProjection {
     pub lights: Vec<ProjectedLight>,
     pub area_lights: Vec<ProjectedAreaLight>,
     pub cameras: Vec<ProjectedCamera>,
-    pub legacy_light_count: usize,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProjectedLightId {
@@ -273,12 +272,8 @@ pub enum ProjectionError {
     InvalidInstance(SceneEntityId),
     #[error("runtime Prefab instance does not belong to Scene: {0}")]
     RuntimePrefabTarget(PrefabInstanceId),
-    #[error("Prefab overrides require an explicit supported property contract: {0}")]
-    UnsupportedOverrides(SceneEntityId),
     #[error("invalid stable material binding target: {0}")]
     InvalidMaterialBinding(&'static str),
-    #[error("legacy material list has no stable slot mapping: {0:?}")]
-    LegacyMaterials(ProjectedComponentId),
     #[error("static projection does not support skinned rendering: {0:?}")]
     SkinnedRenderer(ProjectedComponentId),
     #[error("runtime target does not belong to this scene projection: {0:?}")]
@@ -427,15 +422,14 @@ pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), Projection
                     prefab,
                     instance,
                     local_to_entity,
-                    overrides,
                     ..
-                } => Some((prefab, instance, local_to_entity, overrides)),
+                } => Some((prefab, instance, local_to_entity)),
                 _ => None,
             })
             .collect();
         match (&entity.prefab_source, components.as_slice()) {
             (None, []) => {}
-            (Some(source), [(prefab, instance, map, overrides)]) => {
+            (Some(source), [(prefab, instance, map)]) => {
                 if source.prefab != **prefab
                     || source.instance != **instance
                     || source.local_key != "root"
@@ -444,9 +438,6 @@ pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), Projection
                     || !instances.insert(**instance)
                 {
                     return Err(ProjectionError::InvalidInstance(entity.id));
-                }
-                if !overrides.is_empty() {
-                    return Err(ProjectionError::UnsupportedOverrides(entity.id));
                 }
             }
             _ => return Err(ProjectionError::InvalidInstance(entity.id)),
@@ -796,7 +787,6 @@ pub fn project_runtime_scene(
                 }
                 component.kind = SceneComponentKind::MeshRenderer {
                     model: *model,
-                    materials: Vec::new(),
                     material_bindings: Vec::new(),
                     cast_shadows: true,
                     receive_shadows: true,
@@ -938,18 +928,6 @@ fn project_static_scene_internal(
                         world,
                     });
                 }
-                SceneComponentKind::PunctualLight { light } if active => {
-                    if output.lights.len() + output.area_lights.len()
-                        >= crate::light::MAX_PUNCTUAL_LIGHTS
-                    {
-                        return Err(ProjectionError::Budget("scene lights"));
-                    }
-                    output.lights.push(ProjectedLight {
-                        id: ProjectedLightId::Author(component_key),
-                        light: light.clone(),
-                        world,
-                    });
-                }
                 SceneComponentKind::PointLight(light) if active => {
                     if output.lights.len() + output.area_lights.len()
                         >= crate::light::MAX_PUNCTUAL_LIGHTS
@@ -1020,9 +998,6 @@ fn project_static_scene_internal(
                         far: *far,
                         world,
                     });
-                }
-                SceneComponentKind::Light { .. } if active => {
-                    output.legacy_light_count += 1;
                 }
                 SceneComponentKind::PrefabInstance {
                     prefab,
@@ -1099,14 +1074,10 @@ fn project_static_scene_internal(
                 }
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials,
                     cast_shadows,
                     receive_shadows,
                     material_bindings,
                 } => {
-                    if !materials.is_empty() {
-                        return Err(ProjectionError::LegacyMaterials(component_key));
-                    }
                     ensure_model(
                         *model,
                         resources,

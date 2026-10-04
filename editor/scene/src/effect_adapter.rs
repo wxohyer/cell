@@ -25,6 +25,47 @@ fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, e.to_string())
 }
 impl EffectAdapter {
+    fn current_snapshot_base(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        let mut snapshot = SemanticSnapshot::new(self.domain(), revision);
+        snapshot.nodes.push(SemanticNode {
+            reference: effect_root_ref(asset),
+            kind: n("effect.document"),
+            label: effect.name.clone(),
+            description: Some("Deterministic teaching effect".into()),
+            state: SemanticState {
+                enabled: true,
+                ..Default::default()
+            },
+            properties: BTreeMap::from([(
+                n("effect.document"),
+                SemanticProperty {
+                    value: SemanticValue::Text(
+                        String::from_utf8(document.encode().map_err(invalid)?).map_err(invalid)?,
+                    ),
+                    mutable: true,
+                    sensitive: false,
+                },
+            )]),
+            relations: vec![],
+            affordances: self
+                .operation_schema()?
+                .operations
+                .into_iter()
+                .map(|o| o.action)
+                .collect(),
+            origin: None,
+        });
+        Ok(snapshot)
+    }
     pub fn new() -> Self {
         Self
     }
@@ -38,15 +79,23 @@ impl EffectAdapter {
     }
 }
 impl ProjectDomainAdapter for EffectAdapter {
+    fn query_snapshot_with_project(
+        &self,
+        _project: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        self.current_snapshot_base(asset, bytes, revision)
+    }
+
     fn domain(&self) -> SemanticName {
         n("cell.effect")
     }
     fn supports(&self, kind: &AssetKind) -> bool {
         *kind == effect_asset_kind()
     }
-    fn minimum_project_epoch(&self) -> u32 {
-        7
-    }
+
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
         Ok(ProjectDomainSchema {
             schema_version: SEMANTIC_SCHEMA_VERSION,
@@ -172,16 +221,7 @@ impl ProjectDomainAdapter for EffectAdapter {
             })
             .collect())
     }
-    fn duplicate_document(
-        &self,
-        source: AssetId,
-        destination: AssetId,
-        bytes: &[u8],
-        assets: &BTreeMap<AssetId, AssetId>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.validate_document(bytes)?;
-        crate::ThreeDResourceAdapter::new().duplicate_document(source, destination, bytes, assets)
-    }
+
     fn duplicate_document_with_identities(
         &self,
         source: AssetId,
@@ -214,60 +254,6 @@ impl ProjectDomainAdapter for EffectAdapter {
         Ok(bytes)
     }
 
-    fn prepare_package_document(
-        &self,
-        source: AssetId,
-        bytes: &[u8],
-        context: &ImportDocumentContext<'_>,
-        assets: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.validate_document(bytes)?;
-        let bytes = crate::ThreeDResourceAdapter::new()
-            .prepare_package_document(source, bytes, context, assets)?;
-        self.validate_document(&bytes)?;
-        Ok(bytes)
-    }
-    fn query_snapshot(
-        &self,
-        asset: AssetId,
-        bytes: &[u8],
-        revision: u64,
-    ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let document = self.decode(bytes)?;
-        let AssetData::Effect(effect) = &document.data else {
-            unreachable!()
-        };
-        let mut snapshot = SemanticSnapshot::new(self.domain(), revision);
-        snapshot.nodes.push(SemanticNode {
-            reference: effect_root_ref(asset),
-            kind: n("effect.document"),
-            label: effect.name.clone(),
-            description: Some("Deterministic teaching effect".into()),
-            state: SemanticState {
-                enabled: true,
-                ..Default::default()
-            },
-            properties: BTreeMap::from([(
-                n("effect.document"),
-                SemanticProperty {
-                    value: SemanticValue::Text(
-                        String::from_utf8(document.encode().map_err(invalid)?).map_err(invalid)?,
-                    ),
-                    mutable: true,
-                    sensitive: false,
-                },
-            )]),
-            relations: vec![],
-            affordances: self
-                .operation_schema()?
-                .operations
-                .into_iter()
-                .map(|o| o.action)
-                .collect(),
-            origin: None,
-        });
-        Ok(snapshot)
-    }
     fn apply_action(
         &self,
         asset: AssetId,
@@ -296,8 +282,8 @@ impl ProjectDomainAdapter for EffectAdapter {
             .decode(candidate.as_bytes())?
             .encode()
             .map_err(invalid)?;
-        let before = self.query_snapshot(asset, bytes, revision)?;
-        let after = self.query_snapshot(asset, &after_bytes, revision + 1)?;
+        let before = self.current_snapshot_base(asset, bytes, revision)?;
+        let after = self.current_snapshot_base(asset, &after_bytes, revision + 1)?;
         Ok(ProjectDomainApplyResult {
             bytes: after_bytes,
             diff: diff_complete_snapshots(&before, &after).map_err(invalid)?,

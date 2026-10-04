@@ -188,13 +188,12 @@ fn fixture(child: bool) -> Fixture {
         asset: ids.generate(),
         pinned: None,
     };
-    let mut initial = SceneDocument::new("old");
-    initial.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+    let initial = SceneDocument::new("old");
+
     let mut candidate = SceneDocument::new("candidate");
-    candidate.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
-    let mut prefab_doc = PrefabDocument::new(prefab.asset, "child");
-    prefab_doc.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
-    prefab_doc.scene.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
+
+    let prefab_doc = PrefabDocument::new(prefab.asset, "child");
+
     let mut resources = SceneProjectionResources::default();
     let mut versions = BTreeMap::new();
     if child {

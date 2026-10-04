@@ -148,29 +148,10 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
             .collect())
     }
 }
-pub struct BlueprintLibraryProjectAdapter {
-    main_events: bool,
-    event_outputs: bool,
-}
+pub struct BlueprintLibraryProjectAdapter;
 impl BlueprintLibraryProjectAdapter {
-    pub fn event_output_authoring() -> Self {
-        Self {
-            main_events: true,
-            event_outputs: true,
-        }
-    }
-    pub fn main_event_authoring() -> Self {
-        Self {
-            main_events: true,
-            event_outputs: false,
-        }
-    }
-
     pub fn new() -> Self {
-        Self {
-            main_events: false,
-            event_outputs: false,
-        }
+        Self
     }
     fn view_body(
         &self,
@@ -316,19 +297,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
     fn supports(&self, kind: &AssetKind) -> bool {
         *kind == library_document::library_asset_kind()
     }
-    fn minimum_project_epoch(&self) -> u32 {
-        if self.event_outputs {
-            13
-        } else if self.main_events {
-            12
-        } else {
-            11
-        }
-    }
-    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        let document = library_document::decode_library(bytes)?;
-        Ok(crate::required_behavior_epoch(&document.definition).max(11))
-    }
+
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         let definition = crate::behavior::deterministic_initial_behavior::<
             cell_project::ProjectDomainAssetReference,
@@ -336,7 +305,9 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         >(asset.into_raw())
         .definition;
         library_document::encode_library(&BlueprintLibraryDocument {
-            schema_version: 4,
+            format_generation: blueprint_definition::FORMAT_GENERATION.into(),
+            schema_id: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
+            schema_version: 1,
             definition,
             requirements: LibraryRequirements {
                 host_kind: LibraryHostKind::Utility,
@@ -373,17 +344,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             .extend(crate::library_authoring::schema().operations);
         Ok(schema)
     }
-    fn query_snapshot(
-        &self,
-        asset: AssetId,
-        bytes: &[u8],
-        revision: u64,
-    ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let mut snapshot =
-            self.snapshot(asset, revision, &library_document::decode_library(bytes)?)?;
-        prune_behavior_snapshot_for_query(&mut snapshot);
-        Ok(snapshot)
-    }
+
     fn query_snapshot_with_project(
         &self,
         project: db::ProjectId,
@@ -392,7 +353,8 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         let document = library_document::decode_library(bytes)?;
-        let mut snapshot = self.query_snapshot(asset, bytes, revision)?;
+        let mut snapshot = self.snapshot(asset, revision, &document)?;
+        prune_behavior_snapshot_for_query(&mut snapshot);
         crate::public_interface::enrich_public_interface_query(
             &mut snapshot,
             project.into_raw(),
@@ -555,8 +517,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             library: &document,
         };
         let mut body = self.view_body(&document);
-        if self.main_events
-            && request.operation.as_str() == "behavior.event_handler_ensure"
+        if request.operation.as_str() == "behavior.event_handler_ensure"
             && body.definition.main_event_graph.is_none()
             && body.definition.handlers.is_empty()
         {

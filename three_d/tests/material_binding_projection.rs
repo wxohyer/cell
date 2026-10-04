@@ -16,7 +16,7 @@ fn local(value: &str) -> LocalId {
 fn renderer(model: AssetId) -> SceneComponentKind {
     SceneComponentKind::MeshRenderer {
         model,
-        materials: vec![],
+
         material_bindings: vec![],
         cast_shadows: true,
         receive_shadows: true,
@@ -88,7 +88,7 @@ impl Fixture {
         description.meshes[0].primitives.push(other);
         description.validate().unwrap();
         let mut scene = SceneDocument::new("Material projection");
-        scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+        scene.schema_version = SCENE_DOCUMENT_SCHEMA_VERSION;
         Self {
             scene,
             resources: SceneProjectionResources {
@@ -150,10 +150,7 @@ impl Fixture {
             asset: self.ids.generate(),
             revision: self.ids.generate(),
         };
-        let mut definition = PrefabDocument::new(version.asset, "Definition")
-            .migrate_material_bindings()
-            .unwrap()
-            .unwrap();
+        let mut definition = PrefabDocument::new(version.asset, "Definition");
         let root = definition.root;
         let child = definition
             .scene

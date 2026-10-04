@@ -186,14 +186,12 @@ pub enum ProjectDomainRelationCheck {
 pub(crate) struct ProjectRelationEvidence {
     pub(crate) objects: BTreeMap<BlobId, u64>,
     pub(crate) assets: BTreeSet<AssetId>,
-    pub(crate) minimum_epoch: u32,
 }
 impl Default for ProjectRelationEvidence {
     fn default() -> Self {
         Self {
             objects: BTreeMap::new(),
             assets: BTreeSet::new(),
-            minimum_epoch: 2,
         }
     }
 }
@@ -485,16 +483,7 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         };
         self.budget.check()?;
         // Pinned dependencies may use a newer author format than their current revision.
-        if let Some(adapter) = self
-            .adapters
-            .iter()
-            .find(|adapter| adapter.supports(&asset.kind))
-        {
-            self.evidence.minimum_epoch = self
-                .evidence
-                .minimum_epoch
-                .max(adapter.minimum_document_epoch(&bytes)?);
-        }
+
         self.evidence.record_object(blob.blob, blob.len)?;
         self.evidence.assets.insert(asset.id);
         self.descriptors.saved.insert(
@@ -562,17 +551,7 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         .await?;
         self.budget.descriptor(image.bytes.len() as u64)?;
         let hash = BlobId::for_bytes(&image.bytes);
-        if let Some(adapter) = self
-            .adapters
-            .iter()
-            .find(|adapter| adapter.supports(&asset.kind))
-        {
-            adapter.validate_document(&image.bytes)?;
-            self.evidence.minimum_epoch = self
-                .evidence
-                .minimum_epoch
-                .max(adapter.minimum_document_epoch(&image.bytes)?);
-        }
+
         self.evidence.assets.insert(asset.id);
         self.descriptors.author.insert(
             asset.id,
@@ -600,10 +579,7 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         self.authorize(asset)?;
         self.evidence.assets.insert(asset);
         adapter.validate_document(bytes)?;
-        self.evidence.minimum_epoch = self
-            .evidence
-            .minimum_epoch
-            .max(adapter.minimum_document_epoch(bytes)?);
+
         self.budget.check()?;
         for _ in 0..MAX_ROUNDS {
             self.budget.check()?;

@@ -36,7 +36,6 @@ pub enum CellEditorCommand {
     CreateCheckpoint,
     SetMainEntrypoint,
     ClearMainEntrypoint,
-    MigrateBehaviorFormat,
     NewBlueprint,
     NewUi,
     NewScene,
@@ -80,7 +79,6 @@ impl CellEditorCommand {
             Self::CreateCheckpoint => "file.create-checkpoint",
             Self::SetMainEntrypoint => "file.set-main-entrypoint",
             Self::ClearMainEntrypoint => "file.clear-main-entrypoint",
-            Self::MigrateBehaviorFormat => "file.migrate-behavior-format",
             Self::NewBlueprint => "file.new-blueprint",
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
@@ -124,7 +122,6 @@ impl CellEditorCommand {
             Self::CreateCheckpoint => "创建检查点",
             Self::SetMainEntrypoint => "将选中资源设为主入口",
             Self::ClearMainEntrypoint => "清空项目主入口",
-            Self::MigrateBehaviorFormat => "升级内嵌蓝图格式（备份并归档旧历史）",
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
@@ -177,7 +174,6 @@ impl CellEditorCommand {
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
-            | Self::MigrateBehaviorFormat
             | Self::ImportProject
             | Self::ImportGlb
             | Self::Rename
@@ -224,7 +220,6 @@ impl CellEditorCommand {
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
-            | Self::MigrateBehaviorFormat
             | Self::ImportProject
             | Self::ImportGlb
             | Self::ImportGaussian
@@ -249,7 +244,6 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::CreateCheckpoint,
     CellEditorCommand::SetMainEntrypoint,
     CellEditorCommand::ClearMainEntrypoint,
-    CellEditorCommand::MigrateBehaviorFormat,
     CellEditorCommand::NewBlueprint,
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
@@ -363,8 +357,8 @@ impl CellEditorCommandRegistry {
                 );
             }
         }
-        // Legacy command callers retain their explicit single-graph capability;
-        // the human entry is now the event-node menu, not the main Run menu.
+        // Resource-context graph trials have current toolbar/run-target callers.
+        // Register the contextual command outside the project Run menu.
         commands.insert(
             CellEditorCommand::TryCurrentGraph.id(),
             CellEditorCommand::TryCurrentGraph,
@@ -455,9 +449,7 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::SetMainEntrypoint => {
                 project.can_set_main_entrypoint(&context.selected_entries)
             }
-            CellEditorCommand::ClearMainEntrypoint | CellEditorCommand::MigrateBehaviorFormat => {
-                project.can_modify_project()
-            }
+            CellEditorCommand::ClearMainEntrypoint => project.can_modify_project(),
             CellEditorCommand::Undo => project.can_undo(),
             CellEditorCommand::Redo => project.can_redo(),
             CellEditorCommand::Cut => {
@@ -516,7 +508,6 @@ impl CellEditorCommandRegistry {
                 project.set_selected_main_entrypoint(&context.selected_entries)
             }
             CellEditorCommand::ClearMainEntrypoint => project.clear_main_entrypoint(),
-            CellEditorCommand::MigrateBehaviorFormat => project.migrate_embedded_behavior_format(),
             CellEditorCommand::ImportProject => {
                 return CellEditorCommandExecution::NeedsProjectImport;
             }
@@ -620,7 +611,7 @@ mod tests {
             .map(|group| group.commands.len())
             .sum::<usize>();
 
-        // Legacy graph trial remains callable but is no longer a primary run-menu item.
+        // The current resource-context graph trial is separate from the project Run menu.
         assert_eq!(registry.commands.len(), count + 1);
         assert_eq!(
             registry.resolve("run.try-graph"),

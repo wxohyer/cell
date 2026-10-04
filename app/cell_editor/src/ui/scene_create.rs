@@ -280,6 +280,26 @@ pub(super) fn create_request(
             },
             "创建面光源",
         ),
+        kind @ (SceneCreateKind::OrbitCamera
+        | SceneCreateKind::PlanarMoveCamera
+        | SceneCreateKind::FlyCamera) => {
+            use cell_3d::camera_controller::CameraControllerKind;
+            let controller = match kind {
+                SceneCreateKind::OrbitCamera => CameraControllerKind::Orbit,
+                SceneCreateKind::PlanarMoveCamera => CameraControllerKind::PlanarMove,
+                _ => CameraControllerKind::Fly,
+            };
+            (
+                SceneEditRequest::CreateControlledCamera {
+                    parent,
+                    name: kind.name().into(),
+                    camera: SceneCamera::perspective_default(),
+                    controller: controller.default_config(),
+                    transform,
+                },
+                kind.command_label(),
+            )
+        }
         SceneCreateKind::Camera => (
             SceneEditRequest::CreateCamera {
                 parent,

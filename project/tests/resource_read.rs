@@ -5,6 +5,9 @@ mod graph_support;
 
 use std::sync::{Arc, Mutex};
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::{
@@ -630,6 +633,7 @@ mod desktop_query_port_tests {
         .await
         .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        crate::current_project_fixture::initialize(&root);
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();

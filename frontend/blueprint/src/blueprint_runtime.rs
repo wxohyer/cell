@@ -196,7 +196,7 @@ mod tests {
 
     fn target() -> BlueprintRunTarget {
         BlueprintRunTarget {
-            graph: blueprint_editor::GraphTarget::LegacyMain,
+            graph: crate::test_support::current_graph(&BlueprintEditor::new()),
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: ProjectRevision::new(7),

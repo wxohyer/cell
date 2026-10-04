@@ -1,7 +1,7 @@
 # Cell 静态资源格式 v1
 
 正式代码位于 `cell_3d::asset`，项目入口为 `scene_editor::ThreeDResourceAdapter`。
-本格式是 D1e 的静态档案；来源解析、跨资源运行编译和画面验收属于后续 D2/D3。
+本格式定义当前完整资源结构；来源解析、跨资源运行编译和画面验收属于各自模块。
 [实施记录](../../docs/development/three-d-implementation-progress.md)区分各阶段证据。
 
 ## 身份、编码与预算
@@ -12,12 +12,13 @@
 | Material | `cell.material` | `.cellmaterial` | PBR、Unlit 或 MatCap 参数及纹理绑定 |
 | Texture | `cell.texture` | `.celltexture` | RGBA8 原始像素、连续 mip、分块描述 |
 
-外层固定 `schema_id`、`schema_version: 1`、`data: { kind, value }`。
+外层必填 `format_generation: "cell-baseline-1"`、资源对应 `schema_id`、`schema_version: 1`、
+`data: { kind, value }`。Model、Material、Texture、Animation、Effect 共享该严格信封。
 UTF-8 JSON 用声明字段顺序、两空格缩进、不加末尾换行编码；数组顺序保留。
-旧紧凑 JSON 仍可读取；实际格式化输出继续遵守原编码字节预算。
+同一新基线正文可以采用紧凑或格式化 JSON；实际输出继续遵守编码字节预算。
 这保证同一作者值编码确定，不宣称所有等价 JSON 文本具有相同摘要。
 所有结构严格拒绝未知字段/枚举/版本；v1 无隐式可执行扩展袋。
-未来必需语义通过新 schema 与明确迁移发布，旧成功 Revision 留存。
+缺基线身份、错误 schema 或未知版本明确拒绝；不存在旧格式转换入口。当前项目内的精确 Revision、Undo 和已成功发布继续保留。
 固定 JSON 与二进制 fixture 位于 `three_d/tests/fixtures`。
 
 顶层身份由 Catalog 持有，描述不复制 AssetId 为另一个权威入口。
@@ -47,7 +48,9 @@ Model 的逻辑 span 扫描上限与图的物理块读取预算分别计费：�
 - f64 Model 节点 TRS 要求有限值和单位 quaternion；允许零 scale 表达来源动画中暂时隐藏的几何，渲染当前姿态时跳过退化绘制，动画恢复非零 scale 后重新显示。Scene 作者实体 TRS 仍要求非零 scale。非均匀和负缩放允许；来源 shear 不可静默拆成 TRS，D2 必须拒绝或显式烘焙并报告。
   世界矩阵到 GPU 精度转换、负行列式的绕序/切线修正由运行编译与 renderer 完成。
 - 父节点使用稳定 ID，校验悬空父级及循环；null parent 构成有序根集。
-  多节点可引用同一 mesh。静态档案没有 skin、morph、animation 字段，传入即拒绝。
+  多节点可引用同一 mesh。可选 skinning 和 JOINTS/WEIGHTS 构成完整 skin；动画为独立 Animation 资源。
+  可选 lighting 支持真实 Point、Directional、Spot 和稳定 node/light bindings；字段可缺省，显式 null 拒绝。
+  以上能力固定在当前版本1，不按特性选择文件版本。morph 等未声明字段仍拒绝。
 - 每个 primitive 必有 f32x3 position 与 u32 triangle-list indices，逆时针正面。
   可含 f32x3 normal、f32x4 tangent、0–4 组 f32x2 UV、f32x4 顶点色。
   所有属性数量与 position 一致；切线要求存在法线。索引必须小于顶点数量。
@@ -65,7 +68,7 @@ Model 的逻辑 span 扫描上限与图的物理块读取预算分别计费：�
 PBR 使用 metallic-roughness；base color（线性数值）、metallic、roughness、AO strength
 在 [0,1]，emissive 允许大于 1 的有限非负值，normal scale 为有限非负数。
 Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaque、Mask(cutoff) 或 Blend；
-所有 cutoff 在 [0,1]，double-sided 明确记录。该格式定义语义，D1e 没有实现相应 shader。
+所有 cutoff 在 [0,1]，double-sided 明确记录。具体 shader 与 GPU 验证由 render 拥有。
 
 | 纹理用途 | 解码色彩空间 | 通道 |
 | --- | --- | --- |
@@ -99,6 +102,5 @@ manifest，再由通用 ProjectSession 完成逐块校验、发布、History 与
 source-project namespace + Persistent/Sidecar object identity → AssetId + local ID + baseline。
 重复来源或重复目标拒绝；报告区分 Exact/Baked/Approximate/PreservedOnly/Unsupported/Failed，
 非 Exact 必须解释损失，记录工具版本、语义档案、依赖摘要和导入预算/统计。
-它们是纯记录，尚未登记独立 AssetKind 或持久 Adapter。D2 首次来源导入时会把记录与
-实际生成图、来源摘要和最终 baseline 绑定并一起发布；不得创建 Model↔SourceMap 强依赖环。
+它们是有新基线头部的纯记录，由 ImportRecord 随实际生成图、来源摘要和最终 baseline 一起发布；不得创建 Model↔SourceMap 强依赖环。
 纯校验不能证明外部生产者的 ID 稳定，也不能据声明统计断言真实解码器峰值内存。

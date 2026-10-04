@@ -175,7 +175,7 @@ Entity 可以有子 Entity 和多个组件，但本版不新建 ECS，也不开�
 
 未固定修订的来源冻结当前已确认 author 内容，排除未确认 Draft；固定引用遵守 pin。启动不隐式保存，后续作者修改使来源标记过期，停止重启再读取。
 
-主要落点：[运行目标](../../app/cell_editor/src/ui/run_targets.rs)、[场景预演](../../app/cell_editor/src/ui/scene_run.rs)、[冻结输入](../../app/cell_editor/src/run_input.rs)、[应用运行](../../app/cell_editor/src/application_run.rs)、[运行界面](../../app/cell_editor/src/ui/application_run.rs)、[场景执行设施](../../frontend/scene/src/scene_execution.rs)。
+主要落点：[运行目标](../../app/cell_editor/src/ui/run_targets.rs)、[场景预演](../../app/cell_editor/src/runtime_scene_host.rs)、[冻结输入](../../app/cell_editor/src/run_input.rs)、[应用运行](../../app/cell_editor/src/application_run.rs)、[运行界面](../../app/cell_editor/src/ui/application_run.rs)、[场景执行设施](../../frontend/scene/src/scene_execution.rs)。
 
 验收：同一入口 Scene 在 Preview 与 Run Project 都出现正确的双面板并能操作 A/B；非入口 Scene 遵守相同局部规则；一次启动仅触发一次 Ready；反复启动/停止、失败、取消和迟到回执不残留 UI、任务或订阅；不写作者历史；已确认未保存内容的生效有独立用例。
 

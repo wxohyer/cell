@@ -14,7 +14,7 @@ fn fixture() -> (BlueprintViews, eui::UiRuntime, Arc<BlueprintEditor>, NodeId) {
     views.sync(Some(document.clone()), Some(node), "fixture".into());
     views.set_edit_context(
         Some(BlueprintEditContext {
-            graph: blueprint_editor::GraphTarget::LegacyMain,
+            graph: crate::test_support::current_graph(&document),
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),

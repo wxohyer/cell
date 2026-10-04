@@ -355,8 +355,7 @@ impl Fixture {
             .unwrap();
         let model_current_bytes = model_doc.encode().unwrap();
         let mut prefab_doc = PrefabDocument::new(prefab, "Published Prefab");
-        prefab_doc.schema_version = 6;
-        prefab_doc.scene.schema_version = 6;
+
         prefab_doc
             .scene
             .add_component(
@@ -364,14 +363,13 @@ impl Fixture {
                 prefab_doc.root,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![],
                     material_bindings: vec![],
                     cast_shadows: true,
                     receive_shadows: true,
                 },
             )
             .unwrap();
-        let adapter = scene_editor::PrefabProjectAdapter::new_behavior();
+        let adapter = scene_editor::PrefabProjectAdapter::new();
         let prefab_old_bytes = adapter.encode(&prefab_doc).unwrap();
         prefab_doc.scene.name = "Current Prefab".into();
         let prefab_current_bytes = adapter.encode(&prefab_doc).unwrap();
@@ -385,8 +383,7 @@ impl Fixture {
         let prefab_dirty = prefab_doc.clone();
         let prefab_dirty_bytes = adapter.encode(&prefab_doc).unwrap();
         let mut new_prefab = PrefabDocument::new(never_saved, "Never Saved Prefab");
-        new_prefab.schema_version = 6;
-        new_prefab.scene.schema_version = 6;
+
         new_prefab
             .scene
             .add_component(
@@ -394,7 +391,6 @@ impl Fixture {
                 new_prefab.root,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![],
                     material_bindings: vec![],
                     cast_shadows: true,
                     receive_shadows: true,
@@ -403,7 +399,7 @@ impl Fixture {
             .unwrap();
         let new_bytes = adapter.encode(&new_prefab).unwrap();
         let mut scene = SceneDocument::new("Published Scene");
-        scene.schema_version = 6;
+
         scene
             .instantiate_prefab(&mut ids, None, prefab, "Published instance")
             .unwrap();
@@ -438,8 +434,11 @@ impl Fixture {
                 },
             );
         }
-        scene.behavior = Some(EmbeddedBehavior { definition, slot });
-        let scene_adapter = scene_editor::SceneProjectAdapter::new_behavior();
+        scene.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+            ids.generate(),
+            EmbeddedBehavior { definition, slot },
+        ));
+        let scene_adapter = scene_editor::SceneProjectAdapter::new();
         let saved_root = scene_adapter.encode(&scene).unwrap();
         scene.name = "Confirmed dirty Scene".into();
         scene
@@ -451,7 +450,6 @@ impl Fixture {
         for capability in [
             "project.view",
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.domain.edit",
             "project.domain.commit",
@@ -567,14 +565,7 @@ impl Fixture {
         ] {
             authority.register_domain_adapter(adapter).unwrap();
         }
-        let migration = authority
-            .prepare_domain_migration(principal.clone(), &[])
-            .await
-            .unwrap();
-        assert_eq!(
-            authority.apply_domain_migration(migration).await.status,
-            ProjectCommandStatus::Applied
-        );
+
         Self {
             port: Port {
                 authority: Rc::new(RefCell::new(authority)),
@@ -778,7 +769,7 @@ fn formal_frozen_prepare_survives_later_author_changes_but_never_reads_the_new_a
             .unwrap();
         assert_eq!(
             &prepared.source.scene,
-            &scene_editor::SceneProjectAdapter::new_behavior()
+            &scene_editor::SceneProjectAdapter::new()
                 .decode(&frozen.assets[&frozen.root].bytes)
                 .unwrap()
         );
@@ -909,23 +900,26 @@ fn native_public_session_prepares_new_scene_and_prefab_without_publishing_or_hea
         let root_path = temp.path().join("FrozenSceneNative.cell");
         let seed = 992_500_000;
         let project = SequenceIdGenerator::new(seed).generate();
-        let workspace = db::ProjectWorkspace::create(
+        let _workspace = db::ProjectWorkspace::create(
             &root_path,
             ProjectManifest::new(project, "FrozenSceneNative"),
         )
         .unwrap();
         let storage = cell_storage::DesktopFsStorage::builder()
-            .mount(
-                StorageScheme::Project,
-                workspace.layout().resource_storage_root(),
-            )
+            .mount(StorageScheme::Project, &root_path)
             .build()
             .unwrap();
         drop(
-            db::ResourceRepository::create(
+            cell_project::ProjectResourceSession::create(
                 storage,
-                SequenceIdGenerator::new(seed),
-                "FrozenSceneNative",
+                cell_project::ProjectResourceState::new(
+                    db::ResourceCatalog::new(project, "FrozenSceneNative"),
+                    Default::default(),
+                )
+                .unwrap(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(seed + 1),
+                Default::default(),
             )
             .await
             .unwrap(),
@@ -934,27 +928,12 @@ fn native_public_session_prepares_new_scene_and_prefab_without_publishing_or_hea
             .await
             .unwrap();
         for adapter in [
-            Arc::new(scene_editor::SceneProjectAdapter::new_behavior())
-                as Arc<dyn ProjectDomainAdapter>,
-            Arc::new(scene_editor::PrefabProjectAdapter::new_behavior()),
+            Arc::new(scene_editor::SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
+            Arc::new(scene_editor::PrefabProjectAdapter::new()),
         ] {
             ProjectSessionAdapterPort::register_domain_adapter(&session, adapter).unwrap();
         }
-        let migration = ProjectSessionCommandPort::prepare_domain_migration(
-            &session,
-            vec![],
-            "冻结场景回归格式屏障".into(),
-            session.revision(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            ProjectSessionCommandPort::apply_domain_migration(&session, migration)
-                .await
-                .unwrap()
-                .status,
-            ProjectCommandStatus::Applied
-        );
+
         let mut assets = Vec::new();
         for (name, kind) in [
             ("Main.scene", AssetKind::Scene),

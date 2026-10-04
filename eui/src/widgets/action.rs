@@ -9,6 +9,12 @@ pub enum UiActionKind {
     Released,
     Activated,
     ContextRequested,
+    /// A retained value editing lease began. It carries no author modification.
+    EditStarted,
+    /// The retained value lease confirmed its final value after all updates.
+    EditConfirmed,
+    /// The retained value lease was cancelled; pending updates must be discarded.
+    EditCancelled,
     ValueChanged,
     Incremented,
     Decremented,

@@ -5,7 +5,10 @@ use std::io::Read;
 static JSON_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn print_json(value: &Value) {
     JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
-    println!("{}", value);
+    println!(
+        "{}",
+        json!({"format_generation":"cell-baseline-1","schema_id":"cell.automation_cli_reply","schema_version":1,"value":value})
+    );
 }
 fn main() {
     let mcp = std::env::args().any(|arg| arg == "mcp");

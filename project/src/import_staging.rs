@@ -116,6 +116,7 @@ enum Phase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct RunState {
+    format_generation: String,
     schema_version: u32,
     id: ImportRunId,
     project: ProjectId,
@@ -263,6 +264,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         let id = SystemIdGenerator.generate();
         let state = RunState {
+            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: 1,
             id,
             project: self.state.catalog.project_id,

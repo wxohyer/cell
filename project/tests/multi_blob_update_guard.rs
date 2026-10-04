@@ -5,8 +5,7 @@ use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
 use cell_project::{
     ExternalChangeResolution, ProjectAccessMode, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDomainAdapter,
-    ProjectDomainApplyResult, ProjectDomainMigration, ProjectErrorCode, ProjectResourceSession,
-    ProjectResourceState,
+    ProjectDomainApplyResult, ProjectErrorCode, ProjectResourceSession, ProjectResourceState,
 };
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 use db::{AssetId, AssetKind, AssetPath, AssetRevisionId, BlobId, BlobReference, ResourceCatalog};
@@ -50,19 +49,6 @@ impl ProjectDomainAdapter for DescriptorAdapter {
 
     fn validate_document(&self, _: &[u8]) -> Result<(), ProjectCommandError> {
         Ok(())
-    }
-
-    fn migrate_document(
-        &self,
-        _: AssetId,
-        bytes: &[u8],
-    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
-        Ok((bytes == BASELINE).then(|| ProjectDomainMigration {
-            from_schema: 1,
-            to_schema: 2,
-            bytes: b"descriptor version 2".to_vec(),
-            identity_map: BTreeMap::new(),
-        }))
     }
 }
 
@@ -124,7 +110,6 @@ impl Fixture {
             "project.domain.commit",
             "project.resource.reconcile",
             "project.resource.import",
-            "project.migrate",
             "project.checkpoint",
         ] {
             catalog
@@ -414,66 +399,6 @@ fn keeping_local_multi_blob_document_preserves_saved_roles_and_external_bytes() 
     pollster::block_on(assert_external_resolution_rejected(
         ExternalChangeResolution::KeepLocal,
     ));
-}
-
-#[test]
-fn migrating_saved_multi_blob_document_rejects_before_writing_a_replacement() {
-    pollster::block_on(async {
-        let f = Fixture::new(true).await;
-        let state = f.session.state().clone();
-        let revision = f.session.revision();
-        let head = read(&f.session, HEAD_PATH);
-        let error = match f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.asset])
-            .await
-        {
-            Ok(_) => panic!("multi-blob migration must require a complete graph update"),
-            Err(error) => error,
-        };
-        assert_eq!(error.code, ProjectErrorCode::Unsupported, "{error:?}");
-        assert_eq!(f.session.state(), &state);
-        assert_eq!(f.session.revision(), revision);
-        assert_eq!(read(&f.session, HEAD_PATH), head);
-        assert!(matches!(
-            f.session
-                .storage()
-                .metadata(&path("project://.cell/domain-migrations/active.json")),
-            Err(cell_storage::StorageError::NotFound(_))
-        ));
-        f.assert_saved_roles();
-        f.assert_reopen_preserves(BASELINE).await;
-    });
-}
-
-#[test]
-fn content_only_document_still_saves_and_prepares_migration() {
-    pollster::block_on(async {
-        let mut f = Fixture::new(false).await;
-        let migration = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.asset])
-            .await
-            .unwrap();
-        assert!(migration.needs_migration());
-        assert_eq!(migration.entries().len(), 1);
-        f.edit().await;
-        let result = f
-            .command(ProjectCommand::CommitWorkingCopy {
-                asset: f.asset,
-                message: "save content-only descriptor".into(),
-            })
-            .await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        assert_eq!(
-            read(&f.session, CONTENT_PATH),
-            b"descriptor version 1 edited"
-        );
-        assert!(!f.session.state().working_copies[&f.asset].dirty);
-        let revision = f.session.state().catalog.current_revision(f.asset).unwrap();
-        assert_eq!(revision.blobs.len(), 1);
-        assert_eq!(revision.blobs[0].role, "content");
-    });
 }
 
 #[test]

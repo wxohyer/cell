@@ -8,10 +8,7 @@ use import_engine::ImportLease;
 mod private_readback;
 #[path = "runtime_engine.rs"]
 mod runtime_engine;
-use cell_project::{
-    AuthorizationRequirement, ProjectPreparedCommand, ProjectPreparedDomainMigration,
-    ProjectSessionHandle,
-};
+use cell_project::{AuthorizationRequirement, ProjectPreparedCommand, ProjectSessionHandle};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -57,11 +54,7 @@ struct Prepared {
     plan: ProjectPreparedCommand,
     created: Instant,
 }
-struct PreparedMigration {
-    generation: u64,
-    plan: ProjectPreparedDomainMigration,
-    created: Instant,
-}
+
 enum Finished {
     PrivateReadback {
         header: PrivateDebugReceipt,
@@ -81,7 +74,6 @@ enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
-    Migration(Result<ProjectPreparedDomainMigration, BridgeError>),
     Value(Reply),
     View {
         intent: ViewIntent,
@@ -116,7 +108,6 @@ pub struct Automation {
     private_reads_in_flight: usize,
     tombstones: HashMap<String, Tombstone>,
     prepared: HashMap<String, Prepared>,
-    migrations: HashMap<String, PreparedMigration>,
     tx: SyncSender<Completion>,
     rx: Receiver<Completion>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -150,7 +141,6 @@ impl Automation {
             private_reads_in_flight: 0,
             tombstones: HashMap::new(),
             prepared: HashMap::new(),
-            migrations: HashMap::new(),
             tx,
             rx,
             wake,
@@ -193,10 +183,7 @@ impl Automation {
             self.generation = ctx.session_generation;
             self.grant = uuid::Uuid::new_v4().to_string();
             self.prepared.clear();
-            self.migrations.clear();
         }
-        self.migrations
-            .retain(|_, ticket| ticket.created.elapsed() < Duration::from_secs(300));
         self.prepared
             .retain(|_, v| v.created.elapsed() < Duration::from_secs(300));
         self.receipts.retain(|_, v| {
@@ -324,67 +311,6 @@ impl Automation {
                         control: intent,
                     })
                 })),
-                Finished::Migration(result) => match result {
-                    Err(error) => OperationState::Failed { error },
-                    Ok(plan) => {
-                        if completion.generation != ctx.session_generation {
-                            OperationState::Failed {
-                                error: BridgeError::new(
-                                    "instance_changed",
-                                    "project changed during migration preparation",
-                                ),
-                            }
-                        } else if self.migrations.len() >= MAX_MIGRATIONS
-                            || self
-                                .migrations
-                                .values()
-                                .map(|ticket| ticket.plan.preview().estimated_size_bytes)
-                                .sum::<usize>()
-                                .checked_add(plan.preview().estimated_size_bytes)
-                                .is_none_or(|bytes| bytes > MAX_MIGRATION_BYTES)
-                        {
-                            OperationState::Failed {
-                                error: BridgeError::new(
-                                    "budget_exceeded",
-                                    "migration ticket count or plan budget exceeded",
-                                ),
-                            }
-                        } else if let Err(error) = plan.authorization_requirements() {
-                            OperationState::Failed {
-                                error: error.into(),
-                            }
-                        } else if !plan.authorization_requirements().is_ok_and(|requirements| {
-                            (ctx.authorize)("domain.migration.prepare", requirements)
-                        }) {
-                            OperationState::Failed {
-                                error: BridgeError::new(
-                                    "permission_denied",
-                                    "migration affects capabilities or scopes outside delegation",
-                                ),
-                            }
-                        } else {
-                            match encode_bounded(plan.preview(), MAX_RESULT_BYTES / 2) {
-                                Err(error) => OperationState::Failed { error },
-                                Ok(encoded) => {
-                                    let review: Value = serde_json::from_slice(&encoded)
-                                        .expect("encoded formal migration review");
-                                    let handle = uuid::Uuid::new_v4().to_string();
-                                    self.migrations.insert(
-                                        handle.clone(),
-                                        PreparedMigration {
-                                            generation: completion.generation,
-                                            plan,
-                                            created: Instant::now(),
-                                        },
-                                    );
-                                    OperationState::Completed {
-                                        result: json!({"migration":handle,"review":review,"expires_in_seconds":300,"ordinary_undo":false}),
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
                 Finished::Value(result) => terminal(result),
                 Finished::View {
                     intent,
@@ -615,9 +541,7 @@ impl Automation {
                 )
             })?
             .to_string();
-        if envelope.version != PROTOCOL_VERSION {
-            return Err(BridgeError::unsupported("protocol version mismatch"));
-        }
+        envelope.validate()?;
         if envelope.instance != self.instance().instance {
             return Err(BridgeError::new(
                 "instance_changed",
@@ -931,8 +855,6 @@ impl Automation {
             Request::Entrypoint { .. } => ("project.entrypoint", false),
             Request::Prepare { command, .. } => (command_operation(command), false),
             Request::Apply { .. } => ("command.apply", true),
-            Request::MigrationPrepare { .. } => ("domain.migration.prepare", false),
-            Request::MigrationApply { .. } => ("domain.migration.apply", true),
             Request::SaveAll { .. } => ("project.save_all", true),
             Request::SaveDocument { .. } => ("document.save", true),
             Request::History { redo, .. } => (
@@ -979,47 +901,6 @@ impl Automation {
         } else {
             None
         };
-        let migration = if let Request::MigrationApply { migration } = &request {
-            let ticket=self.migrations.get(migration).ok_or_else(||BridgeError::new("unknown","migration ticket expired, consumed or belongs to another startup; do not replay an unknown write"))?;
-            if ticket.generation != ctx.session_generation {
-                return Err(BridgeError::new(
-                    "instance_changed",
-                    "migration ticket belongs to a retired project",
-                ));
-            }
-            let requirements = ticket
-                .plan
-                .authorization_requirements()
-                .map_err(BridgeError::from)?;
-            if !(ctx.authorize)("domain.migration.prepare", requirements)
-                || !(ctx.authorize)("domain.migration.apply", requirements)
-            {
-                return denied();
-            }
-            Some(
-                self.migrations
-                    .remove(migration)
-                    .expect("checked migration handle")
-                    .plan,
-            )
-        } else {
-            None
-        };
-        if let Request::MigrationPrepare { assets, label, .. } = &request {
-            if assets.len() > 4096 || label.is_empty() || label.len() > 1024 || label.contains('\0')
-            {
-                return Err(BridgeError::new(
-                    "invalid_request",
-                    "migration requires at most 4096 assets and a 1..1024 UTF-8 byte label without NUL",
-                ));
-            }
-            if self.migrations.len() >= MAX_MIGRATIONS {
-                return Err(BridgeError::new(
-                    "budget_exceeded",
-                    "migration ticket capacity reached",
-                ));
-            }
-        }
         if let Request::Prepare { command, label, .. } = &request {
             validate_command(command)?;
             if label.len() > 1024 {
@@ -1049,7 +930,7 @@ impl Automation {
             // Future is constructed and driven on this worker; the GUI never blocks on I/O.
             // Catching a provider panic preserves Unknown instead of encouraging a replay.
             let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(session, request, prepared, migration)
+                run(session, request, prepared)
             }));
             let result = completed.unwrap_or_else(|_| {
                 Finished::Value(Err(BridgeError::new(
@@ -1274,7 +1155,7 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
         | SaveAll
         | SetEntrypoint { .. } => Ok(()),
         _ => Err(BridgeError::unsupported(
-            "use a declared bounded operation; filesystem, migrations and lifecycle commands are unavailable",
+            "use a declared bounded operation; filesystem and lifecycle commands are unavailable",
         )),
     }
 }
@@ -1282,28 +1163,8 @@ fn run(
     session: ProjectSessionHandle,
     request: Request,
     prepared: Option<ProjectPreparedCommand>,
-    migration: Option<ProjectPreparedDomainMigration>,
 ) -> Finished {
     let result: Reply = match request {
-        Request::MigrationPrepare {
-            assets,
-            label,
-            expected_revision,
-        } => {
-            return Finished::Migration(
-                pollster::block_on(session.prepare_domain_migration(
-                    assets,
-                    label,
-                    expected_revision,
-                ))
-                .map_err(Into::into),
-            );
-        }
-        Request::MigrationApply { .. } => pollster::block_on(
-            session.apply_domain_migration(migration.expect("checked opaque migration ticket")),
-        )
-        .map(|result| serde_json::to_value(result).expect("formal migration result"))
-        .map_err(Into::into),
         Request::Entrypoint { query } => pollster::block_on(session.query_entrypoint(query))
             .map(|v| serde_json::to_value(v).unwrap())
             .map_err(Into::into),
@@ -1422,6 +1283,8 @@ mod tests {
     }
     fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
@@ -1540,6 +1403,29 @@ mod tests {
         assert_eq!(unknown["retry_safe"], false);
     }
     #[test]
+    fn obsolete_request_baseline_is_rejected_before_preparation_or_author_mutation() {
+        let (_temp, session, mut app) = fixture();
+        let before = revision(&session);
+        let envelope = Envelope {
+            format_generation: "old".into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: app.instance().instance.clone(),
+            grant: Some(app.grant.clone()),
+            request: create_request(&session, "must-not-exist", before),
+        };
+        let error = app
+            .dispatch(envelope, &context(&session, 0), &mut |_| {
+                panic!("old transport must never invoke a view")
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "unsupported");
+        assert_eq!(revision(&session), before);
+        assert!(app.prepared.is_empty());
+        assert!(app.receipts.is_empty());
+    }
+    #[test]
     fn grants_busy_capacity_and_original_scope_are_checked_before_apply() {
         let (_temp, session, mut app) = fixture();
         let rev = revision(&session);
@@ -1556,6 +1442,8 @@ mod tests {
             ..context(&session, 0)
         };
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
@@ -1579,6 +1467,8 @@ mod tests {
             ..context(&session, 0)
         };
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
@@ -1592,6 +1482,8 @@ mod tests {
             "busy"
         );
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: uuid::Uuid::new_v4().to_string(),
             instance: app.instance().instance.clone(),
@@ -1658,7 +1550,7 @@ mod tests {
     fn view_metadata_authorization_runs_before_gui_and_rechecks_exact_revision() {
         let (_temp, session, mut app) = fixture();
         session
-            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
             .unwrap();
         let create = pollster::block_on(session.execute_command_at_revision(
             ProjectCommand::CreateAsset {
@@ -1750,7 +1642,7 @@ mod tests {
     fn save_all_is_one_approved_prepare_then_apply() {
         let (temp, session, mut app) = fixture();
         session
-            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
             .unwrap();
         let created = pollster::block_on(session.execute_command_at_revision(
             ProjectCommand::CreateAsset {
@@ -1850,7 +1742,7 @@ mod tests {
                 .join(assets.assets[0].relative_path.as_str()),
         )
         .unwrap();
-        let decoded = ui_editor::UiProjectAdapter::layout_authoring()
+        let decoded = ui_editor::UiProjectAdapter::new()
             .decode_layout(&bytes)
             .unwrap();
         assert_eq!(
@@ -1872,7 +1764,7 @@ mod tests {
         )
         .unwrap();
         reopened
-            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
             .unwrap();
         let after =
             pollster::block_on(reopened.query_domain(cell_project::ProjectDomainQuery::new(asset)))
@@ -1941,6 +1833,8 @@ mod failure_tests {
         );
         let id = uuid::Uuid::new_v4().to_string();
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: id.clone(),
             instance: app.instance().instance.clone(),
@@ -1988,6 +1882,8 @@ mod failure_tests {
             cell_project::ProjectCommandStatus::Applied
         );
         let repeat = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             request_id: id.clone(),
             instance: app.instance().instance.clone(),
@@ -2141,6 +2037,8 @@ mod acknowledgement_tests {
     }
     fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Reply {
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             instance: app.instance().instance.clone(),
             request_id: uuid::Uuid::new_v4().to_string(),
@@ -2361,6 +2259,8 @@ mod acknowledgement_tests {
             },
         ] {
             let envelope = Envelope {
+                format_generation: db::CELL_FORMAT_GENERATION.into(),
+                schema_id: crate::automation::protocol::REQUEST_SCHEMA_ID.into(),
                 version: PROTOCOL_VERSION,
                 instance: app.instance().instance.clone(),
                 request_id: uuid::Uuid::new_v4().to_string(),
@@ -2374,6 +2274,8 @@ mod acknowledgement_tests {
             assert!(!error.message.contains("hidden"));
         }
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             instance: app.instance().instance.clone(),
             request_id: id.clone(),
@@ -2437,6 +2339,8 @@ mod acknowledgement_tests {
         ack(&mut app, &session, &id);
         assert!(encode_bounded(&app.tombstones[&id].summary, MAX_TOMBSTONE_SUMMARY_BYTES).is_ok());
         let envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
             version: PROTOCOL_VERSION,
             instance: app.instance().instance.clone(),
             request_id: id.to_uppercase(),
@@ -2467,7 +2371,7 @@ mod acknowledgement_tests {
     fn bridge_entrypoint_query_and_prepared_write_use_registered_policy_and_original_revision() {
         let (_temp, session, mut app) = fixture();
         session
-            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
             .unwrap();
         session
             .register_entrypoint_policy(cell_project::ProjectEntrypointPolicy {
@@ -2544,7 +2448,7 @@ mod acknowledgement_tests {
     fn five_hundred_query_prepare_apply_cycles_with_ack_keep_active_slots_free() {
         let (_temp, session, mut app) = fixture();
         session
-            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
             .unwrap();
         let revision = pollster::block_on(session.query_assets(
             cell_project::ProjectAssetQuery::new(session.manifest().project_id),
@@ -2580,11 +2484,19 @@ mod acknowledgement_tests {
                 },
             );
             ack(&mut app, &session, &query_id);
-            let target: cell_semantics::SemanticRef =
-                serde_json::from_value(query["snapshot"]["nodes"][0]["reference"].clone()).unwrap();
+            let target: cell_semantics::SemanticRef = serde_json::from_value(
+                query["snapshot"]["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|node| node["reference"]["kind"] == "ui.widget")
+                    .unwrap()["reference"]
+                    .clone(),
+            )
+            .unwrap();
             let request = cell_semantics::SemanticActionRequest {
                 request_id: cell_id::SystemIdGenerator.generate(),
-                target,
+                target: target.clone(),
                 operation: "ui.properties_set".parse().unwrap(),
                 arguments: std::collections::BTreeMap::from([(
                     "ui.edits".parse().unwrap(),
@@ -2592,12 +2504,7 @@ mod acknowledgement_tests {
                         cell_semantics::SemanticValue::Object(std::collections::BTreeMap::from([
                             (
                                 "ui.node".parse().unwrap(),
-                                cell_semantics::SemanticValue::Reference(Box::new(
-                                    serde_json::from_value(
-                                        query["snapshot"]["nodes"][0]["reference"].clone(),
-                                    )
-                                    .unwrap(),
-                                )),
+                                cell_semantics::SemanticValue::Reference(Box::new(target.clone())),
                             ),
                             (
                                 "ui.property_name".parse().unwrap(),
@@ -2656,10 +2563,6 @@ mod acknowledgement_tests {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "tests/migration_protocol_tests.rs"]
-mod migration_protocol_tests;
 
 #[cfg(test)]
 #[path = "tests/hosted_behavior_protocol_tests.rs"]

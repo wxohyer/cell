@@ -9,7 +9,7 @@ pub use blueprint_definition::{
 };
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 
-/// Legacy geometry extension; canonical template sizes are pure arrays.
+/// Editor geometry extension; canonical template sizes are pure arrays.
 pub trait NodeTemplateGeometry {
     fn default_size(self) -> Vec2;
 }
@@ -563,7 +563,7 @@ impl BlueprintEditor {
 
         for node in self.nodes.iter().filter(|node| node.enabled) {
             let runtime_id = runtime_node_id(node.id);
-            let runtime_kind = legacy_runtime_kind(node)?;
+            let runtime_kind = runtime_kind_for_node(node)?;
             let mut runtime_node = Node::new(&runtime_id, runtime_kind);
             runtime_node.label = Some(node.title.clone());
             graph.add_node(runtime_node);
@@ -796,7 +796,7 @@ fn runtime_node_id(id: NodeId) -> String {
     format!("editor_{id}")
 }
 
-pub(crate) fn legacy_runtime_kind(node: &BlueprintNode) -> Result<RuntimeNodeKind, CompileError> {
+pub(crate) fn runtime_kind_for_node(node: &BlueprintNode) -> Result<RuntimeNodeKind, CompileError> {
     let runtime_kind = match node.template {
         NodeTemplate::BeginPlay => RuntimeNodeKind::BeginPlay,
         NodeTemplate::Branch => RuntimeNodeKind::Branch,

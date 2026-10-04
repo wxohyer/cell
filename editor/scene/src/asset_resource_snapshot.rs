@@ -259,7 +259,7 @@ impl AssetResourceSnapshot {
         )
         .await?;
         // Reauthorize the root after all dependency reads and cache reuse. A fresh bounded read
-        // verifies physical Head, epoch, exact version and frozen descriptor digest, including a
+        // verifies physical Head, exact version and frozen descriptor digest, including a
         // resource with no blocks/dependencies. A generation-only check cannot verify physical Head.
         loader
             .header_from_catalog(root, MAX_DESCRIPTOR_BYTES as u64, &catalog)

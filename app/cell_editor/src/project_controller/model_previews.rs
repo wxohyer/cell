@@ -682,48 +682,6 @@ mod tests {
     use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
 
-    fn legacy_controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join(format!("{name}.cell"));
-        // A current product-created project already supports skins. Build a genuine
-        // legacy Catalog instead so import must still request its explicit format barrier.
-        let mut ids = cell_id::SequenceIdGenerator::new(92_800_000);
-        let project = cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut ids);
-        let workspace =
-            db::ProjectWorkspace::create(&root, db::ProjectManifest::new(project, name)).unwrap();
-        let storage = cell_storage::DesktopFsStorage::builder()
-            .mount(
-                cell_storage::StorageScheme::Project,
-                workspace.layout().resource_storage_root(),
-            )
-            .build()
-            .unwrap();
-        drop(
-            pollster::block_on(db::ResourceRepository::create(
-                storage,
-                cell_id::SequenceIdGenerator::new(92_800_000),
-                name,
-            ))
-            .unwrap(),
-        );
-        let mut controller = ProjectController::new();
-        let opened = controller.open_project(ProjectSelection::NativePath(
-            root.to_string_lossy().into_owned(),
-        ));
-        let outcomes = drain_scene_tasks(&mut controller, opened);
-        assert!(
-            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
-            "{outcomes:?}"
-        );
-        let head: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
-        assert_eq!(
-            head["schema_version"], 4,
-            "legacy preview fixture must retain its old format until an explicit migration"
-        );
-        (directory, controller)
-    }
-
     #[test]
     fn model_preview_waits_for_in_flight_thumbnail_then_takes_read_priority() {
         let (_directory, mut controller) = controller_fixture("ModelPreviewReadPriority");
@@ -1315,83 +1273,9 @@ mod tests {
                 true,
             ),
         ] {
-            let (directory, mut controller) =
-                legacy_controller_fixture(&format!("ModelPreview{name}"));
-            let before_import = controller.image_authority_for_test();
-            let initial = controller.scene_import_glb(bytes.clone(), format!("{name}.glb"));
-            let mut outcomes = drain_scene_tasks(&mut controller, initial);
-            if skinned {
-                assert!(
-                    outcomes.iter().any(|result| result.error_code.is_some()
-                        && result.status.contains("project domain migration")),
-                    "old-epoch skin import must retain its explicit migration requirement"
-                );
-                assert_eq!(
-                    controller.image_authority_for_test(),
-                    before_import,
-                    "rejected skin import must not modify author history"
-                );
-                // Prepare an explicitly migrated acceptance project through the same runtime
-                // adapter/Project Command route as generate_s6. Production preview/import
-                // never upgrades an existing user's document format implicitly.
-                let root = directory.path().join(format!("ModelPreview{name}.cell"));
-                drop(controller);
-                let runtime = pollster::block_on(cell_project::DesktopProjectSession::open(
-                    root.clone(),
-                    ProjectAccessMode::Writable,
-                ))
-                .unwrap();
-                cell_project::ProjectSessionAdapterPort::register_domain_adapter(
-                    &runtime,
-                    Arc::new(scene_editor::SceneProjectAdapter::new_runtime()),
-                )
-                .unwrap();
-                let created =
-                    pollster::block_on(cell_project::ProjectSessionCommandPort::execute_command(
-                        &runtime,
-                        ProjectCommand::CreateAsset {
-                            parent: ProjectEntryRef::Project {
-                                id: cell_project::ProjectSessionQueryPort::manifest(&runtime)
-                                    .project_id,
-                            },
-                            name: "Runtime.scene".into(),
-                            kind: AssetKind::Scene,
-                        },
-                        "Create runtime migration fixture".into(),
-                    ))
-                    .unwrap();
-                assert_eq!(created.status, ProjectCommandStatus::Applied);
-                let catalog =
-                    cell_project::ProjectSessionQueryPort::current_catalog(&runtime).unwrap();
-                let scene = catalog
-                    .assets
-                    .values()
-                    .find(|asset| asset.kind == AssetKind::Scene)
-                    .unwrap()
-                    .id;
-                let migrated =
-                    pollster::block_on(cell_project::ProjectSessionCommandPort::execute_command(
-                        &runtime,
-                        ProjectCommand::MigrateDomains {
-                            assets: vec![scene],
-                        },
-                        "Explicit runtime fixture migration".into(),
-                    ))
-                    .unwrap();
-                assert_eq!(migrated.status, ProjectCommandStatus::Applied);
-                drop(runtime);
-                controller = ProjectController::new();
-                let opened = controller
-                    .apply_startup(DesktopProjectStartup::parse(Some(root.as_os_str()), None))
-                    .unwrap();
-                assert!(
-                    drain_scene_tasks(&mut controller, opened)
-                        .iter()
-                        .all(|result| result.error_code.is_none())
-                );
-                let initial = controller.scene_import_glb(bytes, format!("{name}.glb"));
-                outcomes = drain_scene_tasks(&mut controller, initial);
-            }
+            let (_directory, mut controller) = controller_fixture(&format!("ModelPreview{name}"));
+            let initial = controller.scene_import_glb(bytes, format!("{name}.glb"));
+            let outcomes = drain_scene_tasks(&mut controller, initial);
             assert!(
                 outcomes.iter().all(|result| result.error_code.is_none()),
                 "{name} import outcomes: {:?}",

@@ -1,7 +1,3 @@
-pub mod error;
-pub mod history;
-pub mod legacy_import;
-pub mod model;
 pub mod operation_history;
 pub mod project_layout;
 pub mod project_settings;
@@ -10,18 +6,7 @@ pub mod resource_access;
 pub mod resource_error;
 pub mod resource_id;
 pub mod resource_repository;
-pub mod storage;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod transaction;
 
-pub use error::DocError;
-pub use history::History;
-pub use legacy_import::{
-    CanvasSnapshot, DOCUMENT_SNAPSHOT_VERSION, DocumentNodeSnapshot, DocumentSnapshot,
-    LegacyImportError, LegacyImportReport, LegacyProjectImporter,
-    PROJECT_METADATA_SNAPSHOT_VERSION, ProjectMetadataSnapshot,
-};
-pub use model::{Canvas, Document, Node, NodeKind, Point, Project, ProjectMetadata};
 pub use operation_history::{
     ChangeSet, ChangeSetError, HistoryLimitError, HistoryLimits, OperationHistory,
     OperationHistoryError, ReversibleOperation,
@@ -43,10 +28,9 @@ pub use resource_access::{
 };
 pub use resource_error::ResourceError;
 pub use resource_id::{
-    AssetId, AssetRevisionId, BlobId, CanvasId, ChangeSetId, DocumentId, DocumentNodeId,
-    ProjectCheckpointId, ProjectId,
+    AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectCheckpointId, ProjectId,
 };
 pub use resource_repository::{ResourceRepository, validate_catalog};
-pub use storage::{ProjectLoader, ProjectSaver};
-#[cfg(not(target_arch = "wasm32"))]
-pub use transaction::{ProjectRepository, ProjectTransaction};
+
+/// Required identity of the current Cell-owned persistent format generation.
+pub const CELL_FORMAT_GENERATION: &str = "cell-baseline-1";

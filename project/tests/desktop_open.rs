@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectOpenError, DesktopProjectSession, DesktopProjectSessionRegistry,
@@ -35,6 +38,7 @@ fn project_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
         "Player",
     ))
     .unwrap();
+    crate::current_project_fixture::initialize(&root);
     (temporary, root)
 }
 
@@ -103,7 +107,7 @@ fn registry_does_not_silently_upgrade_a_read_only_session() {
 }
 
 #[test]
-fn missing_catalog_is_an_explicit_open_error() {
+fn missing_authoritative_head_is_an_explicit_open_error() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join("Missing.cell");
     let mut ids = SequenceIdGenerator::default();
@@ -114,7 +118,7 @@ fn missing_catalog_is_an_explicit_open_error() {
             &root,
             ProjectAccessMode::ReadOnly
         )),
-        Err(DesktopProjectOpenError::Resource(_))
+        Err(DesktopProjectOpenError::ResourceSession(_))
     ));
 }
 
@@ -296,7 +300,7 @@ fn external_content_stays_pending_until_resolved_and_conflicts_with_local_histor
 #[test]
 fn pretty_printed_head_is_accepted_at_open_but_later_disk_edits_are_detected() {
     let (_temporary, root) = project_fixture();
-    // First open completes the managed-state migration and host policy bootstrap.
+    // First open installs the local trusted-host policy bootstrap in the current project.
     drop(
         pollster::block_on(DesktopProjectSession::open(
             &root,

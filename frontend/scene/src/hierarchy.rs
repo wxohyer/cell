@@ -45,6 +45,20 @@ fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str,
         .filter_map(|id| document.components.get(id))
         .filter(|component| !matches!(component.kind, SceneComponentKind::Transform(_)))
         .collect::<Vec<_>>();
+    if components.len() == 2
+        && components
+            .iter()
+            .any(|component| matches!(component.kind, SceneComponentKind::Camera { .. }))
+    {
+        if let Some(controller) = components.iter().find_map(|component| {
+            cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind)
+        }) {
+            return (
+                crate::inspector_camera_controller::icon(controller.kind()),
+                None,
+            );
+        }
+    }
     if components.len() == 1 {
         if let Some(icon) = crate::inspector_parametric::component_icon(&components[0].kind) {
             return (icon, None);
@@ -104,9 +118,33 @@ mod tests {
         assert_eq!(nodes[0].children[0].key, child.to_string());
     }
     #[test]
+    fn controlled_camera_uses_the_registered_controller_icon_without_name_heuristics() {
+        for kind in cell_3d::camera_controller::CameraControllerKind::ALL {
+            let mut ids = cell_id::SystemIdGenerator;
+            let mut document = SceneDocument::new("Icons");
+            let entity = document
+                .create_entity(&mut ids, None, "任意对象名称")
+                .unwrap();
+            document
+                .add_component(
+                    &mut ids,
+                    entity,
+                    cell_3d::document::SceneCamera::perspective_default().into_component(),
+                )
+                .unwrap();
+            document
+                .add_component(&mut ids, entity, kind.default_config().into_component())
+                .unwrap();
+            assert_eq!(
+                entity_icon(&document, &document.entities[&entity]).0,
+                crate::inspector_camera_controller::icon(kind)
+            );
+        }
+    }
+    #[test]
     fn hierarchy_uses_component_identity_for_light_and_camera_icons() {
         let mut ids = cell_id::SystemIdGenerator;
-        let mut document = SceneDocument::new_light_camera("icons");
+        let mut document = SceneDocument::new("icons");
         let entity = document.create_entity(&mut ids, None, "任意名称").unwrap();
         document
             .add_component(
@@ -137,7 +175,7 @@ mod tests {
     #[test]
     fn hierarchy_uses_parametric_family_identity_and_distinguishes_circle_modes() {
         let mut ids = cell_id::SystemIdGenerator;
-        let mut document = SceneDocument::new_parametric("icons");
+        let mut document = SceneDocument::new("icons");
         for mesh in cell_3d::parametric::ParametricMeshKind::ALL {
             let entity = document
                 .create_entity(&mut ids, None, "same display name")

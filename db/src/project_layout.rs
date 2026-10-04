@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::{AssetId, ProjectId};
 
 pub const PROJECT_FORMAT: &str = "cell-project";
-pub const PROJECT_FORMAT_VERSION: u32 = 2;
+pub const PROJECT_FORMAT_VERSION: u32 = 1;
 pub const WORKSPACE_EXTENSION: &str = "cell";
 pub const ARCHIVE_EXTENSION: &str = "cellarchive";
 pub const PACKAGE_EXTENSION: &str = "cellpack";
@@ -31,7 +31,7 @@ const REQUIRED_CONTENT_DIRECTORIES: &[&str] = &[
     "Assets/Audio",
 ];
 #[cfg(not(target_arch = "wasm32"))]
-const REQUIRED_INTERNAL_DIRECTORIES: &[&str] = &["objects", "refs", "journal", "migrations"];
+const REQUIRED_INTERNAL_DIRECTORIES: &[&str] = &["objects", "refs", "journal"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectContainerKind {
@@ -69,6 +69,7 @@ impl ProjectContainerKind {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectManifest {
+    pub format_generation: String,
     pub format: String,
     pub format_version: u32,
     pub project_id: ProjectId,
@@ -94,6 +95,7 @@ impl ProjectManifest {
     pub fn new(project_id: ProjectId, name: impl Into<String>) -> Self {
         let now = Utc::now();
         Self {
+            format_generation: crate::CELL_FORMAT_GENERATION.to_owned(),
             format: PROJECT_FORMAT.to_owned(),
             format_version: PROJECT_FORMAT_VERSION,
             project_id,
@@ -148,6 +150,11 @@ impl ProjectManifest {
         if self.format != PROJECT_FORMAT {
             return Err(ProjectLayoutError::UnsupportedFormat(self.format.clone()));
         }
+        if self.format_generation != crate::CELL_FORMAT_GENERATION {
+            return Err(ProjectLayoutError::InvalidManifest(
+                "unsupported Cell format generation".into(),
+            ));
+        }
         if self.format_version != PROJECT_FORMAT_VERSION {
             return Err(ProjectLayoutError::UnsupportedVersion {
                 expected: PROJECT_FORMAT_VERSION,
@@ -166,6 +173,27 @@ impl ProjectManifest {
         {
             return Err(ProjectLayoutError::InvalidManifest(
                 "entrypoint roles must use non-empty letters, digits, `-`, `_`, or `.`".to_owned(),
+            ));
+        }
+        if self.extensions.keys().any(|key| {
+            matches!(
+                key.as_str(),
+                "format_generation"
+                    | "format"
+                    | "format_version"
+                    | "project_id"
+                    | "name"
+                    | "author"
+                    | "description"
+                    | "version"
+                    | "icon"
+                    | "created_at"
+                    | "updated_at"
+                    | "entrypoints"
+            )
+        }) {
+            return Err(ProjectLayoutError::InvalidManifest(
+                "extension shadows a reserved manifest field".into(),
             ));
         }
         Ok(())
@@ -300,18 +328,10 @@ impl ProjectWorkspace {
     }
 
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
-        Self::open_versioned(root, false)
+        Self::open_current(root)
     }
 
-    /// Metadata-only probe for a caller that will acquire a lease and migrate version 1.
-    pub fn open_for_migration(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
-        Self::open_versioned(root, true)
-    }
-
-    fn open_versioned(
-        root: impl Into<PathBuf>,
-        allow_legacy: bool,
-    ) -> Result<Self, ProjectLayoutError> {
+    fn open_current(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
         let layout = ProjectLayout::new(root)?;
         if !layout.root().is_dir() {
             return Err(ProjectLayoutError::MissingRequiredPath(
@@ -331,13 +351,7 @@ impl ProjectWorkspace {
 
         let manifest =
             serde_json::from_slice::<ProjectManifest>(&fs::read(layout.manifest_path())?)?;
-        if allow_legacy && manifest.format_version == 1 {
-            let mut validation = manifest.clone();
-            validation.format_version = PROJECT_FORMAT_VERSION;
-            validation.validate()?;
-        } else {
-            manifest.validate()?;
-        }
+        manifest.validate()?;
         Ok(Self { layout, manifest })
     }
 

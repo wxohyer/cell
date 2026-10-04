@@ -10,12 +10,6 @@ pub(super) fn apply_resource_request(
     registry: &WidgetFactoryRegistry,
     budget: LayoutBudget,
 ) -> Result<(), ProjectCommandError> {
-    if document.schema_version != 5 {
-        return Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "UI resource composition requires explicit schema-5 migration",
-        ));
-    }
     let target = target_widget(request)?;
     match request.operation.as_str() {
         "ui.resource_instance_create" => {
@@ -262,17 +256,4 @@ pub(super) fn parse_slot_ref(
         .parse()
         .map_err(|_| invalid("invalid public slot identity"))?;
     Ok(id)
-}
-
-pub(crate) fn is_resource_operation(operation: &str) -> bool {
-    matches!(
-        operation,
-        "ui.resource_instance_create"
-            | "ui.resource_instance_rebind"
-            | "ui.constructor_property_set"
-            | "ui.public_slot_declare"
-            | "ui.public_slot_remove"
-            | "ui.slot_content_attach"
-            | "ui.slot_content_detach"
-    )
 }

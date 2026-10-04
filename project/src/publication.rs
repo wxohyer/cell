@@ -22,11 +22,14 @@ pub(crate) fn head_storage_bytes(head: &ProjectHead) -> Result<Vec<u8>, ProjectC
 const JOURNAL: &str = ".cell/publication/journal";
 const ARCHIVE: &str = ".cell/publication/archive";
 const OBJECTS: &str = ".cell/publication/objects";
-const SCHEMA: u32 = 3;
+pub const HEAD_SCHEMA_VERSION: u32 = 1;
+const SCHEMA: u32 = 1;
 pub(crate) const MAX_IMPORTED_OBJECT_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectHead {
+    pub format_generation: String,
     pub schema_version: u32,
     pub generation: u64,
     pub commit_id: ProjectCommitId,
@@ -57,7 +60,9 @@ struct Target {
     existing_only: bool,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Journal {
+    format_generation: String,
     schema_version: u32,
     before: Option<ProjectHead>,
     after: ProjectHead,
@@ -91,6 +96,9 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         let Some(bytes) = self.optional(&path(PROJECT_HEAD_PATH)?).await? else {
             return Ok(None);
         };
+        if bytes.len() > 64 * 1024 {
+            return Err(conflict("Head byte budget exceeded"));
+        }
         let head: ProjectHead = serde_json::from_slice(&bytes)?;
         self.validate_head(&head)?;
         Ok(Some((head, bytes)))
@@ -201,7 +209,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         objects: &BTreeMap<BlobId, u64>,
         retained: &BTreeMap<BlobId, u64>,
     ) -> Result<PreparedPublication, ProjectCommitError> {
-        self.prepare_checked_at_epoch(
+        self.prepare_checked_current(
             id,
             expected,
             generation,
@@ -211,7 +219,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             expectations,
             objects,
             retained,
-            expected.map_or(4, |head| head.schema_version),
             false,
         )
         .await
@@ -236,9 +243,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         let mut expectations = expectations.clone();
         let has_manifest = manifest.is_some();
         if let Some((bytes, before)) = manifest {
-            if expected.schema_version < 14 {
-                return Err(conflict("project settings require epoch 14"));
-            }
             validate_manifest_image(catalog, session, &bytes)?;
             let target = path("project.json")?;
             expectations.insert(target.clone(), Some(before));
@@ -247,7 +251,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 bytes,
             });
         }
-        self.prepare_checked_at_epoch(
+        self.prepare_checked_current(
             id,
             Some(expected),
             generation,
@@ -257,38 +261,13 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             &expectations,
             objects,
             retained,
-            expected.schema_version,
             has_manifest,
         )
         .await
     }
 
-    pub(crate) async fn prepare_initial_settings(
-        &self,
-        id: ProjectCommitId,
-        generation: u64,
-        catalog: &[u8],
-        session: &[u8],
-        mutations: &[StorageMutation],
-    ) -> Result<PreparedPublication, ProjectCommitError> {
-        self.prepare_checked_at_epoch(
-            id,
-            None,
-            generation,
-            catalog,
-            session,
-            mutations,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            16,
-            false,
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
-    async fn prepare_checked_at_epoch(
+    async fn prepare_checked_current(
         &self,
         id: ProjectCommitId,
         expected: Option<&ProjectHead>,
@@ -299,12 +278,8 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         expectations: &BTreeMap<VirtualPath, Option<BlobId>>,
         objects: &BTreeMap<BlobId, u64>,
         retained: &BTreeMap<BlobId, u64>,
-        epoch: u32,
         project_manifest: bool,
     ) -> Result<PreparedPublication, ProjectCommitError> {
-        if !(2..=16).contains(&epoch) || expected.is_some_and(|head| epoch < head.schema_version) {
-            return Err(conflict("unsupported or decreasing publication epoch"));
-        }
         if objects.len() > 4096 || objects.values().any(|len| *len > MAX_IMPORTED_OBJECT_BYTES) {
             return Err(conflict("imported object budget exceeded"));
         }
@@ -328,7 +303,8 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             None
         };
         let after = ProjectHead {
-            schema_version: epoch,
+            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+            schema_version: HEAD_SCHEMA_VERSION,
             generation,
             commit_id: id,
             parent_hash,
@@ -340,8 +316,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         for mutation in mutations {
             let target = mutation.path();
             // Publication metadata can only be written by this kernel. Domain callers publish Content/objects.
-            if !(valid_target(target)
-                || (project_manifest && epoch >= 14 && target == &path("project.json")?))
+            if !(valid_target(target) || (project_manifest && target == &path("project.json")?))
                 || !unique.insert(target.clone())
             {
                 return Err(conflict("invalid or duplicate publication target"));
@@ -413,11 +388,8 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             targets.push(target);
         }
         let journal = Journal {
-            schema_version: if objects.is_empty() && retained.is_empty() {
-                2
-            } else {
-                SCHEMA
-            },
+            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+            schema_version: SCHEMA,
             before: current,
             after,
             phase: Phase::Prepared,
@@ -427,91 +399,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             .await
             .map_err(|error| incomplete(id, error))?;
         Ok(PreparedPublication(id))
-    }
-
-    pub(crate) async fn resume_metadata(
-        &self,
-        id: ProjectCommitId,
-        expected: &ProjectHead,
-        generation: u64,
-        catalog: &[u8],
-        session: &[u8],
-    ) -> Result<PreparedPublication, ProjectCommitError> {
-        if !self.has_journal(id).await? {
-            return self
-                .prepare(id, Some(expected), generation, catalog, session, &[])
-                .await;
-        }
-        let journal = self.journal(id).await?;
-        if journal.before.as_ref() != Some(expected)
-            || journal.after.generation != generation
-            || journal.after.catalog_hash != BlobId::for_bytes(catalog)
-            || journal.after.session_hash != BlobId::for_bytes(session)
-            || !journal.targets.is_empty()
-            || journal.phase == Phase::Aborted
-        {
-            return Err(conflict("metadata publication differs from migration plan"));
-        }
-        Ok(PreparedPublication(id))
-    }
-
-    /// A metadata-only publication that blocks prior author-ID implementations before conversion.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn prepare_format_barrier(
-        &self,
-        id: ProjectCommitId,
-        expected: &ProjectHead,
-        generation: u64,
-        catalog: &[u8],
-        session: &[u8],
-        epoch: u32,
-    ) -> Result<PreparedPublication, ProjectCommitError> {
-        let epoch = epoch.max(expected.schema_version);
-        if !(3..=16).contains(&epoch) {
-            return Err(conflict("unsupported format barrier epoch"));
-        }
-        let ready = if self.has_journal(id).await? {
-            PreparedPublication(id)
-        } else {
-            // The first durable journal already names the new epoch. Older recovery
-            // implementations must reject it even before the barrier Head is installed.
-            self.prepare_checked_at_epoch(
-                id,
-                Some(expected),
-                generation,
-                catalog,
-                session,
-                &[],
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                epoch,
-                false,
-            )
-            .await?
-        };
-        let mut journal = self.journal(id).await?;
-        if journal.before.as_ref() != Some(expected)
-            || journal.after.generation != generation
-            || journal.after.catalog_hash != BlobId::for_bytes(catalog)
-            || journal.after.session_hash != BlobId::for_bytes(session)
-            || !journal.targets.is_empty()
-            || journal.phase == Phase::Aborted
-        {
-            return Err(conflict(
-                "domain format barrier does not match its durable plan",
-            ));
-        }
-        if journal.after.schema_version != epoch {
-            if journal.phase != Phase::Prepared || epoch >= 5 {
-                return Err(conflict(
-                    "format barrier was published with the wrong epoch",
-                ));
-            }
-            journal.after.schema_version = epoch;
-            self.write_journal(&journal).await?;
-        }
-        Ok(ready)
     }
 
     pub async fn publish(
@@ -603,6 +490,66 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(journals)
     }
 
+    /// Read-only rejection gate, called before acquiring a write lease and before recovery.
+    pub(crate) async fn preflight(&self) -> Result<(), ProjectCommitError> {
+        let head = self
+            .head()
+            .await?
+            .ok_or_else(|| conflict("current project Head missing"))?;
+        self.validate_current_state_headers(&head).await?;
+        // A current header cannot wrap an old ancestor chain.
+        let mut ancestor = head.clone();
+        let mut seen = BTreeSet::new();
+        while let Some(hash) = ancestor.parent_hash {
+            if seen.len() >= 100_000 || !seen.insert(hash) {
+                return Err(conflict("Head ancestry budget/cycle"));
+            }
+            let previous: ProjectHead = serde_json::from_slice(&self.object(hash).await?)?;
+            self.validate_head(&previous)?;
+            if previous.generation.checked_add(1) != Some(ancestor.generation) {
+                return Err(conflict("non-contiguous Head ancestry"));
+            }
+            ancestor = previous;
+        }
+        for journal in self.journals().await? {
+            self.validate_current_state_headers(&journal.after).await?;
+            if let Some(before) = journal.before {
+                self.validate_current_state_headers(&before).await?;
+            }
+        }
+        Ok(())
+    }
+    async fn validate_current_state_headers(
+        &self,
+        head: &ProjectHead,
+    ) -> Result<(), ProjectCommitError> {
+        let catalog: db::ResourceCatalog =
+            serde_json::from_slice(&self.header_object(head.catalog_hash).await?)?;
+        db::validate_catalog(&catalog).map_err(|e| conflict(&e.to_string()))?;
+        #[derive(Deserialize)]
+        struct SessionHeader {
+            format_generation: String,
+            schema_version: u32,
+            revision: u64,
+        }
+        let session: SessionHeader =
+            serde_json::from_slice(&self.header_object(head.session_hash).await?)?;
+        if session.format_generation != db::CELL_FORMAT_GENERATION
+            || session.schema_version != 1
+            || session.revision != head.generation
+        {
+            return Err(conflict("unsupported Session or generation mismatch"));
+        }
+        Ok(())
+    }
+    async fn header_object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
+        let metadata = self.storage.metadata_async(&object_path(hash)?).await?;
+        if metadata.is_directory || metadata.len > 64 * 1024 * 1024 {
+            return Err(conflict("project metadata byte budget exceeded"));
+        }
+        self.object_bounded(hash, metadata.len, &OperationContext::default())
+            .await
+    }
     pub async fn recover(&self) -> Result<(), ProjectCommitError> {
         if let Some(head) = self.head().await? {
             self.verify_state_objects(&head).await?;
@@ -798,9 +745,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             }
             let previous: ProjectHead = serde_json::from_slice(&self.object(parent).await?)?;
             self.validate_head(&previous)?;
-            if previous.generation.checked_add(1) != Some(current.generation)
-                || previous.schema_version > current.schema_version
-            {
+            if previous.generation.checked_add(1) != Some(current.generation) {
                 return Err(conflict("non-contiguous Head ancestry"));
             }
             current = previous;
@@ -809,20 +754,23 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if !(2..=16).contains(&head.schema_version) {
+        if head.schema_version != HEAD_SCHEMA_VERSION
+            || head.format_generation != db::CELL_FORMAT_GENERATION
+        {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())
     }
     fn validate_journal(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
-        if !(2..=SCHEMA).contains(&journal.schema_version) {
+        if journal.schema_version != SCHEMA
+            || journal.format_generation != db::CELL_FORMAT_GENERATION
+        {
             return Err(conflict("unsupported publication journal"));
         }
         self.validate_head(&journal.after)?;
         if let Some(before) = &journal.before {
             self.validate_head(before)?;
             if before.generation.checked_add(1) != Some(journal.after.generation)
-                || before.schema_version > journal.after.schema_version
                 || journal.after.parent_hash
                     != Some(BlobId::for_bytes(&serde_json::to_vec(before)?))
             {
@@ -834,8 +782,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         let mut paths = BTreeSet::new();
         for target in &journal.targets {
             if !(valid_target(&target.path)
-                || (journal.after.schema_version >= 14
-                    && target.path == path("project.json")?
+                || (target.path == path("project.json")?
                     && target.after.is_some()
                     && target.immutable_bytes.is_none()
                     && !target.existing_only))
@@ -850,8 +797,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 let Some(hash) = target.after else {
                     return Err(conflict("immutable target cannot remove an object"));
                 };
-                if journal.schema_version < 3
-                    || (!target.existing_only && len > MAX_IMPORTED_OBJECT_BYTES)
+                if (!target.existing_only && len > MAX_IMPORTED_OBJECT_BYTES)
                     || target.path != resource_object_path(hash)?
                     || target.before.is_some_and(|before| before != hash)
                     || (target.existing_only && target.before != Some(hash))

@@ -8,8 +8,7 @@ use ui_editor::resource_instance::{
 fn caller() -> (RuntimeUiInstance, UiNodeId, UiNodeId) {
     let registry = WidgetFactoryRegistry::default();
     let mut ids = SystemIdGenerator;
-    let mut doc =
-        LayoutDocument::new_resource_document("caller", UiLayoutNode::new("OverlayPanel"));
+    let mut doc = LayoutDocument::new("caller", UiLayoutNode::new("OverlayPanel"));
     let mut anchor = UiLayoutNode::new("ResourceInstance");
     let anchor_id = anchor.id;
     anchor.resource_instance = Some(UiResourceInstance {
@@ -155,7 +154,7 @@ fn retained_proxy_hit_uses_overlay_order_and_retires_geometry_source() {
 fn single_slot_replaces_runtime_default_without_changing_author_source() {
     let registry = WidgetFactoryRegistry::default();
     let mut ids = SystemIdGenerator;
-    let mut doc = LayoutDocument::new_resource_document("slot", UiLayoutNode::new("Frame"));
+    let mut doc = LayoutDocument::new("slot", UiLayoutNode::new("Frame"));
     let root = doc.root;
     let label = UiLayoutNode::new("OverlayPanel");
     let default_id = label.id;

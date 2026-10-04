@@ -1058,68 +1058,16 @@ impl RuntimeUiHost {
             .validate_resource(resource)
             .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
         let key = self.resource_key(resource)?;
-        if self.input.binding_plans.contains_key(&key) {
-            return Err(RuntimeUiHostError::Runtime(
-                "UI binding plans must install through the Composite helper".into(),
-            ));
-        }
-        let asset = self.input.frozen.assets[&key].clone();
-        let program = self.input.programs.get(&key).cloned();
         let owner = session
             .create_owner(OwnerKind::Ui, Some(parent))
             .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
-        let result = (|| {
-            session
-                .prepare_owner(owner, self)
-                .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
-            let sources = self
-                .prepare_asset(owner, &asset)
-                .map_err(RuntimeUiHostError::Runtime)?;
-            let mut objects = Vec::new();
-            for source in sources {
-                let handle = session
-                    .register_local_object(owner, source)
-                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
-                objects.push((source, handle));
-            }
-            self.bind_objects(owner, &objects)
-                .map_err(RuntimeUiHostError::Runtime)?;
-            let mut bindings = BTreeMap::new();
-            if let Some(program) = &program {
-                for (id, binding) in &program.bindings {
-                    if let CompiledBinding::Local(source) = binding {
-                        let handle = objects
-                            .iter()
-                            .find(|(s, _)| s == source)
-                            .ok_or(RuntimeUiHostError::InvalidHandle)?
-                            .1;
-                        bindings.insert(*id, Value::Handle(RuntimeHandle::Object(handle)));
-                    }
-                }
-            }
-            let instance = if let Some(program) = program {
-                Some(
-                    session
-                        .register_instance_with_bindings(owner, program, overrides, bindings, self)
-                        .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?,
-                )
-            } else {
-                if !overrides.is_empty() {
-                    return Err(RuntimeUiHostError::InvalidValue);
-                }
-                None
-            };
-            if let Some(instance) = instance {
-                session
-                    .attach_source_resource(instance, resource)
-                    .map_err(|e| RuntimeUiHostError::Runtime(e.to_string()))?;
-            }
-            self.bind_instance(owner, instance)
-                .map_err(RuntimeUiHostError::Runtime)?;
-            Ok(())
-        })();
+        let input = self.input.clone();
+        let result = crate::application_run::prepare_runtime_instance_with_overrides(
+            &input, key, session, self, owner, overrides,
+        )
+        .map_err(RuntimeUiHostError::Runtime);
         match result {
-            Ok(()) => Ok(owner),
+            Ok(_) => Ok(owner),
             Err(error) => {
                 let _ = session.destroy_owner(owner, self);
                 Err(error)
@@ -1160,6 +1108,36 @@ fn check_args(spec: &HostOperationSpec, args: &HostValues) -> Result<()> {
     Ok(())
 }
 impl ApplicationHost for RuntimeUiHost {
+    fn prepare_binding_asset(
+        &mut self,
+        owner: OwnerHandle,
+        asset: &FrozenRunAsset,
+        site: BindingOwner,
+    ) -> std::result::Result<Vec<OwnerLocalSource>, String> {
+        RuntimeUiHost::prepare_binding_asset(self, owner, asset, site)
+    }
+    fn bind_binding_objects(
+        &mut self,
+        owner: OwnerHandle,
+        objects: &[(OwnerLocalSource, RuntimeObjectHandle)],
+    ) -> std::result::Result<(), String> {
+        RuntimeUiHost::bind_binding_objects(self, owner, objects)
+    }
+    fn declare_ui_slots(
+        &mut self,
+        session: &mut RunSession,
+        owner: OwnerHandle,
+    ) -> std::result::Result<(), String> {
+        let (source, slots) = self
+            .public_slot_declarations(owner)
+            .map_err(|e| e.to_string())?;
+        let handles = session
+            .declare_public_slots(owner, source, slots)
+            .map_err(|e| e.to_string())?;
+        self.bind_public_slots(owner, &handles)
+            .map_err(|e| e.to_string())
+    }
+
     fn prepare_asset(
         &mut self,
         owner: OwnerHandle,

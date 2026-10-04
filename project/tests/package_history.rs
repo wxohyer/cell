@@ -3,6 +3,9 @@
 #[path = "support/import_graph.rs"]
 mod support;
 
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
 use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRef, SemanticValue};
@@ -146,6 +149,7 @@ async fn create(
             .await
             .unwrap(),
     );
+    crate::current_project_fixture::initialize(path);
     let session = DesktopProjectSession::open(path, ProjectAccessMode::Writable)
         .await
         .unwrap();
@@ -564,14 +568,14 @@ fn rewrite_manifest(bytes: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> 
     flate2::read::GzDecoder::new(bytes)
         .read_to_end(&mut expanded)
         .unwrap();
-    assert_eq!(&expanded[..8], b"CELLPAK1");
+    assert_eq!(&expanded[..8], b"CELLPKB1");
     let length = u64::from_le_bytes(expanded[8..16].try_into().unwrap()) as usize;
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&expanded[16..16 + length]).unwrap();
     edit(&mut manifest);
     let encoded = serde_json::to_vec(&manifest).unwrap();
     let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gzip.write_all(b"CELLPAK1").unwrap();
+    gzip.write_all(b"CELLPKB1").unwrap();
     gzip.write_all(&(encoded.len() as u64).to_le_bytes())
         .unwrap();
     gzip.write_all(&encoded).unwrap();

@@ -5,7 +5,6 @@ use blueprint::{
     CompiledPublicImplementation, CompiledPublicInterface, EntryKey, EntryPort, Graph,
     HostOperationSpec, Node, NodeKind, SourceLocation, SourceOwner, Value, ValueType,
 };
-use cell_id::{CellId, NamespacedIdGenerator};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -471,7 +470,7 @@ fn lower(
                 connections: Vec::new(),
             })
             .map_err(|e| error(e.to_string()))?;
-            crate::model::legacy_runtime_kind(&editor.nodes[0])
+            crate::model::runtime_kind_for_node(&editor.nodes[0])
                 .map_err(|e| error(format!("{e:?}")))?
         }
         _ => return Err(error("node has no selected typed declaration")),
@@ -548,7 +547,7 @@ pub fn compile_definition_with_types(
 ) -> Result<CompiledProgram, ProgramCompileError> {
     let empty_values = BTreeMap::new();
     let empty_bindings = BTreeMap::new();
-    let compatibility = CompileProgramInput {
+    let program_input = CompileProgramInput {
         owner: input.owner,
         definition: input.definition,
         initial_values: &empty_values,
@@ -556,7 +555,7 @@ pub fn compile_definition_with_types(
         host_specs: input.host_specs,
         module: input.module,
     };
-    compile_program_checked(compatibility, &BTreeMap::new(), Some(&input), Some(types))
+    compile_program_checked(program_input, &BTreeMap::new(), Some(&input), Some(types))
 }
 fn compile_program_checked(
     input: CompileProgramInput<'_>,
@@ -589,6 +588,17 @@ fn compile_program_checked(
     definition
         .validate(Default::default())
         .map_err(|e| error(e.to_string()))?;
+    if let CompileModuleKind::Blueprint { main_graph } = module {
+        if definition.graph(main_graph).is_none()
+            || definition
+                .main_event_graph
+                .is_some_and(|main| main != main_graph)
+        {
+            return Err(error(
+                "Blueprint main graph must match its actual current event canvas",
+            ));
+        }
+    }
     let signatures = host_signatures(host_specs)?;
     let resolver = |ty: PinType| -> Result<ValueType, ProgramCompileError> {
         if let Some(formal) = formal {
@@ -1201,9 +1211,6 @@ fn compile_program_checked(
         };
         // Older/incomplete/unrestricted interfaces remain locally usable; only valid public P0 signatures are exposed.
         if let Ok(mut signature) = public_interface_signature(definition, qualified) {
-            if formal.is_none() && signature.validate_legacy().is_err() {
-                continue;
-            }
             if let Some(formal) = formal {
                 signature.declaration_source = Some(DeclarationSource {
                     project: owner.project,
@@ -1262,49 +1269,6 @@ fn compile_program_checked(
                     implementation,
                 },
             );
-        }
-    }
-    if let CompileModuleKind::Blueprint { main_graph } = module {
-        if program.startup.is_empty()
-            && !definition.handlers.iter().any(|h| h.graph == main_graph)
-            && !definition
-                .interfaces
-                .iter()
-                .any(|e| e.graph == Some(main_graph))
-        {
-            let graph = definition
-                .graph(main_graph)
-                .ok_or_else(|| error("main graph is missing"))?;
-            let begins: Vec<_> = graph
-                .nodes
-                .iter()
-                .filter(|n| n.enabled && n.template == NodeTemplate::BeginPlay)
-                .collect();
-            if begins.len() != 1 {
-                return Err(error("legacy startup requires exactly one BeginPlay"));
-            }
-            let ids = NamespacedIdGenerator::new(*definition.id.as_raw());
-            let event = ids.derive("runtime/legacy-startup-event");
-            let handler = ids.derive("runtime/legacy-startup-handler");
-            let key = EntryKey::Handler(handler);
-            program.event_schemas.insert(event, Vec::new());
-            program.entries.insert(
-                key,
-                CompiledEntry {
-                    graph: main_graph,
-                    node: runtime_id(begins[0].id),
-                    inputs: Vec::new(),
-                    outputs: Vec::new(),
-                },
-            );
-            program.handlers.push(CompiledHandler {
-                event,
-                entry: key,
-                order: program.handlers.len() as u32,
-                host_event: "blueprint.ready".into(),
-                target: None,
-            });
-            program.startup.push(key);
         }
     }
     validate_sync_entries(definition)?;
@@ -1425,46 +1389,6 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
         }
     }
     Ok(())
-}
-/// Legacy labels exist only in this derived program; no migration or author bytes are written.
-pub fn compile_legacy_program(
-    project: CellId,
-    resource: CellId,
-    editor: &BlueprintEditor,
-) -> Result<CompiledProgram, ProgramCompileError> {
-    if editor
-        .nodes
-        .iter()
-        .any(|n| n.template.requires_definition_context())
-    {
-        return Err(error(
-            "legacy graph must migrate before using program features",
-        ));
-    }
-    let ids = NamespacedIdGenerator::new(resource);
-    let definition_id = ids.derive("runtime/legacy-definition");
-    let graph_id = ids.derive("runtime/legacy-main");
-    let mut definition = BlueprintDefinition::new(definition_id);
-    definition.graphs.push(GraphDefinition {
-        locals: Vec::new(),
-        id: graph_id,
-        name: "Legacy main".into(),
-        data: editor.to_graph_data().map_err(|e| error(e.to_string()))?,
-    });
-    compile_program(CompileProgramInput {
-        owner: SourceOwner {
-            project,
-            resource,
-            definition: definition_id,
-        },
-        definition: &definition,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
-        host_specs: &[],
-        module: CompileModuleKind::Blueprint {
-            main_graph: graph_id,
-        },
-    })
 }
 
 fn validate_entry_returns(

@@ -152,6 +152,7 @@ pub struct UiFrame {
     event_paint_requested: bool,
     semantic_activation_target: Option<WidgetId>,
     overlay_keyboard_target: Option<WidgetId>,
+    window_focused: Option<bool>,
 }
 
 /// Immutable mesh shared by the retained scene, application, and GPU host.
@@ -778,6 +779,7 @@ impl UiScene {
         let interaction_started = Instant::now();
 
         let mut frame = UiFrame {
+            window_focused: Some(self.window_focused),
             motion_delta_seconds: delta_seconds,
             motion_theme: self.theme.motion,
             ..UiFrame::default()
@@ -840,6 +842,7 @@ impl UiScene {
             {
                 self.focus.invalidate_lease();
                 self.window_focused = window_focused;
+                frame.window_focused = Some(window_focused);
                 window_focus_changed = Some(window_focused);
                 self.dirty = true;
             }

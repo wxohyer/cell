@@ -4,7 +4,7 @@
 `IdGenerator` 和取消检查。它输出导入局部 key 的 `ResourceImportDraft`、独立 `PrefabImportDraft`、来源清单、
 identity sidecar、SourceMap/outcome 草稿与统计，不分配最终 AssetId/Revision、不写项目。
 `KHR_lights_punctual` 的 Directional、Point、Spot 均转换为类型化 Model 光；
-含 Spot 的 Model 使用 schema v4，旧 v2/v3 描述不能冒充这一能力。
+Model、ImportDraft、Prefab 和 Sidecar 均输出完整当前新基线版本1，必填 `format_generation: "cell-baseline-1"`；Spot、skinning 和动画不会切换文件 schema。
 
 ## 身份与来源
 
@@ -17,22 +17,21 @@ identity sidecar、SourceMap/outcome 草稿与统计，不分配最终 AssetId/R
 快照摘要和 input_bytes 只统计 root/外部依赖；嵌入图像及 sidecar 不重复计入输入。
 output_bytes/output_blobs 统计每次提交到 Sink 的块，包括内容去重命中；不是独立 CAS 大小。
 
-## Prefab 与 sidecar v2
+## Prefab 与当前 sidecar
 
-当前 importer profile 为 `cell.static-gltf-v2`。每次转换为选中 Scene 生成一个单根 Prefab：
+当前静态 importer profile 为 `cell.static-gltf-v2`，含真实灯光时为 `cell.gltf-punctual-v1`；
+动画档案使用 `cell.gltf-animated-v1` / `cell.gltf-animated-punctual-v1`。这些是算法/单位档案，
+所有输出文件均为新基线版本1。每次转换为选中 Scene 生成一个单根 Prefab：
 恒等根 Transform + MeshRenderer，引用刚生成的 Model；模型层级继续归 Model，
 材质列表为空并使用 Model 的稳定槽默认绑定。`ImportDraft.assets` 仍只含三种规范资源，
 另有必有的 `prefab`；`output_assets` 是两者总数，资产预算至少需要 Model + Prefab 两个名额。
 
 `scene/<index>` 的既有身份继续映射 Model。新增 `generated/prefab/scene/<index>` 独立身份
 映射生成 Prefab，outcome 为 Exact 的包装结构，不表示 Model 内近似转换已经变为精确。
-sidecar v2 为全部源 Scene 预留各自的生成身份，切换 selected_scene 不改变这些身份。
-
-v1 sidecar 只有在完整旧 locator 集、namespace、snapshot 摘要与身份校验全部通过后才升级。
-所有旧值逐项保留，只为新增 Prefab locator 分配身份；半升级、缺失/多余 locator、重复身份、
-未知版本及新 ID 碰撞都拒绝，不自动匹配新来源。v2 重放要求完整扩展 locator 集精确一致。
-首次 v2 分配也先沿用 v1 基础定位项顺序，再分配新增项，避免旧 Model/LocalId 因插入排序漂移。
-校验与升级发生在首个 Sink 输出前；留存的 sidecar JSON 和返回的表是同一升级结果。
+当前 sidecar 为全部源 Scene 预留各自生成身份，切换 selected_scene 不改变这些身份。
+重放必须带同一基线、完整当前 locator 集、namespace、snapshot 摘要和唯一 opaque 身份；
+旧表、缺失/多余 locator、未知版本或碰撞明确拒绝，不升级或自动匹配新来源。
+校验发生在首个 Sink 输出前；留存 JSON 和返回的侧车表一致。
 
 Prefab 通过 Project 候选 binding 拿到真实 Model AssetId，不分配占位资产 ID。
 Scene/Prefab v1 的 Model 字段没有 revision，因此绑定明确为 unpinned；显式 pin 传入草稿会拒绝。
@@ -77,7 +76,7 @@ job 调用 `cancel`。取消清理使用独立的未取消 OperationContext。�
 ## 后续动态来源身份约束
 
 内燃机实施增量沿用当前不透明身份，禁止用 node 名称或数组位置作持久引用。后续 clip、skin、light
-locator 在新 sidecar 版本中扩展；仅在原始快照摘要与完整旧 locator 集一致时保留全部旧身份并分配新身份。
+当前 locator 集是完整固定合同；新增源快照不通过旧表扩展或按下标猜测持久身份。
 来源变更仍返回冲突，不按相同数组位置猜测重导入映射。动画绑定固定 Model/版本策略/稳定节点 ID；
 Skin 绑定固定 Model/版本策略/稳定 Skin ID。新资源语义使用显式格式版本，不将未知字段塞入严格 v1。
 这些约束是已批准后续阶段的输入合同，当前静态转换器尚未开放动态来源。

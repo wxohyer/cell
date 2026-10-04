@@ -2,8 +2,7 @@
 //!
 //! This module defines the record and recovery invariants for the future durable
 //! journal path. It is intentionally not wired into the existing `.cell` publisher:
-//! the legacy writer remains the authority until a format epoch and migration barrier
-//! are approved.
+//! the current publication kernel remains the project authority.
 
 use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
 use db::BlobId;
@@ -74,6 +73,7 @@ impl DeltaReplayPayload {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeltaJournalRecord {
+    pub format_generation: String,
     pub schema_version: u32,
     pub sequence: u64,
     pub project: String,
@@ -113,6 +113,7 @@ impl DeltaJournalRecord {
             });
         }
         let mut record = Self {
+            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
             schema_version: DELTA_JOURNAL_SCHEMA_VERSION,
             sequence,
             project: project.into(),
@@ -132,6 +133,7 @@ impl DeltaJournalRecord {
 
     fn compute_checksum(&self) -> Result<BlobId, DeltaJournalError> {
         let bytes = serde_json::to_vec(&(
+            &self.format_generation,
             self.schema_version,
             self.sequence,
             &self.project,
@@ -149,7 +151,9 @@ impl DeltaJournalRecord {
     }
 
     pub fn verify(&self) -> Result<(), DeltaJournalError> {
-        if self.schema_version != DELTA_JOURNAL_SCHEMA_VERSION {
+        if self.format_generation != db::CELL_FORMAT_GENERATION
+            || self.schema_version != DELTA_JOURNAL_SCHEMA_VERSION
+        {
             return Err(DeltaJournalError::UnsupportedSchema(self.schema_version));
         }
         if self.payload.len() > DELTA_JOURNAL_MAX_PAYLOAD_BYTES {
@@ -226,7 +230,7 @@ fn journal_path() -> Result<VirtualPath, DeltaJournalStorageError> {
 
 /// Writes the journal image through the platform storage port and flushes it. This helper is
 /// deliberately separate from ProjectResourceSession so callers must explicitly opt into the
-/// new protocol and its migration/format barrier.
+/// experimental protocol.
 pub async fn persist_delta_journal<S: AsyncStorage>(
     storage: &S,
     journal: &DeltaJournal,
@@ -350,7 +354,7 @@ pub struct DeltaJournalRecovery {
     pub discard_prepared_tail: Vec<u64>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;

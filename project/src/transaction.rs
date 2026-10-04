@@ -434,7 +434,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 if after.working_copies.get(id).is_some_and(|copy| copy.dirty) {
                     return Err(ProjectCommandError::new(
                         ProjectErrorCode::Unsupported,
-                        "copying unsaved content requires the resource lifecycle migration",
+                        "copying unsaved content requires a registered document adapter",
                     ));
                 }
                 if !unique.insert(*id) {
@@ -1031,7 +1031,7 @@ pub(crate) fn import_requires_adapter(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         matches!(
             extension.to_ascii_lowercase().as_str(),
-            "cellmodel" | "cellmaterial" | "celltexture" | "cellimport"
+            "cellmodel" | "cellmaterial" | "celltexture" | "cellimport" | "blueprint_library"
         )
     })
 }
@@ -1043,6 +1043,7 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         .as_deref()
     {
         Some("blueprint") => db::AssetKind::Blueprint,
+        Some("blueprint_library") => db::AssetKind::Custom("blueprint_library".into()),
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
         Some("cellimport") => db::AssetKind::Custom("cell.import_record".into()),

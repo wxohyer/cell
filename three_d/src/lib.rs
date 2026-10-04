@@ -18,3 +18,8 @@ pub mod effects;
 pub mod runtime;
 
 pub mod display;
+
+/// Identity of the only supported Cell author format generation.
+pub const FORMAT_GENERATION: &str = "cell-baseline-1";
+pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub mod camera_controller;

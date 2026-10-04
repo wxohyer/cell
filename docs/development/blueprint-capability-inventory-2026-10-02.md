@@ -114,7 +114,7 @@ Library 的宿主类别有 Utility、Blueprint、UI、Scene、Prefab。不同类
 
 源码：[作者数据](../../blueprint_definition/src/data.rs)、[签名派生](../../blueprint_definition/src/signature.rs)、
 [签名变更校验](../../editor/blueprint/src/author_signature.rs)、
-[主事件图](../../editor/blueprint/src/main_event_graph.rs)、
+`editor/blueprint/src/main_event_graph.rs`（历史提交 `501b7a09`，当前已删除）、
 [画布](../../frontend/blueprint/src/blueprint_surface.rs)、
 [图导航](../../app/cell_editor/src/ui/graph_navigation.rs)、
 [基本编辑分派](../../app/cell_editor/src/ui/basic_edit.rs)。

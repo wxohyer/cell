@@ -408,8 +408,6 @@ impl UiInspectorRows {
                             },
                             if !event.has_handler && !event.runtime_supported {
                                 "（安全宿主尚未支持）"
-                            } else if !event.has_handler && event.needs_migration {
-                                "（需升级格式）"
                             } else {
                                 ""
                             }
@@ -422,9 +420,7 @@ impl UiInspectorRows {
                         button.set_enabled(
                             (event.shared_source
                                 || event.has_handler
-                                || (snapshot.editable
-                                    && !event.needs_migration
-                                    && event.runtime_supported))
+                                || (snapshot.editable && event.runtime_supported))
                                 && self.author_project_revision.is_some(),
                         );
                     });
@@ -2655,8 +2651,7 @@ mod tests {
     #[test]
     fn event_group_is_compact_and_secondary_menu_never_creates_a_handler() {
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
-        let mut document = (*document).clone();
-        document.schema_version = 5;
+        let document = (*document).clone();
         views.set_document(Some(Arc::new(document)), 7);
         views.set_selection(Some(node));
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(12)));
@@ -2716,9 +2711,8 @@ mod tests {
         use cell_id::IdGeneratorExt;
         use cell_project::ProjectDomainAdapter;
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
-        let mut document = (*document).clone();
-        document.schema_version = 5;
-        let adapter = ui_editor::UiProjectAdapter::event_output_authoring();
+        let document = (*document).clone();
+        let adapter = ui_editor::UiProjectAdapter::new();
         let request = cell_semantics::SemanticActionRequest {
             request_id: cell_id::SystemIdGenerator.generate(),
             target: blueprint_editor_owner_ref(owner.1),
@@ -2829,8 +2823,7 @@ mod tests {
     #[test]
     fn behavior_event_row_freezes_full_project_context_for_keyboard_batch() {
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
-        let mut behavior = (*document).clone();
-        behavior.schema_version = 4;
+        let behavior = (*document).clone();
         views.set_document(Some(Arc::new(behavior)), 7);
         views.set_selection(Some(node));
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(12)));
@@ -2881,8 +2874,7 @@ mod tests {
     #[test]
     fn event_pressed_lease_rejects_later_author_revision_and_old_owner() {
         let (views, mut ui, mut rows, original, node, owner) = fixture("OverlayPanel");
-        let mut document = (*original).clone();
-        document.schema_version = 4;
+        let document = (*original).clone();
         let document = Arc::new(document);
         views.set_document(Some(document.clone()), 7);
         views.set_selection(Some(node));
@@ -2911,16 +2903,17 @@ mod tests {
     }
 
     #[test]
-    fn legacy_event_entry_requires_explicit_migration_and_logic_hides_entries() {
+    fn current_event_entry_is_available_and_logic_hides_entries() {
         let (views, mut ui, mut rows, _, _, owner) = fixture("OverlayPanel");
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(1)));
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
-        let snapshot = views.inspector_snapshot().unwrap();
         assert!(
-            snapshot
+            views
+                .inspector_snapshot()
+                .unwrap()
                 .events
                 .iter()
-                .any(|event| event.host_event == "ui.activate" && event.needs_migration)
+                .any(|event| event.host_event == "ui.activate" && event.runtime_supported)
         );
         let button = control(&mut rows, "behavior.event:ui.activate", "ui-row-toggle");
         rows.handle_action(
@@ -2928,7 +2921,10 @@ mod tests {
             &views,
             &mut ui,
         );
-        assert!(views.drain_actions().is_empty());
+        assert!(matches!(
+            views.drain_actions().as_slice(),
+            [crate::UiAuthorAction::EnsureEventHandler(_)]
+        ));
         views.set_surface(crate::UiAuthorSurface::Logic);
         rows.sync(&mut ui, &views, Some(owner)).unwrap();
         assert!(views.inspector_snapshot().unwrap().events.is_empty());
@@ -2984,7 +2980,7 @@ mod tests {
     fn protected_value_event_rows_are_disabled_and_cannot_queue_handler_intents() {
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
         let mut protected = (*document).clone();
-        protected.schema_version = 4;
+
         protected.nodes.get_mut(&node).unwrap().tag = "TextInput".into();
         protected
             .nodes
@@ -3032,8 +3028,7 @@ mod tests {
     #[test]
     fn activating_event_entry_preserves_focused_draft_until_host_surface_transition() {
         let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
-        let mut document = (*document).clone();
-        document.schema_version = 4;
+        let document = (*document).clone();
         views.set_document(Some(Arc::new(document)), 7);
         views.set_selection(Some(node));
         rows.set_author_project_context(Some(cell_project::ProjectRevision::new(2)));

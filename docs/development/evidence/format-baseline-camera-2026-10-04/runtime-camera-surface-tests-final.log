@@ -1,0 +1,96 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui)
+   Compiling eui_components v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_components)
+   Compiling render v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/render)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/shared)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/ui)
+   Compiling eui_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_project)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/ui)
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_winit)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/effect_runtime)
+   Compiling resource_browser v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/resource_browser)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene_view)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/blueprint)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/app/cell_editor)
+warning: unused import: `scene_editor_frontend::scene_execution`
+  --> app/cell_editor/src/lib.rs:65:5
+   |
+65 | use scene_editor_frontend::scene_execution;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `scene_editor_frontend::scene_execution_view`
+  --> app/cell_editor/src/lib.rs:66:5
+   |
+66 | use scene_editor_frontend::scene_execution_view;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_editor` (lib test) generated 2 warnings (run `cargo fix --lib -p cell_editor --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 30.78s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-5d6bb158457ac913)
+
+running 10 tests
+test runtime_scene_surface::tests::camera_is_view_only_and_invalid_layout_does_not_replace_valid_bounds ... ok
+test runtime_scene_surface::tests::only_matching_viewport_actions_change_the_observer ... ok
+test runtime_scene_surface::input_tests::fallback_queued_actions_cannot_cross_owner_or_clear_boundary ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_blur_refocus_cannot_resurrect_old_normalized_drag ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_unrelated_button_up_does_not_retire_primary_capture ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_same_run_owner_replacement_retires_press_before_any_gpu_fit ... ok
+test runtime_scene_surface::input_tests::runtime_presentation_cancel_clear_and_retire_remove_viewport_press_without_resetting_camera ... ok
+test runtime_scene_surface::input_tests::controller_primary_up_includes_last_delta_and_unmodified_secondary_cannot_capture ... ok
+test runtime_scene_surface::input_tests::controller_shift_secondary_pan_uses_frozen_gesture_mapping_and_final_up ... ok
+test runtime_scene_surface::input_tests::controller_real_ordered_keys_boost_hud_ime_and_owner_retirement ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 712 filtered out; finished in 7.32s
+

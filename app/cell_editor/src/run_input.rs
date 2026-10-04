@@ -134,17 +134,13 @@ where
 }
 fn domain_adapter(kind: &AssetKind) -> Option<Box<dyn ProjectDomainAdapter>> {
     Some(match kind {
-        AssetKind::Blueprint => {
-            Box::new(blueprint_editor::BlueprintProjectAdapter::reuse_authoring())
-        }
-        AssetKind::Scene => Box::new(scene_editor::SceneProjectAdapter::new_behavior()),
-        AssetKind::Prefab => Box::new(scene_editor::PrefabProjectAdapter::new_behavior()),
+        AssetKind::Blueprint => Box::new(blueprint_editor::BlueprintProjectAdapter::new()),
+        AssetKind::Scene => Box::new(scene_editor::SceneProjectAdapter::new()),
+        AssetKind::Prefab => Box::new(scene_editor::PrefabProjectAdapter::new()),
         AssetKind::Custom(name) if name == "blueprint_library" => {
             Box::new(blueprint_editor::BlueprintLibraryProjectAdapter::new())
         }
-        AssetKind::Custom(name) if name == "ui" => {
-            Box::new(ui_editor::UiProjectAdapter::behavior_authoring())
-        }
+        AssetKind::Custom(name) if name == "ui" => Box::new(ui_editor::UiProjectAdapter::new()),
         AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation => {
             Box::new(scene_editor::ThreeDResourceAdapter::new())
         }

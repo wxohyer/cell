@@ -319,7 +319,7 @@ fn library_picker_flow(missing_initial_projection: bool) {
         app.behavior_reuse.source_view.is_some(),
         "Shared owner must not keep a fake editable graph"
     );
-    let shared = scene_editor::SceneProjectAdapter::reuse_authoring()
+    let shared = scene_editor::SceneProjectAdapter::new()
         .decode(&author(&app, owner).document.bytes)
         .unwrap();
     let source = shared.attachment.unwrap().source;
@@ -380,7 +380,7 @@ fn library_picker_flow(missing_initial_projection: bool) {
     let apply = id(&mut app, "library-use");
     semantic(&mut app, apply, SemanticsAction::Activate);
     wait(&mut app);
-    let body = scene_editor::SceneProjectAdapter::reuse_authoring()
+    let body = scene_editor::SceneProjectAdapter::new()
         .decode(&author(&app, other).document.bytes)
         .unwrap();
     let attachment = body.attachment.unwrap();
@@ -406,9 +406,7 @@ fn library_picker_flow(missing_initial_projection: bool) {
     ))
     .unwrap();
     reopened
-        .register_domain_adapter(std::sync::Arc::new(
-            scene_editor::SceneProjectAdapter::reuse_authoring(),
-        ))
+        .register_domain_adapter(std::sync::Arc::new(scene_editor::SceneProjectAdapter::new()))
         .unwrap();
     reopened
         .register_domain_adapter(std::sync::Arc::new(
@@ -445,52 +443,34 @@ fn library_fixture(zero_graph: bool) -> (tempfile::TempDir, CellEditor, db::Asse
     let session = app.project_controller.automation_session().unwrap();
     let project = session.manifest().project_id;
     let generation = app.project_controller.automation_generation();
-    let result = pollster::block_on(session.execute_command(
-        cell_project::ProjectCommand::CreateAsset {
-            parent: cell_project::ProjectEntryRef::Project { id: project },
-            name: "Declarations.blueprint_library".into(),
-            kind: blueprint_editor::library_document::library_asset_kind(),
-        },
-        "fixture library".into(),
-    ))
-    .unwrap();
-    assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
-    let outcome = app
-        .project_controller
-        .consume_automation_result(project, generation, result);
-    settle(&mut app, Some(outcome));
-    let asset = session
-        .current_catalog()
-        .unwrap()
-        .assets
-        .values()
-        .find(|a| a.kind == blueprint_editor::library_document::library_asset_kind())
-        .unwrap()
-        .id;
     if zero_graph {
-        let document = author(&app, asset);
-        let library =
-            blueprint_editor::library_document::decode_library(&document.document.bytes).unwrap();
-        let graph = library.definition.graphs[0].id;
-        let result = pollster::block_on(session.execute_command(
-            cell_project::ProjectCommand::ApplySemanticAction {
-                asset,
-                request: cell_semantics::SemanticActionRequest {
-                    request_id: cell_id::SystemIdGenerator.generate(),
-                    target: blueprint_editor::graph_semantic_ref(
-                        asset.into_raw(),
-                        blueprint_editor::GraphTarget::Definition {
-                            definition: library.definition.id,
-                            graph,
-                        },
-                    ),
-                    operation: "behavior.graph_delete".parse().unwrap(),
-                    arguments: Default::default(),
-                    expected_revision: Some(document.document.revision),
-                    dry_run: false,
-                },
+        let library = blueprint_editor::BlueprintLibraryDocument::new(
+            blueprint_editor::BlueprintDefinition::new(cell_id::SystemIdGenerator.generate()),
+            blueprint_editor::LibraryRequirements::<cell_project::ProjectDomainAssetReference> {
+                host_kind: blueprint_editor::LibraryHostKind::Utility,
+                bindings: Default::default(),
             },
-            "remove only graph".into(),
+        );
+        let bytes = blueprint_editor::library_document::encode_library(&library).unwrap();
+        let outcome = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::ImportFiles {
+                destination_key: project.to_string(),
+                files: vec![eui_components::ProjectExplorerImportFile {
+                    name: "Declarations.blueprint_library".into(),
+                    bytes,
+                }],
+            },
+        );
+        settle(&mut app, Some(outcome));
+    } else {
+        let result = pollster::block_on(session.execute_command(
+            cell_project::ProjectCommand::CreateAsset {
+                parent: cell_project::ProjectEntryRef::Project { id: project },
+                name: "Declarations.blueprint_library".into(),
+                kind: blueprint_editor::library_document::library_asset_kind(),
+            },
+            "fixture library".into(),
         ))
         .unwrap();
         assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
@@ -499,6 +479,14 @@ fn library_fixture(zero_graph: bool) -> (tempfile::TempDir, CellEditor, db::Asse
             .consume_automation_result(project, generation, result);
         settle(&mut app, Some(outcome));
     }
+    let asset = session
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .find(|a| a.kind == blueprint_editor::library_document::library_asset_kind())
+        .unwrap()
+        .id;
     app.handle_browser_action(ProjectBrowserAction::Explorer {
         source_id: "project".into(),
         action: ProjectExplorerAction::OpenPinned {

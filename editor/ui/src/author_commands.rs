@@ -10,7 +10,7 @@ use crate::{NodeId, UiProjectAdapter, layout_document::StoredSlot, project_adapt
 
 pub const MAX_PROPERTY_EDITS: usize = 256;
 pub const MAX_PROPERTY_BATCH_BYTES: usize = 64 * 1024;
-pub const PROPERTIES_SET_DESCRIPTION: &str = "Schema 3: atomically set 1..=256 name/text/visible/attribute.* properties on full current-asset widget references; ui.edits entries contain exactly ui.node, ui.property_name and ui.property_value. Null clears attribute overrides only. Duplicate node/property pairs, structural and behavior attributes are rejected. Encoded arguments are limited to 64 KiB; expected_revision is required.";
+pub const PROPERTIES_SET_DESCRIPTION: &str = "Current baseline-1: atomically set 1..=256 name/text/visible/attribute.* properties on full current-asset widget references; ui.edits entries contain exactly ui.node, ui.property_name and ui.property_value. Null clears attribute overrides only. Duplicate node/property pairs, structural and behavior attributes are rejected. Encoded arguments are limited to 64 KiB; expected_revision is required.";
 
 /// Pure author parameters; the Host retains the original document/project revisions.
 #[derive(Clone, Debug, PartialEq)]

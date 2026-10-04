@@ -1,7 +1,7 @@
 # D2i-3 材质快照、正式编辑与属性区
 
 基线 `2ccfaf9` 加本批候选，分支 `codex/three-d-foundation`。
-规范见 [Scene/Prefab v2](../../../../three_d/docs/material-bindings-v2.md)、
+规范见 [Scene/Prefab v2](../../../../three_d/docs/material-bindings.md)、
 [编辑入口](../../../../editor/scene/docs/scene-editing.md)与
 [属性区设计](../../../../design/products/cell-editor-family/screens/scene-material-bindings-v1.md)。
 

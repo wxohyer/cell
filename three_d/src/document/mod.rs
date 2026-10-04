@@ -19,6 +19,4 @@ pub use effects::*;
 mod behavior_format_tests;
 
 mod behavior;
-pub use behavior::{
-    SceneBehaviorAttachment, SceneBehaviorResource, SceneBehaviorTarget, SceneEmbeddedBehavior,
-};
+pub use behavior::{SceneBehaviorAttachment, SceneBehaviorResource, SceneBehaviorTarget};

@@ -494,7 +494,7 @@ fn empty_ui_without_behavior_or_main_tests_from_both_author_pages_without_author
             .document
             .as_ref()
             .unwrap()
-            .behavior
+            .attachment
             .is_none()
     );
     let before = author(&app, ui);

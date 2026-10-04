@@ -173,7 +173,7 @@ mod author_tests {
     }
     #[test]
     fn scroll_background_accepts_transparency_without_changing_content() {
-        let a = UiProjectAdapter::behavior_authoring();
+        let a = UiProjectAdapter::new();
         let asset = SystemIdGenerator.generate();
         let mut root = UiLayoutNode::new("ScrollView");
         root.attributes.insert("padding".into(), "0".into());
@@ -184,7 +184,7 @@ mod author_tests {
             child: child_id,
             slot: crate::layout_document::StoredSlot::Content {},
         });
-        let mut doc = LayoutDocument::new_behavior_document("Transparent scroll", root);
+        let mut doc = LayoutDocument::new("Transparent scroll", root);
         doc.nodes.insert(child_id, child.clone());
         let mut bytes = a.encode_layout(&doc).unwrap();
         for (revision, value) in ["#11182780", "none"].into_iter().enumerate() {
@@ -228,14 +228,24 @@ mod author_tests {
 
     #[test]
     fn discovered_styles_are_real_atomic_author_edits_and_reserved_inline_style_is_unsupported() {
-        let a = UiProjectAdapter::behavior_authoring();
+        let a = UiProjectAdapter::new();
         let asset = SystemIdGenerator.generate();
-        let doc = LayoutDocument::new_behavior_document(
-            "Discovered author styles",
-            UiLayoutNode::new("Label"),
-        );
+        let doc = LayoutDocument::new("Discovered author styles", UiLayoutNode::new("Label"));
         let original = a.encode_layout(&doc).unwrap();
-        let query = a.query_snapshot(asset, &original, 0).unwrap();
+        let query = a
+            .query_snapshot_with_project(
+                db::ProjectManifest::new(
+                    cell_id::IdGeneratorExt::generate::<db::ProjectId>(
+                        &mut cell_id::SystemIdGenerator,
+                    ),
+                    "Current domain query",
+                )
+                .project_id,
+                asset,
+                &original,
+                0,
+            )
+            .unwrap();
         let cap = &query
             .nodes
             .iter()

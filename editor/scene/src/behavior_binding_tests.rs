@@ -8,10 +8,7 @@ use std::collections::BTreeMap;
 pub(crate) fn fixture() -> (db::AssetId, SceneDocument, SceneEntityId, SceneComponentId) {
     let mut ids = SequenceIdGenerator::new(66_000_000);
     let asset = ids.generate();
-    let mut scene = SceneDocument::new("owned behavior")
-        .migrate_behavior()
-        .unwrap()
-        .unwrap();
+    let mut scene = SceneDocument::new("owned behavior");
     let entity = scene.create_entity(&mut ids, None, "bound").unwrap();
     let component = scene.entities[&entity].components[0];
     let binding = ids.generate();
@@ -21,16 +18,19 @@ pub(crate) fn fixture() -> (db::AssetId, SceneDocument, SceneEntityId, SceneComp
         name: "target".into(),
         kind: BindingKind::LocalTarget,
     });
-    scene.behavior = Some(EmbeddedBehavior {
-        definition,
-        slot: BehaviorSlot {
-            targets: BTreeMap::from([(
-                binding,
-                SceneBehaviorTarget::Component { entity, component },
-            )]),
-            ..Default::default()
+    scene.attachment = Some(BehaviorAttachment::from_inline(
+        ids.generate(),
+        EmbeddedBehavior {
+            definition,
+            slot: BehaviorSlot {
+                targets: BTreeMap::from([(
+                    binding,
+                    SceneBehaviorTarget::Component { entity, component },
+                )]),
+                ..Default::default()
+            },
         },
-    });
+    ));
     scene.validate().unwrap();
     (asset, scene, entity, component)
 }
@@ -38,8 +38,8 @@ pub(crate) fn fixture() -> (db::AssetId, SceneDocument, SceneEntityId, SceneComp
 #[test]
 fn codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targets() {
     let (asset, mut scene, entity, component) = fixture();
-    let adapter = SceneProjectAdapter::new_behavior();
-    let behavior = scene.behavior.clone();
+    let adapter = SceneProjectAdapter::new();
+    let behavior = scene.attachment.clone();
     scene
         .set_transform(
             entity,
@@ -51,7 +51,7 @@ fn codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targe
         .unwrap();
     let bytes = adapter.encode(&scene).unwrap();
     let reopened = adapter.decode(&bytes).unwrap();
-    assert_eq!(reopened.behavior, behavior);
+    assert_eq!(reopened.attachment, behavior);
     let destination = SequenceIdGenerator::new(66_001_000).generate();
     let copy = adapter
         .decode(
@@ -69,10 +69,16 @@ fn codec_transform_and_resource_copy_keep_one_definition_and_rewrite_local_targe
                 .unwrap(),
         )
         .unwrap();
-    let behavior = copy.behavior.as_ref().unwrap();
+    let behavior = copy.attachment.as_ref().unwrap();
     assert_ne!(
-        behavior.definition.id,
-        scene.behavior.as_ref().unwrap().definition.id
+        behavior.inline_definition().unwrap().id,
+        scene
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap()
+            .id
     );
     let target = behavior.slot.targets.values().next().unwrap();
     let SceneBehaviorTarget::Component {
@@ -107,7 +113,7 @@ fn attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format
     for shared in [false, true] {
         let (asset, scene, entity, _) = fixture();
         let mut ids = SequenceIdGenerator::new(66_001_250);
-        let mut scene = scene.migrate_reuse(ids.generate()).unwrap().unwrap();
+        let mut scene = scene;
         if shared {
             let attachment = scene.attachment.as_mut().unwrap();
             attachment.source = BehaviorSource::Shared {
@@ -140,7 +146,7 @@ fn attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format
             crate::fragment::duplicate_scene_entities(&mut scene, &[unbound], &mut ids).unwrap()[0];
         assert_ne!(copied, unbound);
         assert_eq!(scene.schema_version, before.schema_version);
-        assert_eq!(scene.behavior, before.behavior);
+        assert_eq!(scene.attachment, before.attachment);
         assert_eq!(scene.attachment, before.attachment);
         assert_eq!(scene.transform(copied), before.transform(unbound));
         scene.validate().unwrap();
@@ -151,9 +157,11 @@ fn attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format
 fn scene_fragment_cannot_inject_owner_attachment() {
     let (asset, scene, _, _) = fixture();
     let mut ids = SequenceIdGenerator::new(66_001_290);
-    let scene = scene.migrate_reuse(ids.generate()).unwrap().unwrap();
+    let scene = scene;
     let payload = serde_json::json!({
-        "version": 1,
+        "format_generation": cell_3d::FORMAT_GENERATION,
+        "schema_id": "cell.scene_fragment",
+        "schema_version": 1,
         "source_project": ids.generate::<db::ProjectId>(),
         "source_scene": asset,
         "document": scene,
@@ -167,14 +175,26 @@ fn scene_fragment_cannot_inject_owner_attachment() {
 fn prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths() {
     let (asset, scene, entity, _) = fixture();
     let prefab = PrefabDocument {
-        format: "cell.prefab".into(),
-        schema_version: 6,
+        format_generation: cell_3d::FORMAT_GENERATION.into(),
+        schema_id: "cell.prefab".into(),
+        schema_version: 1,
         root: entity,
         scene,
     };
-    let adapter = PrefabProjectAdapter::new_behavior();
+    let adapter = PrefabProjectAdapter::new();
     let bytes = adapter.encode(&prefab).unwrap();
-    let snapshot = adapter.query_snapshot(asset, &bytes, 0).unwrap();
+    let snapshot = adapter
+        .query_snapshot_with_project(
+            db::ProjectManifest::new(
+                cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut cell_id::SystemIdGenerator),
+                "Current domain query",
+            )
+            .project_id,
+            asset,
+            &bytes,
+            0,
+        )
+        .unwrap();
     assert_eq!(
         snapshot
             .nodes
@@ -204,19 +224,42 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
     for prefab in [false, true] {
         let snapshot = if prefab {
             let document = PrefabDocument {
-                format: "cell.prefab".into(),
-                schema_version: 6,
+                format_generation: cell_3d::FORMAT_GENERATION.into(),
+                schema_id: "cell.prefab".into(),
+                schema_version: 1,
                 root: entity,
                 scene: scene.clone(),
             };
-            let adapter = PrefabProjectAdapter::new_behavior();
+            let adapter = PrefabProjectAdapter::new();
             adapter
-                .query_snapshot(asset, &adapter.encode(&document).unwrap(), 0)
+                .query_snapshot_with_project(
+                    db::ProjectManifest::new(
+                        cell_id::IdGeneratorExt::generate::<db::ProjectId>(
+                            &mut cell_id::SystemIdGenerator,
+                        ),
+                        "Current domain query",
+                    )
+                    .project_id,
+                    asset,
+                    &adapter.encode(&document).unwrap(),
+                    0,
+                )
                 .unwrap()
         } else {
-            let adapter = SceneProjectAdapter::new_behavior();
+            let adapter = SceneProjectAdapter::new();
             adapter
-                .query_snapshot(asset, &adapter.encode(&scene).unwrap(), 0)
+                .query_snapshot_with_project(
+                    db::ProjectManifest::new(
+                        cell_id::IdGeneratorExt::generate::<db::ProjectId>(
+                            &mut cell_id::SystemIdGenerator,
+                        ),
+                        "Current domain query",
+                    )
+                    .project_id,
+                    asset,
+                    &adapter.encode(&scene).unwrap(),
+                    0,
+                )
                 .unwrap()
         };
         let owner = snapshot
@@ -268,16 +311,6 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
             2
         );
     }
-    let old = SceneDocument::new("old");
-    let adapter = SceneProjectAdapter::new_behavior();
-    assert!(
-        !adapter
-            .query_snapshot(asset, &adapter.encode(&old).unwrap(), 0)
-            .unwrap()
-            .nodes
-            .iter()
-            .any(|node| node.reference.kind.as_str() == "behavior.owner")
-    );
 }
 
 #[test]
@@ -287,39 +320,80 @@ fn host_namespace_or_payload_mismatch_cannot_be_saved() {
     let graph = ids.generate();
     let event = ids.generate();
     let entry = ids.generate();
-    let behavior = scene.behavior.as_mut().unwrap();
-    behavior.definition.graphs.push(GraphDefinition {
-        locals: Vec::new(),
-        id: graph,
-        name: "Ready".into(),
-        data: GraphData {
-            nodes: vec![NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.])],
-            connections: Vec::new(),
-        },
-    });
-    behavior.definition.events.push(EventDeclaration {
-        host_event: None,
-        entry: None,
-        id: event,
-        name: "Ready".into(),
-        parameters: Vec::new(),
-    });
-    behavior.definition.handlers.push(EventHandlerDeclaration {
-        id: ids.generate(),
-        event,
-        graph,
-        entry,
-        target: None,
-        host_event: "prefab.ready".into(),
-    });
-    let adapter = SceneProjectAdapter::new_behavior();
+    let behavior = scene.attachment.as_mut().unwrap();
+    behavior.inline_definition_mut().unwrap().main_event_graph = Some(graph);
+    behavior
+        .inline_definition_mut()
+        .unwrap()
+        .graphs
+        .push(GraphDefinition {
+            locals: Vec::new(),
+            id: graph,
+            name: "Ready".into(),
+            data: GraphData {
+                nodes: vec![NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.])],
+                connections: Vec::new(),
+            },
+        });
+    behavior
+        .inline_definition_mut()
+        .unwrap()
+        .events
+        .push(EventDeclaration {
+            host_event: None,
+            entry: None,
+            id: event,
+            name: "Ready".into(),
+            parameters: Vec::new(),
+        });
+    behavior
+        .inline_definition_mut()
+        .unwrap()
+        .handlers
+        .push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph,
+            entry,
+            target: None,
+            host_event: "prefab.ready".into(),
+        });
+    let adapter = SceneProjectAdapter::new();
     let bytes = adapter.encode(&scene).unwrap();
     assert!(adapter.validate_document(&bytes).is_err());
-    assert!(adapter.query_snapshot(asset, &bytes, 0).is_err());
-    scene.behavior.as_mut().unwrap().definition.handlers[0].host_event = "scene.ready".into();
+    assert!(
+        adapter
+            .query_snapshot_with_project(
+                db::ProjectManifest::new(
+                    cell_id::IdGeneratorExt::generate::<db::ProjectId>(
+                        &mut cell_id::SystemIdGenerator
+                    ),
+                    "Current domain query"
+                )
+                .project_id,
+                asset,
+                &bytes,
+                0
+            )
+            .is_err()
+    );
+    scene
+        .attachment
+        .as_mut()
+        .unwrap()
+        .inline_definition_mut()
+        .unwrap()
+        .handlers[0]
+        .host_event = "scene.ready".into();
     let bytes = adapter.encode(&scene).unwrap();
     adapter.validate_document(&bytes).unwrap();
-    scene.behavior.as_mut().unwrap().definition.events[0]
+    scene
+        .attachment
+        .as_mut()
+        .unwrap()
+        .inline_definition_mut()
+        .unwrap()
+        .events[0]
         .parameters
         .push(PortDeclaration {
             id: ids.generate(),
@@ -343,12 +417,16 @@ fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindin
     let old_pin = ids.generate();
     let new_pin = ids.generate();
     let binding = ids.generate();
-    let behavior = scene.behavior.as_mut().unwrap();
-    behavior.definition.bindings.push(BindingDeclaration {
-        id: binding,
-        name: "surface".into(),
-        kind: BindingKind::Resource,
-    });
+    let behavior = scene.attachment.as_mut().unwrap();
+    behavior
+        .inline_definition_mut()
+        .unwrap()
+        .bindings
+        .push(BindingDeclaration {
+            id: binding,
+            name: "surface".into(),
+            kind: BindingKind::Resource,
+        });
     behavior.slot.resources.insert(
         binding,
         SceneBehaviorResource {
@@ -357,7 +435,7 @@ fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindin
             kind: db::AssetKind::Material,
         },
     );
-    let adapter = SceneProjectAdapter::new_behavior();
+    let adapter = SceneProjectAdapter::new();
     let bytes = adapter.encode(&scene).unwrap();
     assert!(
         adapter
@@ -392,7 +470,7 @@ fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindin
                 .unwrap(),
         )
         .unwrap();
-    let behavior = imported.behavior.as_ref().unwrap();
+    let behavior = imported.attachment.as_ref().unwrap();
     assert_eq!(
         behavior.slot.resources.values().next().unwrap(),
         &SceneBehaviorResource {
@@ -407,8 +485,14 @@ fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindin
             *id != entity && imported.entities.contains_key(id),
     }));
     assert_ne!(
-        behavior.definition.id,
-        scene.behavior.as_ref().unwrap().definition.id
+        behavior.inline_definition().unwrap().id,
+        scene
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap()
+            .id
     );
     let mut incomplete = map.clone();
     incomplete.assets.remove(&material);

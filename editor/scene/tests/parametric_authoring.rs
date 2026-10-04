@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "support/current_project.rs"]
+mod current_project;
+
 use std::sync::Arc;
 
 use cell_3d::document::{SceneComponentKind, SceneDocument, SceneTransform};
@@ -48,12 +51,13 @@ impl Fixture {
                 .await
                 .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
         register_adapters(&session);
-        execute(&session, ProjectCommand::MigrateDomains { assets: vec![] });
         for (name, kind) in [
             ("Main.scene", AssetKind::Scene),
             ("Unit.prefab", AssetKind::Prefab),
@@ -145,10 +149,10 @@ impl Fixture {
 
 fn register_adapters(session: &DesktopProjectSession) {
     session
-        .register_domain_adapter(Arc::new(SceneProjectAdapter::parametric_authoring()))
+        .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(PrefabProjectAdapter::parametric_authoring()))
+        .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
         .unwrap();
 }
 
@@ -179,7 +183,7 @@ async fn author(session: &DesktopProjectSession, scene: AssetId) -> ProjectAutho
 fn twelve_presets_command_history_copy_and_saved_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        assert_eq!(f.document().await.schema_version, 9);
+        assert_eq!(f.document().await.schema_version, 1);
         let mut entities = Vec::new();
         for kind in ParametricMeshKind::ALL {
             let result = f
@@ -263,7 +267,7 @@ fn twelve_presets_command_history_copy_and_saved_reopen() {
         assert_eq!(author(&reopened, f.scene).await.document.bytes, bytes);
         let head: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
-        assert_eq!(head["schema_version"], 16);
+        assert_eq!(head["schema_version"], 1);
     });
 }
 #[test]
@@ -507,8 +511,8 @@ fn prefab_presets_and_exact_component_owner_use_same_commands() {
 fn generated_surface_declares_material_pin_without_fake_model() {
     use cell_project::ProjectDomainAdapter;
     let mut ids = SequenceIdGenerator::new(8_790_000);
-    let mut scene = SceneDocument::new_light_camera("surface");
-    scene.schema_version = 9;
+    let mut scene = SceneDocument::new("surface");
+    scene.schema_version = 1;
     let entity = scene.create_entity(&mut ids, None, "Plane").unwrap();
     let material = ids.generate();
     let revision = ids.generate();
@@ -520,7 +524,7 @@ fn generated_surface_declares_material_pin_without_fake_model() {
     let component = scene
         .add_component(&mut ids, entity, mesh.into_component())
         .unwrap();
-    let adapter = SceneProjectAdapter::parametric_authoring();
+    let adapter = SceneProjectAdapter::new();
     let bytes = adapter.encode(&scene).unwrap();
     let refs = adapter.referenced_assets(&bytes).unwrap();
     assert_eq!(refs.len(), 1);
@@ -528,7 +532,18 @@ fn generated_surface_declares_material_pin_without_fake_model() {
     assert_eq!(refs[0].pinned_revision, Some(revision));
     assert_eq!(refs[0].expected_kind, Some(AssetKind::Material));
     let asset = ids.generate();
-    let query = adapter.query_snapshot(asset, &bytes, 1).unwrap();
+    let query = adapter
+        .query_snapshot_with_project(
+            db::ProjectManifest::new(
+                cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut cell_id::SystemIdGenerator),
+                "Current domain query",
+            )
+            .project_id,
+            asset,
+            &bytes,
+            1,
+        )
+        .unwrap();
     let node = query
         .nodes
         .iter()
@@ -550,35 +565,32 @@ fn generated_surface_declares_material_pin_without_fake_model() {
     );
 }
 #[test]
-fn complete_component_owner_and_v8_discovery_barrier_are_enforced() {
+fn current_discovery_and_complete_component_owner_are_enforced() {
     use cell_project::ProjectDomainAdapter;
     use cell_semantics::{SemanticActionRequest, SemanticValue};
     let mut ids = SequenceIdGenerator::new(17_001_000);
     let asset = ids.generate();
-    let mut old = SceneDocument::new_light_camera("old v8");
-    let entity = old.create_entity(&mut ids, None, "entity").unwrap();
-    let adapter = SceneProjectAdapter::parametric_authoring();
+    let mut scene = SceneDocument::new("current");
+    let entity = scene.create_entity(&mut ids, None, "entity").unwrap();
+    let adapter = SceneProjectAdapter::new();
     let snapshot = adapter
-        .query_snapshot(asset, &adapter.encode(&old).unwrap(), 3)
+        .query_snapshot_with_project(
+            db::ProjectManifest::new(
+                cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut cell_id::SystemIdGenerator),
+                "Current domain query",
+            )
+            .project_id,
+            asset,
+            &adapter.encode(&scene).unwrap(),
+            3,
+        )
         .unwrap();
-    assert!(
-        snapshot
-            .nodes
+    assert!(snapshot.nodes.iter().any(|n| {
+        n.affordances
             .iter()
-            .all(|n| n.affordances.iter().all(|op| !op
-                .operation
-                .as_str()
-                .starts_with("scene.parametric_mesh")
-                && !op.operation.as_str().starts_with("scene.curve")))
-    );
-    let migration = adapter
-        .migrate_document(asset, &adapter.encode(&old).unwrap())
-        .unwrap()
-        .unwrap();
-    let mut scene = adapter.decode(&migration.bytes).unwrap();
-    assert_eq!(scene.schema_version, 9);
-    assert_eq!(scene.entities, old.entities);
-    assert_eq!(scene.components, old.components);
+            .any(|op| op.operation.as_str() == "scene.parametric_mesh_create")
+    }));
+    assert_eq!(scene.schema_version, 1);
     let component = scene
         .add_component(
             &mut ids,
@@ -614,7 +626,7 @@ fn resource_copy_remaps_closed_curve_alias_and_pinned_surface_in_one_identity_ma
     let revision = ids.generate();
     let new_material = ids.generate();
     let new_revision = ids.generate();
-    let mut scene = SceneDocument::new_parametric("copy curve");
+    let mut scene = SceneDocument::new("copy curve");
     let entity = scene.create_entity(&mut ids, None, "NURBS circle").unwrap();
     let mut curve = CurvePreset::NurbsCircle
         .default_curve(&mut ids)
@@ -628,13 +640,21 @@ fn resource_copy_remaps_closed_curve_alias_and_pinned_surface_in_one_identity_ma
     scene
         .add_component(&mut ids, entity, curve.into_component())
         .unwrap();
-    let adapter = SceneProjectAdapter::parametric_authoring();
+    let adapter = SceneProjectAdapter::new();
     let bytes = adapter.encode(&scene).unwrap();
     let assets =
         std::collections::BTreeMap::from([(source, destination), (material, new_material)]);
     assert!(
         adapter
-            .duplicate_document(source, destination, &bytes, &assets)
+            .duplicate_document_with_identities(
+                source,
+                destination,
+                &bytes,
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: std::clone::Clone::clone(&assets),
+                    ..Default::default()
+                }
+            )
             .is_err(),
         "pinned Material cannot be guessed from an asset-only map"
     );
@@ -685,4 +705,135 @@ fn resource_copy_remaps_closed_curve_alias_and_pinned_surface_in_one_identity_ma
             .iter()
             .all(|id| points.iter().any(|p| p.id == *id))
     );
+}
+
+#[test]
+fn camera_controller_commands_are_single_transactions_and_save_reopen_with_stable_ids() {
+    use cell_3d::{
+        camera_controller::{CameraControllerConfig, CameraControllerKind},
+        document::SceneCamera,
+    };
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let result = f
+            .apply(SceneEditRequest::CreateCamera {
+                parent: None,
+                name: "Controlled camera".into(),
+                camera: SceneCamera::perspective_default(),
+                transform: SceneTransform::default(),
+            })
+            .await;
+        let entity = created_scene_entity(&result, f.scene).unwrap();
+        let camera = f.document().await.entities[&entity].components[1];
+        let before = f.document().await;
+        let revision = f.session.revision();
+        let history = f.session.history_state().undo_len;
+        f.apply(SceneEditRequest::AddCameraController {
+            entity,
+            config: CameraControllerKind::Orbit.default_config(),
+        })
+        .await;
+        assert_eq!(f.session.revision(), revision.next().unwrap());
+        assert_eq!(f.session.history_state().undo_len, history + 1);
+        let added = f.document().await;
+        let controller = added.entities[&entity].components[2];
+        assert_eq!(added.components[&controller].entity, entity);
+        assert_eq!(added.transform(entity), before.transform(entity));
+        assert!(
+            f.prepare_at(
+                f.target(),
+                SceneEditRequest::AddCameraController {
+                    entity,
+                    config: CameraControllerKind::Fly.default_config(),
+                },
+                OperationContext::default()
+            )
+            .await
+            .is_err(),
+            "duplicate controller cannot allocate another component"
+        );
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, before);
+        execute(&f.session, ProjectCommand::Redo);
+        assert_eq!(f.document().await, added);
+        let CameraControllerConfig::Orbit(mut config) =
+            CameraControllerKind::Orbit.default_config()
+        else {
+            unreachable!()
+        };
+        config.focus_distance = 15.0;
+        f.apply(SceneEditRequest::SetCameraController {
+            component: controller,
+            config: CameraControllerConfig::Orbit(config),
+        })
+        .await;
+        assert_eq!(
+            f.document().await.entities[&entity].components[2],
+            controller
+        );
+        let mut retired = vec![controller];
+        for kind in [CameraControllerKind::PlanarMove, CameraControllerKind::Fly] {
+            let source = f.document().await;
+            let source_id = source.entities[&entity].components[2];
+            let revision = f.session.revision();
+            let history = f.session.history_state().undo_len;
+            f.apply(SceneEditRequest::ReplaceCameraController {
+                component: source_id,
+                config: kind.default_config(),
+            })
+            .await;
+            let replaced = f.document().await;
+            let replacement = replaced.entities[&entity].components[2];
+            assert!(!retired.contains(&replacement));
+            assert!(!replaced.components.contains_key(&source_id));
+            assert_eq!(f.session.revision(), revision.next().unwrap());
+            assert_eq!(f.session.history_state().undo_len, history + 1);
+            assert_eq!(
+                CameraControllerConfig::from_component(&replaced.components[&replacement].kind)
+                    .unwrap()
+                    .kind(),
+                kind
+            );
+            execute(&f.session, ProjectCommand::Undo);
+            assert_eq!(f.document().await, source);
+            execute(&f.session, ProjectCommand::Redo);
+            assert_eq!(f.document().await, replaced);
+            retired.push(replacement);
+        }
+        f.apply(SceneEditRequest::SetMainCamera {
+            camera: Some(camera),
+        })
+        .await;
+        let saved = f.document().await;
+        f.apply(SceneEditRequest::Save {
+            message: "Camera controller persistence".into(),
+        })
+        .await;
+        let root = f.session.root().to_owned();
+        drop(f.session);
+        f.session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        register_adapters(&f.session);
+        assert_eq!(f.document().await, saved);
+        let final_controller = saved.entities[&entity].components[2];
+        f.apply(SceneEditRequest::RemoveCameraController {
+            component: final_controller,
+        })
+        .await;
+        let removed = f.document().await;
+        assert_eq!(removed.entities[&entity].components.len(), 2);
+        assert_eq!(removed.main_camera, Some(camera));
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, saved);
+        f.apply(SceneEditRequest::RemoveComponent { component: camera })
+            .await;
+        let removed = f.document().await;
+        assert_eq!(removed.entities[&entity].components.len(), 1);
+        assert_eq!(removed.main_camera, None);
+        assert!(!removed.components.contains_key(&camera));
+        assert!(!removed.components.contains_key(&final_controller));
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, saved);
+    });
 }

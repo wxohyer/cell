@@ -414,11 +414,12 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
         .map(|(a, b)| a - b)
         .collect();
     let report = json!({
+        "format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.fx-performance-report",
         "kind":"cell_effect_cpu_performance_v1","project_path":path,"project":project.to_string(),
-        "visual_payload_demand":if demand == cell_3d::display::ResourceDemand::FLAT {"edit_fast"}else{"legacy_full"},
+        "visual_payload_demand":if demand == cell_3d::display::ResourceDemand::FLAT {"edit_fast"}else{"full_visual_payload"},
         "project_revision":revision.value(),"scene_asset":snapshot.scene_asset.to_string(),
         "scene_author_dirty":snapshot.author_dirty,"author_source":if allow_author_dirty {"current_author"}else{"saved_only"},
-        "scene_author_revision":snapshot.author_revision,"schema_version":snapshot.scene.schema_version,
+        "scene_author_revision":snapshot.author_revision,"schema_version":1,"scene_author_schema_version":snapshot.scene.schema_version,
         "scene_effect_instances":bound.len(),"resolved_asset_versions":snapshot.current_versions.len(),
         "clip":{"name":animation.clip.name,"asset":clip_version.asset.to_string(),
             "revision":clip_version.revision.to_string(),"duration_seconds":animation.clip.duration,
@@ -481,8 +482,8 @@ fn distribution(samples: &[f64]) -> Value {
 }
 fn register(port: &dyn ProjectSessionPort) -> Result<()> {
     for adapter in [
-        Arc::new(scene_editor::SceneProjectAdapter::new_effects()) as Arc<dyn ProjectDomainAdapter>,
-        Arc::new(scene_editor::PrefabProjectAdapter::new_effects()),
+        Arc::new(scene_editor::SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
@@ -730,7 +731,7 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
         let mut owned = StaticSceneRenderer::new(&context, limits);
         let mut borrowed = StaticSceneRenderer::new(&context, limits);
         let source = crate::scene_preview::SnapshotSource(&snapshot);
-        let legacy = Borrowed(crate::scene_preview::SnapshotSource(&snapshot));
+        let borrowed_source = Borrowed(crate::scene_preview::SnapshotSource(&snapshot));
         let clip = snapshot
             .animations
             .iter()
@@ -752,7 +753,7 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
             if lane == 0 {
                 owned.begin_streamed_update(&initial, &source)?;
             } else {
-                borrowed.begin_streamed_update(&initial, &legacy)?;
+                borrowed.begin_streamed_update(&initial, &borrowed_source)?;
             }
             first_ms[lane] = start.elapsed().as_secs_f64() * 1000.;
         }
@@ -772,7 +773,7 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
                 if lane == 0 {
                     black_box(owned.update_streamed_projection(&projection, &source)?);
                 } else {
-                    black_box(borrowed.update_streamed_projection(&projection, &legacy)?);
+                    black_box(borrowed.update_streamed_projection(&projection, &borrowed_source)?);
                 }
                 timings[lane].push(start.elapsed().as_secs_f64() * 1000.);
             }

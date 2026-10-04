@@ -69,12 +69,12 @@ fn handler(controller: &mut ProjectController, asset: AssetId, event: &str) -> G
 #[test]
 fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_identity() {
     for (name, template, event, schema) in [
-        ("UiOwnedGraph", ProjectAssetTemplate::Ui, "ui.mount", 5),
+        ("UiOwnedGraph", ProjectAssetTemplate::Ui, "ui.mount", 1),
         (
             "SceneOwnedGraph",
             ProjectAssetTemplate::Scene,
             "scene.ready",
-            cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION,
         ),
     ] {
         let (temp, mut controller) = controller_fixture(name);
@@ -134,7 +134,6 @@ fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_ident
                     .unwrap()
                     .graph(match graph {
                         GraphTarget::Definition { graph, .. } => graph,
-                        _ => unreachable!(),
                     })
                     .unwrap()
                     .nodes

@@ -8,7 +8,6 @@ use cell_project::{
 };
 use cell_semantics::{SemanticActionRequest, SemanticName};
 use db::{AssetId, AssetKind};
-use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct ImportRecordAdapter;
@@ -103,25 +102,7 @@ impl ProjectDomainAdapter for ImportRecordAdapter {
             "import records are replaced only by a validated import graph",
         ))
     }
-    fn duplicate_document(
-        &self,
-        _: AssetId,
-        _: AssetId,
-        bytes: &[u8],
-        assets: &BTreeMap<AssetId, AssetId>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        let record = ImportRecord::decode(bytes).map_err(domain_error)?;
-        if record
-            .references()
-            .iter()
-            .any(|r| assets.contains_key(&r.asset))
-        {
-            return Err(unsupported(
-                "copying an import baseline requires revision identity mapping",
-            ));
-        }
-        record.encode().map_err(domain_error)
-    }
+
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         ImportRecord::decode(bytes)
             .map(|_| ())
@@ -164,59 +145,6 @@ impl ProjectDomainAdapter for ImportRecordAdapter {
         record.encode().map_err(domain_error)
     }
 
-    fn prepare_package_document(
-        &self,
-        _: AssetId,
-        bytes: &[u8],
-        context: &ImportDocumentContext<'_>,
-        identities: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        if !self.supports(context.kind) {
-            return Err(invalid("import record asset kind"));
-        }
-        let mut record = ImportRecord::decode(bytes).map_err(domain_error)?;
-        let remap =
-            |target: &mut cell_3d::provenance::SourceTarget| -> Result<(), ProjectCommandError> {
-                let identity = identities
-                    .get(&target.asset)
-                    .ok_or_else(|| invalid("package import baseline target is absent"))?;
-                target.asset = identity.asset;
-                target.baseline_revision = Some(
-                    identity
-                        .revision
-                        .ok_or_else(|| invalid("package import baseline revision is absent"))?,
-                );
-                // Generated Model node/mesh/slot IDs and Material binding IDs are local to
-                // their resource and deliberately survive a package copy. Author IDs do not.
-                if let Some(local) = &mut target.local_id {
-                    let namespace = cell_id::NamespacedIdGenerator::new(*identity.asset.as_raw());
-                    if let Ok(id) = local.parse::<cell_3d::document::SceneEntityId>() {
-                        *local = namespace
-                            .derive::<cell_3d::document::SceneEntityId>(format!("entity/{id}"))
-                            .to_string();
-                    } else if let Ok(id) = local.parse::<cell_3d::document::SceneComponentId>() {
-                        *local = namespace
-                            .derive::<cell_3d::document::SceneComponentId>(format!(
-                                "component/{id}"
-                            ))
-                            .to_string();
-                    }
-                }
-                Ok(())
-            };
-        for mapping in &mut record.source_map.mappings {
-            remap(&mut mapping.target)?;
-        }
-        for outcome in &mut record.report.outcomes {
-            if let Some(target) = &mut outcome.target {
-                remap(target)?;
-            }
-        }
-        record
-            .validate_blob_manifest(context.blobs)
-            .map_err(domain_error)?;
-        record.encode().map_err(domain_error)
-    }
     fn validate_content_only_commit(
         &self,
         kind: &AssetKind,

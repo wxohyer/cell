@@ -36,7 +36,7 @@ GPU 使用相机原点相减后的 f32 矩阵；不先把大坐标截成 f32。
 不复制几何。Model 内节点/材质槽按稳定 LocalId 关联，Vec 重排不改变绑定。
 
 旧 MeshRenderer 非空 materials 列表没有稳定 slot 语义，本批明确拒绝，不能按下标隐式绑定。
-Scene/Prefab v2 按 Model 默认值 → Renderer 覆盖 → Scene 实例覆盖解析材质；
+当前 Scene/Prefab 按 Model 默认值 → Renderer 覆盖 → Scene 实例覆盖解析材质；
 记录缺失表示继承，显式空值停止继承并保留几何。所有绑定先验证完整目标，包含隐藏 Renderer
 与未使用槽位。覆盖索引按 Renderer / 实例隔离，不写回共享 Model 或改变几何身份。
 快照同时加载 Scene 与保存 Definition 引用的覆盖 Material，保留原始 pin。
@@ -70,7 +70,7 @@ Effect引用的纹理有独立用途，不随Mesh的无光照显示消失。已�
 
 ## 参数化来源与后台准备
 
-Scene/Prefab v9 的八种 Mesh 与 Bézier/NURBS 组件直接由作者参数派生。
+当前 Scene/Prefab 的八种 Mesh 与 Bézier/NURBS 组件直接由作者参数派生。
 `GeometrySourceKey::Model(PrimitiveKey)` 保留真实 Model 版本身份；
 `Generated(GeneratedGeometryKey)` 由 generator version 和完整几何参数指纹寻址，
 不生成隐藏 Model、不写 Catalog、不创建 Blob 或持久顶点 ID。材质、TRS、阴影开关不进入几何指纹。

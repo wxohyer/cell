@@ -30,7 +30,7 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 ## 当前入口
 
 - [项目设置与 Manifest 双向适配](docs/project-settings.md)：基本信息和主入口通过一条
-  `UpdateProjectSettings` 原子发布；显式接收 project.json 外改，旧工程显式升级 epoch 14。
+  `UpdateProjectSettings` 原子发布；显式接收 project.json 外改。
 
 - `ProjectCommand::ExtractDomainArtifact`：由领域 Adapter 准备不可改写的双资源提取候选，
   一次事务创建新资源并更新来源宿主。宿主已保存镜像与当前作者镜像分别保留，完整来源
@@ -116,12 +116,12 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
   客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
   `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；
-- `DesktopProjectSession::open`：取得写租约后恢复/迁移，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入；
+- `DesktopProjectSession::open`：只读预检后取得写租约并恢复当前事务，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
   创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
   IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；
-- `ProjectWriteLease`：Desktop 单写者锁；v2 使用三态进程探测和启动身份，Linux 结合 Boot ID，
+- `ProjectWriteLease`：Desktop 单写者锁；当前记录使用三态进程探测和启动身份，Linux 结合 Boot ID，
   macOS/Windows 使用绝对启动时间。Unknown、权限不足、远程 host 和缺少可靠身份的旧记录保持
   Busy；确认旧进程死亡或 PID 已重用才回收。owner 生命周期驱动三秒心跳，心跳失败后 Session
   拒绝后续写命令。回收协调文件保留，OS 文件锁在进程退出时自动释放；其它平台无法取得可靠
@@ -137,7 +137,7 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
 - `ProjectPublisher`：通过唯一 Head 发布不可变 Catalog/Session；Prepared 与 Applying 分离，
-  恢复验证父 Head 链，避免旧日志倒写新内容。`ProjectStaging` 保留为旧格式工具。
+  恢复验证父 Head 链，避免旧日志倒写新内容。旧格式 staging 已删除。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
   Adapter 可显式启用[跨资源关系校验](docs/domain-relations.md)，对保存描述中的成员身份执行
@@ -145,7 +145,7 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
   reload 与 dirty conflict；Web Session 使用 BroadcastChannel 传播最新 ProjectRevision，并在提交前拒绝
   已观察到新 generation 的陈旧写入。
-  Desktop 打开旧工程时将磁盘 `HEAD.json` 的原始字节摘要交给文件观察器，同时保留规范化 Head
+  Desktop 打开工程时将磁盘 `HEAD.json` 的原始字节摘要交给文件观察器，同时保留规范化 Head
   摘要给授权读取；有效的格式差异不会误报为外改，打开后的真实磁盘变化仍会被检测。
 - Checkpoint、策略更新、普通命令及 Undo/Redo 共享发布失败隔离；有持久日志的未知结果阻止新写入。
   Prepared 命令绑定会话内状态 epoch，状态安装或同 Revision 重载均使旧计划失效；
@@ -160,15 +160,14 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 Project 先扫描全部镜像的 `referenced_assets` 并展开所选资源之间的 pinned 版本闭包，再分配和
 重写正文；输入总量最多 64 MiB、精确镜像最多 16,384、累计声明引用最多 65,536，超预算整批拒绝。
 有限循环引用可用预分配版本 ID 重建，不需要替换为 latest。映射内缺少某个精确版本时明确拒绝，
-映射外的资产与版本保持不变。没有 pinned 内部引用的旧 Adapter 默认委托原 `duplicate_document`；
-旧 Adapter 不会被默认为支持精确版本复制。
+映射外的资产与版本保持不变。领域复制只接受完整 `ProjectDocumentIdentityMap`；
+未实现当前精确复制能力的 Adapter 明确返回 Unsupported，不再委托只含 AssetId 的接口。
 
-包导入复用同一映射与 `ImportAssetIdentity`，通过
-`prepare_package_document_with_identities` 传给领域；旧包 Adapter 在每个源资产至多一份版本时
-仍可委托原接口；多历史版本的映射不能压平后委托旧接口。现有包格式仍只携带每个源资产的一份
-正文，非当前版本 pin 或互相冲突的版本需求继续明确拒绝；本改动未扩展包历史格式。
-包所声明源版本以外的 pin 不回退到其导入版本。
-Project 不解码 Blueprint/UI/Scene 正文，领域必须完整声明引用并保留类型和内部目标身份校验。
+包导入通过 `prepare_package_document_with_identities` 或其来源证明版本传递同一完整映射，
+源资产的多个保存镜像和各自精确 pin 不能压平为单版本。包声明之外的 pin 明确拒绝，
+不会回退到 latest 或任意导入版本。Project 不解码领域正文，各领域完整声明引用并校验
+类型、域内身份、辅助块与当前格式。所有 query projection 都接收真实 ProjectId；
+当前来源查询可另携受授权的 descriptor 证明，不存在 context-free 投影回退。
 
 `ProjectCommand::SaveAll` 将会话中的所有 dirty 作者 WorkingCopy（包括没有打开编辑页签的资源）
 作为一个完整候选，通过领域保存校验、引用读取授权和跨资源关系校验后一次发布 Head。
@@ -189,9 +188,11 @@ Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session �
 该契约仅适用于 Desktop 启动打开，不改变 Web 或之后的菜单打开行为。
 Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
 macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
-`ProjectResourceSession` 使用[受管状态格式 v2](../docs/architecture/project-state-format.md)。
-旧固定 Catalog/Session 路径为版本屏障；删除保留退休身份与永久历史，Undo/Redo 发布新代次。
-旧格式迁移保留原始输入备份；超出迁移预算、数据歧义或未知外改时拒绝猜测覆盖。
+`ProjectResourceSession` 只接受必填 `format_generation: "cell-baseline-1"` 的当前格式。
+Manifest、Catalog、Head、Session 与 publication journal 的文件版本均为 1。
+新建直接发布当前 Head；旧工程和旧独立文件明确拒绝，不提供转换或升级入口。
+打开在任何写租约与恢复之前只读检查 Manifest、Head、Catalog、Session、pending journal 与恢复帧，
+取得当前写租约后再次复核。删除保留退休身份与永久历史，Undo/Redo 发布新的事务代次。
 Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另一个 Tab 默认得到显式 Busy，
 不静默覆盖。Web Locks 不可用时拒绝可写打开，不把 generation 通知冒充写租约。
 命令已 Applied 后若 BroadcastChannel 通知失败，结果仍报告 Applied，并附带通知诊断；
@@ -204,19 +205,13 @@ crate 内部分层、运行时对象所有权与源码索引见[内部架构](do
 
 ## 验证
 
-`ProjectSessionCommandPort::prepare_domain_migration/apply_domain_migration` 提供与平台无关的
-显式格式屏障。可序列化的 Preview 描述完整迁移镜像、身份映射、备份、检查点和预算；
-可执行计划绑定原 Session/Principal/Head 与作者状态、Adapter/政策 generation，不能
-Deserialize 或 Clone。准备不写盘，应用保留备份并归档旧历史；空计划也复核当前 Head。
-成功发布后的通知故障保留 Applied 并附诊断，不转成可被误重试的普通失败。
-
 组合根可通过 `configure_domain_adapter` 更新缓存本地 Session 的正式领域配置。
 这是可信 Host 注册端口，未对作者 Command 开放；它只使 prepared 失效，不改作者正文、
 已发布 Revision 或历史。远程不支持时明确拒绝，不由客户端替代服务端规则。
-当前 Head 读取支持 2–16；内嵌行为要求至少 8，项目设置镜像要求 14，Scene/Prefab v8 要求 15，参数化 Mesh/Curve v9 要求 16。
-新建项目 settings 发布使用 epoch16，显式领域迁移使用独立 intent schema14，旧 writer 不得重开或恢复发布新正文。
-Desktop/Web 的新建项目直接初始化到 15；已存在的旧项目仍保持显式迁移，不因打开或
-查看设置而升级。旧格式兼容、升级屏障和 Manifest 双向适配见[项目设置协议](docs/project-settings.md)。
+当前 Head、Session 和 Journal 均为新基线 v1；DraftRef 保存完整当前草稿，领域 Adapter
+仅校验当前正文。内部 query/snapshot DTO 在顶层基线协议保护下保留各自版本字段。
+Web 项目库、索引、用户状态、锁和通知使用独立基线命名空间，不读取旧项目列表。
+[项目设置协议](docs/project-settings.md)记录当前 Manifest 双向适配。
 
 ```bash
 cargo test -p cell_project
@@ -235,10 +230,8 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.cell
 ```
 
-草稿引用、可恢复格式升级、完成日志归档和只读对象保留报告见
+草稿引用、当前事务恢复、完成日志归档和只读对象保留报告见
 [状态格式](../docs/architecture/project-state-format.md)。`retention_report` 示例只生成诊断，
 不会删除对象；会话方法额外包含当前内存 Undo/Redo 根。
 
-参数事件数据输出使用 Project epoch 13，显式迁移先发布 Intent schema 11 再发布
-Head 屏障。epoch 12 / Intent 10 的恢复分支保持兼容；普通打开不提高项目格式。
-相关蓝图作者事实见 [Blueprint 定义](../blueprint_definition/README.md)。
+参数事件输出、程序节点与公开接口均由当前领域格式完整保存；Project 不按功能设置格式 epoch。

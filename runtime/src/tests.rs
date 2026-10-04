@@ -1382,7 +1382,7 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
     let import = ids.generate();
     let input = ids.generate();
     let output = ids.generate();
-    let signature = PublicInterfaceSignature {
+    let mut signature = PublicInterfaceSignature {
         declaration_source: None,
         required_types: Default::default(),
         required_import_types: Default::default(),
@@ -1412,6 +1412,15 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
             revision: ids.generate::<OwnerId>().into_raw(),
         },
     };
+    signature.declaration_source = Some(blueprint_definition::DeclarationSource {
+        project: resource.project,
+        asset: resource.resource,
+        definition: target_source.definition,
+        pinned_revision: match resource.version {
+            ResourceVersion::Published { revision } => Some(revision),
+            _ => None,
+        },
+    });
     let mut target_program = CompiledProgram::new(target_source);
     target_program
         .variables
@@ -1426,20 +1435,6 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
     target_program.definition_source = Some(DefinitionSourceKey {
         resource,
         definition: target_source.definition,
-    });
-    target_program
-        .public_interfaces
-        .get_mut(&export)
-        .unwrap()
-        .signature
-        .declaration_source = Some(blueprint_definition::DeclarationSource {
-        project: resource.project,
-        asset: resource.resource,
-        definition: target_source.definition,
-        pinned_revision: match resource.version {
-            ResourceVersion::Published { revision } => Some(revision),
-            _ => None,
-        },
     });
     let mut caller_program = CompiledProgram::new(owner(&mut ids));
     caller_program.imports.insert(
@@ -1502,6 +1497,25 @@ fn public_property_exact_source_signature_and_parent_only_preparing_setter() {
         .resolve_public_endpoint(caller, import, RuntimeHandle::Instance(target))
         .unwrap();
     assert_eq!(session.get_public_property(&lease).unwrap(), Value::Int(7));
+    let mut incomplete = (*session.instances[&caller.instance].program).clone();
+    incomplete
+        .imports
+        .get_mut(&import)
+        .unwrap()
+        .signature
+        .declaration_source = None;
+    let incomplete_caller = self::instance(
+        &mut session,
+        &mut host,
+        OwnerKind::Scene,
+        Arc::new(incomplete),
+    );
+    assert!(
+        session
+            .resolve_public_endpoint(incomplete_caller, import, RuntimeHandle::Instance(target))
+            .is_err(),
+        "an import missing declaration identity cannot match the complete endpoint"
+    );
     let mut stale_resource = resource;
     stale_resource.version = ResourceVersion::Published {
         revision: ids.generate::<OwnerId>().into_raw(),

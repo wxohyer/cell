@@ -10,16 +10,11 @@ cell_id::define_id!(pub struct SceneComponentId("scenecomponent"));
 cell_id::define_id!(pub struct PrefabInstanceId("prefabinstance"));
 
 pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
-pub const SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION: u32 = 2;
-pub const SCENE_RUNTIME_SCHEMA_VERSION: u32 = 3;
-pub const SCENE_GAUSSIAN_SCHEMA_VERSION: u32 = 5;
-pub const SCENE_BEHAVIOR_SCHEMA_VERSION: u32 = 6;
-pub const SCENE_REUSE_SCHEMA_VERSION: u32 = 7;
-pub const SCENE_LIGHT_CAMERA_SCHEMA_VERSION: u32 = 8;
-pub const SCENE_PARAMETRIC_SCHEMA_VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDocument {
+    pub format_generation: String,
+    pub schema_id: String,
     pub schema_version: u32,
     pub name: String,
     pub roots: Vec<SceneEntityId>,
@@ -27,111 +22,22 @@ pub struct SceneDocument {
     pub components: BTreeMap<SceneComponentId, SceneComponent>,
     /// The authored Scene camera. Project and asset identity come from the containing document.
     pub main_camera: Option<SceneComponentId>,
-    pub behavior: Option<super::SceneEmbeddedBehavior>,
     pub attachment: Option<super::SceneBehaviorAttachment>,
 }
 
 impl SceneDocument {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            format_generation: crate::FORMAT_GENERATION.into(),
+            schema_id: "cell.scene".into(),
             schema_version: SCENE_DOCUMENT_SCHEMA_VERSION,
             name: name.into(),
             roots: Vec::new(),
             entities: BTreeMap::new(),
             components: BTreeMap::new(),
             main_camera: None,
-            behavior: None,
             attachment: None,
         }
-    }
-
-    /// New author documents opt into the complete light/camera component format.
-    /// Existing documents retain their explicit schema until the project migrates.
-    pub fn new_light_camera(name: impl Into<String>) -> Self {
-        let mut scene = Self::new(name);
-        scene.schema_version = SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
-        scene
-    }
-
-    /// New versioned Mesh/Curve author documents. Existing documents are never auto-upgraded.
-    pub fn new_parametric(name: impl Into<String>) -> Self {
-        let mut scene = Self::new_light_camera(name);
-        scene.schema_version = SCENE_PARAMETRIC_SCHEMA_VERSION;
-        scene
-    }
-
-    /// The v8 units and light conversion must already be explicit before enabling generators.
-    pub fn migrate_parametric(&self) -> Result<Option<Self>, SceneDocumentError> {
-        self.validate()?;
-        if self.schema_version >= SCENE_PARAMETRIC_SCHEMA_VERSION {
-            return Ok(None);
-        }
-        if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-            return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
-        }
-        let mut scene = self.clone();
-        scene.schema_version = SCENE_PARAMETRIC_SCHEMA_VERSION;
-        scene.validate()?;
-        Ok(Some(scene))
-    }
-
-    /// Explicit upgrade preserving all IDs and the original unitless legacy Light values.
-    pub fn migrate_runtime(&self) -> Result<Option<Self>, SceneDocumentError> {
-        self.validate()?;
-        if self.schema_version >= SCENE_RUNTIME_SCHEMA_VERSION {
-            return Ok(None);
-        }
-        let mut upgraded = self
-            .migrate_material_bindings()?
-            .unwrap_or_else(|| self.clone());
-        upgraded.schema_version = SCENE_RUNTIME_SCHEMA_VERSION;
-        upgraded.validate()?;
-        Ok(Some(upgraded))
-    }
-
-    /// Explicitly enable typed Gaussian scene instances after applying every earlier lossless
-    /// Scene migration. Existing v1-v4 documents remain valid until this migration is published.
-    pub fn migrate_gaussian(&self) -> Result<Option<Self>, SceneDocumentError> {
-        self.validate()?;
-        if self.schema_version >= SCENE_GAUSSIAN_SCHEMA_VERSION {
-            return Ok(None);
-        }
-        let mut upgraded = self.migrate_effects()?.unwrap_or_else(|| self.clone());
-        upgraded.schema_version = SCENE_GAUSSIAN_SCHEMA_VERSION;
-        upgraded.validate()?;
-        Ok(Some(upgraded))
-    }
-
-    /// Explicitly enable embedded author behavior after preserving all previous upgrades.
-    pub fn migrate_behavior(&self) -> Result<Option<Self>, SceneDocumentError> {
-        self.validate()?;
-        if self.schema_version >= SCENE_BEHAVIOR_SCHEMA_VERSION {
-            return Ok(None);
-        }
-        let mut upgraded = self.migrate_gaussian()?.unwrap_or_else(|| self.clone());
-        upgraded.schema_version = SCENE_BEHAVIOR_SCHEMA_VERSION;
-        upgraded.validate()?;
-        Ok(Some(upgraded))
-    }
-
-    /// Explicit migration only; the Project adapter supplies one identity mapping for
-    /// both saved and dirty images of the same owner.
-    pub fn migrate_reuse(
-        &self,
-        slot: blueprint_definition::BehaviorSlotId,
-    ) -> Result<Option<Self>, SceneDocumentError> {
-        self.validate()?;
-        if self.schema_version >= SCENE_REUSE_SCHEMA_VERSION {
-            return Ok(None);
-        }
-        let mut upgraded = self.migrate_behavior()?.unwrap_or_else(|| self.clone());
-        upgraded.schema_version = SCENE_REUSE_SCHEMA_VERSION;
-        upgraded.attachment = upgraded
-            .behavior
-            .take()
-            .map(|behavior| blueprint_definition::BehaviorAttachment::from_inline(slot, behavior));
-        upgraded.validate()?;
-        Ok(Some(upgraded))
     }
 
     pub fn create_entity<G: IdGenerator>(
@@ -211,7 +117,6 @@ impl SceneDocument {
                     prefab,
                     instance,
                     local_to_entity: BTreeMap::from([("root".into(), entity)]),
-                    overrides: Vec::new(),
                     material_bindings: Vec::new(),
                 },
             },
@@ -226,9 +131,6 @@ impl SceneDocument {
         source: AssetId,
         name: impl Into<String>,
     ) -> Result<SceneEntityId, SceneDocumentError> {
-        if self.schema_version < SCENE_GAUSSIAN_SCHEMA_VERSION {
-            return Err(SceneDocumentError::InvalidGaussian);
-        }
         let entity = self.create_entity(ids, parent, name)?;
         self.add_component(ids, entity, SceneComponentKind::GaussianRenderer { source })?;
         Ok(entity)
@@ -350,6 +252,38 @@ impl SceneDocument {
         {
             return Err(SceneDocumentError::DuplicateTransform(entity));
         }
+        let existing = &self.entities[&entity].components;
+        for id in existing {
+            if !self.components.contains_key(id) {
+                return Err(SceneDocumentError::ComponentNotFound(*id));
+            }
+        }
+        let has_camera = existing
+            .iter()
+            .any(|id| matches!(self.components[id].kind, SceneComponentKind::Camera { .. }));
+        let has_controller = existing.iter().any(|id| {
+            crate::camera_controller::CameraControllerConfig::from_component(
+                &self.components[id].kind,
+            )
+            .is_some()
+        });
+        if let Some(camera) = SceneCamera::from_component(&kind) {
+            if has_camera {
+                return Err(SceneDocumentError::DuplicateCamera(entity));
+            }
+            camera.validate()?;
+        }
+        if let Some(controller) =
+            crate::camera_controller::CameraControllerConfig::from_component(&kind)
+        {
+            if has_controller {
+                return Err(SceneDocumentError::DuplicateCameraController(entity));
+            }
+            if !has_camera {
+                return Err(SceneDocumentError::CameraControllerRequiresCamera(entity));
+            }
+            controller.validate()?;
+        }
         let id = ids.generate::<SceneComponentId>();
         self.components
             .insert(id, SceneComponent { id, entity, kind });
@@ -372,15 +306,29 @@ impl SceneDocument {
             return false;
         }
         let entity = stored.entity;
-        self.components.remove(&component);
-        if self.main_camera == Some(component) {
+        let mut removed = BTreeSet::from([component]);
+        if matches!(stored.kind, SceneComponentKind::Camera { .. }) {
+            for id in &self.entities[&entity].components {
+                if crate::camera_controller::CameraControllerConfig::from_component(
+                    &self.components[id].kind,
+                )
+                .is_some()
+                {
+                    removed.insert(*id);
+                }
+            }
+        }
+        for id in &removed {
+            self.components.remove(id);
+        }
+        if self.main_camera.is_some_and(|id| removed.contains(&id)) {
             self.main_camera = None;
         }
         self.entities
             .get_mut(&entity)
             .expect("component owner exists")
             .components
-            .retain(|candidate| *candidate != component);
+            .retain(|id| !removed.contains(id));
         true
     }
 
@@ -424,13 +372,11 @@ impl SceneDocument {
         &mut self,
         camera: Option<SceneComponentId>,
     ) -> Result<(), SceneDocumentError> {
-        if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-            || camera.is_some_and(|id| {
-                !self.components.get(&id).is_some_and(|component| {
-                    matches!(component.kind, SceneComponentKind::Camera { .. })
-                })
+        if camera.is_some_and(|id| {
+            !self.components.get(&id).is_some_and(|component| {
+                matches!(component.kind, SceneComponentKind::Camera { .. })
             })
-        {
+        }) {
             return Err(SceneDocumentError::InvalidMainCamera);
         }
         self.main_camera = camera;
@@ -448,7 +394,10 @@ impl SceneDocument {
     }
 
     fn validate_inner(&self, verify_geometry: bool) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=SCENE_PARAMETRIC_SCHEMA_VERSION) {
+        if self.format_generation != crate::FORMAT_GENERATION || self.schema_id != "cell.scene" {
+            return Err(SceneDocumentError::UnsupportedFormat);
+        }
+        if self.schema_version != SCENE_DOCUMENT_SCHEMA_VERSION {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
@@ -476,6 +425,8 @@ impl SceneDocument {
             }
             stack.extend(stored.children.iter().map(|id| (*id, Some(entity))));
             let mut transforms = 0;
+            let mut cameras = 0;
+            let mut controllers = 0;
             for component_id in &stored.components {
                 let component = self
                     .components
@@ -490,9 +441,6 @@ impl SceneDocument {
                 if let Some(fingerprint) =
                     crate::parametric::component_fingerprint(&component.kind)?
                 {
-                    if self.schema_version < SCENE_PARAMETRIC_SCHEMA_VERSION {
-                        return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
-                    }
                     generated_components += 1;
                     let (_, segments) = if let Some(summary) = generated_summaries.get(&fingerprint)
                     {
@@ -544,62 +492,46 @@ impl SceneDocument {
                         }
                     }
                 }
-                if let SceneComponentKind::PunctualLight { light } = &component.kind {
-                    if self.schema_version < SCENE_RUNTIME_SCHEMA_VERSION
-                        || (self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                            && matches!(light, crate::light::PunctualLight::Spot { .. }))
-                        || light.validate().is_err()
-                    {
+                let light_valid = match &component.kind {
+                    SceneComponentKind::PointLight(light) => Some(light.validate()),
+                    SceneComponentKind::DirectionalLight(light) => Some(light.validate()),
+                    SceneComponentKind::SpotLight(light) => Some(light.validate()),
+                    SceneComponentKind::AreaLight(light) => Some(light.validate()),
+                    _ => None,
+                };
+                if light_valid.is_some_and(|result| result.is_err()) {
+                    return Err(SceneDocumentError::InvalidLight);
+                }
+                if matches!(component.kind, SceneComponentKind::AreaLight(_)) {
+                    area_lights += 1;
+                    if area_lights > crate::light::MAX_AREA_LIGHTS {
                         return Err(SceneDocumentError::InvalidLight);
                     }
                 }
-                if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION {
-                    if matches!(
-                        component.kind,
-                        SceneComponentKind::PointLight(_)
-                            | SceneComponentKind::DirectionalLight(_)
-                            | SceneComponentKind::SpotLight(_)
-                            | SceneComponentKind::AreaLight(_)
-                    ) {
-                        return Err(SceneDocumentError::InvalidLight);
-                    }
-                    if matches!(component.kind, SceneComponentKind::Camera { orthographic_height, .. }
-                        if orthographic_height != default_orthographic_height())
-                    {
-                        return Err(SceneDocumentError::InvalidCamera);
-                    }
-                } else {
-                    if matches!(component.kind, SceneComponentKind::Light { .. }) {
-                        return Err(SceneDocumentError::InvalidLight);
-                    }
-                    let light_valid = match &component.kind {
-                        SceneComponentKind::PointLight(light) => Some(light.validate()),
-                        SceneComponentKind::DirectionalLight(light) => Some(light.validate()),
-                        SceneComponentKind::SpotLight(light) => Some(light.validate()),
-                        SceneComponentKind::AreaLight(light) => Some(light.validate()),
-                        _ => None,
-                    };
-                    if light_valid.is_some_and(|result| result.is_err()) {
-                        return Err(SceneDocumentError::InvalidLight);
-                    }
-                    if matches!(component.kind, SceneComponentKind::AreaLight(_)) {
-                        area_lights += 1;
-                        if area_lights > crate::light::MAX_AREA_LIGHTS {
-                            return Err(SceneDocumentError::InvalidLight);
-                        }
-                    }
-                    if let Some(camera) = SceneCamera::from_component(&component.kind) {
-                        camera.validate()?;
-                    }
+                if let Some(camera) = SceneCamera::from_component(&component.kind) {
+                    cameras += 1;
+                    camera.validate()?;
                 }
-                if matches!(component.kind, SceneComponentKind::GaussianRenderer { .. })
-                    && self.schema_version < SCENE_GAUSSIAN_SCHEMA_VERSION
+                if let Some(controller) =
+                    crate::camera_controller::CameraControllerConfig::from_component(
+                        &component.kind,
+                    )
                 {
-                    return Err(SceneDocumentError::InvalidGaussian);
+                    controllers += 1;
+                    controller.validate()?;
                 }
                 if matches!(component.kind, SceneComponentKind::Transform(_)) {
                     transforms += 1;
                 }
+            }
+            if cameras > 1 {
+                return Err(SceneDocumentError::DuplicateCamera(entity));
+            }
+            if controllers > 1 {
+                return Err(SceneDocumentError::DuplicateCameraController(entity));
+            }
+            if controllers != 0 && cameras == 0 {
+                return Err(SceneDocumentError::CameraControllerRequiresCamera(entity));
             }
             if transforms > 1 {
                 return Err(SceneDocumentError::DuplicateTransform(entity));
@@ -619,11 +551,9 @@ impl SceneDocument {
             return Err(SceneDocumentError::InvalidComponentOwner(*id));
         }
         if let Some(main) = self.main_camera {
-            if self.schema_version < SCENE_LIGHT_CAMERA_SCHEMA_VERSION
-                || !self.components.get(&main).is_some_and(|component| {
-                    matches!(component.kind, SceneComponentKind::Camera { .. })
-                })
-            {
+            if !self.components.get(&main).is_some_and(|component| {
+                matches!(component.kind, SceneComponentKind::Camera { .. })
+            }) {
                 return Err(SceneDocumentError::InvalidMainCamera);
             }
         }
@@ -662,6 +592,7 @@ impl SceneDocument {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneEntity {
     pub id: SceneEntityId,
     pub name: String,
@@ -673,6 +604,7 @@ pub struct SceneEntity {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SceneComponent {
     pub id: SceneComponentId,
     pub entity: SceneEntityId,
@@ -680,7 +612,7 @@ pub struct SceneComponent {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "component")]
+#[serde(rename_all = "snake_case", tag = "component", deny_unknown_fields)]
 pub enum SceneComponentKind {
     Transform(SceneTransform),
     Effect(super::EffectComponent),
@@ -696,7 +628,6 @@ pub enum SceneComponentKind {
     NurbsCurve(crate::parametric::NurbsCurve),
     MeshRenderer {
         model: AssetId,
-        materials: Vec<AssetId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         material_bindings: Vec<MeshMaterialBinding>,
         cast_shadows: bool,
@@ -704,7 +635,6 @@ pub enum SceneComponentKind {
     },
     SkinnedMeshRenderer {
         model: AssetId,
-        materials: Vec<AssetId>,
         skin: Option<String>,
     },
     GaussianRenderer {
@@ -727,24 +657,17 @@ pub enum SceneComponentKind {
         near: f64,
         far: f64,
     },
+    OrbitCameraController(crate::camera_controller::OrbitCameraController),
+    PlanarMoveCameraController(crate::camera_controller::PlanarMoveCameraController),
+    FlyCameraController(crate::camera_controller::FlyCameraController),
     PointLight(crate::light::PointLight),
     DirectionalLight(crate::light::DirectionalLight),
     SpotLight(crate::light::SpotLight),
     AreaLight(crate::light::AreaLight),
-    PunctualLight {
-        light: crate::light::PunctualLight,
-    },
-    Light {
-        kind: LightKind,
-        color: [f64; 3],
-        intensity: f64,
-        range: f64,
-    },
     PrefabInstance {
         prefab: AssetId,
         instance: PrefabInstanceId,
         local_to_entity: BTreeMap<String, SceneEntityId>,
-        overrides: Vec<PrefabOverride>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         material_bindings: Vec<PrefabMaterialBinding>,
     },
@@ -797,13 +720,6 @@ pub struct PrefabSource {
     pub prefab: AssetId,
     pub instance: PrefabInstanceId,
     pub local_key: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct PrefabOverride {
-    pub local_key: String,
-    pub property_path: String,
-    pub value: SceneValue,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -890,14 +806,6 @@ fn is_default_orthographic_height(value: &f64) -> bool {
     *value == default_orthographic_height()
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LightKind {
-    Directional,
-    Point,
-    Spot,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "value")]
 pub enum SceneValue {
@@ -917,11 +825,9 @@ pub enum SceneDocumentError {
     Parametric(#[from] crate::parametric::ParametricError),
     #[error("invalid embedded behavior: {0}")]
     InvalidBehavior(String),
-    #[error("Gaussian renderer requires Scene v5")]
-    InvalidGaussian,
-    #[error("invalid effect binding or unsupported Scene effect schema")]
+    #[error("invalid effect binding")]
     InvalidEffect,
-    #[error("physical light requires Scene v3 and valid finite parameters")]
+    #[error("physical light requires valid finite parameters")]
     InvalidLight,
     #[error("Camera requires valid finite optical parameters")]
     InvalidCamera,
@@ -947,8 +853,16 @@ pub enum SceneDocumentError {
     InvalidTransform,
     #[error("invalid stable material binding: {0}")]
     InvalidMaterialBinding(&'static str),
-    #[error("legacy material overrides require an explicit identity mapping")]
-    LegacyMaterialMigration,
+    #[error("unsupported Scene format identity")]
+    UnsupportedFormat,
+    #[error("Scene entity has multiple Camera components: {0}")]
+    DuplicateCamera(SceneEntityId),
+    #[error("Scene entity has multiple camera controllers: {0}")]
+    DuplicateCameraController(SceneEntityId),
+    #[error("camera controller requires a Camera on the same entity: {0}")]
+    CameraControllerRequiresCamera(SceneEntityId),
+    #[error("invalid camera controller parameter: {0}")]
+    InvalidCameraController(&'static str),
 }
 
 #[cfg(test)]
@@ -1001,41 +915,35 @@ mod tests {
     }
 
     #[test]
-    fn gaussian_instances_require_v5_and_migrate_without_changing_existing_identity() {
+    fn current_gaussian_instances_roundtrip_without_schema_gates() {
         let mut ids = SequenceIdGenerator::default();
         let source = ids.generate::<AssetId>();
-        let legacy = SceneDocument::new("Legacy");
-        let mut migrated = legacy.migrate_gaussian().unwrap().unwrap();
-        assert_eq!(migrated.schema_version, SCENE_GAUSSIAN_SCHEMA_VERSION);
-        let entity = migrated
+        let mut scene = SceneDocument::new("Gaussian");
+        let entity = scene
             .instantiate_gaussian(&mut ids, None, source, "Scan")
             .unwrap();
-        let gaussian = migrated.entities[&entity]
+        let gaussian = scene.entities[&entity]
             .components
             .iter()
-            .filter_map(|id| match migrated.components[id].kind {
+            .filter_map(|id| match scene.components[id].kind {
                 SceneComponentKind::GaussianRenderer { source } => Some(source),
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(gaussian, [source]);
-        assert_eq!(migrated.entities[&entity].components.len(), 2);
-        let bytes = serde_json::to_vec(&migrated).unwrap();
+        assert_eq!(scene.entities[&entity].components.len(), 2);
+        scene.validate().unwrap();
+        let bytes = serde_json::to_vec(&scene).unwrap();
         assert_eq!(
             serde_json::from_slice::<SceneDocument>(&bytes).unwrap(),
-            migrated
+            scene
         );
-        assert!(migrated.migrate_gaussian().unwrap().is_none());
-
-        let mut invalid = migrated;
-        invalid.schema_version = 4;
-        assert_eq!(invalid.validate(), Err(SceneDocumentError::InvalidGaussian));
     }
 
     #[test]
     fn versioned_light_and_camera_roundtrip_and_main_camera_lifecycle() {
         let mut ids = SequenceIdGenerator::default();
-        let mut scene = SceneDocument::new_light_camera("Lighting");
+        let mut scene = SceneDocument::new("Lighting");
         let lamp = scene.create_entity(&mut ids, None, "Area").unwrap();
         scene
             .add_component(
@@ -1078,7 +986,7 @@ mod tests {
     #[test]
     fn spot_angles_area_size_and_camera_clipping_reject_invalid_author_data() {
         let mut ids = SequenceIdGenerator::default();
-        let mut scene = SceneDocument::new_light_camera("Invalid");
+        let mut scene = SceneDocument::new("Invalid");
         let entity = scene.create_entity(&mut ids, None, "Light").unwrap();
         let spot = scene
             .add_component(

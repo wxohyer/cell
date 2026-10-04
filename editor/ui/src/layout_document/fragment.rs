@@ -4,23 +4,21 @@ use eui::declarative::StyleSource;
 
 /// Clipboard schema is independent from the persisted author document schema.
 /// Root links retain their source placement; insertion adapts only these links.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LayoutFragment {
+    format_generation: String,
+    schema_id: String,
     schema_version: u32,
     roots: Vec<ChildLink>,
     nodes: Vec<UiLayoutNode>,
     stylesheet: String,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "crate::resource_instance::unique_map"
-    )]
     public_slots: BTreeMap<UiPublicSlotId, UiPublicSlot>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResourceFragment {
+    format_generation: String,
+    schema_id: String,
     schema_version: u32,
     roots: Vec<ChildLink>,
     nodes: Vec<super::composition::ResourceNode>,
@@ -36,17 +34,15 @@ impl LayoutFragment {
         budget: LayoutBudget,
     ) -> Result<String, LayoutError> {
         self.validate(registry, budget)?;
-        let payload = if self.schema_version == 2 {
-            serde_json::to_string(&ResourceFragment {
-                schema_version: 2,
-                roots: self.roots.clone(),
-                nodes: self.nodes.iter().map(Into::into).collect(),
-                stylesheet: self.stylesheet.clone(),
-                public_slots: self.public_slots.clone(),
-            })
-        } else {
-            serde_json::to_string(self)
-        }
+        let payload = serde_json::to_string(&ResourceFragment {
+            format_generation: self.format_generation.clone(),
+            schema_id: self.schema_id.clone(),
+            schema_version: 1,
+            roots: self.roots.clone(),
+            nodes: self.nodes.iter().map(Into::into).collect(),
+            stylesheet: self.stylesheet.clone(),
+            public_slots: self.public_slots.clone(),
+        })
         .map_err(|e| error("fragment", e.to_string()))?;
         if payload.len() > budget.max_bytes {
             return Err(error("fragment", "clipboard byte budget exceeded"));
@@ -62,24 +58,20 @@ impl LayoutFragment {
         if payload.len() > budget.max_bytes {
             return Err(error("fragment", "clipboard byte budget exceeded"));
         }
-        let version: serde_json::Value =
+        let stored: ResourceFragment =
             serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?;
-        let fragment: Self = if version["schema_version"].as_u64() == Some(2) {
-            let stored: ResourceFragment =
-                serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?;
-            Self {
-                schema_version: stored.schema_version,
-                roots: stored.roots,
-                nodes: stored
-                    .nodes
-                    .into_iter()
-                    .map(super::composition::ResourceNode::into_node)
-                    .collect(),
-                stylesheet: stored.stylesheet,
-                public_slots: stored.public_slots,
-            }
-        } else {
-            serde_json::from_str(payload).map_err(|e| error("fragment", e.to_string()))?
+        let fragment = Self {
+            format_generation: stored.format_generation,
+            schema_id: stored.schema_id,
+            schema_version: stored.schema_version,
+            roots: stored.roots,
+            nodes: stored
+                .nodes
+                .into_iter()
+                .map(super::composition::ResourceNode::into_node)
+                .collect(),
+            stylesheet: stored.stylesheet,
+            public_slots: stored.public_slots,
         };
         fragment.validate(registry, budget)?;
         Ok(fragment)
@@ -90,7 +82,9 @@ impl LayoutFragment {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<(), LayoutError> {
-        if !matches!(self.schema_version, 1 | 2)
+        if self.schema_version != 1
+            || self.format_generation != UI_FORMAT_GENERATION
+            || self.schema_id != "cell.ui.fragment"
             || self.roots.is_empty()
             || self.nodes.is_empty()
             || self.nodes.len() > budget.max_nodes
@@ -123,12 +117,9 @@ impl LayoutFragment {
         let root_id = root.id;
         nodes.insert(root_id, root);
         let document = LayoutDocument {
-            schema_version: if self.schema_version == 2 {
-                RESOURCE_DOCUMENT_SCHEMA_VERSION
-            } else {
-                LAYOUT_DOCUMENT_SCHEMA_VERSION
-            },
-            behavior: None,
+            format_generation: UI_FORMAT_GENERATION.into(),
+            schema_id: UI_SCHEMA_ID.into(),
+            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
             attachment: None,
             public_slots: self.public_slots.clone(),
             title: String::new(),
@@ -198,13 +189,9 @@ impl LayoutDocument {
             .map(|(id, s)| (*id, s.clone()))
             .collect();
         let fragment = LayoutFragment {
-            schema_version: if !public_slots.is_empty()
-                || nodes.iter().any(|n| n.resource_instance.is_some())
-            {
-                2
-            } else {
-                1
-            },
+            format_generation: UI_FORMAT_GENERATION.into(),
+            schema_id: "cell.ui.fragment".into(),
+            schema_version: 1,
             roots,
             nodes,
             stylesheet: self.stylesheet.clone(),
@@ -224,12 +211,6 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Vec<UiNodeId>, LayoutError> {
-        if fragment.schema_version == 2 && self.schema_version != 5 {
-            return Err(error(
-                "fragment",
-                "composition fragments require schema-5 destination",
-            ));
-        }
         fragment.validate(registry, budget)?;
         self.change(registry, budget, |doc| {
             doc.insert_fragment(fragment, Some(parent), registry, budget)

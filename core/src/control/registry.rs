@@ -303,7 +303,10 @@ impl ControlRegistry {
         &mut self,
         snapshot: &SettingsSnapshot,
     ) -> Result<SettingsImportReport, ControlError> {
-        if snapshot.schema_version != SETTINGS_SCHEMA_VERSION {
+        if snapshot.format_generation != "cell-baseline-1"
+            || snapshot.schema_id != "cell.control_settings"
+            || snapshot.schema_version != SETTINGS_SCHEMA_VERSION
+        {
             return Err(ControlError::UnsupportedSchema {
                 expected: SETTINGS_SCHEMA_VERSION,
                 actual: snapshot.schema_version,
@@ -432,6 +435,34 @@ pub(crate) fn validate_name(name: &str) -> Result<(), ControlError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_constructed_foreign_settings_header_never_applies_its_values() {
+        let mut registry = ControlRegistry::new();
+        let spec = VariableSpec::new("render.baseline", true).with_persistence(Persistence::User);
+        let id = spec.id;
+        registry.register_setting(spec).unwrap();
+        let before = registry.export_settings(Persistence::User).unwrap();
+        let current = SettingsSnapshot::new(
+            Persistence::User,
+            vec![PersistedSetting {
+                id,
+                name: "render.baseline".into(),
+                value: ControlValue::Bool(false),
+            }],
+        );
+        let mut wrong_generation = current.clone();
+        wrong_generation.format_generation = "old".into();
+        let mut wrong_family = current.clone();
+        wrong_family.schema_id = "cell.performance_report".into();
+        let mut wrong_version = current.clone();
+        wrong_version.schema_version = 2;
+        for invalid in [wrong_generation, wrong_family, wrong_version] {
+            assert!(registry.import_settings(&invalid).is_err());
+            assert_eq!(registry.export_settings(Persistence::User).unwrap(), before);
+        }
+        registry.import_settings(&current).unwrap();
+        assert_ne!(registry.export_settings(Persistence::User).unwrap(), before);
+    }
     #[test]
     fn names_are_lowercase_namespaces_and_unique_across_kinds() {
         let mut registry = ControlRegistry::new();

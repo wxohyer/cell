@@ -6,7 +6,7 @@ use eui::{
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
-use crate::{editor_registry::EditorKind, scene_execution::SceneRunId};
+use crate::editor_registry::EditorKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ToolbarOwner {
@@ -30,11 +30,6 @@ pub(crate) enum ToolbarOwner {
         project: db::ProjectId,
         asset: db::AssetId,
         sequence: u64,
-    },
-    SceneRun {
-        project: db::ProjectId,
-        asset: db::AssetId,
-        run: SceneRunId,
     },
 }
 

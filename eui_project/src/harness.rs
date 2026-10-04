@@ -120,6 +120,12 @@ impl ProjectExplorerHarness {
             let (storage, path) = self.view_state.as_ref()?;
             let bytes = storage.read(path, &OperationContext::default()).ok()?;
             let state = serde_json::from_slice::<StoredExplorerViewState>(&bytes).ok()?;
+            if state.format_generation != db::CELL_FORMAT_GENERATION
+                || state.schema_id != "cell.explorer_view_state"
+                || state.schema_version != 1
+            {
+                return None;
+            }
             Some(TreeViewState {
                 selected_key: state.selected_key,
                 expanded_keys: state.expanded_keys,
@@ -133,6 +139,9 @@ impl ProjectExplorerHarness {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((storage, path)) = &self.view_state {
             let bytes = serde_json::to_vec(&StoredExplorerViewState {
+                format_generation: db::CELL_FORMAT_GENERATION.into(),
+                schema_id: "cell.explorer_view_state".into(),
+                schema_version: 1,
                 selected_key: _state.selected_key.clone(),
                 expanded_keys: _state.expanded_keys.clone(),
             })
@@ -482,7 +491,11 @@ fn model_from_session(session: &DesktopProjectSession) -> ProjectExplorerModel {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StoredExplorerViewState {
+    format_generation: String,
+    schema_id: String,
+    schema_version: u32,
     selected_key: Option<String>,
     expanded_keys: Vec<String>,
 }
@@ -499,7 +512,11 @@ fn view_state_target(
         .ok()?;
     let path = VirtualPath::new(
         StorageScheme::User,
-        format!("projects/{}/{}/explorer.json", project.as_raw(), app_key),
+        format!(
+            "cell-baseline-1/explorer/{}/{}/explorer.json",
+            project.as_raw(),
+            app_key
+        ),
     )
     .ok()?;
     Some((storage, path))
@@ -524,6 +541,82 @@ mod tests {
         );
         (temp, root)
     }
+    #[test]
+    fn explorer_state_current_codec_reopens_and_bad_headers_do_not_rewrite() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::User, temp.path())
+            .build()
+            .unwrap();
+        let path = VirtualPath::new(
+            StorageScheme::User,
+            "cell-baseline-1/explorer/test/explorer.json",
+        )
+        .unwrap();
+        let mut harness = ProjectExplorerHarness::from_startup(
+            "codec-test",
+            vec![],
+            DesktopProjectStartup::parse(None, None),
+        );
+        harness.view_state = Some((storage, path.clone()));
+        let state = TreeViewState {
+            selected_key: Some("project/test".into()),
+            expanded_keys: vec!["folder/test".into()],
+        };
+        harness.save_tree_state(&state).unwrap();
+        let restored = harness.restored_tree_state().unwrap();
+        assert_eq!(restored.selected_key, state.selected_key);
+        assert_eq!(restored.expanded_keys, state.expanded_keys);
+        let (storage, path) = harness.view_state.as_ref().unwrap();
+        let original: serde_json::Value =
+            serde_json::from_slice(&storage.read(path, &OperationContext::default()).unwrap())
+                .unwrap();
+        for field in ["format_generation", "schema_id", "schema_version"] {
+            let mut missing = original.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            let bytes = serde_json::to_vec(&missing).unwrap();
+            storage
+                .write_atomic(path, &bytes, &OperationContext::default())
+                .unwrap();
+            assert!(harness.restored_tree_state().is_none());
+            assert_eq!(
+                storage.read(path, &OperationContext::default()).unwrap(),
+                bytes
+            );
+        }
+        for (field, value) in [
+            ("format_generation", serde_json::json!("old")),
+            ("schema_id", serde_json::json!("cell.input_config")),
+            ("schema_version", serde_json::json!(2)),
+        ] {
+            let mut bad = original.clone();
+            bad[field] = value;
+            let bytes = serde_json::to_vec(&bad).unwrap();
+            storage
+                .write_atomic(path, &bytes, &OperationContext::default())
+                .unwrap();
+            assert!(harness.restored_tree_state().is_none());
+            assert_eq!(
+                storage.read(path, &OperationContext::default()).unwrap(),
+                bytes
+            );
+        }
+        harness.save_tree_state(&state).unwrap();
+        let (storage, path) = harness.view_state.take().unwrap();
+        drop(storage);
+        harness.view_state = Some((
+            DesktopFsStorage::builder()
+                .mount(StorageScheme::User, temp.path())
+                .build()
+                .unwrap(),
+            path,
+        ));
+        assert_eq!(
+            harness.restored_tree_state().unwrap().selected_key,
+            state.selected_key
+        );
+    }
+
     #[test]
     fn startup_read_only_opens_alongside_writer_and_rejects_mutation() {
         let (_temp, root) = fixture();

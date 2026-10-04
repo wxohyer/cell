@@ -1,5 +1,8 @@
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "support/current_project.rs"]
+mod current_project;
+
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 use cell_3d::{
@@ -1480,7 +1483,9 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
                 .await
                 .unwrap();
         assert_eq!(repository.catalog().project_id, project);
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root_path, catalog).await;
         let session = DesktopProjectSession::open(&root_path, ProjectAccessMode::Writable)
             .await
             .unwrap();

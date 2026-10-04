@@ -34,62 +34,10 @@ fn builtin_catalog_and_all_templates_have_unique_real_pin_and_kind_identities() 
     }
 }
 #[test]
-fn schema4_is_explicit_and_preserves_old_wire_and_stable_migration_slot() {
-    let mut ids = SequenceIdGenerator::new(100_110_000);
-    let asset = ids.generate();
-    let old = BlueprintProjectAdapter::public_interface_authoring()
-        .create_document(asset)
-        .unwrap();
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&old).unwrap()["schema_version"],
-        3
-    );
-    let adapter = BlueprintProjectAdapter::reuse_authoring();
-    assert_eq!(
-        adapter.create_document(asset).unwrap(),
-        adapter.create_document(asset).unwrap(),
-        "read-only default image must be deterministic"
-    );
-    let library = BlueprintLibraryProjectAdapter::new();
-    assert_eq!(
-        library.create_document(asset).unwrap(),
-        library.create_document(asset).unwrap()
-    );
-    let migrated = adapter.migrate_document(asset, &old).unwrap().unwrap();
-    let again = adapter.migrate_document(asset, &old).unwrap().unwrap();
-    assert_eq!(migrated.bytes, again.bytes);
-    let mut doc = decode_program(&migrated.bytes).unwrap();
-    let local = LocalVariableDeclaration {
-        id: ids.generate(),
-        name: "frame count".into(),
-        data_type: PinType::Integer,
-        default: AuthorValue::Integer(0),
-    };
-    doc.attachment.inline_definition_mut().unwrap().graphs[0]
-        .locals
-        .push(local);
-    let saved = encode_program(&doc).unwrap();
-    assert_eq!(decode_program(&saved).unwrap(), doc);
-    let mut legacy = decode_definition(&old).unwrap();
-    legacy.behavior.definition = doc.attachment.inline_definition().unwrap().clone();
-    assert!(
-        encode_definition(&legacy)
-            .unwrap_err()
-            .message
-            .contains("NeedsMigration")
-    );
-    assert_eq!(
-        BlueprintProjectAdapter::public_interface_authoring()
-            .encode_definition(&decode_definition(&old).unwrap())
-            .unwrap(),
-        old
-    );
-}
-#[test]
 fn lexical_author_commands_scope_refs_copy_and_reject_binding_defaults() {
     let mut ids = SequenceIdGenerator::new(100_210_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::reuse_authoring();
+    let adapter = BlueprintProjectAdapter::new();
     let bytes = adapter.create_document(asset).unwrap();
     let doc = decode_program(&bytes).unwrap();
     let definition = doc.attachment.source.definition_id();
@@ -157,7 +105,7 @@ fn lexical_author_commands_scope_refs_copy_and_reject_binding_defaults() {
 fn atomic_function_creation_retains_port_identity_during_rename() {
     let mut ids = SequenceIdGenerator::new(100_310_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::reuse_authoring();
+    let adapter = BlueprintProjectAdapter::new();
     let bytes = adapter.create_document(asset).unwrap();
     let doc = decode_program(&bytes).unwrap();
     let def = doc.attachment.source.definition_id();

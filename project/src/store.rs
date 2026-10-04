@@ -154,6 +154,45 @@ pub trait ProjectStoreProvider {
     ) -> ProjectStoreFuture<'_, ()>;
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredUserState {
+    format_generation: String,
+    schema_version: u32,
+    bytes: Vec<u8>,
+}
+fn encode_user_state(bytes: Vec<u8>) -> Result<Vec<u8>, ProjectStoreError> {
+    serde_json::to_vec(&StoredUserState {
+        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+        schema_version: 1,
+        bytes,
+    })
+    .map_err(|e| {
+        ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::InvalidRequest,
+            "encode user state",
+            e,
+        )
+    })
+}
+fn decode_user_state(bytes: &[u8]) -> Result<Vec<u8>, ProjectStoreError> {
+    let state: StoredUserState = serde_json::from_slice(bytes).map_err(|e| {
+        ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::InvalidRequest,
+            "read user state",
+            e,
+        )
+    })?;
+    if state.format_generation != db::CELL_FORMAT_GENERATION || state.schema_version != 1 {
+        return Err(ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::Unsupported,
+            "read user state",
+            "unsupported Cell format generation",
+        ));
+    }
+    Ok(state.bytes)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub type ProjectStoreProviderHandle = std::sync::Arc<dyn ProjectStoreProvider + Send + Sync>;
 
@@ -413,8 +452,7 @@ mod desktop {
                 )
             })?;
             drop(reopened);
-            // Only the new, unpublished workspace opts into the current settings format.
-            // Existing workspaces still require an explicit UpgradeProjectSettings command.
+            // Publish the complete current baseline before exposing this new workspace.
             let root_storage = DesktopFsStorage::builder()
                 .mount(StorageScheme::Project, staging.layout().root())
                 .build()
@@ -545,7 +583,7 @@ mod desktop {
                 let storage = self.user_state_storage()?;
                 let path = user_state_path(project, &key)?;
                 match storage.read(&path, &OperationContext::default()) {
-                    Ok(bytes) => Ok(Some(bytes)),
+                    Ok(bytes) => decode_user_state(&bytes).map(Some),
                     Err(StorageError::NotFound(_)) => Ok(None),
                     Err(error) => Err(ProjectStoreError::provider_with_code(
                         ProjectStoreErrorCode::StorageUnavailable,
@@ -565,6 +603,7 @@ mod desktop {
             let key = key.to_owned();
             Box::pin(async move {
                 let storage = self.user_state_storage()?;
+                let bytes = encode_user_state(bytes)?;
                 storage
                     .write_atomic(
                         &user_state_path(project, &key)?,
@@ -690,7 +729,7 @@ mod desktop {
     fn user_state_path(project: ProjectId, key: &str) -> Result<VirtualPath, ProjectStoreError> {
         VirtualPath::new(
             StorageScheme::User,
-            format!("projects/{}/{key}.json", project.as_raw()),
+            format!("cell-baseline-1/projects/{}/{key}.json", project.as_raw()),
         )
         .map_err(|error| {
             ProjectStoreError::provider_with_code(
@@ -902,7 +941,7 @@ mod web {
         ProjectBrowserQueryError, WebProjectError, WebProjectLeaseError, WebProjectSessionRegistry,
     };
 
-    const USER_STATE_DATABASE: &str = "cell-editor-user-state-v1";
+    const USER_STATE_DATABASE: &str = "cell-baseline-1-user-state";
 
     pub struct WebProjectStoreProvider {
         registry: WebProjectSessionRegistry,
@@ -1020,7 +1059,7 @@ mod web {
                     )
                     .await
                 {
-                    Ok(bytes) => Ok(Some(bytes)),
+                    Ok(bytes) => decode_user_state(&bytes).map(Some),
                     Err(StorageError::NotFound(_)) => Ok(None),
                     Err(error) => Err(ProjectStoreError::provider_with_code(
                         ProjectStoreErrorCode::StorageUnavailable,
@@ -1048,6 +1087,7 @@ mod web {
                             error,
                         )
                     })?;
+                let bytes = encode_user_state(bytes)?;
                 storage
                     .write_atomic_async(
                         &user_state_path(project, &key)?,
@@ -1069,7 +1109,7 @@ mod web {
     fn user_state_path(project: ProjectId, key: &str) -> Result<VirtualPath, ProjectStoreError> {
         VirtualPath::new(
             StorageScheme::User,
-            format!("projects/{}/{key}.json", project.as_raw()),
+            format!("cell-baseline-1/projects/{}/{key}.json", project.as_raw()),
         )
         .map_err(|error| {
             ProjectStoreError::provider_with_code(

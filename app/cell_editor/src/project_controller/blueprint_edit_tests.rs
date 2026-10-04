@@ -66,10 +66,8 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         assert!(result.error_code.is_none());
         settle(&mut controller);
     }
-    let graph_a = controller.blueprint_graph_target();
-    let blueprint_editor::GraphTarget::Definition { definition, .. } = graph_a else {
-        panic!("new author documents must use canonical graph identity")
-    };
+    let graph_a = controller.blueprint_graph_target().unwrap();
+    let blueprint_editor::GraphTarget::Definition { definition, .. } = graph_a;
     semantic(
         &mut controller,
         "blueprint.definition",
@@ -129,7 +127,7 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert_eq!(controller.blueprint_graph_target(), graph_b);
+    assert_eq!(controller.blueprint_graph_target(), Some(graph_b));
     controller.start_blueprint_refresh();
     settle(&mut controller);
     assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);
@@ -155,7 +153,7 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
             .nodes
             .is_empty()
     );
-    assert!(controller.select_blueprint_graph_target(old_key.3));
+    assert!(controller.select_blueprint_graph_target(old_key.3.unwrap()));
     controller.start_blueprint_refresh();
     settle(&mut controller);
     assert_eq!(
@@ -420,6 +418,14 @@ fn identity_bound_actions_reject_old_revision_and_other_asset() {
 #[test]
 fn switched_document_cancels_unpublished_command_and_busy_does_not_queue() {
     let (_temp, mut controller, asset) = fixture();
+    let original_nodes: Vec<_> = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .collect();
     let context = controller.blueprint_edit_context().unwrap();
     let gate = Arc::new(std::sync::Barrier::new(2));
     let worker_gate = gate.clone();
@@ -471,18 +477,29 @@ fn switched_document_cancels_unpublished_command_and_busy_does_not_queue() {
             .project_revision,
         context.project_revision
     );
-    assert!(
+    assert_eq!(
         controller
             .blueprint_snapshot()
             .unwrap()
             .document
             .nodes
-            .is_empty()
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        original_nodes
     );
 }
 #[test]
 fn readonly_project_rejects_blueprint_write_before_dispatch() {
     let (temp, mut controller, asset) = fixture();
+    let original_nodes: Vec<_> = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .collect();
     controller.close_document(asset);
     drop(controller);
     let mut controller = ProjectController::new();
@@ -509,13 +526,16 @@ fn readonly_project_rejects_blueprint_write_before_dispatch() {
         ))
     );
     assert!(!controller.has_pending_operation());
-    assert!(
+    assert_eq!(
         controller
             .blueprint_snapshot()
             .unwrap()
             .document
             .nodes
-            .is_empty()
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        original_nodes
     );
 }
 
@@ -529,6 +549,14 @@ fn edit(controller: &mut ProjectController, kind: BlueprintEditKind) {
 #[test]
 fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history() {
     let (_temp, mut controller, _) = fixture();
+    let original_nodes: Vec<_> = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .collect();
     let a = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     let b = create(&mut controller, blueprint_editor::NodeTemplate::Boolean);
     let revision = controller.blueprint_snapshot().unwrap().document_revision;
@@ -546,13 +574,16 @@ fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history(
         &mut controller,
         BlueprintEditKind::DeleteMany { nodes: vec![a, b] },
     );
-    assert!(
+    assert_eq!(
         controller
             .blueprint_snapshot()
             .unwrap()
             .document
             .nodes
-            .is_empty()
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        original_nodes
     );
     assert!(controller.blueprint_selected_nodes().is_empty());
     assert_eq!(
@@ -569,18 +600,21 @@ fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history(
             .document
             .nodes
             .len(),
-        2
+        original_nodes.len() + 2
     );
     let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
     assert!(result.error_code.is_none());
     settle(&mut controller);
-    assert!(
+    assert_eq!(
         controller
             .blueprint_snapshot()
             .unwrap()
             .document
             .nodes
-            .is_empty()
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        original_nodes
     );
 
     edit(
@@ -615,7 +649,7 @@ fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history(
             .document
             .nodes
             .len(),
-        4
+        original_nodes.len() + 4
     );
     let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
     assert!(result.error_code.is_none());
@@ -627,7 +661,7 @@ fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history(
             .document
             .nodes
             .len(),
-        2
+        original_nodes.len() + 2
     );
     assert!(pasted.iter().all(|node| {
         controller

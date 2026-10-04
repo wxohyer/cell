@@ -773,7 +773,7 @@ fn manifest_entry(name: &str, path: &str) -> serde_json::Value {
 }
 
 fn manifest_json(entries: Vec<serde_json::Value>, aliases: serde_json::Value) -> String {
-    serde_json::json!({"schema_version":1,"namespace":"test","icons":entries,"aliases":aliases})
+    serde_json::json!({"format_generation":"cell-baseline-1","schema_id":"cell.icon_pack","schema_version":1,"namespace":"test","icons":entries,"aliases":aliases})
         .to_string()
 }
 
@@ -1142,4 +1142,78 @@ fn intrinsic_non_square_svg_is_contained_without_changing_requested_slot() {
     assert_eq!(pixel(&image, 8, 1)[3], 0);
     assert_eq!(pixel(&image, 8, 8), [255, 0, 0, 255]);
     assert_eq!(pixel(&image, 8, 14)[3], 0);
+}
+
+#[test]
+fn manifest_baseline_headers_reject_before_resolving_any_source() {
+    let current: serde_json::Value =
+        serde_json::from_str(include_str!("../packs/test/manifest.json")).unwrap();
+    let mut invalids = Vec::new();
+    for field in ["format_generation", "schema_id", "schema_version"] {
+        let mut v = current.clone();
+        v.as_object_mut().unwrap().remove(field);
+        invalids.push(v);
+    }
+    for (field, value) in [
+        ("format_generation", serde_json::json!("old")),
+        ("schema_id", serde_json::json!("cell.material")),
+        ("schema_version", serde_json::json!(2)),
+    ] {
+        let mut v = current.clone();
+        v[field] = value;
+        invalids.push(v);
+    }
+    for invalid in invalids {
+        let reads = std::cell::Cell::new(0);
+        assert!(
+            IconPack::from_manifest(&invalid.to_string(), |_| {
+                reads.set(reads.get() + 1);
+                Err(IconError::Invalid(
+                    "must not resolve invalid manifest".into(),
+                ))
+            })
+            .is_err()
+        );
+        assert_eq!(reads.get(), 0);
+    }
+}
+
+#[cfg(feature = "builtin")]
+#[test]
+fn three_camera_controller_svgs_have_distinct_visible_16_and_24_rasters() {
+    let mut registry = IconRegistry::default();
+    registry
+        .register_pack(cell_icons::builtin::pack().unwrap())
+        .unwrap();
+    for size in [16, 24] {
+        let mut rasters = std::collections::HashSet::new();
+        for name in [
+            "cell/resources/camera-orbit",
+            "cell/resources/camera-planar",
+            "cell/resources/camera-fly",
+        ] {
+            let icon = registry.get(&key(name)).unwrap();
+            assert_eq!(icon.default_size, 24);
+            assert!(
+                icon.variants
+                    .iter()
+                    .any(|variant| variant.logical_size == 16)
+            );
+            let raster = registry
+                .prepare_raster(&key(name), size, size, size as u16)
+                .unwrap();
+            assert!(
+                raster
+                    .pixels
+                    .iter()
+                    .skip(3)
+                    .step_by(4)
+                    .any(|alpha| *alpha != 0)
+            );
+            assert!(
+                rasters.insert(raster.pixels.to_vec()),
+                "camera controller icons must remain visually distinct"
+            );
+        }
+    }
 }

@@ -47,7 +47,11 @@ fn canonical_v1_fixtures_roundtrip_and_validate_real_blocks() {
             fixture[..fixture.len() - 1]
         );
         let bytes = doc.encode().unwrap();
-        assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
+        assert!(
+            bytes.starts_with(
+                b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": "
+            )
+        );
         assert_eq!(bytes.last(), Some(&b'}'));
         assert_eq!(bytes, serde_json::to_vec_pretty(&doc).unwrap());
         let reopened = AssetDocument::decode(&bytes).unwrap();
@@ -86,7 +90,11 @@ fn resource_import_drafts_read_compact_and_emit_stable_pretty_json() {
         let decoded = ResourceImportDraft::decode(&compact).unwrap();
         assert_eq!(decoded, draft);
         let bytes = decoded.encode().unwrap();
-        assert!(bytes.starts_with(b"{\n  \"schema_id\": "));
+        assert!(
+            bytes.starts_with(
+                b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": "
+            )
+        );
         assert_eq!(bytes.last(), Some(&b'}'));
         assert_eq!(bytes, serde_json::to_vec_pretty(&draft).unwrap());
         let reopened = ResourceImportDraft::decode(&bytes).unwrap();
@@ -464,4 +472,33 @@ fn typed_bindings_remap_only_known_assets_and_preserve_external_pins() {
     assert!(doc.remap_assets(&map).is_err());
     doc.remap_assets(&Default::default()).unwrap();
     assert_eq!(doc.references()[0].0, pinned);
+}
+
+#[test]
+fn all_current_asset_envelopes_and_import_drafts_require_explicit_baseline_identity() {
+    for bytes in [MODEL, MATERIAL, TEXTURE] {
+        let original: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        for field in ["format_generation", "schema_id"] {
+            let mut missing = original.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(AssetDocument::decode(&serde_json::to_vec(&missing).unwrap()).is_err());
+            let mut wrong = original.clone();
+            wrong[field] = "old".into();
+            assert!(AssetDocument::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
+        }
+        assert_eq!(AssetDocument::decode(bytes).unwrap().schema_version, 1);
+    }
+    let AssetData::Model(model) = model().data else {
+        unreachable!()
+    };
+    let draft = ResourceImportDraft::new(ResourceDraftData::Model(model));
+    let original = serde_json::to_value(&draft).unwrap();
+    for version in [0, 2, 3, 4, 99] {
+        let mut invalid = original.clone();
+        invalid["schema_version"] = version.into();
+        assert!(ResourceImportDraft::decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+    let mut old = original;
+    old.as_object_mut().unwrap().remove("format_generation");
+    assert!(ResourceImportDraft::decode(&serde_json::to_vec(&old).unwrap()).is_err());
 }

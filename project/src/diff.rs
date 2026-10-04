@@ -44,7 +44,8 @@ pub enum ProjectChange {
     Semantic {
         asset: AssetId,
         diff: SemanticDiff,
-        /// Exact author versions. Missing on legacy/remote receipts requires a snapshot refresh.
+        /// Exact author versions when this change describes an in-memory author edit.
+        /// Saved-document changes without an author edge require a snapshot refresh.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before_author_revision: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

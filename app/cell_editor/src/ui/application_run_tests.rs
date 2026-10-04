@@ -30,7 +30,7 @@ fn ui_main() -> (tempfile::TempDir, CellEditor, db::AssetId, db::AssetId) {
             .document
             .as_ref()
             .unwrap()
-            .behavior
+            .attachment
             .is_none()
     );
     (temp, app, ui, other)

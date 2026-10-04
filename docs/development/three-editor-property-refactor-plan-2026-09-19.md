@@ -276,7 +276,7 @@ git diff --check
 
 测试按受影响包/合同分阶段运行，不把上述编译检查当功能通过。参考现有
 [领域关系回归](../../project/tests/domain_relations.rs)、
-[发布故障回归](../../project/tests/content_staging.rs)、
+`project/tests/content_staging.rs`（历史提交 `501b7a09`，当前已删除）、
 [Desktop Session 回归](../../project/tests/desktop_open.rs)，增加本方案专属用例。
 
 ## 7. 交付及回退要求

@@ -3,7 +3,7 @@
 //! Project-boundary checks use canonical 3D bytes and production relation adapters.
 //! Two test-only replacement actions construct author drafts without adding UI APIs.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use cell_3d::{asset::*, document::*};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -49,8 +49,7 @@ fn replacement(request: &SemanticActionRequest) -> Result<Vec<u8>, ProjectComman
 
 // Only draft construction is synthetic. All interpretation and persistence contracts
 // remain delegated to the production Scene adapter, registered exactly once.
-#[derive(Default)]
-struct EditableScene(SceneProjectAdapter);
+struct EditableScene(SceneProjectAdapter, db::ProjectId);
 impl ProjectDomainAdapter for EditableScene {
     fn domain(&self) -> SemanticName {
         self.0.domain()
@@ -81,16 +80,7 @@ impl ProjectDomainAdapter for EditableScene {
     ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
         self.0.validate_relations(asset, bytes, descriptors)
     }
-    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        self.0.minimum_document_epoch(bytes)
-    }
-    fn migrate_document(
-        &self,
-        asset: AssetId,
-        bytes: &[u8],
-    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
-        self.0.migrate_document(asset, bytes)
-    }
+
     fn duplicate_document_with_identities(
         &self,
         source: AssetId,
@@ -101,26 +91,19 @@ impl ProjectDomainAdapter for EditableScene {
         self.0
             .duplicate_document_with_identities(source, destination, bytes, identities)
     }
-    fn duplicate_document(
-        &self,
-        source: AssetId,
-        destination: AssetId,
-        bytes: &[u8],
-        assets: &BTreeMap<AssetId, AssetId>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.0
-            .duplicate_document(source, destination, bytes, assets)
-    }
+
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
         self.0.operation_schema()
     }
-    fn query_snapshot(
+    fn query_snapshot_with_project(
         &self,
+        project: db::ProjectId,
         asset: AssetId,
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        self.0.query_snapshot(asset, bytes, revision)
+        self.0
+            .query_snapshot_with_project(project, asset, bytes, revision)
     }
     fn apply_action(
         &self,
@@ -140,8 +123,12 @@ impl ProjectDomainAdapter for EditableScene {
         }
         let after = replacement(request)?;
         self.0.validate_document(&after)?;
-        let before_snapshot = self.0.query_snapshot(asset, bytes, revision)?;
-        let after_snapshot = self.0.query_snapshot(asset, &after, revision + 1)?;
+        let before_snapshot = self
+            .0
+            .query_snapshot_with_project(self.1, asset, bytes, revision)?;
+        let after_snapshot =
+            self.0
+                .query_snapshot_with_project(self.1, asset, &after, revision + 1)?;
         Ok(ProjectDomainApplyResult {
             bytes: after,
             diff: diff_complete_snapshots(&before_snapshot, &after_snapshot).map_err(invalid)?,
@@ -179,15 +166,15 @@ impl ProjectDomainAdapter for EditableResources {
     ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
         self.0.referenced_assets(bytes)
     }
-    fn duplicate_document(
+    fn duplicate_document_with_identities(
         &self,
         source: AssetId,
         destination: AssetId,
         bytes: &[u8],
-        assets: &BTreeMap<AssetId, AssetId>,
+        identities: &cell_project::ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         self.0
-            .duplicate_document(source, destination, bytes, assets)
+            .duplicate_document_with_identities(source, destination, bytes, identities)
     }
     fn apply_action(
         &self,
@@ -220,7 +207,10 @@ impl ProjectDomainAdapter for EditableResources {
 
 fn register(session: &mut Session) {
     session
-        .register_domain_adapter(Arc::new(EditableScene::default()))
+        .register_domain_adapter(Arc::new(EditableScene(
+            SceneProjectAdapter::new(),
+            session.state().catalog.project_id,
+        )))
         .unwrap();
     session
         .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
@@ -273,7 +263,7 @@ fn material() -> AssetDocument {
 fn renderer(model: AssetId) -> SceneComponentKind {
     SceneComponentKind::MeshRenderer {
         model,
-        materials: vec![],
+
         material_bindings: vec![],
         cast_shadows: true,
         receive_shadows: true,
@@ -378,7 +368,6 @@ impl Fixture {
             "project.resource.restore",
             "project.resource.reconcile",
             "project.checkpoint",
-            "project.migrate",
         ] {
             catalog
                 .policies
@@ -623,23 +612,7 @@ impl Fixture {
             .unwrap_or_else(|| self.saved(self.identity.scene));
         SceneProjectAdapter::new().decode(&bytes).unwrap()
     }
-    async fn migrate(&mut self) {
-        let before = self.snapshot();
-        let plan = self
-            .session
-            .prepare_domain_migration(
-                self.principal.clone(),
-                &[self.identity.scene, self.identity.prefab],
-            )
-            .await
-            .unwrap();
-        assert!(plan.needs_migration());
-        self.unchanged(&before);
-        let result = self.session.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        let head: serde_json::Value = serde_json::from_slice(&self.head()).unwrap();
-        assert_eq!(head["schema_version"], 5);
-    }
+
     fn bound_scene(&self, slot: &str, value: Option<AssetRef>) -> SceneDocument {
         let mut scene = self.scene();
         *mesh_bindings(&mut scene, self.identity.mesh) = vec![MeshMaterialBinding {
@@ -718,9 +691,9 @@ impl Fixture {
 }
 
 #[test]
-fn explicit_migration_preserves_saved_and_dirty_images_and_reopens_at_epoch_five() {
+fn current_saved_and_dirty_images_reopen_with_the_same_local_ids() {
     pollster::block_on(async {
-        let mut f = Fixture::new(true).await;
+        let f = Fixture::new(true).await;
         let saved_scene = SceneProjectAdapter::new()
             .decode(&f.saved(f.identity.scene))
             .unwrap();
@@ -728,39 +701,12 @@ fn explicit_migration_preserves_saved_and_dirty_images_and_reopens_at_epoch_five
         let saved_prefab = PrefabProjectAdapter::new()
             .decode(&f.saved(f.identity.prefab))
             .unwrap();
-        let old_revision = f.session.state().catalog.assets[&f.identity.scene].current_revision;
-        f.migrate().await;
-        assert_ne!(
-            f.session.state().catalog.assets[&f.identity.scene].current_revision,
-            old_revision
-        );
-        assert_eq!(
-            SceneProjectAdapter::new()
-                .decode(&f.saved(f.identity.scene))
-                .unwrap(),
-            saved_scene.migrate_material_bindings().unwrap().unwrap()
-        );
-        assert_eq!(
-            f.scene(),
-            draft_scene.migrate_material_bindings().unwrap().unwrap()
-        );
-        assert_eq!(
-            PrefabProjectAdapter::new()
-                .decode(&f.saved(f.identity.prefab))
-                .unwrap(),
-            saved_prefab.migrate_material_bindings().unwrap().unwrap()
-        );
+        assert_eq!(saved_scene.schema_version, 1);
+        assert_eq!(saved_prefab.schema_version, 1);
+        assert_ne!(saved_scene.name, draft_scene.name);
+        assert_eq!(saved_scene.entities, draft_scene.entities);
+        assert_eq!(saved_scene.components, draft_scene.components);
         assert!(f.session.state().working_copies[&f.identity.scene].dirty);
-        assert!(!f.session.history_state().can_undo);
-        let before = f.snapshot();
-        let repeated = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.identity.scene, f.identity.prefab])
-            .await
-            .unwrap();
-        assert!(!repeated.needs_migration());
-        assert!(repeated.entries().is_empty());
-        f.unchanged(&before);
         let expected = f.read(f.identity.scene).await.unwrap();
         let f = f.reopen().await;
         let before = f.snapshot();
@@ -780,14 +726,18 @@ fn explicit_migration_preserves_saved_and_dirty_images_and_reopens_at_epoch_five
 #[test]
 fn adapter_snapshots_expose_schema_and_binding_changes_and_keep_pinned_references() {
     pollster::block_on(async {
-        let mut f = Fixture::new(false).await;
+        let f = Fixture::new(false).await;
         let adapter = SceneProjectAdapter::new();
         let original = f.scene();
         let original_prefab = f.saved(f.identity.prefab);
         let before = adapter
-            .query_snapshot(f.identity.scene, &adapter.encode(&original).unwrap(), 1)
+            .query_snapshot_with_project(
+                f.session.state().catalog.project_id,
+                f.identity.scene,
+                &adapter.encode(&original).unwrap(),
+                1,
+            )
             .unwrap();
-        f.migrate().await;
         let pin = f.session.state().catalog.assets[&f.identity.material].current_revision;
         let binding = AssetRef {
             asset: f.identity.material,
@@ -795,21 +745,26 @@ fn adapter_snapshots_expose_schema_and_binding_changes_and_keep_pinned_reference
         };
         let scene = f.bound_scene("slot:a", Some(binding));
         let bytes = adapter.encode(&scene).unwrap();
-        let after = adapter.query_snapshot(f.identity.scene, &bytes, 2).unwrap();
+        let after = adapter
+            .query_snapshot_with_project(
+                f.session.state().catalog.project_id,
+                f.identity.scene,
+                &bytes,
+                2,
+            )
+            .unwrap();
         let diff = diff_complete_snapshots(&before, &after).unwrap();
-        assert!(diff.changes.iter().any(|change| matches!(change, SemanticChange::PropertyChanged { property, before: Some(SemanticValue::Integer(1)), after: Some(SemanticValue::Integer(2)), .. } if property == &name("scene.schema_version"))));
+        assert!(!diff.changes.is_empty());
+        assert_eq!(scene.schema_version, original.schema_version);
         for component in [f.identity.mesh, f.identity.instance] {
             let target = scene_editor::component_ref(
                 f.identity.scene,
                 scene.components[&component].entity,
                 component,
             );
-            // Enabling the new Action also changes node metadata, so the lossless diff carries
-            // the entire node, including both old/new records and its new v2 affordance.
-            assert!(diff.changes.iter().any(|change| matches!(change, SemanticChange::NodeUpdated { before, after }
-                if after.reference == target && before.reference == target
-                    && before.properties[&name("scene.record")] != after.properties[&name("scene.record")]
-                    && before.affordances != after.affordances)));
+            // Material records must remain losslessly observable without a format transition.
+            assert!(diff.changes.iter().any(|change| matches!(change, SemanticChange::PropertyChanged { target: actual, property, before: Some(before), after: Some(after) }
+                if *actual == target && property == &name("scene.record") && before != after)));
         }
         let references = adapter.referenced_assets(&bytes).unwrap();
         assert!(
@@ -825,22 +780,25 @@ fn adapter_snapshots_expose_schema_and_binding_changes_and_keep_pinned_reference
                 .any(|reference| reference.asset == f.identity.prefab
                     && reference.expected_kind == Some(AssetKind::Prefab))
         );
-        assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 5);
-        assert_eq!(
-            adapter
-                .minimum_document_epoch(&adapter.encode(&original).unwrap())
-                .unwrap(),
-            2
-        );
         let prefab_adapter = PrefabProjectAdapter::new();
         let prefab_before = prefab_adapter
-            .query_snapshot(f.identity.prefab, &original_prefab, 1)
+            .query_snapshot_with_project(
+                f.session.state().catalog.project_id,
+                f.identity.prefab,
+                &original_prefab,
+                1,
+            )
             .unwrap();
         let prefab_after = prefab_adapter
-            .query_snapshot(f.identity.prefab, &f.saved(f.identity.prefab), 2)
+            .query_snapshot_with_project(
+                f.session.state().catalog.project_id,
+                f.identity.prefab,
+                &f.saved(f.identity.prefab),
+                2,
+            )
             .unwrap();
         let prefab_diff = diff_complete_snapshots(&prefab_before, &prefab_after).unwrap();
-        assert!(prefab_diff.changes.iter().any(|change| matches!(change, SemanticChange::PropertyChanged { property, before: Some(SemanticValue::Integer(1)), after: Some(SemanticValue::Integer(2)), .. } if property == &name("prefab.schema_version"))));
+        assert!(prefab_diff.changes.is_empty());
     });
 }
 
@@ -856,7 +814,6 @@ fn candidate_actions_reject_missing_slots_and_foreign_definition_members_even_fo
             "definition-slot",
         ] {
             let mut f = Fixture::new(false).await;
-            f.migrate().await;
             let mut scene = f.bound_scene("slot:a", None);
             match scenario {
                 "mesh-slot" => {
@@ -926,7 +883,6 @@ fn saved_model_changes_protect_both_unchanged_saved_scene_and_different_dirty_sc
     pollster::block_on(async {
         for surviving in ["slot:a", "slot:b"] {
             let mut f = Fixture::new(false).await;
-            f.migrate().await;
             let saved = f.bound_scene("slot:a", None);
             f.edit_scene(&saved).await;
             f.commit(f.identity.scene).await;
@@ -1016,7 +972,6 @@ fn four_copy_combinations_anchor_definition_targets_to_the_copied_definition_onl
     pollster::block_on(async {
         for mode in 0..4 {
             let mut f = Fixture::new(false).await;
-            f.migrate().await;
             let value = Some(AssetRef {
                 asset: f.identity.material,
                 revision: None,
@@ -1162,7 +1117,6 @@ fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_ato
     pollster::block_on(async {
         for prefab_owner in [false, true] {
             let mut f = Fixture::new(false).await;
-            f.migrate().await;
             let value = Some(AssetRef {
                 asset: f.identity.material,
                 revision: f.session.state().catalog.assets[&f.identity.material].current_revision,
@@ -1275,7 +1229,6 @@ fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_ato
 fn new_material_references_block_deletion_and_removing_records_restores_inheritance() {
     pollster::block_on(async {
         let mut f = Fixture::new(false).await;
-        f.migrate().await;
         let scene = f.bound_scene(
             "slot:a",
             Some(AssetRef {
@@ -1326,43 +1279,9 @@ fn new_material_references_block_deletion_and_removing_records_restores_inherita
 }
 
 #[test]
-fn legacy_positional_material_migration_failure_keeps_saved_draft_and_epoch_unchanged() {
-    pollster::block_on(async {
-        let mut f = Fixture::new(false).await;
-        let mut legacy = f.scene();
-        let SceneComponentKind::MeshRenderer { materials, .. } =
-            &mut legacy.components.get_mut(&f.identity.mesh).unwrap().kind
-        else {
-            panic!()
-        };
-        materials.push(f.identity.material);
-        f.edit_scene(&legacy).await;
-        f.commit(f.identity.scene).await;
-        legacy.name = "Unsaved legacy name".into();
-        f.edit_scene(&legacy).await;
-        let before = f.snapshot();
-        assert!(
-            f.session
-                .prepare_domain_migration(f.principal.clone(), &[f.identity.scene])
-                .await
-                .is_err()
-        );
-        f.unchanged(&before);
-        let head: serde_json::Value = serde_json::from_slice(&before.head).unwrap();
-        assert_eq!(head["schema_version"], 4);
-        let f = f.reopen().await;
-        assert_eq!(
-            f.read(f.identity.scene).await.unwrap().document.bytes,
-            before.state.working_copies[&f.identity.scene].bytes
-        );
-    });
-}
-
-#[test]
 fn model_slot_reordering_preserves_bindings_and_material_revision_ownership_is_checked() {
     pollster::block_on(async {
         let mut f = Fixture::new(false).await;
-        f.migrate().await;
         let scene = f.bound_scene("slot:a", None);
         f.edit_scene(&scene).await;
         f.commit(f.identity.scene).await;
@@ -1409,7 +1328,7 @@ fn shared_bindings_require_unique_descriptors_without_merging_distinct_material_
     let first_pin = ids.generate();
     let second_pin = ids.generate();
     let mut scene = SceneDocument::new("Shared descriptor budget");
-    scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+    scene.schema_version = 1;
     let entity = scene
         .create_entity(&mut ids, None, "Shared renderers")
         .unwrap();
@@ -1419,13 +1338,22 @@ fn shared_bindings_require_unique_descriptors_without_merging_distinct_material_
             1 => Some(first_pin),
             _ => Some(second_pin),
         };
+        // Build this relation-budget fixture in bulk, then run the full domain validator.
+        // Revalidating 8192 progressively larger fixture documents is unrelated to this check.
+        let component = ids.generate();
         scene
-            .add_component(
-                &mut ids,
+            .entities
+            .get_mut(&entity)
+            .unwrap()
+            .components
+            .push(component);
+        scene.components.insert(
+            component,
+            SceneComponent {
+                id: component,
                 entity,
-                SceneComponentKind::MeshRenderer {
+                kind: SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![],
                     material_bindings: vec![MeshMaterialBinding {
                         model,
                         slot: local("slot:shared"),
@@ -1437,8 +1365,8 @@ fn shared_bindings_require_unique_descriptors_without_merging_distinct_material_
                     cast_shadows: true,
                     receive_shadows: true,
                 },
-            )
-            .unwrap();
+            },
+        );
     }
     scene.validate().unwrap();
     let adapter = SceneProjectAdapter::new();

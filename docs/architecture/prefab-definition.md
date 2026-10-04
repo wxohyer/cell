@@ -2,16 +2,16 @@
 
 当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
 Project Adapter、语义发现与编辑位于 [`scene_editor`](../../editor/scene/README.md)。
-默认 v1 格式和项目事务行为保留；显式迁移可采用[稳定材质绑定 v2](../../three_d/docs/material-bindings-v2.md)，
-需要项目 epoch 5。
+当前唯一格式为 `cell-baseline-1` / schema 1，采用[当前稳定材质绑定](../../three_d/docs/material-bindings.md)，
+完整格式身份与拒绝旧输入合同见[格式基线](format-baseline.md)。
 
 当前 `PrefabProjectAdapter` 独立支持 `AssetKind::Prefab`，`SceneProjectAdapter` 只支持 Scene。
 `cell_editor` 分别注册并路由两种领域，不将 Prefab 包装成可编辑的 Scene 格式。
 
 ## 格式与身份
 
-PrefabDocument 使用 `format: "cell.prefab"`、schema_version 1 或 2、固定 root 和内嵌 SceneDocument。
-内外版本必须相同，默认仍为 1；v2 绑定格式、无损迁移与复制映射见上述格式文档。
+PrefabDocument 使用必填 `format_generation: "cell-baseline-1"`、`schema_id: "cell.prefab"`、
+`schema_version: 1`、固定 root 和内嵌当前 SceneDocument。内外仅接受自己的完整当前身份。
 它必须保持同一个根 Entity；实体/组件沿用 Scene 类型化 ID 和校验内核。
 新文档根/Transform ID 从 AssetId 命名空间稳定派生，查询初始投影没有持久副作用。
 复制为目标资产重映射根、实体、组件及内部引用；保存基线和草稿共用映射。

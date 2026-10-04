@@ -16,7 +16,6 @@
   <EditToolbarButton id="scene-step-back" text="前一帧" icon-ref="cell/actions/step-over" on-click="scene-step-back"/>
   <EditToolbarButton id="scene-stop" text="停止预演" icon-ref="cell/actions/stop" on-click="scene-stop"/>
   <EditToolbarButton id="effect-import" text="导入特效" icon-ref="cell/actions/add" on-click="effect-import"/>
-  <EditToolbarButton id="effect-enable" text="升级特效格式" icon-ref="cell/navigation/refresh" on-click="effect-enable"/>
   <EditToolbarButton id="effect-bindings" text="特效绑定" icon-ref="cell/resources/model" on-click="effect-bindings"/>
   <Slider id="scene-timeline" min="0" max="1" value="0" width="180" height="28"/>
   <Label id="scene-time-label" text="0.000 s · 60fps"/>

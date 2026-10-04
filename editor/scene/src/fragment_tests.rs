@@ -1,7 +1,7 @@
 use super::*;
 use cell_3d::{
     asset::{AssetRef, LocalId},
-    document::{MeshMaterialBinding, PrefabMaterialBinding, PrefabOverride, SceneTransform},
+    document::{MeshMaterialBinding, PrefabMaterialBinding, SceneTransform},
 };
 use cell_id::SequenceIdGenerator;
 use cell_project::ProjectDomainAdapter;
@@ -69,7 +69,7 @@ impl Fixture {
         let project = ids.generate();
         let asset = ids.generate();
         let mut document = SceneDocument::new("Author scene");
-        document.schema_version = 2;
+
         let root = document.create_entity(&mut ids, None, "Root").unwrap();
         let child = document
             .create_entity(&mut ids, Some(root), "Child")
@@ -101,7 +101,7 @@ impl Fixture {
                 child,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: vec![],
+
                     material_bindings: vec![MeshMaterialBinding {
                         model,
                         slot: LocalId::new("body").unwrap(),
@@ -263,7 +263,6 @@ fn complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identi
         prefab: new_prefab,
         instance: new_instance,
         local_to_entity,
-        overrides,
         material_bindings,
         ..
     } = prefab(&f.document, instance)
@@ -273,7 +272,7 @@ fn complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identi
     assert_eq!(new_prefab, old_prefab);
     assert_ne!(new_instance, old_instance);
     assert_eq!(local_to_entity["root"], instance);
-    assert!(overrides.is_empty());
+
     assert_eq!(
         material_bindings, old_bindings,
         "definition IDs and exact material revisions are external stable identities"
@@ -296,50 +295,9 @@ fn complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identi
 }
 
 #[test]
-fn legacy_prefab_overrides_remap_internal_entity_values_without_losing_other_fields() {
-    let mut f = Fixture::new(false);
-    f.document.schema_version = 1;
-    for component in f.document.components.values_mut() {
-        match &mut component.kind {
-            SceneComponentKind::MeshRenderer {
-                material_bindings, ..
-            } => material_bindings.clear(),
-            SceneComponentKind::PrefabInstance {
-                overrides,
-                material_bindings,
-                ..
-            } => {
-                material_bindings.clear();
-                overrides.push(PrefabOverride {
-                    local_key: "root".into(),
-                    property_path: "target".into(),
-                    value: SceneValue::Entity(f.child),
-                });
-            }
-            _ => {}
-        }
-    }
-    f.document.validate().unwrap();
-    let root = duplicate_scene_entities(&mut f.document, &[f.root], &mut f.ids).unwrap()[0];
-    let child = f.document.entities[&root].children[0];
-    let instance = f.document.entities[&child].children[0];
-    let SceneComponentKind::PrefabInstance { overrides, .. } = prefab(&f.document, instance) else {
-        unreachable!()
-    };
-    assert_eq!(
-        overrides,
-        &[PrefabOverride {
-            local_key: "root".into(),
-            property_path: "target".into(),
-            value: SceneValue::Entity(child)
-        }]
-    );
-}
-
-#[test]
 fn gaussian_component_survives_duplicate_and_cross_scene_fragment_paste() {
     let mut f = Fixture::new(false);
-    f.document = f.document.migrate_gaussian().unwrap().unwrap();
+    f.document = f.document;
     let source = f.ids.generate::<AssetId>();
     f.document
         .add_component(
@@ -361,10 +319,7 @@ fn gaussian_component_survives_duplicate_and_cross_scene_fragment_paste() {
 
     let payload = copy_scene_fragment(f.project, f.asset, &f.document, &[f.child]).unwrap();
     let destination_asset = f.ids.generate();
-    let mut destination = SceneDocument::new("Destination")
-        .migrate_gaussian()
-        .unwrap()
-        .unwrap();
+    let mut destination = SceneDocument::new("Destination");
     let pasted = paste_scene_fragment(
         &mut destination,
         destination_asset,
@@ -400,7 +355,7 @@ fn immutable_copy_survives_source_deletion_and_cross_scene_paste_has_fresh_roots
     assert!(f.document.entities.is_empty());
     let destination_asset = f.ids.generate();
     let mut destination = SceneDocument::new("Destination");
-    destination.schema_version = 2;
+
     let roots = paste_scene_fragment(
         &mut destination,
         destination_asset,
@@ -458,12 +413,12 @@ fn cross_scene_external_references_schema_and_invalid_fragment_reject_without_pa
         );
         assert_eq!(destination, before);
     }
-    destination.schema_version = 1;
+    destination.format_generation = "old-generation".into();
     let before = destination.clone();
     assert!(paste_scene_fragment(&mut destination, f.asset, &payload, None, &mut f.ids).is_err());
     assert_eq!(
         destination, before,
-        "schema mismatch never implicitly migrates a document"
+        "a foreign baseline is rejected atomically"
     );
 }
 

@@ -8,7 +8,8 @@
 调用方可查询 requested、actual、demand 与 reasons。缺少的 Feature 必须降级并报告，不能以枚举或请求值
 宣称已实现。当前 FlatColor 与[单主方向光阴影](directional-shadows.md)已实现，Bloom 仍受能力标记限制。
 阴影实际生效状态还取决于主光、cast/receive 和视图预算，可查询 `view.shadow_status()`。
-`legacy_request` 保留 BaseColor、Scene、MaterialPreview 的直接光设置，IBL 仍显式 opt-in。
+所有调用方直接提供 `DisplayRequest`；原 ShadingSettings/studio 转换入口及其迁移测试已删除。
+UnlitTextured、SceneLit 与 FlatColor 的直接光、IBL 和阴影由当前请求独立表达。
 `apply_to_view` 只应用已支持的着色/直接光/工作室配置，不修改作者 Material。
 
 资源需求是显示派生合同，不替代完整 descriptor/身份验证。透明轮廓有必要的 alpha 例外。

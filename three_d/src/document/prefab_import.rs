@@ -13,16 +13,18 @@ const MAX_ANIMATION_BINDINGS: u32 = 256;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabImportDraft {
+    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub name: String,
-    /// Numbered import bindings resolved in source animation order. V1 omits this field.
+    /// Numbered import bindings resolved in source animation order. Zero omits the field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub animation_count: u32,
 }
 impl PrefabImportDraft {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
+            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.prefab_import".into(),
             schema_version: 1,
             name: name.into(),
@@ -31,15 +33,13 @@ impl PrefabImportDraft {
     }
     pub fn new_animated(name: impl Into<String>, animation_count: usize) -> AssetResult<Self> {
         let animation_count = u32::try_from(animation_count).map_err(|_| AssetError::Budget)?;
-        let mut draft = Self {
+        let draft = Self {
+            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.prefab_import".into(),
-            schema_version: 2,
+            schema_version: crate::CURRENT_SCHEMA_VERSION,
             name: name.into(),
             animation_count,
         };
-        if animation_count == 0 {
-            draft.schema_version = 1;
-        }
         draft.validate()?;
         Ok(draft)
     }
@@ -47,13 +47,13 @@ impl PrefabImportDraft {
         format!("{PREFAB_ANIMATION_BINDING_PREFIX}{index:04}")
     }
     pub fn validate(&self) -> AssetResult<()> {
-        if self.schema_id != "cell.prefab_import" || !matches!(self.schema_version, 1 | 2) {
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_id != "cell.prefab_import"
+            || self.schema_version != crate::CURRENT_SCHEMA_VERSION
+        {
             return Err(AssetError::Unsupported);
         }
-        if (self.schema_version == 1 && self.animation_count != 0)
-            || (self.schema_version == 2
-                && !(1..=MAX_ANIMATION_BINDINGS).contains(&self.animation_count))
-        {
+        if self.animation_count > MAX_ANIMATION_BINDINGS {
             return Err(AssetError::Invalid("Prefab draft animation bindings"));
         }
         if self.name.trim().is_empty()
@@ -87,22 +87,14 @@ impl PrefabImportDraft {
     ) -> AssetResult<PrefabDocument> {
         self.validate()?;
         if bindings.len() != self.animation_count as usize + 1 {
-            return Err(AssetError::Invalid(if self.schema_version == 1 {
-                "Prefab draft requires one Model binding"
-            } else {
-                "Prefab draft binding count"
-            }));
+            return Err(AssetError::Invalid("Prefab draft binding count"));
         }
         let model = bindings
             .get(PREFAB_MODEL_BINDING)
             .ok_or(AssetError::Invalid("Prefab draft Model binding"))?;
         // Scene/Prefab stores AssetId references. Never silently discard an explicit revision pin.
         if model.revision.is_some() {
-            return Err(AssetError::Invalid(if self.schema_version == 1 {
-                "Prefab v1 cannot encode a pinned Model binding"
-            } else {
-                "Prefab cannot encode pinned bindings"
-            }));
+            return Err(AssetError::Invalid("Prefab cannot encode pinned bindings"));
         }
         if model.asset == asset {
             return Err(AssetError::Invalid("Prefab cannot be its own Model"));
@@ -143,7 +135,6 @@ impl PrefabImportDraft {
                     entity: prefab.root,
                     kind: SceneComponentKind::MeshRenderer {
                         model: model.asset,
-                        materials: Vec::new(),
                         material_bindings: Vec::new(),
                         cast_shadows: true,
                         receive_shadows: true,

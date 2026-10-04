@@ -16,7 +16,6 @@ fn hierarchy_graph_context(context: BlueprintEditContext) -> HierarchyContext {
         project_revision: context.project_revision,
         document_revision: context.document_revision,
         subdocument: match context.graph {
-            blueprint_editor::GraphTarget::LegacyMain => None,
             blueprint_editor::GraphTarget::Definition { definition, graph } => {
                 Some((definition.into_raw(), graph.into_raw()))
             }
@@ -107,8 +106,7 @@ impl CellEditor {
                 let slot = document
                     .attachment
                     .as_ref()
-                    .map(|attachment| &attachment.slot)
-                    .or_else(|| document.behavior.as_ref().map(|behavior| &behavior.slot));
+                    .map(|attachment| &attachment.slot);
                 if let Some(slot) = slot
                     && let Some(graph) = self.project_controller.blueprint_snapshot()
                 {
@@ -157,7 +155,6 @@ impl CellEditor {
                 .attachment
                 .as_ref()
                 .map(|attachment| &attachment.slot)
-                .or_else(|| document.behavior.as_ref().map(|behavior| &behavior.slot))
         {
             let context = BlueprintEditContext {
                 project: graph.project,
@@ -343,10 +340,7 @@ impl CellEditor {
                     return Err("此节点不是控件引用".into());
                 }
                 let blueprint_editor::GraphTarget::Definition { definition, .. } =
-                    request.context.graph
-                else {
-                    return Err("旧图需要先显式升级内嵌蓝图格式".into());
-                };
+                    request.context.graph;
                 let operation = if request.operation == WidgetGetterOperation::Value {
                     "ui.get_value"
                 } else {

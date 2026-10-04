@@ -422,7 +422,7 @@ impl Fixture {
         let current = ids.generate();
         let unsupported = ids.generate();
         let mut scene = SceneDocument::new("Saved root");
-        scene.schema_version = 6;
+
         let mut definition = BlueprintDefinition::new(ids.generate());
         let mut slot = BehaviorSlot::default();
         for (name, pin) in [("Historical", Some(old)), ("Floating", None)] {
@@ -441,14 +441,17 @@ impl Fixture {
                 },
             );
         }
-        scene.behavior = Some(EmbeddedBehavior { definition, slot });
-        let adapter = scene_editor::SceneProjectAdapter::new_behavior();
+        scene.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+            ids.generate(),
+            EmbeddedBehavior { definition, slot },
+        ));
+        let adapter = scene_editor::SceneProjectAdapter::new();
         let saved = adapter.encode(&scene).unwrap();
         scene.name = "Confirmed dirty root".into();
         let draft = adapter.encode(&scene).unwrap();
         let dep = |name: &str| {
-            let mut s = SceneDocument::new(name);
-            s.schema_version = 6;
+            let s = SceneDocument::new(name);
+
             adapter.encode(&s).unwrap()
         };
         let dep_old = dep("Historical dependency");
@@ -459,7 +462,6 @@ impl Fixture {
         for capability in [
             "project.view",
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.domain.edit",
             "project.domain.commit",
@@ -555,14 +557,7 @@ impl Fixture {
                 ],
             })
             .unwrap();
-        let migration = authority
-            .prepare_domain_migration(principal.clone(), &[root, dependency])
-            .await
-            .unwrap();
-        assert_eq!(
-            authority.apply_domain_migration(migration).await.status,
-            ProjectCommandStatus::Applied
-        );
+
         Self {
             port: Port {
                 authority: Rc::new(RefCell::new(authority)),
@@ -634,7 +629,7 @@ fn accepted_memory_body_is_frozen_without_publishing_or_mutating_the_author_base
             .await
             .unwrap();
         assert_eq!(frozen.author_cursor, cursor);
-        let scene = scene_editor::SceneProjectAdapter::new_behavior()
+        let scene = scene_editor::SceneProjectAdapter::new()
             .decode(&frozen.assets[&frozen.root].bytes)
             .unwrap();
         assert!(
@@ -696,14 +691,14 @@ fn saved_floating_dependency_uses_current_published_revision_not_first_historica
         assert_eq!(&**frozen.assets[&frozen.root].bytes, &f.saved);
         assert!(!frozen.assets[&frozen.root].dirty);
         assert!(
-            scene_editor::SceneProjectAdapter::new_behavior()
+            scene_editor::SceneProjectAdapter::new()
                 .decode(&frozen.assets[&old].bytes)
                 .unwrap()
                 .name
                 .contains("Historical")
         );
         assert!(
-            scene_editor::SceneProjectAdapter::new_behavior()
+            scene_editor::SceneProjectAdapter::new()
                 .decode(&frozen.assets[&current].bytes)
                 .unwrap()
                 .name
@@ -735,7 +730,7 @@ fn confirmed_author_reads_complete_dirty_dependency_closure_without_publishing()
         assert_eq!(frozen.floating[&f.dependency], key);
         assert!(frozen.assets[&key].dirty);
         assert!(
-            scene_editor::SceneProjectAdapter::new_behavior()
+            scene_editor::SceneProjectAdapter::new()
                 .decode(&frozen.assets[&key].bytes)
                 .unwrap()
                 .name
@@ -991,20 +986,27 @@ fn desktop_public_ports_freeze_save_reopen_and_readonly_without_changing_authori
         let root = temp.path().join("RunResolver.cell");
         let seed = 98_300_000;
         let project = SequenceIdGenerator::new(seed).generate();
-        let workspace =
+        let _workspace =
             db::ProjectWorkspace::create(&root, ProjectManifest::new(project, "RunResolver"))
                 .unwrap();
         let storage = cell_storage::DesktopFsStorage::builder()
-            .mount(
-                StorageScheme::Project,
-                workspace.layout().resource_storage_root(),
-            )
+            .mount(StorageScheme::Project, &root)
             .build()
             .unwrap();
         drop(
-            db::ResourceRepository::create(storage, SequenceIdGenerator::new(seed), "RunResolver")
-                .await
+            cell_project::ProjectResourceSession::create(
+                storage,
+                cell_project::ProjectResourceState::new(
+                    db::ResourceCatalog::new(project, "RunResolver"),
+                    Default::default(),
+                )
                 .unwrap(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(seed + 1),
+                Default::default(),
+            )
+            .await
+            .unwrap(),
         );
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
@@ -1015,25 +1017,11 @@ fn desktop_public_ports_freeze_save_reopen_and_readonly_without_changing_authori
         };
         ProjectSessionAdapterPort::register_domain_adapter(
             &session,
-            Arc::new(scene_editor::SceneProjectAdapter::new_behavior()),
+            Arc::new(scene_editor::SceneProjectAdapter::new()),
         )
         .unwrap();
         ProjectSessionAdapterPort::register_entrypoint_policy(&session, policy.clone()).unwrap();
-        let migration = ProjectSessionCommandPort::prepare_domain_migration(
-            &session,
-            vec![],
-            "新项目格式屏障".into(),
-            session.revision(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            ProjectSessionCommandPort::apply_domain_migration(&session, migration)
-                .await
-                .unwrap()
-                .status,
-            ProjectCommandStatus::Applied
-        );
+
         let create = ProjectSessionCommandPort::prepare_command(
             &session,
             ProjectCommand::CreateAsset {
@@ -1183,7 +1171,7 @@ fn desktop_public_ports_freeze_save_reopen_and_readonly_without_changing_authori
             .unwrap();
         ProjectSessionAdapterPort::register_domain_adapter(
             &reopened,
-            Arc::new(scene_editor::SceneProjectAdapter::new_behavior()),
+            Arc::new(scene_editor::SceneProjectAdapter::new()),
         )
         .unwrap();
         ProjectSessionAdapterPort::register_entrypoint_policy(&reopened, policy).unwrap();

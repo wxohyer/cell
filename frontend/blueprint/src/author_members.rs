@@ -31,7 +31,6 @@ impl DeclarationContext {
             definition,
             graph: match context.graph {
                 GraphTarget::Definition { graph, .. } => Some(graph),
-                GraphTarget::LegacyMain => None,
             },
             project_revision: context.project_revision,
             document_revision: context.document_revision,
@@ -1310,7 +1309,7 @@ mod tests {
         SequenceIdGenerator,
     ) {
         let mut ids = SequenceIdGenerator::new(9900100);
-        let adapter = BlueprintProjectAdapter::reuse_authoring();
+        let adapter = BlueprintProjectAdapter::new();
         let asset = ids.generate();
         let bytes = adapter.create_document(asset).unwrap();
         let doc = decode_program(&bytes).unwrap();

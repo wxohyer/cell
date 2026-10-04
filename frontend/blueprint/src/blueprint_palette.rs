@@ -566,15 +566,9 @@ impl Row {
             painted: 0,
         }
     }
-    fn needs_migration(&self) -> bool {
-        self.template.requires_definition_context()
-            && self.state.borrow().context.is_some_and(|context| {
-                matches!(context.graph, blueprint_editor::GraphTarget::LegacyMain)
-            })
-    }
     fn intent(&self) -> Option<PaletteDrop> {
         let s = self.state.borrow();
-        if !s.writable || self.needs_migration() {
+        if !s.writable {
             return None;
         }
         let context = s.context?;
@@ -669,27 +663,15 @@ impl Widget for Row {
     fn semantics(&self) -> eui::WidgetSemantics {
         eui::WidgetSemantics {
             role: eui::SemanticsRole::Button,
-            label: Some(if self.needs_migration() {
-                format!("添加 {}（需要升级项目格式）", self.template.title())
-            } else {
-                format!("添加 {}", self.template.title())
-            }),
-            read_only: !self.state.borrow().writable || self.needs_migration(),
+            label: Some(format!("添加 {}", self.template.title())),
+            read_only: !self.state.borrow().writable,
             ..Default::default()
         }
     }
     fn render(&self, r: &mut Renderer) {
         r.push_clip(self.bounds);
         let (icon, tint) = icon(self.template);
-        r.draw_icon(
-            &icon,
-            self.icon_rect(),
-            if self.needs_migration() {
-                muted()
-            } else {
-                tint
-            },
-        );
+        r.draw_icon(&icon, self.icon_rect(), tint);
         r.push_clip(Rect::from_min_max(
             self.bounds.min,
             Vec2::new(
@@ -699,16 +681,8 @@ impl Widget for Row {
         ));
         r.draw_text(
             self.bounds.min + Vec2::new(42., 9.),
-            &if self.needs_migration() {
-                format!("{}（需升级）", self.template.title())
-            } else {
-                self.template.title().to_owned()
-            },
-            if self.needs_migration() {
-                muted()
-            } else {
-                Color32::from_rgb(205, 213, 225)
-            },
+            self.template.title(),
+            Color32::from_rgb(205, 213, 225),
             12.,
             None,
         );
@@ -798,7 +772,7 @@ mod tests {
     use eui::PointerEventKind;
     fn context() -> (BlueprintEditContext, CanvasGeometry) {
         let context = BlueprintEditContext {
-            graph: blueprint_editor::GraphTarget::LegacyMain,
+            graph: crate::test_support::current_graph(&blueprint_editor::BlueprintEditor::new()),
             project: cell_id::SystemIdGenerator.generate(),
             asset: cell_id::SystemIdGenerator.generate(),
             project_revision: cell_project::ProjectRevision::new(1),
@@ -817,7 +791,7 @@ mod tests {
         )
     }
     #[test]
-    fn runtime_palette_requires_declared_graph_context_without_disabling_legacy_nodes() {
+    fn every_palette_template_uses_current_declared_graph_and_write_gate() {
         let palette = BlueprintPalette::new();
         let (context, geometry) = context();
         {
@@ -826,29 +800,15 @@ mod tests {
             state.geometry = Some(geometry);
             state.writable = true;
         }
-        let runtime = Row::new(NodeTemplate::GetVariable, palette.state.clone());
-        assert!(runtime.intent().is_none());
-        assert!(runtime.semantics().read_only);
-        assert!(runtime.semantics().label.unwrap().contains("升级"));
-        assert!(
-            Row::new(NodeTemplate::Float, palette.state.clone())
-                .intent()
-                .is_some()
-        );
-        let mut declared = context;
-        declared.graph = blueprint_editor::GraphTarget::Definition {
-            definition: cell_id::SystemIdGenerator.generate(),
-            graph: cell_id::SystemIdGenerator.generate(),
-        };
-        let mut geometry = geometry;
-        geometry.context = declared;
-        {
-            let mut state = palette.state.borrow_mut();
-            state.context = Some(declared);
-            state.geometry = Some(geometry);
+        for template in NodeTemplate::ALL {
+            let row = Row::new(template, palette.state.clone());
+            assert_eq!(row.intent().unwrap().context, context);
+            assert!(!row.semantics().read_only);
         }
-        assert!(!runtime.semantics().read_only);
-        assert_eq!(runtime.intent().unwrap().context, declared);
+        palette.state.borrow_mut().writable = false;
+        let row = Row::new(NodeTemplate::GetVariable, palette.state.clone());
+        assert!(row.intent().is_none());
+        assert!(row.semantics().read_only);
     }
 
     #[test]

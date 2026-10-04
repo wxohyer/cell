@@ -44,7 +44,7 @@ PrincipalContext）获取同一读取路径的作者正文。该入口保留权�
 ProjectPreparedCommand，其 `preview()` 可序列化查看 command_id、版本、影响资产和完整变化。
 `apply_prepared(plan)` 消费计划，重查当前权限、租约、Head/状态和 Adapter 注册；不重新执行领域
 Action 或重新分配对象身份。修改原始 command 不改变已准备计划。冲突后需要重新查询和准备。
-普通 Undo/Redo 经同一会话执行；Checkpoint、格式迁移等专门操作有各自准备契约，不伪装成普通计划。
+普通 Undo/Redo 经同一会话执行；Checkpoint 等专门操作有各自准备契约，不伪装成普通计划。
 
 桌面操作保持写租约，并同步 watcher 的精确发布回执。Web 操作取走会话资源的所有权，
 await 期间其它操作返回 Busy；不持有 RefCell 借用。中途丢弃写操作 Future 后标记恢复门禁。

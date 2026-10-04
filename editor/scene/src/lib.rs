@@ -2,6 +2,7 @@
 
 mod attachment;
 mod behavior;
+mod camera_controller_editing;
 mod discovery;
 mod material_bindings;
 mod material_editing;

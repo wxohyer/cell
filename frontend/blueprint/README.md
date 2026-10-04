@@ -57,8 +57,8 @@ UI behavior testing belongs to the Host and runs the complete current UI continu
 ## Graph identity
 
 The Host supplies `BlueprintEditContext.graph: GraphTarget` and the matching
-`BlueprintRunTarget.graph`. `LegacyMain` is the explicit old-document target;
-`Definition { definition, graph }` identifies a specific definition graph.
+`BlueprintRunTarget.graph`. The sole target,
+`Definition { definition, graph }`, identifies a specific owned definition graph.
 Canvas, Inspector rows, palette drops, pending edits and delayed execution retain
 that complete identity. A same-asset graph switch retires old input, geometry,
 zoom requests and presentation receipts; already dispatched Project results remain
@@ -74,7 +74,7 @@ the same key. No graph switch creates or rewrites an author definition.
 The node palette preserves the original 17 templates and groups. New templates follow
 `NodeTemplate::ALL` and the shared category registry; all 52 templates have canvas and
 hierarchy presentation. `Handle` and `Resource` Pin colors distinguish typed runtime
-values from the legacy `Object` string. Dynamic Pins come from the authored
+values from the existing `Object` string. Dynamic Pins come from the authored
 `dynamic_pins` signature, including owned labels, data types and `PortId`; the frontend
 never fills a node with a fixed set of `Any` ports. Declaration rebinding, stable Pin
 identity, connected-port rejection and node height belong to the shared author helper.
@@ -85,8 +85,8 @@ identity, connected-port rejection and node height belong to the shared author h
 image, then calls `BlueprintViews::set_author_metadata` after synchronizing the author
 snapshot and edit context. Metadata does not hold a second author document or history.
 Delayed metadata for another asset, definition, graph or revision cannot provide choices.
-Legacy graphs display a migration requirement for the new templates and cannot start a
-palette drop for them; their existing 17 nodes remain available.
+Every current palette template uses that graph identity and the same write gate.
+Pre-baseline documents are rejected by the owner codec rather than exposed as a second canvas format.
 
 Reference, host operation/version, conversion and comparison fields use the shared
 `inspector_schema` projection. Missing declaration metadata makes these fields read-only.
@@ -100,7 +100,7 @@ explicit rebind.
 The canvas inline editor remains for its scalar fields; runtime references use the
 retained Inspector instead of a UUID text popover.
 
-The legacy graph-trial runner remains compatible. Project `RunSession`, frozen input
+Graph trials use the current graph identity. Project `RunSession`, frozen input
 resolution and runtime instances are owned by the composition root and runtime crates;
 the frontend does not read a Widget to resolve execution state.
 
@@ -146,7 +146,7 @@ Library 声明使用真实 Definition 上下文，图为可选；零图资源仍
 
 作者颜色保持 `NodeProperty::Color([f32; 4])` 的原 JSON 表示，数值编辑不先量化为 HEX；
 8 位色板操作按所选颜色转换为归一化值。连接 Color 输出到 PrintString 的颜色输入使用
-原 Color 类型及 Pin 身份，不升级 schema/epoch。UI CSS 色编辑继续保留 HEX/token/none
+原 Color 类型及 Pin 身份。UI CSS 色编辑继续保留 HEX/token/none
 和原 8 位保存规则。
 
 ## 当前变量面板

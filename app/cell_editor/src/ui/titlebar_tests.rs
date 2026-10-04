@@ -73,7 +73,18 @@ fn create_node(app: &mut CellEditor, template: NodeTemplate) -> NodeId {
 }
 
 fn install_delayed_graph(app: &mut CellEditor) {
-    let begin = create_node(app, NodeTemplate::BeginPlay);
+    let begin = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .author_definition
+        .as_ref()
+        .unwrap()
+        .handlers
+        .iter()
+        .find(|handler| handler.host_event == "blueprint.ready")
+        .unwrap()
+        .entry;
     let delay = create_node(app, NodeTemplate::Delay);
     let print = create_node(app, NodeTemplate::PrintString);
     edit(
@@ -695,8 +706,6 @@ fn ui_field_input(app: &mut CellEditor, wanted: &str) -> WidgetId {
 fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
     use ui_editor_frontend::author_view::UiAuthorSurface;
     let (_temp, mut app, _) = fixture();
-    // Keep the legacy two-graph scenario to exercise cross-graph lease retirement.
-    app.project_controller.use_legacy_ui_authoring_for_test();
     let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
     open(&mut app, ui);
     let snapshot = app.project_controller.ui_snapshot().unwrap();
@@ -731,10 +740,7 @@ fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
         .project_controller
         .ui_ensure_event_handler(&second_intent);
     settle(&mut app, Some(outcome));
-    let second_graph = app
-        .project_controller
-        .ui_behavior_graph("ui.unmount", None)
-        .unwrap();
+    let second_graph = super::graph_navigation_tests::create_empty_graph(&mut app);
     app.project_controller.select_blueprint_graph_target(graph);
     app.refresh_scene_ui();
     settle(&mut app, None);
@@ -753,7 +759,7 @@ fn titlebar_ui_logic_navigation_is_view_only_and_retires_surface_zoom_leases() {
     assert_ne!(app.editor_titlebar.as_ref().unwrap().1, layout_owner);
     assert!(matches!(&app.editor_titlebar.as_ref().unwrap().1,
         crate::titlebar_toolbar::ToolbarOwner::Document { kind: EditorKind::Ui, graph: Some(graph), ui_surface: Some(UiAuthorSurface::Logic), .. }
-        if *graph == app.project_controller.blueprint_graph_target()));
+        if *graph == app.project_controller.blueprint_graph_target().unwrap()));
     let toolbar = app.editor_titlebar.as_ref().unwrap().0;
     assert!(
         app.declarative

@@ -97,7 +97,6 @@ impl SceneUi {
             MaterialDecision::Rejected => status("材质面板已改变或暂不可编辑，请重新选择"),
             MaterialDecision::SelectedSlot => status("已选择材质槽"),
             MaterialDecision::Unchanged => status("材质绑定未改变"),
-            MaterialDecision::EnableBindings => controller.scene_enable_material_bindings(),
             MaterialDecision::SetBinding(target, value) => {
                 controller.scene_set_material_binding(target, value)
             }

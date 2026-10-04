@@ -19,6 +19,12 @@ pub struct SceneExecutionView {
     gpu: Option<RuntimeGpu>,
     initialization_deferred: bool,
     camera_plan: Option<scene_view::scene_camera::RunCameraPlan>,
+    camera_plan_origin: Option<CameraPlanOrigin>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CameraPlanOrigin {
+    Explicit,
+    Session(SceneRunId),
 }
 struct RuntimeGpu {
     domain: Arc<render::DeviceResources>,
@@ -289,6 +295,7 @@ impl render::three_d::SceneRenderSource for CompositeResources<'_> {
 impl SceneExecutionView {
     pub fn set_camera_plan(&mut self, plan: scene_view::scene_camera::RunCameraPlan) {
         self.camera_plan = Some(plan);
+        self.camera_plan_origin = Some(CameraPlanOrigin::Explicit);
         if let Some(gpu) = &mut self.gpu {
             gpu.rendered = None;
         }
@@ -298,6 +305,10 @@ impl SceneExecutionView {
     }
     pub fn clear_camera_plan(&mut self) {
         self.camera_plan = None;
+        self.camera_plan_origin = None;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -374,20 +385,49 @@ impl SceneExecutionView {
         bounds: Rect,
         session: &SceneExecutionSession,
     ) -> Result<(), String> {
-        if self.camera_plan.is_none() {
-            if let Some(snapshot) = session.render_snapshot() {
-                let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(
-                    session.observer,
-                    bounds.size(),
-                )?;
-                self.set_camera_plan(scene_view::scene_camera::RunCameraPlan::from_source(
-                    &snapshot.source.scene,
-                    snapshot.projection,
-                    Some(seed),
-                )?);
-            }
-        }
+        self.ensure_session_camera_plan(session, bounds.size())?;
         self.encode_source(frame, image, bounds, session, session.observer)
+    }
+
+    /// The public Session facade owns an automatic plan for exactly one Run.
+    /// Device/target resets keep that frozen seed; an explicit Host plan has a separate owner.
+    fn ensure_session_camera_plan(
+        &mut self,
+        session: &SceneExecutionSession,
+        viewport: Vec2,
+    ) -> Result<(), String> {
+        if self.camera_plan_origin == Some(CameraPlanOrigin::Explicit) {
+            return Ok(());
+        }
+        let Some(snapshot) = session.render_snapshot() else {
+            self.clear_camera_plan();
+            return Ok(());
+        };
+        if self.camera_plan.is_some()
+            && self.camera_plan_origin == Some(CameraPlanOrigin::Session(snapshot.run))
+        {
+            return Ok(());
+        }
+        self.clear_camera_plan();
+        // A hidden viewport waits for its first actual size; it cannot capture a valid frustum.
+        if viewport.x <= 0. || viewport.y <= 0. {
+            return Ok(());
+        }
+        let seed = scene_view::scene_camera::EditorViewSnapshot::from_observer(
+            session.observer,
+            viewport,
+        )?;
+        let plan = scene_view::scene_camera::RunCameraPlan::from_source(
+            &snapshot.source.scene,
+            snapshot.projection,
+            Some(seed),
+        )?;
+        self.camera_plan = Some(plan);
+        self.camera_plan_origin = Some(CameraPlanOrigin::Session(snapshot.run));
+        if let Some(gpu) = &mut self.gpu {
+            gpu.rendered = None;
+        }
+        Ok(())
     }
 
     /// Encode only the supplied immutable runtime projection. Camera changes do

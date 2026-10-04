@@ -14,7 +14,7 @@ use std::sync::Arc;
 #[test]
 fn runtime_camera_uses_explicit_author_component_and_falls_back_without_main() {
     let mut ids = SystemIdGenerator;
-    let mut scene = SceneDocument::new_light_camera("camera");
+    let mut scene = SceneDocument::new("camera");
     let entity = scene.create_entity(&mut ids, None, "Main").unwrap();
     let component = scene
         .add_component(
@@ -163,7 +163,6 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let effect_version = version();
     let texture_version = version();
     let mut scene = SceneDocument::new("Small FX frame fixture");
-    scene.schema_version = 4;
     let entity = scene.create_entity(&mut ids, None, "Engine").unwrap();
     scene
         .set_transform(
@@ -239,7 +238,6 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model: model_version.asset,
-                    materials: vec![],
                     material_bindings: vec![],
                     cast_shadows: false,
                     receive_shadows: false,
@@ -745,13 +743,11 @@ fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
         .add_component(
             &mut ids,
             lamp,
-            SceneComponentKind::PunctualLight {
-                light: cell_3d::light::PunctualLight::Point {
-                    color_linear: [0.8, 0.5, 0.2],
-                    intensity_candela: 1.,
-                    range_meters: None,
-                },
-            },
+            SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                color_linear: [0.8, 0.5, 0.2],
+                intensity_candela: 1.,
+                range_meters: None,
+            }),
         )
         .unwrap();
     point_scene.projection = project_static_scene(
@@ -1624,7 +1620,7 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
     });
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut snapshot = fixture(false, false).snapshot;
-    snapshot.scene = SceneDocument::new_parametric("Generated runtime");
+    snapshot.scene = SceneDocument::new("Generated runtime");
     snapshot.resources = Default::default();
     snapshot.effects.clear();
     snapshot.effect_models.clear();
@@ -1829,4 +1825,135 @@ fn parametric_runtime_main_camera_produces_visible_pixels_without_author_changes
         })
         .unwrap();
     assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn one_public_view_rebinds_auto_plans_between_authored_and_fallback_runs_without_recapturing_same_run()
+ {
+    use scene_view::scene_camera::RunCameraPlan;
+    let mut view = SceneExecutionView::default();
+    let mut session = SceneExecutionSession::default();
+    let viewport = Vec2::new(600., 300.);
+    let mut authored_ids = Vec::new();
+    for main in [true, false, true, false] {
+        let mut f = fixture(false, false);
+        let mut ids = SystemIdGenerator;
+        if main {
+            let entity = f
+                .snapshot
+                .scene
+                .create_entity(&mut ids, None, "Main camera")
+                .unwrap();
+            let camera = f
+                .snapshot
+                .scene
+                .add_component(
+                    &mut ids,
+                    entity,
+                    SceneCamera::perspective_default().into_component(),
+                )
+                .unwrap();
+            f.snapshot.scene.set_main_camera(Some(camera)).unwrap();
+            f.snapshot.projection = project_static_scene(
+                &f.snapshot.scene,
+                &f.snapshot.resources,
+                Default::default(),
+                &|| false,
+            )
+            .unwrap();
+            authored_ids.push(camera);
+        }
+        let source = Arc::new(f.snapshot);
+        let author = source.scene.clone();
+        let observer = OrbitCamera::default();
+        let ticket = session
+            .start(SceneExecutionStart {
+                source: source.clone(),
+                observer,
+                options: Default::default(),
+            })
+            .unwrap();
+        session
+            .complete_preparation(ticket.run_id, Ok(source.clone()))
+            .unwrap();
+        view.ensure_session_camera_plan(&session, viewport).unwrap();
+        let plan = view.camera_plan().unwrap();
+        assert_eq!(
+            view.camera_plan_origin,
+            Some(CameraPlanOrigin::Session(ticket.run_id))
+        );
+        if main {
+            assert_eq!(plan, RunCameraPlan::Authored(*authored_ids.last().unwrap()));
+        } else {
+            assert!(matches!(plan, RunCameraPlan::EditorFallback(_)));
+        }
+        let snapshot = session.render_snapshot().unwrap();
+        plan.resolve_pose(
+            &source.scene,
+            snapshot.projection,
+            session.observer,
+            viewport,
+        )
+        .unwrap();
+        session.observer.rotate(Vec2::new(20., 10.)).unwrap();
+        view.clear();
+        view.ensure_session_camera_plan(&session, Vec2::new(900., 300.))
+            .unwrap();
+        assert_eq!(
+            view.camera_plan(),
+            Some(plan),
+            "GPU reset/resize never recaptures the current Run seed"
+        );
+        assert_eq!(source.scene, author);
+        session.stop();
+        view.clear();
+    }
+    assert_ne!(
+        authored_ids[0], authored_ids[1],
+        "independent Runs own independent author Camera identities"
+    );
+}
+
+#[test]
+fn device_reset_preserves_explicit_host_plan_and_clear_camera_plan_retires_its_owner() {
+    use scene_view::scene_camera::{EditorViewSnapshot, RunCameraPlan};
+    let mut view = SceneExecutionView::default();
+    let mut observer = OrbitCamera::default();
+    observer.rotate(Vec2::new(70., 30.)).unwrap();
+    let explicit = RunCameraPlan::EditorFallback(
+        EditorViewSnapshot::from_observer(observer, Vec2::new(400., 200.)).unwrap(),
+    );
+    view.set_camera_plan(explicit);
+    view.clear();
+    assert_eq!(view.camera_plan(), Some(explicit));
+    let mut session = SceneExecutionSession::default();
+    let source = Arc::new(fixture(false, false).snapshot);
+    let ticket = session
+        .start(SceneExecutionStart {
+            source: source.clone(),
+            observer: Default::default(),
+            options: Default::default(),
+        })
+        .unwrap();
+    session
+        .complete_preparation(ticket.run_id, Ok(source))
+        .unwrap();
+    view.ensure_session_camera_plan(&session, Vec2::new(400., 200.))
+        .unwrap();
+    assert_eq!(
+        view.camera_plan(),
+        Some(explicit),
+        "the public Session facade cannot overwrite a Host-owned plan"
+    );
+    assert_eq!(view.camera_plan_origin, Some(CameraPlanOrigin::Explicit));
+    view.clear_camera_plan();
+    assert_eq!(view.camera_plan(), None);
+    assert_eq!(view.camera_plan_origin, None);
+    view.ensure_session_camera_plan(&session, Vec2::new(400., 200.))
+        .unwrap();
+    assert_ne!(view.camera_plan(), Some(explicit));
+    assert_eq!(
+        view.camera_plan_origin,
+        Some(CameraPlanOrigin::Session(ticket.run_id))
+    );
 }

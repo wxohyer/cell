@@ -1,6 +1,9 @@
+#[path = "support/current.rs"]
+mod current;
 use blueprint::{CompiledBinding, FrozenResourceRef, ResourceKind, ResourceVersion, SourceOwner};
 use blueprint_editor::*;
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
+use current::*;
 use std::collections::BTreeMap;
 
 fn fixture() -> (
@@ -154,7 +157,7 @@ fn public_import_compilation_requires_exact_frozen_catalog_and_full_port_source_
     assert!(compile_program_with_interfaces(input(), &historical).is_err());
 }
 #[test]
-fn public_signature_semantic_roundtrip_strict_fields_private_ports_and_feature_floor() {
+fn public_signature_semantic_roundtrip_strict_fields_and_private_ports() {
     let (_, caller, _, _, _, _) = fixture();
     let signature = &caller.imports[0].signature;
     let value = public_interface::signature_value(signature);
@@ -180,7 +183,7 @@ fn public_signature_semantic_roundtrip_strict_fields_private_ports_and_feature_f
         bad.outputs[0].data_type = ty;
         assert!(bad.validate().is_err());
     }
-    assert_eq!(required_behavior_epoch(&caller), 10);
+
     let json = serde_json::to_value(&caller).unwrap();
     let mut unknown = json;
     unknown["imports"][0]["runtimeHandle"] = serde_json::json!(1);
@@ -495,7 +498,7 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
 }
 
 #[test]
-fn destroy_prefab_typed_spec_is_discoverable_compiles_and_requires_epoch_ten() {
+fn destroy_prefab_typed_spec_is_discoverable_and_compiles() {
     let mut ids = SequenceIdGenerator::new(9_600_000);
     let owner = SourceOwner {
         project: ids.next_raw(),
@@ -570,7 +573,7 @@ fn destroy_prefab_typed_spec_is_discoverable_compiles_and_requires_epoch_ten() {
     })
     .unwrap();
     assert!(program.required_specs.contains(spec));
-    assert_eq!(required_behavior_epoch(&d), 10);
+
     let export = ids.generate();
     d.interfaces.push(InterfaceDeclaration {
         id: export,
@@ -595,23 +598,18 @@ fn destroy_prefab_typed_spec_is_discoverable_compiles_and_requires_epoch_ten() {
         .is_err(),
         "structural close cannot be public synchronous callee"
     );
-    let doc = StandaloneBlueprintDocument {
-        schema_version: 3,
+    let doc = AuthorProgramFixture {
+        slot_id: cell_id::SystemIdGenerator.generate(),
+        schema_version: 1,
         behavior: EmbeddedBehavior::<cell_project::ProjectDomainAssetReference, NoLocalTarget> {
             definition: d,
             slot: BehaviorSlot::default(),
         },
         main_graph: graph,
-        legacy_view: None,
     };
-    let bytes = encode_definition(&doc).unwrap();
-    use cell_project::ProjectDomainAdapter;
-    assert_eq!(
-        BlueprintProjectAdapter::definition_authoring()
-            .minimum_document_epoch(&bytes)
-            .unwrap(),
-        10
-    );
+    let bytes = fixture_encode(&doc).unwrap();
+    assert_eq!(fixture_decode(&bytes).unwrap(), doc);
+
     let inventory = behavior::host_operation_inventory(&specs).unwrap();
     assert!(
         serde_json::to_string(&inventory)

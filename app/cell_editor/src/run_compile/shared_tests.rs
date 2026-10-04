@@ -63,7 +63,9 @@ fn endpoint_asset(
             BehaviorSource::Inline { definition }
         };
         blueprint_editor::encode_program(&BlueprintProgramDocument {
-            schema_version: 4,
+            format_generation: "cell-baseline-1".into(),
+            schema_id: blueprint_editor::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID.into(),
+            schema_version: 1,
             attachment: BehaviorAttachment {
                 slot_id,
                 source,
@@ -73,11 +75,10 @@ fn endpoint_asset(
                 },
             },
             main_graph,
-            legacy_view: None,
         })
         .unwrap()
     } else if kind == ResourceKind::Ui {
-        let adapter = ui_editor::UiProjectAdapter::composition_authoring();
+        let adapter = ui_editor::UiProjectAdapter::new();
         let mut document = adapter
             .decode_layout(&adapter.create_document(asset).unwrap())
             .unwrap();
@@ -93,7 +94,6 @@ fn endpoint_asset(
         } else {
             BehaviorSource::Inline { definition }
         };
-        document.behavior = None;
         document.attachment = Some(BehaviorAttachment {
             slot_id,
             source,
@@ -102,7 +102,7 @@ fn endpoint_asset(
                 ..Default::default()
             },
         });
-        assert_eq!(document.schema_version, 5);
+        assert_eq!(document.schema_version, 1);
         adapter.encode_layout(&document).unwrap()
     } else {
         let source = if let Some(library) = library {
@@ -139,18 +139,18 @@ fn endpoint_asset(
         };
         if kind == ResourceKind::Prefab {
             let mut document = cell_3d::document::PrefabDocument::new(asset, "endpoint");
-            document = document.migrate_reuse(slot_id).unwrap().unwrap();
+
             document.scene.attachment = Some(attachment);
-            assert_eq!(document.schema_version, 7);
-            scene_editor::PrefabProjectAdapter::reuse_authoring()
+            assert_eq!(document.schema_version, 1);
+            scene_editor::PrefabProjectAdapter::new()
                 .encode(&document)
                 .unwrap()
         } else {
             let mut document = cell_3d::document::SceneDocument::new("endpoint");
-            document = document.migrate_reuse(slot_id).unwrap().unwrap();
+
             document.attachment = Some(attachment);
-            assert_eq!(document.schema_version, 7);
-            scene_editor::SceneProjectAdapter::reuse_authoring()
+            assert_eq!(document.schema_version, 1);
+            scene_editor::SceneProjectAdapter::new()
                 .encode(&document)
                 .unwrap()
         }
@@ -205,7 +205,7 @@ fn import_fixture(kind: ResourceKind, shared: bool, self_import: bool) -> Import
         event: None,
     });
     let code_asset = library.unwrap_or(target);
-    let mut signature = blueprint_editor::public_interface_signature(
+    let mut signature = crate::run_compile::test_support::public_signature(
         &target_definition,
         QualifiedInterface {
             project: project.into_raw(),
@@ -296,7 +296,9 @@ fn import_fixture(kind: ResourceKind, shared: bool, self_import: bool) -> Import
                 .collect(),
         };
         let bytes = library_document::encode_library(&BlueprintLibraryDocument {
-            schema_version: 4,
+            format_generation: "cell-baseline-1".into(),
+            schema_id: "cell.blueprint_library".into(),
+            schema_version: 1,
             definition: target_definition,
             requirements,
         })
@@ -393,10 +395,40 @@ fn install_import_fixture(fixture: &ImportFixture) {
     );
 }
 #[test]
-fn ui5_public_import_uses_real_endpoint_binding_owner_through_prepare_and_instance_plan() {
+fn current_ui_public_import_uses_real_endpoint_binding_owner_through_prepare_and_instance_plan() {
     let fixture = ui_import_fixture();
     install_import_fixture(&fixture);
 }
+#[test]
+fn public_import_cache_requires_complete_declaration_source_without_guessing_owner() {
+    let fixture = ui_import_fixture();
+    let mut input = (*fixture.prepared.frozen).clone();
+    let adapter = ui_editor::UiProjectAdapter::new();
+    let mut document = adapter
+        .decode_layout(&input.assets[&fixture.caller].bytes)
+        .unwrap();
+    let signature = &mut document
+        .attachment
+        .as_mut()
+        .unwrap()
+        .inline_definition_mut()
+        .unwrap()
+        .imports[0]
+        .signature;
+    assert!(signature.declaration_source.is_some());
+    signature.declaration_source = None;
+    let asset = frozen_asset(
+        fixture.caller.asset,
+        AssetKind::Custom("ui".into()),
+        adapter.encode_layout(&document).unwrap(),
+    );
+    input.assets.insert(fixture.caller, asset);
+    let error = prepare_run(Arc::new(input), &blueprint::builtin_operation_specs())
+        .err()
+        .expect("missing exact declaration identity is rejected");
+    assert!(error.contains("缺少完整声明来源"), "{error}");
+}
+
 #[test]
 fn formal_public_import_matrix_keeps_host_endpoint_slot_and_library_code_separate() {
     for shared in [false, true] {
@@ -513,11 +545,11 @@ fn public_import_plan_rejects_foreign_identity_type_contract_and_slot_lease() {
 }
 
 #[test]
-fn ui5_self_and_prefab_imports_coexist_in_one_actual_binding_plan() {
+fn current_ui_self_and_prefab_imports_coexist_in_one_actual_binding_plan() {
     use cell_runtime::{NullHost, OwnerKind, RunSession};
     let fixture = import_fixture(ResourceKind::Prefab, false, false);
     let mut input = fixture.prepared.frozen.as_ref().clone();
-    let adapter = ui_editor::UiProjectAdapter::composition_authoring();
+    let adapter = ui_editor::UiProjectAdapter::new();
     let mut document = adapter
         .decode_layout(&input.assets[&fixture.caller].bytes)
         .unwrap();
@@ -546,7 +578,7 @@ fn ui5_self_and_prefab_imports_coexist_in_one_actual_binding_plan() {
         variable: Some(variable),
         event: None,
     });
-    let signature = blueprint_editor::public_interface_signature(
+    let signature = crate::run_compile::test_support::public_signature(
         definition,
         QualifiedInterface {
             project: input.project.into_raw(),
@@ -689,7 +721,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
         variable: Some(variable),
         event: None,
     });
-    let mut provider_signature = blueprint_editor::public_interface_signature(
+    let mut provider_signature = crate::run_compile::test_support::public_signature(
         &provider_definition,
         QualifiedInterface {
             project: project.into_raw(),
@@ -748,7 +780,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
         variable: Some(proxy_variable),
         event: None,
     });
-    let mut proxy_signature = blueprint_editor::public_interface_signature(
+    let mut proxy_signature = crate::run_compile::test_support::public_signature(
         &proxy_definition,
         QualifiedInterface {
             project: project.into_raw(),
@@ -873,7 +905,7 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
 fn public_import_resource_cycle_is_bounded_and_context_payload_budget_is_enforced() {
     let fixture = ui_import_fixture();
     let mut input = fixture.prepared.frozen.as_ref().clone();
-    let adapter = ui_editor::UiProjectAdapter::composition_authoring();
+    let adapter = ui_editor::UiProjectAdapter::new();
     let mut caller = adapter
         .decode_layout(&input.assets[&fixture.caller].bytes)
         .unwrap();
@@ -906,7 +938,7 @@ fn public_import_resource_cycle_is_bounded_and_context_payload_budget_is_enforce
         variable: Some(variable),
         event: None,
     });
-    let signature = blueprint_editor::public_interface_signature(
+    let signature = crate::run_compile::test_support::public_signature(
         definition,
         QualifiedInterface {
             project: input.project.into_raw(),
@@ -1036,7 +1068,7 @@ fn shared_code_endpoints_keep_distinct_host_resource_bindings_and_reject_code_su
         variable: Some(variable),
         event: None,
     });
-    let mut signature = blueprint_editor::public_interface_signature(
+    let mut signature = crate::run_compile::test_support::public_signature(
         &provider_definition,
         QualifiedInterface {
             project: input.project.into_raw(),
@@ -1085,7 +1117,9 @@ fn shared_code_endpoints_keep_distinct_host_resource_bindings_and_reject_code_su
     );
     input.assets.insert(code_key, asset);
     let provider_code = BlueprintLibraryDocument {
-        schema_version: 4,
+        format_generation: "cell-baseline-1".into(),
+        schema_id: "cell.blueprint_library".into(),
+        schema_version: 1,
         definition: provider_definition.clone(),
         requirements: LibraryRequirements {
             host_kind: LibraryHostKind::Ui,
@@ -1109,7 +1143,7 @@ fn shared_code_endpoints_keep_distinct_host_resource_bindings_and_reject_code_su
         );
         input.assets.insert(endpoint.key, endpoint);
     }
-    let adapter = ui_editor::UiProjectAdapter::composition_authoring();
+    let adapter = ui_editor::UiProjectAdapter::new();
     let mut document = adapter
         .decode_layout(&input.assets[&fixture.target].bytes)
         .unwrap();
@@ -1258,7 +1292,9 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
     });
     let definition_id = definition.id;
     let library = library_document::encode_library(&BlueprintLibraryDocument {
-        schema_version: 4,
+        format_generation: "cell-baseline-1".into(),
+        schema_id: "cell.blueprint_library".into(),
+        schema_version: 1,
         definition,
         requirements: LibraryRequirements {
             host_kind: LibraryHostKind::Ui,
@@ -1266,13 +1302,12 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
         },
     })
     .unwrap();
-    let adapter = ui_editor::UiProjectAdapter::composition_authoring();
+    let adapter = ui_editor::UiProjectAdapter::new();
     let mut assets = BTreeMap::new();
     for (asset, value) in [(a, 3), (b, 9)] {
         let mut document = adapter
             .decode_layout(&adapter.create_document(asset).unwrap())
             .unwrap();
-        document.behavior = None;
         document.attachment = Some(BehaviorAttachment {
             slot_id: ids.generate(),
             source: BehaviorSource::Shared {

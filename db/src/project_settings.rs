@@ -91,13 +91,12 @@ impl ProjectSettingsMetadata {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     #[test]
-    fn old_manifest_without_settings_fields_is_readable() {
+    fn current_manifest_optional_settings_have_business_defaults() {
         let mut ids = SequenceIdGenerator::new(83_000_000);
-        let original = crate::ProjectManifest::new(ids.generate(), "Legacy");
+        let original = crate::ProjectManifest::new(ids.generate(), "Current");
         let mut value = serde_json::to_value(&original).unwrap();
         for field in ["author", "description", "version", "icon"] {
             value.as_object_mut().unwrap().remove(field);

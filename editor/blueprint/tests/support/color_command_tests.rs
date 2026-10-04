@@ -13,7 +13,7 @@ fn color_and_vector_numeric_lists_are_atomic_typed_commands_and_preserve_saved_v
                 .get(&f.asset)
                 .map_or(0, |copy| copy.revision);
             let command = f.semantic_request(
-                reference(f.asset, "blueprint.graph", "graph/main"),
+                reference(f.asset, "blueprint.graph", &fixture_graph().graph_path()),
                 "blueprint.node_create",
                 BTreeMap::from([
                     (
@@ -51,11 +51,7 @@ fn color_and_vector_numeric_lists_are_atomic_typed_commands_and_preserve_saved_v
             let history = f.session.history_state().undo_len;
             let revision = f.session.state().working_copies[&f.asset].revision;
             let command = f.semantic_request(
-                reference(
-                    f.asset,
-                    "blueprint.node",
-                    &format!("graph/main/node/{node}"),
-                ),
+                reference(f.asset, "blueprint.node", &fixture_graph().node_path(node)),
                 "blueprint.property_set",
                 BTreeMap::from([
                     (
@@ -95,11 +91,7 @@ fn color_and_vector_numeric_lists_are_atomic_typed_commands_and_preserve_saved_v
             vec![0., 0., 0., -0.1],
         ] {
             let command = f.semantic_request(
-                reference(
-                    f.asset,
-                    "blueprint.node",
-                    &format!("graph/main/node/{color}"),
-                ),
+                reference(f.asset, "blueprint.node", &fixture_graph().node_path(color)),
                 "blueprint.property_set",
                 BTreeMap::from([
                     (

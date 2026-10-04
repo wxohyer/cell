@@ -1,0 +1,4 @@
+save-content: SIGKILL, current-format recovery and repeat passed
+save-head: SIGKILL, current-format recovery and repeat passed
+save-archive: SIGKILL, current-format recovery and repeat passed
+save-remove-journal: SIGKILL, current-format recovery and repeat passed

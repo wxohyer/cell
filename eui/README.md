@@ -151,3 +151,17 @@ cargo run --locked -p ui_showcase
 当前裁剪与绘制顺序。EUI 不持有纹理或 GPU 对象；ID 是临时引用，不可保存进声明式文档。
 该控件不捕获点击，摄像机交互和持续刷新由外层应用处理。生产与生命周期见
 [eui_winit GPU 回调](../eui_winit/README.md#gpu-图像生产回调)。
+
+
+InputNumber 和连续 ColorPicker 操作发出有序 `EditStarted → ValueChanged… → EditConfirmed`，
+取消发 `EditCancelled`。数值拖动 Up 包含最后坐标；文本 Enter 与普通字段 blur 明确确认，
+Escape、窗口失焦与指针取消明确取消。取消后的旧持键/指针移动不会重新取得编辑租约。
+这些是通用输入语义：作品宿主必须把 Update 留在临时 Draft，确认验证后一次 Command，
+不能以“当前鼠标是否按住”猜测提交。确认失败时宿主保留完整目标租约供修正/取消；
+确认成功或无变化后退役租约，后续取消不回滚已确认作品。
+
+
+InputNumber 的标准 `Submitted` 保留为有效显式 Enter 的数值事件，独立于编辑生命周期：
+拖动 Up/普通 blur 仅确认编辑，不触发业务 Submitted；语义 SetValue 仅设置数值，不冒充 Enter。
+运行 UI 将 Submitted 映射为一次 `ui.submitted` Number 输出，TextInput 对应 String 输出；
+通用 EditStarted/EditConfirmed/EditCancelled 不进入 Blueprint 业务事件队列。

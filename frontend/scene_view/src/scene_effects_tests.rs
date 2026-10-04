@@ -112,7 +112,6 @@ pub(crate) fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let effect_version = version();
     let texture_version = version();
     let mut scene = SceneDocument::new("Small FX frame fixture");
-    scene.schema_version = 4;
     let entity = scene.create_entity(&mut ids, None, "Engine").unwrap();
     scene
         .set_transform(
@@ -188,7 +187,6 @@ pub(crate) fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model: model_version.asset,
-                    materials: vec![],
                     material_bindings: vec![],
                     cast_shadows: false,
                     receive_shadows: false,
@@ -889,11 +887,17 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     preview.selected = None;
     preview.interaction.configure(None);
     preview
-        .set_display_request(render::three_d::ResolvedRenderPlan::legacy_request(
-            Default::default(),
-            None,
-            cell_3d::display::ViewPurpose::SceneEdit,
-        ))
+        .set_display_request(cell_3d::display::DisplayRequest {
+            shading: cell_3d::display::ShadingMode::UnlitTextured,
+            tone_mapping: false,
+            lighting: cell_3d::display::LightingSource::None,
+            studio_ibl: false,
+            shadows: false,
+            ..cell_3d::display::DisplayRequest::preset(
+                cell_3d::display::DisplayPreset::EditPreview,
+                cell_3d::display::ViewPurpose::SceneEdit,
+            )
+        })
         .unwrap();
     let baseline = frame(&mut preview, Some(&snapshot)).unwrap();
     let accepted_generation = preview.resource_update_generation();
@@ -1003,7 +1007,8 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     let changed = Arc::new(changed);
     frame_limits.set(eui_winit::FrameResourceLimits {
         cpu_prepare_bytes: 1024 * 1024,
-        upload_bytes: 4096,
+        // Base camera/overlay uniforms require about 7 KiB; the 16 KiB MatCap must still stream.
+        upload_bytes: 8 * 1024,
     });
     settle_uploads.set(false);
     preview.seek_animation(&changed, 1.).unwrap();
@@ -1081,7 +1086,8 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     preview.pause_animation();
     frame_limits.set(eui_winit::FrameResourceLimits {
         cpu_prepare_bytes: 1024 * 1024,
-        upload_bytes: 4096,
+        // Base camera/overlay uniforms require about 7 KiB; the 16 KiB MatCap must still stream.
+        upload_bytes: 8 * 1024,
     });
     frame(&mut preview, Some(&too_large)).unwrap();
     assert_eq!(
@@ -1457,8 +1463,9 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
         }
     }
     let definition = PrefabDocument {
-        format: "cell.prefab".into(),
-        schema_version: 4,
+        format_generation: cell_3d::FORMAT_GENERATION.into(),
+        schema_id: "cell.prefab".into(),
+        schema_version: 1,
         root: f.entity,
         scene: f.snapshot.scene.clone(),
     };
@@ -1471,7 +1478,6 @@ fn runtime_two_prefab_instances_have_separate_phase_transform_active_and_fx() {
         }),
     );
     let mut scene = SceneDocument::new("Two Engines");
-    scene.schema_version = 4;
     let mut ids = SystemIdGenerator;
     let a = scene
         .instantiate_prefab(&mut ids, None, prefab.asset, "Engine A")
@@ -1734,8 +1740,9 @@ fn runtime_standalone_prefab_fx_requires_real_root_domain_and_keeps_local_author
         }
     }
     let author = PrefabDocument {
-        format: "cell.prefab".into(),
-        schema_version: 4,
+        format_generation: cell_3d::FORMAT_GENERATION.into(),
+        schema_id: "cell.prefab".into(),
+        schema_version: 1,
         root: f.entity,
         scene: f.snapshot.scene.clone(),
     };

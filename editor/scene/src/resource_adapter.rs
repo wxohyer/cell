@@ -1,7 +1,5 @@
 //! Project integration for canonical static 3D resource descriptions.
 
-use std::collections::BTreeMap;
-
 use cell_3d::asset::{
     AssetDocument, AssetError, AssetRef, MAX_ANIMATION_DESCRIPTOR_BYTES, MAX_DESCRIPTOR_BYTES,
     ResourceImportDraft,
@@ -40,10 +38,6 @@ impl ThreeDResourceAdapter {
 }
 
 impl ProjectDomainAdapter for ThreeDResourceAdapter {
-    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        let document = AssetDocument::decode(bytes).map_err(asset_error)?;
-        Ok(if document.schema_version >= 2 { 6 } else { 2 })
-    }
     fn domain(&self) -> SemanticName {
         "cell.resource3d".parse().expect("built-in resource domain")
     }
@@ -55,8 +49,9 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
             operations: Vec::new(),
         })
     }
-    fn query_snapshot(
+    fn query_snapshot_with_project(
         &self,
+        _project: db::ProjectId,
         asset: AssetId,
         bytes: &[u8],
         revision: u64,
@@ -170,25 +165,6 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         ))
     }
 
-    fn duplicate_document(
-        &self,
-        _: AssetId,
-        _: AssetId,
-        bytes: &[u8],
-        assets: &BTreeMap<AssetId, AssetId>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut document = AssetDocument::decode(bytes).map_err(asset_error)?;
-        if document.references().iter().any(|(reference, _)| {
-            reference.revision.is_some() && assets.contains_key(&reference.asset)
-        }) {
-            return Err(unsupported(
-                "copying pinned 3D references requires an explicit revision identity mapping",
-            ));
-        }
-        document.remap_assets(assets).map_err(asset_error)?;
-        document.encode().map_err(asset_error)
-    }
-
     fn duplicate_document_with_identities(
         &self,
         _: AssetId,
@@ -220,51 +196,6 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
             ));
         }
         crate::package_remap::asset_document_exact_resources(&mut document, identities)?;
-        document
-            .validate_blob_manifest(context.blobs)
-            .map_err(asset_error)?;
-        document.encode().map_err(asset_error)
-    }
-
-    fn prepare_package_document(
-        &self,
-        _: AssetId,
-        bytes: &[u8],
-        context: &ImportDocumentContext<'_>,
-        identities: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
-    ) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut document = Self::decode_kind(bytes, context.kind)?;
-        let assets = identities
-            .iter()
-            .map(|(old, new)| (*old, new.asset))
-            .collect();
-        let remap = |reference: &mut AssetRef| {
-            crate::package_remap::reference(reference, &assets, Some(identities))
-        };
-        match &mut document.data {
-            cell_3d::asset::AssetData::Model(model) => {
-                for slot in &mut model.material_slots {
-                    if let Some(reference) = &mut slot.material {
-                        remap(reference)?;
-                    }
-                }
-            }
-            cell_3d::asset::AssetData::Material(material) => {
-                for binding in &mut material.textures {
-                    remap(&mut binding.texture)?;
-                }
-            }
-            cell_3d::asset::AssetData::Effect(effect) => {
-                for resource in &mut effect.resources {
-                    if let cell_3d::effects::EffectResourceSource::Asset(reference) =
-                        &mut resource.source
-                    {
-                        remap(reference)?;
-                    }
-                }
-            }
-            cell_3d::asset::AssetData::Texture(_) | cell_3d::asset::AssetData::Animation(_) => {}
-        }
         document
             .validate_blob_manifest(context.blobs)
             .map_err(asset_error)?;

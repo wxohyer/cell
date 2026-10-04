@@ -34,7 +34,6 @@
       "db"
     ],
     "db": [
-      "cell_core",
       "cell_id",
       "cell_permission",
       "cell_storage"
@@ -96,7 +95,7 @@
     "editor_ui_shared": ["eui", "math", "input", "db", "cell_project", "cell_id"],
     "blueprint_editor_frontend": ["editor_ui_shared", "blueprint", "blueprint_editor", "cell_graphics", "cell_icons", "cell_id", "cell_project", "cell_semantics", "db", "eui", "eui_components", "eui_winit", "math", "render", "input"],
     "ui_editor_frontend": ["editor_ui_shared", "cell_id", "cell_icons", "eui", "eui_components", "math", "ui_editor", "cell_project", "cell_semantics", "db"],
-    "scene_editor_frontend": ["editor_ui_shared", "cell_3d", "cell_graphics", "cell_project", "cell_storage", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_id", "input"],
+    "scene_editor_frontend": ["editor_ui_shared", "cell_3d", "cell_graphics", "cell_project", "cell_storage", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_id", "input", "cell_semantics"],
     "scene_view": ["cell_3d", "cell_graphics", "cell_project", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "editor_ui_shared", "cell_id", "input"],
     "effect_render_shared": ["cell_3d", "db", "editor_resources", "render"],
     "asset_preview": ["cell_3d", "cell_3d_tools", "cell_graphics", "cell_id", "cell_permission", "cell_project", "db", "editor_resources", "editor_ui_shared", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_storage"],
@@ -204,6 +203,9 @@
       "reason": "ProjectSession save and reopen integration tests"
     }
   ],
+  "edge_reasons": {
+    "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain."
+  },
   "feature_edges": [
     {
       "source": "input",

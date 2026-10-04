@@ -55,6 +55,8 @@ pub struct SceneUi {
     transform: TransformEditState,
     pointer_down: bool,
     cancelled: bool,
+    parameter_edit: Option<(WidgetId, crate::inspector_components::ParameterAction)>,
+    parameter_commit: bool,
     preview_blocked: bool,
     entity_target: Option<(Version, SceneEntityId)>,
 }
@@ -76,6 +78,8 @@ impl SceneUi {
             transform: TransformEditState::default(),
             pointer_down: false,
             cancelled: false,
+            parameter_edit: None,
+            parameter_commit: false,
             preview_blocked: false,
             entity_target: None,
         })
@@ -239,7 +243,7 @@ impl SceneUi {
                     failure: failure.as_deref(),
                 },
                 self.pointer_down,
-                !frame.residency_loading,
+                ready,
             )
             .expect("mounted per-component Inspector");
     }
@@ -289,7 +293,80 @@ impl SceneUi {
         &mut self,
         action: &UiAction,
     ) -> Option<crate::inspector_components::ParameterAction> {
-        self.components.parameter_action(action)
+        use crate::inspector_parameters::ParameterIntent;
+        if matches!(
+            action.kind,
+            UiActionKind::EditStarted | UiActionKind::EditConfirmed | UiActionKind::EditCancelled
+        ) {
+            let mut target = if action.kind == UiActionKind::EditStarted {
+                self.components.parameter_edit_target(action.source)?
+            } else {
+                self.parameter_edit
+                    .as_ref()
+                    .filter(|(source, _)| *source == action.source)?
+                    .1
+                    .clone()
+            };
+            match action.kind {
+                UiActionKind::EditStarted => {
+                    self.parameter_edit = Some((action.source, target.clone()));
+                    target.intent = ParameterIntent::BeginEdit;
+                }
+                UiActionKind::EditConfirmed => {
+                    target.intent = ParameterIntent::CommitEdit;
+                }
+                _ => {
+                    self.parameter_edit = None;
+                    target.intent = ParameterIntent::CancelEdit;
+                }
+            }
+            return Some(target);
+        }
+        let target = self.components.parameter_action(action)?;
+        if matches!(action.value, UiActionValue::Number(_))
+            || matches!(
+                action.value,
+                UiActionValue::Color {
+                    source: Some(
+                        eui::widgets::UiColorSource::Palette
+                            | eui::widgets::UiColorSource::Hue
+                            | eui::widgets::UiColorSource::Alpha
+                    ),
+                    ..
+                }
+            )
+            || (action.kind == UiActionKind::Completed
+                && matches!(action.value, UiActionValue::Color { .. }))
+        {
+            let (_, lease) = self
+                .parameter_edit
+                .as_ref()
+                .filter(|(source, _)| *source == action.source)?;
+            if target.version != lease.version
+                || target.entity != lease.entity
+                || target.component != lease.component
+                || target.kind != lease.kind
+            {
+                return None;
+            }
+        }
+        Some(target)
+    }
+    pub fn cancel_parameter_widgets(&mut self, ui: &mut DeclarativeUi) {
+        self.components.cancel_parameter_edits(ui);
+    }
+    pub fn parameter_editing(&self) -> bool {
+        self.parameter_edit.is_some()
+    }
+    pub fn mark_parameter_commit(&mut self) {
+        self.parameter_commit = true;
+    }
+    pub fn take_parameter_commit(&mut self) -> bool {
+        std::mem::take(&mut self.parameter_commit)
+    }
+    pub fn cancel_parameter_interaction(&mut self) {
+        self.parameter_edit = None;
+        self.parameter_commit = false;
     }
     pub fn entity_active_action(
         &self,

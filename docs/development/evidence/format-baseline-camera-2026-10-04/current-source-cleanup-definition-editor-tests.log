@@ -1,0 +1,298 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/blueprint_definition)
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/project)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/blueprint)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+   Compiling blueprint_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/blueprint)
+warning: `cell_project` (lib) generated 6 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.98s
+     Running unittests src/lib.rs (target/debug/deps/blueprint_definition-d7990e89a0567658)
+
+running 14 tests
+test tests::generic_binding_configuration_does_not_require_host_or_db_types ... ok
+test tests::graph_paths_are_typed_canonical_and_reject_unqualified_addresses ... ok
+test attachment::tests::explicit_inline_conversion_preserves_definition_slot_and_allocated_identity ... ok
+test attachment::tests::shared_source_checks_exact_definition_and_host_slot_symbols ... ok
+test attachment::tests::library_local_contracts_use_the_declared_host_family_and_exact_binding_set ... ok
+test behavior_tests::dangling_interface_handler_and_wrong_binding_categories_never_pass_structure_validation ... ok
+test behavior_tests::declarations_slots_and_graphs_share_cumulative_text_and_identity_limits ... ok
+test controlled_types::tests::bounded_nominal_tables_and_literals_validate_without_any_cast_or_nested_binding ... ok
+test tests::main_event_graph_keeps_handlers_together_and_callable_scope_separate ... ok
+test tests::main_event_graph_is_explicit_validated_and_remapped_with_its_definition ... ok
+test controlled_types::tests::recursive_imported_missing_and_duplicate_type_fields_reject ... ok
+test tests::missing_duplicate_and_mistyped_connections_are_rejected_without_executable_validation ... ok
+test tests::pure_definition_enforces_global_persistent_identity_and_cumulative_budgets ... ok
+test behavior_tests::all_behavior_identities_and_literal_references_remap_deterministically ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/blueprint_editor-35361639b0cd11e2)
+
+running 28 tests
+test inspector_schema::tests::boolean_value_uses_checkbox_semantics_and_one_property_command ... ok
+test author_commands::tests::property_and_pin_plans_bind_complete_author_identity ... ok
+test author_commands::tests::invalid_position_never_produces_a_partial_command ... ok
+test inspector_schema::tests::format_text_argument_count_has_bounded_integer_semantics ... ok
+test fragment::tests::fragment_copy_rejects_missing_empty_and_oversized_content ... ok
+test model::tests::compile_rejects_incomplete_branch_control_flow ... ok
+test inspector_schema::tests::all_node_families_have_unique_stable_inspector_row_keys ... ok
+test model::tests::basic_data_nodes_compile_to_their_runtime_values ... ok
+false
+3
+test model::tests::data_node_display_preserves_authored_numeric_precision ... ok
+test model::tests::branch_condition_selects_only_one_execution_path ... ok
+continued
+test model::tests::disconnect_pin_only_removes_selected_input_link ... ok
+test model::tests::default_graph_contains_typed_connections ... ok
+test model::tests::disconnect_pin_removes_all_links_from_output_pin ... ok
+test model::tests::connection_rules_reject_incompatible_types ... ok
+test model::tests::default_editor_graph_compiles_and_executes_current_values ... ok
+test model::tests::delay_resumes_through_completed_pin_after_elapsed_duration ... ok
+test model::tests::format_text_starts_with_one_argument_and_can_add_more ... ok
+test model::tests::print_string_exposes_ue_typed_pins ... ok
+test model::tests::zoom_keeps_pointer_anchor_stable ... ok
+test model::tests::select_and_move_node ... ok
+test model::tests::format_and_append_compile_their_string_pin_names ... ok
+test semantics::tests::mutation_is_discoverable_and_validatable_but_read_only_prototype_never_applies ... ok
+test semantics::tests::registry_covers_every_template_with_unique_stable_kinds ... ok
+test semantics::tests::edit_session_applies_revisioned_actions_without_owning_undo_history ... ok
+test semantics::tests::snapshot_exposes_graph_nodes_pins_connections_and_affordances ... ok
+test semantics::tests::stale_revision_is_reported_as_conflict ... ok
+test fragment::tests::fragment_capacity_and_late_position_failure_leave_destination_unchanged ... ok
+test fragment::tests::fragment_connection_capacity_is_checked_before_insertion ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+     Running tests/attachment_contract.rs (target/debug/deps/attachment_contract-45bbb6ee9f713b85)
+
+running 4 tests
+test attachment_wire_keeps_shared_source_separate_and_rejects_inline_body_aliases ... ok
+test fresh_slot_id_distinguishes_attachments_of_the_same_shared_definition ... ok
+test library_requirements_and_attachment_slots_reject_duplicate_map_keys ... ok
+test formal_library_compilation_keeps_code_source_and_static_binding_contracts_without_widget_ids ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/embedded_behavior.rs (target/debug/deps/embedded_behavior-a32b40351679e1ce)
+
+running 12 tests
+test slot_duplicate_keys_and_typed_nil_are_rejected_without_silent_last_wins ... ok
+test strict_writer_rejects_unknown_fields_and_ui_resource_kind_uses_existing_identity ... ok
+test host_rejection_stale_revision_and_xor_do_not_create_partial_behavior ... ok
+test public_query_pruning_keeps_short_variable_metadata_and_preserves_other_domains ... ok
+test local_reference_create_one_candidate_contains_binding_slot_and_exact_graph_node_and_rejects_foreign ... ok
+test full_scoped_graph_actions_discover_containment_and_public_record_pruning ... ok
+test library_first_event_creates_one_main_and_later_events_share_it ... ok
+test main_event_graph_ensure_reuses_one_canvas_and_keeps_the_name_and_identity ... ok
+test attachment_events_create_one_canvas_and_share_it ... ok
+test ensure_handler_is_atomic_idempotent_and_removed_objects_never_reuse_identity ... ok
+test variables_initial_values_interfaces_and_custom_events_share_complete_diff ... ok
+test current_program_property_replay_matches_complete_diff_for_all_field_edits ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+     Running tests/execution_connections.rs (target/debug/deps/execution_connections-8c8ddea15ddec7fc)
+
+running 4 tests
+test execution_is_not_an_any_data_coercion ... ok
+test flow_merge_data_replacement_and_flow_redirect_use_distinct_cardinality ... ok
+test data_multi_source_stored_image_is_rejected_without_losing_first_value ... ok
+test stored_flow_fan_in_roundtrips_but_ambiguous_flow_and_data_are_rejected ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format_baseline.rs (target/debug/deps/format_baseline-9341dc8133aba2be)
+
+running 4 tests
+test program_cannot_revive_events_without_a_main_canvas ... ok
+test program_and_library_require_exact_baseline_identity_even_when_old_version_is_one ... ok
+test new_program_owns_one_event_canvas_and_copy_remaps_it_without_touching_source ... ok
+test deleting_default_ready_entry_atomically_clears_handlers_retains_declaration_and_emits_complete_diff ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+
+     Running tests/fragment.rs (target/debug/deps/fragment-151e528377990fd7)
+
+running 7 tests
+test flow_merge_fragment_retains_all_incoming_edges_and_rejects_output_fork ... ok
+test fragment_retains_only_internal_connections_and_remaps_dynamic_output ... ok
+test group_move_validates_all_targets_and_changes_only_the_requested_positions ... ok
+test batch_delete_validates_every_full_reference_before_mutation ... ok
+test batch_duplicate_and_single_clone_generate_fresh_dynamic_pin_identities ... ok
+test fragment_round_trips_every_basic_template_and_format_pin_inventory ... ok
+test invalid_fragment_payloads_are_rejected_without_partial_insertion ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.64s
+
+     Running tests/graph_scope.rs (target/debug/deps/graph_scope-d16069b2fe17b72f)
+
+running 5 tests
+test foreign_graph_batch_and_connection_are_rejected_atomically ... ok
+test two_scoped_sessions_with_same_local_uuid_never_match_each_others_targets ... ok
+test current_program_roundtrip_and_compile_facade_keep_identity ... ok
+test current_graph_operations_reject_foreign_addresses_and_fragment_remains_strict ... ok
+test scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/json_format.rs (target/debug/deps/json_format-54c83ece03f26e8b)
+
+running 3 tests
+test library_compact_input_keeps_its_existing_readable_writer_contract ... ok
+test current_blueprint_compact_input_writes_readable_json_without_changing_identity ... ok
+test definition_and_program_compact_inputs_keep_schema_and_all_author_fields ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/persistent_identity.rs (target/debug/deps/persistent_identity-00b96a8aea9d8f42)
+
+running 3 tests
+test data_only_blueprint_can_be_saved_and_reopened_before_it_can_run ... ok
+test node_and_dynamic_pin_identity_survive_reopen_and_change_on_branching ... ok
+test semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+     Running tests/program_compiler.rs (target/debug/deps/program_compiler-bb525605f31c1085)
+
+running 28 tests
+test concrete_ui_targeted_handler_requires_resolved_binding_with_exact_owner_and_kind ... ok
+test direct_event_value_prints_numeric_payload_through_host_message_channel ... ok
+test compile_initial_value_aggregate_is_checked_before_materializing_runtime_defaults ... ok
+test direct_event_output_rejects_other_entry_and_keeps_payload_through_delay ... ok
+test current_program_and_fragment_reject_incomplete_symbol_transfer ... ok
+test formal_ui_targeted_handler_keeps_abstract_widget_contract_without_resolved_objects ... ok
+test formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contracts ... ok
+test function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_ports ... ok
+test generic_signature_refresh_keeps_parameterless_start_inventory ... ok
+test functions_reject_transitive_waits_and_recursive_calls ... ok
+test actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity ... ok
+test branch_fan_in_and_delay_back_edge_compile_and_suspend_each_cycle ... ok
+test host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports ... ok
+test incomplete_program_is_saveable_but_not_executable ... ok
+test direct_event_output_preserves_identity_executes_payload_and_maps_source ... ok
+test nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow_typed_binding_override ... ok
+test shared_graph_parameter_remains_valid_after_an_async_delay ... ok
+test shared_graph_rejects_another_events_parameter_through_transitive_data_dependencies ... ok
+test shared_graph_rejects_parameter_leak_when_event_flows_join ... ok
+test synthetic_property_defaults_have_exact_author_node_and_pin_sources ... ok
+test typed_signature_changes_reject_connected_removed_pin_and_stale_symbol ... ok
+test shared_graph_event_parameters_compile_and_execute_only_their_own_entry ... ok
+test shared_graph_unconnected_parameter_does_not_block_an_unrelated_event ... ok
+test two_event_entries_compile_and_execute_shared_instance_counter_with_full_sources ... ok
+test current_program_roundtrips_all_templates_and_static_pin_inventory ... ok
+test maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped_geometry ... ok
+test copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_needs_rebind ... ok
+test partial_transform_presets_create_one_candidate_and_preserve_live_other_components ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/project_session.rs (target/debug/deps/project_session-f1e95ef8c2e62cdc)
+
+running 18 tests
+test color_command_tests::existing_color_output_compiles_to_print_color_without_alpha_quantization_or_log ... ok
+test deleting_real_default_ready_is_one_history_step_and_survives_undo_redo_save_reopen ... ok
+test blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview ... ok
+test empty_project_directly_creates_its_first_current_program ... ok
+test blueprint_fragment_failed_batch_preserves_project_revision_history_and_author_bytes ... ok
+test blueprint_group_move_one_history_step_conflict_undo_and_save_reopen ... ok
+test blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen ... ok
+test color_command_tests::color_and_vector_numeric_lists_are_atomic_typed_commands_and_preserve_saved_values ... ok
+test blueprint_and_explorer_edits_share_history_compile_and_reopen ... ok
+test program_symbol_selection_uses_one_project_transaction_and_preserves_diff_history_reopen ... ok
+test dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history ... ok
+test stale_semantic_revision_and_delete_are_reversible ... ok
+test nullable_reference_types_are_discoverable_and_create_through_project_command_then_reopen ... ok
+test reuse_type_and_local_author_commands_share_one_history_and_save_reopen ... ok
+test property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_repair_and_query_trusted_signature ... ok
+test public_import_formal_commands_verify_dirty_author_signature_keep_history_and_save_reopen ... ok
+test advanced_properties_and_pin_disconnect_share_project_history_and_save ... ok
+test execution_fan_in_prepare_preserves_previous_flow_and_save_reopen ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.19s
+
+     Running tests/public_interface.rs (target/debug/deps/public_interface-c3267bd5c43dc6c7)
+
+running 6 tests
+test public_sync_signature_rejects_transitive_yield_and_structural_host_boundary ... ok
+test copied_foreign_ports_match_copied_export_and_nodes_keep_their_own_persistent_pins ... ok
+test public_import_compilation_requires_exact_frozen_catalog_and_full_port_source_identity ... ok
+test public_signature_semantic_roundtrip_strict_fields_and_private_ports ... ok
+test destroy_prefab_typed_spec_is_discoverable_and_compiles ... ok
+test import_recreation_never_reuses_identity_and_refresh_rebinds_all_unconnected_users_atomically ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/reuse_authoring.rs (target/debug/deps/reuse_authoring-f25788c65a095133)
+
+running 4 tests
+test builtin_catalog_and_all_templates_have_unique_real_pin_and_kind_identities ... ok
+test two_layer_imported_type_retains_real_source_and_nominal_literal_wire ... ok
+test lexical_author_commands_scope_refs_copy_and_reject_binding_defaults ... ok
+test atomic_function_creation_retains_port_identity_during_rename ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/variable_type_rebind.rs (target/debug/deps/variable_type_rebind-e58465943f218aef)
+
+running 2 tests
+test graph_local_integer_to_number_rebinds_get_set_and_rejects_connected_boolean ... ok
+test instance_variable_integer_to_number_rebinds_get_set_without_losing_pins_or_wires ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+   Doc-tests blueprint_definition
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests blueprint_editor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

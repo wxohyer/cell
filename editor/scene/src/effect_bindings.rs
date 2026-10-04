@@ -256,24 +256,3 @@ pub(crate) fn validate(
         Check::Require(missing)
     })
 }
-/// Copy resources only when the revision mapping can remain correct; exact pins are never floated.
-pub(crate) fn remap_resources(
-    fx: &mut EffectComponent,
-    assets: &std::collections::BTreeMap<AssetId, AssetId>,
-    identities: Option<&std::collections::BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
-) -> Result<(), ProjectCommandError> {
-    let remap = |r: &mut AssetRef| crate::package_remap::reference(r, assets, identities);
-    remap(&mut fx.effect)?;
-    for m in &mut fx.clip_phase_maps {
-        remap(&mut m.clip)?;
-    }
-    let mut result = Ok(());
-    fx.visit_targets_mut(|t| {
-        if let Some(n) = t.model_node_mut() {
-            if let Err(e) = remap(&mut n.model) {
-                result = Err(e);
-            }
-        }
-    });
-    result
-}

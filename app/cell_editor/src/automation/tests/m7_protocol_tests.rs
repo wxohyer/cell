@@ -78,9 +78,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
     )
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(
-            ui_editor::UiProjectAdapter::composition_authoring(),
-        ))
+        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
         .unwrap();
     session
         .register_domain_adapter(Arc::new(
@@ -88,32 +86,9 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
         ))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(
-            blueprint_editor::BlueprintProjectAdapter::reuse_authoring(),
-        ))
+        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
         .unwrap();
     let mut app = Automation::start(Arc::new(|| {})).unwrap();
-    let revision = pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
-        session.manifest().project_id,
-    )))
-    .unwrap()
-    .project_revision;
-    let migration = run(
-        &mut app,
-        &session,
-        Request::MigrationPrepare {
-            assets: vec![],
-            label: "M7公开格式升级".into(),
-            expected_revision: revision,
-        },
-    );
-    run(
-        &mut app,
-        &session,
-        Request::MigrationApply {
-            migration: migration["migration"].as_str().unwrap().into(),
-        },
-    );
     let first = create(
         &mut app,
         &session,
@@ -398,9 +373,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
     )
     .unwrap();
     reopened
-        .register_domain_adapter(Arc::new(
-            ui_editor::UiProjectAdapter::composition_authoring(),
-        ))
+        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
         .unwrap();
     reopened
         .register_domain_adapter(Arc::new(

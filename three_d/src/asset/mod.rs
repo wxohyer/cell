@@ -71,6 +71,7 @@ pub struct AssetRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetDocument {
+    pub format_generation: String,
     pub schema_id: String,
     pub schema_version: u32,
     pub data: AssetData,
@@ -93,8 +94,9 @@ pub enum AssetData {
 impl AssetDocument {
     pub fn new(data: AssetData) -> Self {
         Self {
+            format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: data.schema().into(),
-            schema_version: data.version(),
+            schema_version: crate::CURRENT_SCHEMA_VERSION,
             data,
         }
     }
@@ -137,7 +139,10 @@ impl AssetDocument {
         }
     }
     pub fn validate(&self) -> AssetResult<()> {
-        if self.schema_version != self.data.version() || self.schema_id != self.data.schema() {
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_version != crate::CURRENT_SCHEMA_VERSION
+            || self.schema_id != self.data.schema()
+        {
             return Err(AssetError::Unsupported);
         }
         match &self.data {
@@ -316,23 +321,6 @@ impl AssetDocument {
     }
 }
 impl AssetData {
-    fn version(&self) -> u32 {
-        match self {
-            Self::Model(model)
-                if model.lighting.as_ref().is_some_and(|lighting| {
-                    lighting.lights.iter().any(|light| {
-                        matches!(light.light, crate::light::PunctualLight::Spot { .. })
-                    })
-                }) =>
-            {
-                4
-            }
-            Self::Model(model) if model.skinning.is_some() => 3,
-            Self::Model(model) if model.lighting.is_some() => 2,
-            Self::Animation(_) => 1,
-            _ => 1,
-        }
-    }
     fn schema(&self) -> &'static str {
         match self {
             Self::Model(_) => "cell.model",
@@ -343,7 +331,7 @@ impl AssetData {
         }
     }
 }
-/// An absent optional extension differs from an explicit null field in a strict old profile.
+/// An optional object may be absent, but an explicitly present extension must be an object.
 pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {

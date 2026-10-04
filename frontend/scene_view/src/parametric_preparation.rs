@@ -270,7 +270,7 @@ pub(crate) mod tests {
     use std::collections::BTreeMap;
     pub(crate) fn source() -> (Arc<SceneResourceSnapshot>, SceneComponentId) {
         let mut ids = SequenceIdGenerator::new(8899);
-        let mut scene = SceneDocument::new_parametric("Worker");
+        let mut scene = SceneDocument::new("Worker");
         let entity = scene.create_entity(&mut ids, None, "Grid").unwrap();
         let id = ids.generate();
         scene.entities.get_mut(&entity).unwrap().components.push(id);

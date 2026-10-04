@@ -40,7 +40,7 @@ fn desktop_settings_save_reopen_external_refresh_and_read_only_are_consistent() 
             .query_project_settings(query(session.revision()))
             .await
             .unwrap();
-        assert!(!view.requires_upgrade);
+
         let mut settings = view.settings;
         settings.name = "Renamed".into();
         settings.author = "Author".into();

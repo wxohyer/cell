@@ -35,20 +35,20 @@ MyProject.cell/
 │       └── Audio/
 └── .cell/
     ├── HEAD.json             # 受管项目唯一发布指针
-    ├── catalog.json          # 独立仓库 Catalog；受管项目版本屏障
+    ├── catalog.json          # 独立仓库 Catalog；独立仓库目录入口
     ├── publication/
     ├── objects/
     ├── refs/
     ├── journal/
-    └── migrations/
+    └── recovery/
 ```
 
 - `project.json` 是轻量工程清单，保存格式版本、`ProjectId`、显示名称、时间和入口资源；
 - `Content/` 保存作者可识别、可直接组织的声明式 UI、Blueprint、工程文档和源资源；
 - `.cell/` 是 `db` 管理的内部数据根，不作为用户手工编辑入口；
 - 独立 ResourceRepository 将 `.cell/` 挂载为 `project://`；受管项目的 ProjectSession
-  挂载整个工程，以 `.cell/HEAD.json` 发布 Catalog/Session，详见[状态格式 v2](project-state-format.md)；
-- `publication/` 存放状态对象和提交日志，`migrations/` 存放迁移记录与备份。
+  挂载整个工程，以 `.cell/HEAD.json` 发布 Catalog/Session，详见[当前状态格式](project-state-format.md)；
+- `publication/` 存放状态对象和提交日志，`recovery/` 保存当前会话恢复记录。
 
 `Content/` 中的路径用于展示和工程组织，不是资源身份。被资源系统管理的对象仍使用
 `AssetId`，版本正文仍进入内容寻址的 `objects/`。应用或领域适配器负责把可编辑源文件
@@ -64,8 +64,7 @@ Documents、Scenes 和 Assets 扁平显示在项目根下；`.cell/`、`project.
 Explorer 的重命名、移动、删除和导入不得直接调用文件系统。目标流程必须通过项目事务同时更新
 Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案见
 [项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)，已确认交互见
-[Project Explorer 产品规范](../product/ui/project-explorer.md)。当前工程格式只
-实现目录创建和校验，尚未实现上述 Explorer 事务。
+[Project Explorer 产品规范](../product/ui/project-explorer.md)。当前 Project Browser 经统一 Project Command 完成作者目录操作。
 
 ## `project.json`
 
@@ -73,6 +72,7 @@ Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案�
 
 ```json
 {
+  "format_generation": "cell-baseline-1",
   "format": "cell-project",
   "format_version": 1,
   "project_id": "project:00000000-0000-7000-8000-000000000001",
@@ -128,5 +128,5 @@ exports/
 会检查清单、格式版本和必要目录，但不会自动创建 `catalog.json`；资源目录仍由
 `ResourceRepository::create` 初始化。
 
-旧 RON `ProjectRepository` 的导入接口继续保留。已有 v1 `.cell` 工程由可写 ProjectSession
-在租约内执行带备份的状态格式迁移；`ProjectWorkspace::open_for_migration` 只做元数据探测。
+旧 RON 工程、旧 Cell 文件与目录均退出支持；项目创建发布完整当前 Head，打开不会迁移或
+补造旧元数据。当前协议见[格式基线](format-baseline.md)。

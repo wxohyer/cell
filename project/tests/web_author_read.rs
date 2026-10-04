@@ -152,10 +152,12 @@ fn request(session: &WebProjectSession, asset: AssetId) -> ProjectAuthorDocument
 }
 
 async fn head_bytes(session: &WebProjectSession) -> Vec<u8> {
-    let storage =
-        WebHybridStorage::open(&format!("cell-project-{}", session.manifest().project_id))
-            .await
-            .unwrap();
+    let storage = WebHybridStorage::open(&format!(
+        "cell-baseline-1-project-{}",
+        session.manifest().project_id
+    ))
+    .await
+    .unwrap();
     storage
         .read_async(
             &"project://.cell/HEAD.json".parse().unwrap(),
@@ -209,15 +211,15 @@ async fn browser_initial_author_reads_do_not_create_working_copies_or_history() 
     assert_eq!(first.document.domain, DOMAIN);
     assert_eq!(first.document.revision, 0);
     assert!(!first.document.dirty);
-    assert_eq!(first.document.bytes, INITIAL);
+    assert_eq!(first.document.bytes.as_slice(), INITIAL);
 
     // The returned value is independently owned and must not become a write entry point.
-    first.document.bytes.clear();
+    Arc::make_mut(&mut first.document.bytes).clear();
     let second = session
         .read_author_document(bounded, OperationContext::default())
         .await
         .unwrap();
-    assert_eq!(second.document.bytes, INITIAL);
+    assert_eq!(second.document.bytes.as_slice(), INITIAL);
     assert_eq!(SessionImage::capture(&session), before);
     assert_no_working_copy(&session, asset).await;
     assert_eq!(head_bytes(&session).await, before_head);
@@ -246,7 +248,7 @@ async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() 
     // Publish a valid saved-only fixture, as in the native external_changes regression.
     // Ordinary save/import deliberately retains clean working copies, which would hide
     // the browser's immutable saved-blob read path from this test.
-    let storage = WebHybridStorage::open(&format!("cell-project-{project}"))
+    let storage = WebHybridStorage::open(&format!("cell-baseline-1-project-{project}"))
         .await
         .unwrap();
     let publisher = ProjectPublisher::new(storage);
@@ -283,7 +285,7 @@ async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() 
         .await
         .unwrap();
     assert_eq!(saved.saved_revision, Some(saved_revision));
-    assert_eq!(saved.document.bytes, saved_bytes);
+    assert_eq!(saved.document.bytes.as_slice(), saved_bytes);
     assert_eq!(saved.document.revision, 0);
     assert!(!saved.document.dirty);
     assert_eq!(SessionImage::capture(&session), before_saved_read);
@@ -301,7 +303,10 @@ async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() 
     assert_eq!(draft.project_revision, before_draft_read.revision);
     assert_eq!(draft.asset, asset);
     assert_eq!(draft.saved_revision, Some(saved_revision));
-    assert_eq!(draft.document.bytes, [INITIAL, EDIT, EDIT].concat());
+    assert_eq!(
+        draft.document.bytes.as_slice(),
+        [INITIAL, EDIT, EDIT].concat()
+    );
     assert_eq!(draft.document.revision, 1);
     assert!(draft.document.dirty);
     assert_eq!(SessionImage::capture(&session), before_draft_read);
@@ -380,7 +385,7 @@ async fn browser_author_reads_reject_identity_budget_cancellation_and_stale_revi
         .read_author_document(valid, OperationContext::default())
         .await
         .unwrap();
-    assert_eq!(result.document.bytes, bytes);
+    assert_eq!(result.document.bytes.as_slice(), bytes);
     assert!(result.document.dirty);
     assert_eq!(SessionImage::capture(&session), before);
     assert_eq!(head_bytes(&session).await, before_head);
@@ -422,7 +427,7 @@ async fn browser_pending_author_reads_release_busy_slot_after_cancellation_or_dr
         .read_author_document(valid.clone(), OperationContext::default())
         .await
         .unwrap();
-    assert_eq!(recovered.document.bytes, INITIAL);
+    assert_eq!(recovered.document.bytes.as_slice(), INITIAL);
     assert_eq!(SessionImage::capture(&session), before);
     assert_eq!(head_bytes(&session).await, before_head);
 
@@ -436,7 +441,7 @@ async fn browser_pending_author_reads_release_busy_slot_after_cancellation_or_dr
         .read_author_document(valid, OperationContext::default())
         .await
         .unwrap();
-    assert_eq!(result.document.bytes, INITIAL);
+    assert_eq!(result.document.bytes.as_slice(), INITIAL);
     assert_eq!(result.saved_revision, None);
     assert!(!result.document.dirty);
     assert_eq!(SessionImage::capture(&session), before);

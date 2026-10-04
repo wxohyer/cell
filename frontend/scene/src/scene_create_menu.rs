@@ -40,10 +40,6 @@ impl SceneCreateMenu {
                     .with_children(children),
             );
         }
-        let camera = MenuItem::new(SceneCreateKind::Camera.menu_label())
-            .with_icon_ref(IconRef::from_static(SceneCreateKind::Camera.icon()));
-        ids.insert(SceneCreateKind::Camera, camera.id);
-        menu.add_item(camera);
         menu.set_visible(false);
         Self {
             id: WidgetId::new_v4(),
@@ -63,17 +59,23 @@ impl SceneCreateMenu {
     pub fn item_id(&self, kind: SceneCreateKind) -> MenuItemId {
         self.items[&kind]
     }
+    fn group_row_bounds(&self, kind: SceneCreateKind) -> Option<Rect> {
+        let index = SceneCreateKind::GROUPS
+            .iter()
+            .position(|group| group.kinds.contains(&kind))?;
+        self.menu.item_bounds(index)
+    }
     pub fn camera_row_bounds(&self) -> Option<Rect> {
-        self.menu.item_bounds(3)
+        self.group_row_bounds(SceneCreateKind::Camera)
     }
     pub fn mesh_row_bounds(&self) -> Option<Rect> {
-        self.menu.item_bounds(0)
+        self.group_row_bounds(SceneCreateKind::Plane)
     }
     pub fn curve_row_bounds(&self) -> Option<Rect> {
-        self.menu.item_bounds(1)
+        self.group_row_bounds(SceneCreateKind::BezierCurve)
     }
     pub fn light_row_bounds(&self) -> Option<Rect> {
-        self.menu.item_bounds(2)
+        self.group_row_bounds(SceneCreateKind::Point)
     }
 
     pub fn open(&mut self, position: Vec2, available: Rect, writable: bool) {
@@ -196,5 +198,36 @@ impl Widget for SceneCreateMenu {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_twenty_presets_are_registered_once_with_their_actual_shared_identity() {
+        let menu = SceneCreateMenu::new();
+        assert_eq!(menu.menu.items().len(), SceneCreateKind::GROUPS.len());
+        assert_eq!(menu.items.len(), SceneCreateKind::ALL.len());
+        assert_eq!(SceneCreateKind::ALL.len(), 20);
+        let unique = menu
+            .items
+            .values()
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(unique.len(), 20);
+        for kind in SceneCreateKind::ALL {
+            let action = UiAction::new(menu.menu_id(), UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::StableId(menu.item_id(kind))),
+                    index: 0,
+                },
+            );
+            assert_eq!(menu.kind_for_action(&action), Some(kind));
+        }
+        assert_eq!(
+            menu.menu.items()[3].children.len(),
+            4,
+            "ordinary and controlled Cameras share the Camera group"
+        );
     }
 }

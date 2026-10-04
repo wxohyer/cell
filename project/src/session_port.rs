@@ -488,20 +488,7 @@ pub trait ProjectSessionCommandPort {
     }
     /// Explicit format barrier with backup and history archive, separate from normal Undo.
     /// The returned plan is bound to this provider/session and is consumed once on apply.
-    fn prepare_domain_migration(
-        &self,
-        _assets: Vec<db::AssetId>,
-        _label: String,
-        _expected_revision: crate::ProjectRevision,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedDomainMigration> {
-        unsupported_import("prepare domain migration")
-    }
-    fn apply_domain_migration(
-        &self,
-        _plan: crate::ProjectPreparedDomainMigration,
-    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
-        unsupported_import("apply domain migration")
-    }
+
     fn apply_prepared(
         &self,
         _plan: crate::ProjectPreparedCommand,

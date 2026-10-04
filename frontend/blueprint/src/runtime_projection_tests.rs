@@ -1,12 +1,12 @@
-//! M3 rendering metadata stays a projection of real author node signatures.
+//! Rendering metadata stays a projection of current author node signatures.
 use crate::blueprint_paint::{pin_color, template_color};
 use blueprint_editor::{NodeTemplate, PinType};
 
 #[test]
-fn legacy_templates_remain_present_and_every_runtime_template_has_visible_paint() {
-    assert_eq!(NodeTemplate::LEGACY_ALL.len(), 17);
+fn basic_templates_are_present_and_every_runtime_template_has_visible_paint() {
+    assert_eq!(NodeTemplate::BASIC_ALL.len(), 17);
     assert_eq!(NodeTemplate::ALL.len(), 52);
-    for template in NodeTemplate::LEGACY_ALL {
+    for template in NodeTemplate::BASIC_ALL {
         assert!(NodeTemplate::ALL.contains(&template));
     }
     for template in NodeTemplate::ALL {
@@ -22,7 +22,7 @@ fn legacy_templates_remain_present_and_every_runtime_template_has_visible_paint(
 }
 
 #[test]
-fn typed_runtime_handles_and_resources_do_not_alias_legacy_object_display() {
+fn typed_runtime_handles_and_resources_have_distinct_object_display() {
     assert_ne!(pin_color(PinType::Handle), pin_color(PinType::Object));
     assert_ne!(pin_color(PinType::Resource), pin_color(PinType::Object));
     assert_ne!(pin_color(PinType::Resource), pin_color(PinType::Handle));

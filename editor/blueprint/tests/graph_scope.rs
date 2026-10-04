@@ -1,3 +1,5 @@
+#[path = "support/current.rs"]
+mod current;
 use blueprint_editor::*;
 use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
@@ -5,6 +7,7 @@ use cell_semantics::{
     ActionStatus, SemanticActionRequest, SemanticName, SemanticProvider, SemanticQuery,
     SemanticValue,
 };
+use current::*;
 use math::Vec2;
 use std::collections::BTreeMap;
 
@@ -139,14 +142,14 @@ fn foreign_graph_batch_and_connection_are_rejected_atomically() {
 }
 
 #[test]
-fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
+fn current_program_roundtrip_and_compile_facade_keep_identity() {
     let adapter = BlueprintProjectAdapter::new();
     let editor = BlueprintEditor::default();
     let bytes = adapter.encode(&editor).unwrap();
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(json["schema_version"], 2);
+    assert_eq!(json["schema_version"], 1);
     assert!(json.get("graphs").is_none());
-    assert!(json.get("view_origin").is_some());
+    assert!(json.get("view_origin").is_none());
     assert_eq!(
         adapter.encode(&adapter.decode(&bytes).unwrap()).unwrap(),
         bytes
@@ -185,7 +188,7 @@ fn schema_two_roundtrip_and_compile_facade_keep_original_identity_and_format() {
 }
 
 #[test]
-fn schema_two_fast_paths_reject_definition_addresses_and_fragment_remains_strict() {
+fn current_graph_operations_reject_foreign_addresses_and_fragment_remains_strict() {
     let mut ids = SequenceIdGenerator::new(93000);
     let asset: db::AssetId = ids.generate();
     let definition = ids.generate();
@@ -208,7 +211,7 @@ fn schema_two_fast_paths_reject_definition_addresses_and_fragment_remains_strict
         serde_json::from_str(&copy_blueprint_fragment(&editor, &[node]).unwrap()).unwrap();
     payload["nodes"][0]["unknown_field"] = true.into();
     let paste = request(
-        graph_semantic_ref(asset.into_raw(), GraphTarget::LegacyMain),
+        graph_semantic_ref(asset.into_raw(), fixture_graph()),
         "blueprint.fragment_paste",
         BTreeMap::from([
             (
@@ -265,9 +268,7 @@ fn scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget() {
     );
     session.apply_action(&edit).unwrap();
     let adapter = BlueprintProjectAdapter::new();
-    let GraphTarget::Definition { definition, graph } = a else {
-        unreachable!()
-    };
+    let GraphTarget::Definition { definition, graph } = a;
     let mut body = BlueprintDefinition::new(definition);
     body.graphs.push(GraphDefinition {
         locals: Vec::new(),
@@ -275,24 +276,19 @@ fn scoped_revision_overflow_and_property_replay_cannot_mutate_or_retarget() {
         name: "main".into(),
         data: editor.to_graph_data().unwrap(),
     });
-    let mut document = StandaloneBlueprintDocument {
-        schema_version: 3,
+    let mut document = AuthorProgramFixture {
+        slot_id: cell_id::SystemIdGenerator.generate(),
+        schema_version: 1,
         behavior: EmbeddedBehavior {
             definition: body,
             slot: BehaviorSlot::default(),
         },
         main_graph: graph,
-        legacy_view: None,
     };
     let published = adapter
-        .apply_action(
-            asset,
-            &adapter.encode_definition(&document).unwrap(),
-            0,
-            &edit,
-        )
+        .apply_action(asset, &adapter.fixture_encode(&document).unwrap(), 0, &edit)
         .unwrap();
-    document = adapter.decode_definition(&published.bytes).unwrap();
+    document = adapter.fixture_decode(&published.bytes).unwrap();
     assert_eq!(
         document.behavior.definition.graph(graph).unwrap(),
         &session.editor().to_graph_data().unwrap()

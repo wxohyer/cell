@@ -1,4 +1,7 @@
 #![cfg(not(target_arch = "wasm32"))]
+
+#[path = "support/current_project.rs"]
+mod current_project;
 use cell_3d::{asset::*, document::*, projection::ResourceVersion};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
@@ -22,8 +25,8 @@ fn execute(session: &DesktopProjectSession, command: ProjectCommand) -> ProjectC
 }
 fn register(s: &DesktopProjectSession) {
     for adapter in [
-        Arc::new(SceneProjectAdapter::new_effects()) as Arc<dyn ProjectDomainAdapter>,
-        Arc::new(PrefabProjectAdapter::new_effects()),
+        Arc::new(SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(PrefabProjectAdapter::new()),
         Arc::new(ThreeDResourceAdapter::new()),
         Arc::new(EffectAdapter::new()),
     ] {
@@ -44,7 +47,7 @@ async fn author(s: &DesktopProjectSession, asset: AssetId) -> ProjectAuthorDocum
     .unwrap()
 }
 fn fx_json() -> Vec<u8> {
-    serde_json::to_vec(&json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
+    serde_json::to_vec(&json!({"format_generation":"cell-baseline-1","schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
 "name":"Intake","profile":"teaching_v1","tick_rate":120,"duration_ticks":120,"play_mode":"periodic","seed":1,
 "resources":[{"id":"smoke","kind":"texture","source":{"alias":"fx.smoke"}}],
 "anchors":[{"id":"root","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],"paths":[],"emitters":[],
@@ -155,7 +158,9 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         let repository = ResourceRepository::create(storage, SequenceIdGenerator::new(1), "FX")
             .await
             .unwrap();
+        let catalog = repository.catalog().clone();
         drop(repository);
+        current_project::initialize_current(&root, catalog).await;
         let s = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();
@@ -181,20 +186,14 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
                 .schema_version,
             1
         );
-        execute(
-            &s,
-            ProjectCommand::MigrateDomains {
-                assets: vec![scene],
-            },
-        );
-        let migrated = SceneProjectAdapter::new()
+        let current = SceneProjectAdapter::new()
             .decode(&author(&s, scene).await.document.bytes)
             .unwrap();
-        assert_eq!(migrated.schema_version, 4);
-        assert_eq!(migrated.entities.len(), 0);
+        assert_eq!(current.schema_version, 1);
+        assert_eq!(current.entities.len(), 0);
         let head: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();
-        assert_eq!(head["schema_version"], 7);
+        assert_eq!(head["schema_version"], 1);
         let effect = import_fx(&s).await;
         let target = |s: &DesktopProjectSession| SceneEditTarget {
             project,
@@ -489,10 +488,7 @@ fn prefab_effect_bindings_copy_internal_component_and_entity_identity() {
     let source: AssetId = ids.generate();
     let destination: AssetId = ids.generate();
     let effect: AssetId = ids.generate();
-    let mut prefab = PrefabDocument::new(source, "Engine FX")
-        .migrate_effects()
-        .unwrap()
-        .unwrap();
+    let mut prefab = PrefabDocument::new(source, "Engine FX");
     let root = prefab.root;
     let transform = prefab.scene.entities[&root].components[0];
     prefab
@@ -528,14 +524,17 @@ fn prefab_effect_bindings_copy_internal_component_and_entity_identity() {
             }),
         )
         .unwrap();
-    let adapter = PrefabProjectAdapter::new_effects();
+    let adapter = PrefabProjectAdapter::new();
     let bytes = adapter.encode(&prefab).unwrap();
     let copied = adapter
-        .duplicate_document(
+        .duplicate_document_with_identities(
             source,
             destination,
             &bytes,
-            &BTreeMap::from([(source, destination)]),
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: std::clone::Clone::clone(&BTreeMap::from([(source, destination)])),
+                ..Default::default()
+            },
         )
         .unwrap();
     let copied = adapter.decode(&copied).unwrap();
@@ -605,11 +604,14 @@ fn effect_replacement_has_complete_diff_and_rejects_foreign_target_and_aliases()
     assert!(adapter.validate_document(&fx_json()).is_err());
     assert!(
         adapter
-            .duplicate_document(
+            .duplicate_document_with_identities(
                 asset,
                 ids.generate(),
                 &before,
-                &BTreeMap::from([(texture, ids.generate())])
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: std::clone::Clone::clone(&BTreeMap::from([(texture, ids.generate())])),
+                    ..Default::default()
+                }
             )
             .is_ok()
     );
@@ -624,11 +626,14 @@ fn effect_replacement_has_complete_diff_and_rejects_foreign_target_and_aliases()
         .unwrap();
     assert!(
         adapter
-            .duplicate_document(
+            .duplicate_document_with_identities(
                 asset,
                 ids.generate(),
                 &document.encode().unwrap(),
-                &BTreeMap::from([(texture, ids.generate())])
+                &cell_project::ProjectDocumentIdentityMap {
+                    assets: std::clone::Clone::clone(&BTreeMap::from([(texture, ids.generate())])),
+                    ..Default::default()
+                }
             )
             .is_err()
     );
@@ -669,15 +674,31 @@ fn package_effect_remaps_pinned_revision_and_preserves_floating_reference() {
             )
             .unwrap();
         let bytes = document.encode().unwrap();
+        let exact = cell_project::ProjectDocumentIdentityMap {
+            assets: identities
+                .iter()
+                .map(|(old, new)| (*old, new.asset))
+                .collect(),
+            revisions: revision
+                .zip(texture_copy.revision)
+                .map(|(old, new)| BTreeMap::from([((texture, old), new)]))
+                .unwrap_or_default(),
+            ..Default::default()
+        };
         let copied = EffectAdapter::new()
-            .prepare_package_document(source, &bytes, &context, &identities)
+            .prepare_package_document_with_identities(source, &bytes, &context, &exact)
             .unwrap();
         let refs = EffectAdapter::new().referenced_assets(&copied).unwrap();
         assert_eq!(refs[0].asset, texture_copy.asset);
         assert_eq!(refs[0].pinned_revision, revision.and(texture_copy.revision));
         assert!(
             EffectAdapter::new()
-                .prepare_package_document(source, &bytes, &context, &BTreeMap::new())
+                .prepare_package_document_with_identities(
+                    source,
+                    &bytes,
+                    &context,
+                    &Default::default()
+                )
                 .is_err()
         );
     }
@@ -696,10 +717,7 @@ fn package_prefab_remaps_pinned_effect_and_local_anchor_together() {
         asset: ids.generate(),
         revision: Some(ids.generate()),
     };
-    let mut prefab = PrefabDocument::new(source, "Pinned FX")
-        .migrate_effects()
-        .unwrap()
-        .unwrap();
+    let mut prefab = PrefabDocument::new(source, "Pinned FX");
     let root = prefab.root;
     let transform = prefab.scene.entities[&root].components[0];
     let effect_revision = ids.generate();
@@ -736,7 +754,7 @@ fn package_prefab_remaps_pinned_effect_and_local_anchor_together() {
             }),
         )
         .unwrap();
-    let adapter = PrefabProjectAdapter::new_effects();
+    let adapter = PrefabProjectAdapter::new();
     let bindings = BTreeMap::new();
     let context = ImportDocumentContext {
         destination_project: None,
@@ -746,11 +764,18 @@ fn package_prefab_remaps_pinned_effect_and_local_anchor_together() {
         bindings: &bindings,
     };
     let copy = adapter
-        .prepare_package_document(
+        .prepare_package_document_with_identities(
             source,
             &adapter.encode(&prefab).unwrap(),
             &context,
-            &BTreeMap::from([(source, destination), (effect, effect_copy)]),
+            &cell_project::ProjectDocumentIdentityMap {
+                assets: BTreeMap::from([(source, destination.asset), (effect, effect_copy.asset)]),
+                revisions: BTreeMap::from([(
+                    (effect, effect_revision),
+                    effect_copy.revision.unwrap(),
+                )]),
+                ..Default::default()
+            },
         )
         .unwrap();
     let copy = adapter.decode(&copy).unwrap();

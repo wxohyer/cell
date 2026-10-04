@@ -1,6 +1,5 @@
 //! Shared, read-only materialization for author previews and independent UI instances.
 //! No Project writer or history is held here. Sources remain stable author node IDs.
-use cell_project::ProjectDomainAdapter;
 use eui::declarative::SourceElementKey;
 use eui::layout::LayoutError;
 use eui::{
@@ -142,107 +141,18 @@ impl PreparedUiDocument {
         main.parts = parts;
         Ok(main)
     }
-    /// UI2 uses its original legacy tree and exact coordinates. No migration or
-    /// author publication takes place merely to materialize a static interface.
+    /// Decode only the complete current author format, without publication.
     pub fn decode(
-        asset: db::AssetId,
+        _asset: db::AssetId,
         bytes: &[u8],
         revision: u64,
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
-        let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
-        if let Ok(document) = adapter.decode_layout(bytes) {
-            return Self::from_layout(&document, revision, registry, budget);
-        }
-        let legacy = ui_editor::UiProjectAdapter::new();
-        legacy
-            .validate_document(bytes)
+        let document = ui_editor::UiProjectAdapter::new()
+            .decode_layout(bytes)
             .map_err(|error| LayoutError::new("runtime.document", error.to_string()))?;
-        let document = legacy
-            .decode(bytes)
-            .map_err(|error| LayoutError::new("runtime.document", error.to_string()))?;
-        if document.nodes.len() > budget.max_nodes || bytes.len() > budget.max_bytes {
-            return Err(LayoutError::new(
-                "runtime.document",
-                "UI resource exceeds instance budget",
-            ));
-        }
-        let keys: BTreeMap<_, _> = document
-            .nodes
-            .keys()
-            .enumerate()
-            .map(|(index, node)| (*node, SourceElementKey::new(index as u64 + 1)))
-            .collect();
-        fn element(
-            id: UiNodeId,
-            document: &ui_editor::EditorDocument,
-            keys: &BTreeMap<UiNodeId, SourceElementKey>,
-            depth: usize,
-            budget: LayoutBudget,
-        ) -> Result<UiElement, LayoutError> {
-            if depth > budget.max_depth {
-                return Err(LayoutError::new(
-                    "runtime.document",
-                    "UI depth budget exceeded",
-                ));
-            }
-            let node = &document.nodes[&id];
-            let mut attributes = node.attributes.clone();
-            attributes.insert("id".into(), node.name.clone());
-            attributes.insert("x".into(), node.position.x.to_string());
-            attributes.insert("y".into(), node.position.y.to_string());
-            attributes.insert("width".into(), node.size.x.to_string());
-            attributes.insert("height".into(), node.size.y.to_string());
-            Ok(UiElement {
-                source_key: Some(keys[&id]),
-                tag: node.kind.tag().into(),
-                attributes,
-                text: node.text.clone(),
-                children: node
-                    .children
-                    .iter()
-                    .map(|child| element(*child, document, keys, depth + 1, budget))
-                    .collect::<Result<_, _>>()?,
-            })
-        }
-        let ir = UiDocument {
-            root: element(document.root, &document, &keys, 0, budget)?,
-        };
-        let _ = asset; // ID scope is retained in author node IDs; no destination is allocated.
-        Ok(Self {
-            revision,
-            binding_slot: None,
-            schema_version: 2,
-            root: document.root,
-            ir,
-            stylesheet: document.stylesheet.clone(),
-            sources: keys.into_iter().map(|(node, key)| (key, node)).collect(),
-            nodes: document
-                .nodes
-                .iter()
-                .map(|(id, node)| {
-                    (
-                        *id,
-                        PreparedUiNode {
-                            node: *id,
-                            tag: node.kind.tag().into(),
-                            name: node.name.clone(),
-                            visible: node.visible,
-                        },
-                    )
-                })
-                .collect(),
-            parents: document
-                .nodes
-                .values()
-                .flat_map(|parent| parent.children.iter().map(move |child| (*child, parent.id)))
-                .collect(),
-            slots: BTreeMap::new(),
-            resource_mounts: Vec::new(),
-            public_slots: BTreeMap::new(),
-            parts: Vec::new(),
-        })
+        Self::from_layout(&document, revision, registry, budget)
     }
     pub fn node_ids(&self) -> Vec<UiNodeId> {
         self.nodes

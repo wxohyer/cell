@@ -13,7 +13,7 @@ fn text_value(value: &str) -> SemanticValue {
     SemanticValue::Text(value.into())
 }
 fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, Vec<NodeId>) {
-    let adapter = UiProjectAdapter::layout_authoring();
+    let adapter = UiProjectAdapter::new();
     let asset = SequenceIdGenerator::new(810_000).generate();
     let mut doc = adapter
         .decode_layout(&adapter.create_layout_document(asset).unwrap())
@@ -244,7 +244,7 @@ fn property_batch_has_count_and_encoded_byte_budgets_in_both_entry_points() {
 }
 
 #[test]
-fn property_batch_discovery_is_schema_three_only_and_exposes_widget_affordance() {
+fn property_batch_discovery_is_current_only_and_exposes_widget_affordance() {
     let (adapter, asset, doc, _) = fixture();
     let schema = adapter.operation_schema().unwrap();
     let operation = schema
@@ -256,13 +256,19 @@ fn property_batch_discovery_is_schema_three_only_and_exposes_widget_affordance()
     assert_eq!(operation.action.parameters.len(), 1);
     assert!(operation.action.parameters[0].schema.required);
     let snapshot = snapshot(asset, 5, &doc).unwrap();
-    assert!(snapshot.nodes.iter().all(|node| {
-        node.affordances
-            .iter()
-            .any(|action| action.operation.as_str() == "ui.properties_set")
-    }));
     assert!(
-        !UiProjectAdapter::new()
+        snapshot
+            .nodes
+            .iter()
+            .filter(|node| node.reference.kind.as_str() == "ui.widget")
+            .all(|node| {
+                node.affordances
+                    .iter()
+                    .any(|action| action.operation.as_str() == "ui.properties_set")
+            })
+    );
+    assert!(
+        UiProjectAdapter::new()
             .operation_schema()
             .unwrap()
             .operations

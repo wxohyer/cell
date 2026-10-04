@@ -43,7 +43,7 @@ cargo test --locked --workspace --all-targets
 | `blueprint/` | 运行时图、类型化 Host 协议、多入口执行与调试 |
 | `runtime/` | 应用运行会话、Owner/行为实例、事件 FIFO、任务和资源句柄预算；不拥有作者状态 |
 | `blueprint_definition/` | 纯作者定义、稳定图/节点/Pin 身份与结构预算；不包含编辑器或运行状态 |
-| `db/` | 统一资源目录、内容寻址版本、工程文档模型、事务、历史与持久化 |
+| `db/` | 统一资源目录、内容寻址版本、项目布局、设置与可逆操作历史 |
 | `input/` | 平台事件到语义 Action 的转换 |
 | `eui/` | 保留式 UI、布局、控件和事件传播 |
 | `eui_components/` | 基于 EUI 的应用级组合控件、展示模型和工作区结构 |
@@ -64,10 +64,12 @@ cargo test --locked --workspace --all-targets
 | `app/` | 可执行应用与组合根 |
 | `arena/` | 实验、原型和回归验证程序 |
 
-`db/` 是正式的持久化 crate；项目级文档统一位于 `docs/`。
+`db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
+当前文件采用 `cell-baseline-1`，各格式版本统一为 1，旧项目与旧文件不再兼容。项目级文档位于 `docs/`。
 
 ## 文档导航
 
+- [当前格式基线与机器登记](docs/architecture/format-baseline.md)
 - [文档中心](docs/README.md)
 - [产品愿景](docs/product/vision.md)
 - [视觉设计工作区](design/README.md)

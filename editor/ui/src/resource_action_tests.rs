@@ -2,15 +2,14 @@ use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
 #[test]
-fn schema_five_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache_loss() {
+fn current_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache_loss() {
     let mut ids = SequenceIdGenerator::new(94_000_000);
     let asset = ids.generate();
     let child_asset = ids.generate();
-    let adapter = UiProjectAdapter::composition_authoring();
+    let adapter = UiProjectAdapter::new();
     let registry = WidgetFactoryRegistry::default();
     let budget = LayoutBudget::default();
-    let mut doc =
-        LayoutDocument::new_resource_document("Parent", UiLayoutNode::new("OverlayPanel"));
+    let mut doc = LayoutDocument::new("Parent", UiLayoutNode::new("OverlayPanel"));
     doc.root = doc.nodes.keys().next().copied().unwrap();
     let label = UiLayoutNode::new("Label");
     let label_id = label.id;
@@ -69,8 +68,8 @@ fn schema_five_font_and_batch_keep_typed_resource_slots_and_attachment_without_c
     let after = adapter.decode_layout(&result.bytes).unwrap();
     assert_eq!(after.attachment, doc.attachment);
     assert_eq!(after.nodes[&anchor], doc.nodes[&anchor]);
-    assert_eq!(after.schema_version, 5);
-    assert_eq!(adapter.font_edit_stats().sparse_edits, 0);
+    assert_eq!(after.schema_version, 1);
+    assert_eq!(adapter.font_edit_stats().sparse_edits, 1);
     assert_eq!(after.nodes[&label_id].attributes["font-size"], "19");
     let json: serde_json::Value = serde_json::from_slice(&result.bytes).unwrap();
     assert!(
@@ -95,11 +94,10 @@ fn copied_resource_instance_uses_complete_exact_pin_map_and_preserves_external_s
     let destination = ids.generate();
     let copied_child = ids.generate();
     let copied_pin = ids.generate();
-    let adapter = UiProjectAdapter::composition_authoring();
+    let adapter = UiProjectAdapter::new();
     let registry = WidgetFactoryRegistry::default();
     let budget = LayoutBudget::default();
-    let mut doc =
-        LayoutDocument::new_resource_document("Parent", UiLayoutNode::new("OverlayPanel"));
+    let mut doc = LayoutDocument::new("Parent", UiLayoutNode::new("OverlayPanel"));
     let mut node = UiLayoutNode::new(crate::resource_instance::RESOURCE_INSTANCE_TAG);
     let old_node = node.id;
     let old_instance = ids.generate();
@@ -250,10 +248,9 @@ fn constructor_struct_copy_uses_library_declaration_namespace_not_ui_endpoint() 
         serde_json::from_value::<UiConstructorProperty>(semantic_json(&encoded).unwrap()).unwrap(),
         property
     );
-    let adapter = UiProjectAdapter::composition_authoring();
+    let adapter = UiProjectAdapter::new();
     let registry = WidgetFactoryRegistry::default();
-    let mut doc =
-        LayoutDocument::new_resource_document("Parent", UiLayoutNode::new("OverlayPanel"));
+    let mut doc = LayoutDocument::new("Parent", UiLayoutNode::new("OverlayPanel"));
     let mut node = UiLayoutNode::new(RESOURCE_INSTANCE_TAG);
     node.resource_instance = Some(UiResourceInstance {
         instance: ids.generate(),

@@ -34,7 +34,7 @@ fn tool(
     required: &[&str],
     read_only: bool,
 ) -> Value {
-    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"|"domain.migration.apply"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
+    json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"annotations":{"readOnlyHint":read_only && name!="editor.view_intent","destructiveHint":matches!(name,"command.apply"|"history.undo"|"history.redo"|"project.save_all"|"document.save"),"idempotentHint":read_only || name=="operation.ack","openWorldHint":false}})
 }
 pub fn tools() -> Value {
     let revision = json!({"type":"integer","minimum":0,"description":"Exact project_revision from the authorized query; never replaced with latest."});
@@ -103,20 +103,6 @@ pub fn tools() -> Value {
             "Consume the original reviewed handle once. Never replay after Unknown. Returns an operation ID, not an assertion that Content was saved.",
             json!({"prepared":{"type":"string"}}),
             &["prepared"],
-            false
-        ),
-        tool(
-            "domain.migration.prepare",
-            "Prepare the formal project-wide domain migration barrier from the exact project revision. Returns an opaque migration handle and complete review. Saved/dirty/history images may all be affected; requires whole-project authorization. Does not apply. Review target epoch, backups, identity maps and history archive before proceeding.",
-            json!({"assets":{"type":"array","items":asset,"maxItems":4096,"uniqueItems":true,"description":"Selected asset hints; actual migration can include the complete project closure."},"label":{"type":"string","maxLength":1024},"expected_revision":revision}),
-            &["assets", "label", "expected_revision"],
-            false
-        ),
-        tool(
-            "domain.migration.apply",
-            "Consume the original same-session migration ticket once. Makes an explicit backup and history barrier; this is not an ordinary Undo transaction. Unknown outcomes must be recovered, never replayed. Returns an operation ID; wait, review result and acknowledge it.",
-            json!({"migration":{"type":"string","format":"uuid"}}),
-            &["migration"],
             false
         ),
         tool(
@@ -322,8 +308,6 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         "document.query" => "query",
         "command.prepare" => "prepare",
         "command.apply" => "apply",
-        "domain.migration.prepare" => "migration_prepare",
-        "domain.migration.apply" => "migration_apply",
         "operation.get" => "operation",
         "operation.ack" => "operation_ack",
         "project.entrypoint" => "entrypoint",
@@ -490,6 +474,16 @@ fn write_rpc(writer: &mut impl Write, value: Value) -> Result<(), BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mcp_keeps_its_standard_protocol_and_removes_domain_upgrade_tools() {
+        assert_eq!(MCP_VERSION, "2025-11-25");
+        assert!(tools().as_array().unwrap().iter().all(|tool| {
+            !tool["name"]
+                .as_str()
+                .unwrap()
+                .starts_with("domain.migration.")
+        }));
+    }
     #[test]
     fn receipt_wait_busy_recovers_original_result_through_pending() {
         let operation = uuid::Uuid::new_v4().to_string();

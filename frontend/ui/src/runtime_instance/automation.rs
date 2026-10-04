@@ -284,7 +284,10 @@ impl RuntimeUiInstance {
                     "Slider" | "InputNumber"
                         if d.semantics.actions.contains(&SemanticsActionKind::SetValue) =>
                     {
-                        actions.push(RuntimeUiAutomationActionKind::SetValue)
+                        actions.push(RuntimeUiAutomationActionKind::SetValue);
+                        if state.tag == "InputNumber" && self.composition_origin.is_none() {
+                            actions.push(RuntimeUiAutomationActionKind::Submit);
+                        }
                     }
                     _ => {}
                 }

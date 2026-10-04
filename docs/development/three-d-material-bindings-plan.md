@@ -2,7 +2,7 @@
 
 状态：D2i-1/2/3 实现与自动化回归完成；D2i-4 原生运行、视觉及 Metal/Chrome GPU 计量通过，
 实际 Web 页面因管理策略校验阻断，完整退出门禁待验。
-见[协议](../../project/docs/domain-relations.md)、[v2 格式](../../three_d/docs/material-bindings-v2.md)及
+见[协议](../../project/docs/domain-relations.md)、[v2 格式](../../three_d/docs/material-bindings.md)及
 [最新验证证据](evidence/three-d-d2i-4-2026-09-09/README.md)。
 初始代码审计基线 `c534e69`，D2h Mac 验收记录提交 `825d740`。
 三维 Adapter 已启用关系校验；Scene/Prefab v2 显式迁移至 epoch 5 后可使用材质绑定界面与预览。

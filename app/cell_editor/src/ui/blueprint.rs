@@ -159,7 +159,7 @@ impl CellEditor {
         if let Some((run, messages)) = runtime_messages {
             self.dispatch_application_messages(run, messages);
         }
-        // The legacy executor already evaluated the Log switch; do not rebuild its decision.
+        // The graph-trial executor already evaluated the Log switch; do not rebuild its decision.
         let console = self.blueprint_run.take_console_messages();
         if !console.is_empty() {
             let asset = self.blueprint_target().map(|target| target.asset);

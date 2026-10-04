@@ -244,6 +244,8 @@ impl BrowserProjection {
 pub const BROWSER_STATE_SCHEMA_VERSION: u32 = 1;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredProjectBrowserViewState {
+    format_generation: String,
+    schema_id: String,
     schema_version: u32,
     state: eui_components::ProjectBrowserState,
 }
@@ -251,13 +253,18 @@ pub fn encode_browser_state(
     state: &eui_components::ProjectBrowserState,
 ) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec(&StoredProjectBrowserViewState {
+        format_generation: "cell-baseline-1".into(),
+        schema_id: "cell.project_browser_state".into(),
         schema_version: BROWSER_STATE_SCHEMA_VERSION,
         state: state.clone(),
     })
 }
 pub fn decode_browser_state(bytes: &[u8]) -> Option<eui_components::ProjectBrowserState> {
     let stored = serde_json::from_slice::<StoredProjectBrowserViewState>(bytes).ok()?;
-    (stored.schema_version == BROWSER_STATE_SCHEMA_VERSION).then_some(stored.state)
+    (stored.format_generation == "cell-baseline-1"
+        && stored.schema_id == "cell.project_browser_state"
+        && stored.schema_version == BROWSER_STATE_SCHEMA_VERSION)
+        .then_some(stored.state)
 }
 
 #[cfg(test)]
@@ -266,6 +273,27 @@ mod tests {
     use db::{AssetId, ProjectId};
     use eui_components::ProjectBrowserLocation;
 
+    #[test]
+    fn browser_state_rejects_missing_headers_and_foreign_families() {
+        let state = eui_components::ProjectBrowserState::default();
+        let bytes = encode_browser_state(&state).unwrap();
+        let current: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for field in ["format_generation", "schema_id", "schema_version"] {
+            let mut v = current.clone();
+            v.as_object_mut().unwrap().remove(field);
+            assert!(decode_browser_state(&serde_json::to_vec(&v).unwrap()).is_none());
+        }
+        for (field, value) in [
+            ("format_generation", serde_json::json!("old")),
+            ("schema_id", serde_json::json!("cell.scene-tool-state")),
+            ("schema_version", serde_json::json!(2)),
+        ] {
+            let mut v = current.clone();
+            v[field] = value;
+            assert!(decode_browser_state(&serde_json::to_vec(&v).unwrap()).is_none());
+        }
+        assert_eq!(decode_browser_state(&bytes), Some(state));
+    }
     #[test]
     fn projection_and_versioned_view_state_follow_current_browser_location() {
         let project = ProjectId::from_bytes(1_u128.to_be_bytes()).unwrap();

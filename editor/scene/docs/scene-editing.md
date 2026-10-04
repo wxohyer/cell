@@ -43,7 +43,7 @@ Undo/Redo 恢复完整父子关系、兄弟顺序和原持久身份；保存与�
 一次批量操作对应一次事务。已有 `CloneEntity` / `scene.entity_clone` 同样复制完整子树；
 保留 name、active、局部 TRS、所有组件、子层级、Prefab 来源和材质引用，不再只创建 Transform。
 副本位于各自来源的下一个兄弟位置，副本根名称追加 ` Copy`，后代名称保持。
-schema 6 `behavior` 与 schema 7 `attachment` 的 Slot 绑定目标及其祖先子树不可复制；
+当前 `attachment` 的 Slot 绑定目标及其祖先子树不可复制；
 Inline 与 Shared 使用相同限制。菜单提前禁用并显示原因，领域 Command 仍执行相同预检。
 原生菜单恢复窗口焦点只允许一次精确的激活代次，作品身份、修订和选择必须继续匹配；
 失效请求显示取消原因。未绑定实体的菜单与快捷键复用一次可撤销的复制事务。
@@ -78,9 +78,8 @@ Prefab/entity/component/Model/slot。槽位序号只用于显示，不参与持�
 Material 种类、精确 revision 归属和完整目标关系沿用 Project 的读取、准备、发布与历史校验。
 每次成功修改形成一个 Undo 步骤；保存和重开不采用 UI 的派生显示状态。
 
-v1 不开放材质写入。Cell Editor 的显式“启用材质覆盖”入口调用现有
-`ProjectCommand::MigrateDomains`，只捕获当前 Scene；保存 baseline、草稿、备份和旧历史归档
-继续由正式迁移入口维护。它不自动迁移项目内其他 Scene/Prefab，也不在打开时升级。
+`cell-baseline-1` 的 Scene/Prefab v1 直接包含稳定材质绑定，通过上述正式 Action 编辑。
+新项目无须启用格式或升级；旧工程与旧作者文件不再读取或转换。
 
 属性输入必须捕获 Project/Scene/作者 Revision、实体、完整槽目标和选项映射。
 切换槽位、实体、项目或版本时，旧下拉选项不能作用于新的对象；只读、忙碌和失败预览禁用写入。

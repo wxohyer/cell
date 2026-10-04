@@ -15,11 +15,11 @@ fn fixture() -> (
         asset,
         pinned: None,
     };
-    let document = ui_editor::layout_document::LayoutDocument::new_behavior_document(
+    let document = ui_editor::layout_document::LayoutDocument::new(
         "plans",
         ui_editor::layout_document::UiLayoutNode::new("OverlayPanel"),
     );
-    let bytes = ui_editor::UiProjectAdapter::behavior_authoring()
+    let bytes = ui_editor::UiProjectAdapter::new()
         .encode_layout(&document)
         .unwrap();
     let fingerprint = db::BlobId::for_bytes(&bytes);

@@ -1,0 +1,72 @@
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/blueprint_definition)
+   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.87s
+     Running unittests src/lib.rs (target/debug/deps/blueprint-6d7c7cd97ee37ab8)
+
+running 62 tests
+Value: 11
+test execution::tests::event_node_reads_inbox ... ok
+test execution::tests::evaluates_add_graph ... ok
+test execution::tests::append_concatenates_two_strings ... ok
+test controlled_value::tests::table_cycles_missing_keys_dynamic_types_and_forged_shapes_are_rejected ... ok
+test controlled_value::tests::exact_source_types_cannot_escape_through_any_object_string_or_null ... ok
+test execution::tests::console_log_node_records_message ... ok
+test controlled_value::tests::nested_reference_visitor_and_logical_cost_are_bounded_and_debug_redacts_contents ... ok
+test controlled_value::tests::checked_struct_enum_shapes_and_immutable_array_updates ... ok
+test execution::tests::conditional_node_selects_branch ... ok
+test execution::tests::format_text_substitutes_each_connected_argument ... ok
+test execution::tests::honors_breakpoints ... ok
+test execution::tests::loop_node_repeats_body ... ok
+test invocation::tests::collection_tests::imported_nominal_type_preserves_transitive_declaration_source ... ok
+test execution::tests::supports_step_into ... ok
+test invocation::tests::debug_tests::debug_before_after_effect_never_replays_and_snapshot_does_not_evaluate ... ok
+test invocation::tests::collection_tests::foreach_malformed_body_and_typed_node_contracts_reject_before_execution ... ok
+test invocation::tests::call_frames_preserve_stable_ports_outputs_and_budget ... ok
+test invocation::tests::debug_tests::generated_default_is_not_an_authored_step_or_breakpoint ... ok
+test execution::tests::print_string_routes_log_and_replaces_screen_message_by_key ... ok
+test invocation::tests::debug_tests::structural_debug_effect_requires_exact_ack_and_never_reexecutes_after_install ... ok
+test invocation::tests::collection_tests::typed_collection_nodes_construct_read_update_and_match_declared_shapes ... ok
+test invocation::tests::debug_tests::step_into_over_out_uses_real_frames_not_cpu_slices ... ok
+test invocation::tests::collection_tests::foreach_body_wait_never_resets_invocation_step_budget ... ok
+test invocation::tests::debug_tests::debug_snapshot_row_and_byte_limits_are_real_bounds ... ok
+test invocation::tests::flow_only_effect_is_executed_once_and_both_outputs_reused ... ok
+test invocation::tests::collection_tests::foreach_retains_immutable_input_and_total_budget_across_body_delays ... ok
+test invocation::tests::delay_resume_preserves_budget_and_cancel_discards_late_results ... ok
+test invocation::tests::debug_tests::suspended_debug_snapshot_keeps_original_wait_and_cancellation ... ok
+test invocation::tests::function_can_yield_but_cannot_suspend_or_start_host_task ... ok
+test invocation::tests::host_object_category_diagnostic_only_reports_parameter_and_handle_metadata ... ok
+test invocation::tests::host_object_category_task_result_diagnostic_retains_suspended_identity ... ok
+test invocation::tests::host_task_frozen_reference_result_rejects_null_and_can_resume_with_valid_result ... ok
+test invocation::tests::host_object_category_diagnostic_locates_host_call_without_argument_text ... ok
+test invocation::tests::host_task_resume_is_frozen_single_call_and_generation_checked ... ok
+test invocation::tests::infinite_flow_consumes_shared_total_budget_instead_of_node_count_heuristic ... ok
+test controlled_value::tests::construction_bytes_and_shared_dag_type_validation_do_not_expand_unboundedly ... ok
+test invocation::tests::malformed_scope_and_source_map_are_rejected_before_any_effect ... ok
+test invocation::tests::old_object_strings_never_become_runtime_handles_or_resources ... ok
+test invocation::tests::local_tests::local_defaults_reject_runtime_refs_and_nodes_cannot_reach_other_graph ... ok
+test invocation::tests::local_tests::local_defaults_charge_each_real_frame_and_return_does_not_reset_budget ... ok
+test invocation::tests::public_service_receives_current_charged_bytes_before_dispatch ... ok
+test invocation::tests::null_host_references_are_rejected_before_dispatch_even_without_object_category ... ok
+test invocation::tests::retained_and_single_value_limits_fail_before_publishing ... ok
+test invocation::tests::nullable_reference_variable_defaults_preserve_none_and_accept_typed_overrides ... ok
+test invocation::tests::local_tests::set_local_invalidates_only_frame_data_cache_and_task_frames_start_fresh ... ok
+test invocation::tests::runtime_console_log_delivers_prefix_and_returns_data_without_stdout_path ... ok
+test invocation::tests::structural_host_command_yields_after_receipt_and_waits_without_replaying_effect ... ok
+test invocation::tests::runtime_print_survives_local_function_frame_return_and_structural_safe_point ... ok
+test invocation::tests::synchronous_lifecycle_rejects_actual_async_nodes_before_host_effects ... ok
+test invocation::tests::runtime_print_data_is_reused_twice_without_republishing_and_host_rejection_has_source ... ok
+test invocation::tests::runtime_print_messages_deliver_before_wait_with_original_fields_and_never_repeat_on_resume ... ok
+test invocation::tests::typed_catalog_is_complete_versioned_and_transform_units_are_explicit ... ok
+test invocation::tests::typed_wait_resume_matches_event_scope_and_port_and_does_not_reconsume ... ok
+test invocation::tests::unevaluated_effect_data_is_rejected_without_firing_it ... ok
+test program::stock_catalog_tests::complete_stock_catalog_has_unique_pin_names_across_both_directions ... ok
+test invocation::tests::local_tests::recursive_graph_locals_have_distinct_frames_and_do_not_overwrite_caller ... ok
+test value::tests::string_and_text_convert_for_display_nodes ... ok
+test value::tests::text_vector_and_object_values_preserve_their_types ... ok
+test invocation::tests::yielded_input_evaluation_refreshes_after_external_model_epoch_change ... ok
+test invocation::tests::legal_flow_loop_reads_variables_after_writes_and_runs_beyond_nodes_times_two ... ok
+test invocation::tests::runtime_message_record_budget_stops_repeated_print_without_partial_batch ... ok
+test invocation::tests::large_pure_chain_yields_without_recursive_data_stack_or_restarting ... ok
+
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+

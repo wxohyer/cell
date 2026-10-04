@@ -94,6 +94,9 @@ pub mod resources {
     pub const ANIMATION: IconRef = IconRef::from_static("cell/resources/animation");
     pub const BLUEPRINT_SCENE: IconRef = IconRef::from_static("cell/resources/blueprint-scene");
     pub const CAMERA: IconRef = IconRef::from_static("cell/resources/camera");
+    pub const CAMERA_FLY: IconRef = IconRef::from_static("cell/resources/camera-fly");
+    pub const CAMERA_ORBIT: IconRef = IconRef::from_static("cell/resources/camera-orbit");
+    pub const CAMERA_PLANAR: IconRef = IconRef::from_static("cell/resources/camera-planar");
     pub const COMPONENT: IconRef = IconRef::from_static("cell/resources/component");
     pub const CURVE_BEZIER: IconRef = IconRef::from_static("cell/resources/curve-bezier");
     pub const CURVE_BEZIER_CIRCLE: IconRef =
@@ -732,6 +735,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/blueprint-scene.svg" => {
                 include_bytes!("../packs/cell/assets/resources/blueprint-scene.svg")
             }
+            // sha256: 88ec0600b7c33d3bff765487928b7e6321ac5e3c9686c2b0a6f0cc5e869aaa7b
+            "assets/resources/camera-fly.svg" => {
+                include_bytes!("../packs/cell/assets/resources/camera-fly.svg")
+            }
+            // sha256: 9763aef3b99295ab5e241ee62539f74cd75ccb14a2a1ace03df2ee4cd63c0618
+            "assets/resources/camera-orbit.svg" => {
+                include_bytes!("../packs/cell/assets/resources/camera-orbit.svg")
+            }
+            // sha256: 18fe1a23b125142b9c1cb3d7795a6c73876aae59cc0f869c1a0218c438e259dc
+            "assets/resources/camera-planar.svg" => {
+                include_bytes!("../packs/cell/assets/resources/camera-planar.svg")
+            }
             // sha256: c39549cec16b7d474e1da819bd4ebf2d46785899054aeac8488d86519ab1e8f3
             "assets/resources/camera.svg" => {
                 include_bytes!("../packs/cell/assets/resources/camera.svg")
@@ -883,6 +898,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: efe2743706db984fa1433ba19696693fd1ed1db87d1a768ef59eb4139376f42e
             "assets/resources/variants/16/animation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/animation.svg")
+            }
+            // sha256: a692caa5ecafb4107b99151eb47805027fe0a0305cf682ef102124dc6247edb9
+            "assets/resources/variants/16/camera-fly.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/camera-fly.svg")
+            }
+            // sha256: 788e9914ba4aea9162b271ccb194ddde14a76ed4ecab55f60e80a5b0895031a3
+            "assets/resources/variants/16/camera-orbit.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/camera-orbit.svg")
+            }
+            // sha256: e4951c4771820201d8b2b8de75905097336250527ea6fb453de2c895e3204f0b
+            "assets/resources/variants/16/camera-planar.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/camera-planar.svg")
             }
             // sha256: 8045517f490edc7297b45905ed87688939d5810f474cf602b436febd74eaeb1d
             "assets/resources/variants/16/camera.svg" => {

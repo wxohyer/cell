@@ -17,7 +17,7 @@ use cell_storage::{MemoryStorage, OperationContext, Storage, StorageScheme, Virt
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
-/// Install two references to one UI5 resource through the production Composite
+/// Install two references to one current UI resource through the production Composite
 /// helper, with a shared library code source and per-owner slot bindings.
 fn shared_children_fixture() -> (Arc<PreparedRunInput>, VariableId, ui_editor::UiPublicSlotId) {
     shared_children_fixture_with_output(false)
@@ -108,7 +108,9 @@ fn shared_children_fixture_with_output(
         output_handler(&mut definition, &mut ids, "ui.unmount", "SHARED_UI_CLOSED");
     }
     let library = BlueprintLibraryDocument {
-        schema_version: 4,
+        format_generation: "cell-baseline-1".into(),
+        schema_id: "cell.blueprint_library".into(),
+        schema_version: 1,
         definition: definition.clone(),
         requirements: LibraryRequirements::<ProjectDomainAssetReference> {
             host_kind: LibraryHostKind::Ui,
@@ -121,7 +123,7 @@ fn shared_children_fixture_with_output(
         },
     };
     let slot_id = ids.generate();
-    let mut child = LayoutDocument::new_resource_document("child", UiLayoutNode::new("VBox"));
+    let mut child = LayoutDocument::new("child", UiLayoutNode::new("VBox"));
     let public_slot = ids.generate();
     child.public_slots.insert(
         public_slot,
@@ -153,7 +155,7 @@ fn shared_children_fixture_with_output(
     });
     let mut second_child = child.clone();
     second_child.attachment.as_mut().unwrap().slot_id = ids.generate();
-    let mut property = public_interface_signature(
+    let mut property = crate::run_compile::test_support::public_signature(
         &definition,
         QualifiedInterface {
             project: project.into_raw(),
@@ -169,7 +171,7 @@ fn shared_children_fixture_with_output(
         definition: definition.id,
         pinned_revision: None,
     });
-    let mut parent = LayoutDocument::new_resource_document("parent", UiLayoutNode::new("HBox"));
+    let mut parent = LayoutDocument::new("parent", UiLayoutNode::new("HBox"));
     for index in 0..2 {
         let asset = if index == 0 {
             child_asset
@@ -210,7 +212,7 @@ fn shared_children_fixture_with_output(
             )
             .unwrap();
     }
-    let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
+    let adapter = ui_editor::UiProjectAdapter::new();
     let mut assets = BTreeMap::new();
     let documents: [(db::AssetId, db::AssetKind, &str, Vec<u8>); 4] = [
         (
@@ -753,16 +755,23 @@ pub(super) fn handler(
     event_name: &str,
     target: Option<BindingId>,
 ) -> (GraphId, NodeId) {
-    let g = graph(def, ids, event_name);
+    let g = match def.main_event_graph {
+        Some(graph) => graph,
+        None => {
+            let graph = graph(def, ids, "Main");
+            def.main_event_graph = Some(graph);
+            graph
+        }
+    };
     let event = ids.generate();
+    let entry = node(def, ids, g, NodeTemplate::BeginPlay, NodeProperty::None);
     def.events.push(EventDeclaration {
-        host_event: None,
-        entry: None,
+        host_event: Some(event_name.into()),
+        entry: Some(entry),
         id: event,
         name: event_name.into(),
         parameters: vec![],
     });
-    let entry = node(def, ids, g, NodeTemplate::BeginPlay, NodeProperty::None);
     def.handlers.push(EventHandlerDeclaration {
         id: ids.generate(),
         event,
@@ -821,6 +830,7 @@ fn output_handler(
 ) {
     let (g, entry) = handler(def, ids, &format!("output.{event_name}"), None);
     def.handlers.last_mut().unwrap().host_event = event_name.into();
+    def.events.last_mut().unwrap().host_event = Some(event_name.into());
     let print = node(
         def,
         ids,
@@ -845,10 +855,7 @@ fn engine(
     model: db::AssetId,
     clip: db::AssetId,
 ) -> Engine {
-    let mut doc = PrefabDocument::new(asset, "Engine")
-        .migrate_behavior()
-        .unwrap()
-        .unwrap();
+    let mut doc = PrefabDocument::new(asset, "Engine");
     let root = doc.root;
     doc.scene
         .add_component(
@@ -856,7 +863,6 @@ fn engine(
             root,
             SceneComponentKind::MeshRenderer {
                 model,
-                materials: vec![],
                 material_bindings: vec![],
                 cast_shadows: true,
                 receive_shadows: true,
@@ -973,19 +979,22 @@ fn engine(
     }
     log_handler(&mut def, ids, "prefab.ready", "ENGINE_READY");
     log_handler(&mut def, ids, "prefab.closed", "ENGINE_CLOSED");
-    doc.scene.behavior = Some(SceneEmbeddedBehavior {
-        definition: def,
-        slot: BehaviorSlot {
-            targets: BTreeMap::from([(
-                binding,
-                SceneBehaviorTarget::Component {
-                    entity: root,
-                    component: animator,
-                },
-            )]),
-            ..Default::default()
+    doc.scene.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+        ids.generate(),
+        EmbeddedBehavior {
+            definition: def,
+            slot: BehaviorSlot {
+                targets: BTreeMap::from([(
+                    binding,
+                    SceneBehaviorTarget::Component {
+                        entity: root,
+                        component: animator,
+                    },
+                )]),
+                ..Default::default()
+            },
         },
-    });
+    ));
     Engine { doc, exports }
 }
 fn import(
@@ -997,7 +1006,7 @@ fn import(
     target: &BlueprintDefinition,
     export: ExportId,
 ) -> InterfaceImportId {
-    let signature = public_interface_signature(
+    let signature = crate::run_compile::test_support::public_signature(
         target,
         QualifiedInterface {
             project: project.into_raw(),
@@ -1030,7 +1039,7 @@ fn panel(
     engine: &Engine,
 ) -> Panel {
     use ui_editor::layout_document::*;
-    let mut doc = LayoutDocument::new_behavior_document("EnginePanel", UiLayoutNode::new("VBox"));
+    let mut doc = LayoutDocument::new("EnginePanel", UiLayoutNode::new("VBox"));
     let registry = eui::WidgetFactoryRegistry::default();
     let mut def = BlueprintDefinition::new(ids.generate());
     let engine_binding = bind(&mut def, ids, "EngineResource", BindingKind::Resource);
@@ -1090,12 +1099,27 @@ fn panel(
             binding,
             ui_editor::behavior::UiBehaviorTarget::Widget { node: id },
         );
-        let signature = public_interface_signature(
-            &engine.doc.scene.behavior.as_ref().unwrap().definition,
+        let signature = crate::run_compile::test_support::public_signature(
+            &engine
+                .doc
+                .scene
+                .attachment
+                .as_ref()
+                .unwrap()
+                .inline_definition()
+                .unwrap(),
             QualifiedInterface {
                 project: project.into_raw(),
                 owner_asset: engine_asset.into_raw(),
-                definition: engine.doc.scene.behavior.as_ref().unwrap().definition.id,
+                definition: engine
+                    .doc
+                    .scene
+                    .attachment
+                    .as_ref()
+                    .unwrap()
+                    .inline_definition()
+                    .unwrap()
+                    .id,
                 export: engine.exports[name],
             },
         )
@@ -1106,7 +1130,14 @@ fn panel(
             engine_binding,
             project,
             engine_asset,
-            &engine.doc.scene.behavior.as_ref().unwrap().definition,
+            &engine
+                .doc
+                .scene
+                .attachment
+                .as_ref()
+                .unwrap()
+                .inline_definition()
+                .unwrap(),
             engine.exports[name],
         );
         let (g, entry) = handler(&mut def, ids, "ui.activate", Some(binding));
@@ -1158,21 +1189,24 @@ fn panel(
             );
         }
     }
-    doc.behavior = Some(ui_editor::behavior::UiEmbeddedBehavior {
-        definition: def,
-        slot: BehaviorSlot {
-            targets,
-            resources: BTreeMap::from([(
-                engine_binding,
-                ProjectDomainAssetReference {
-                    asset: engine_asset,
-                    expected_kind: Some(db::AssetKind::Prefab),
-                    pinned_revision: None,
-                },
-            )]),
-            ..Default::default()
+    doc.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+        ids.generate(),
+        ui_editor::behavior::UiEmbeddedBehavior {
+            definition: def,
+            slot: BehaviorSlot {
+                targets,
+                resources: BTreeMap::from([(
+                    engine_binding,
+                    ProjectDomainAssetReference {
+                        asset: engine_asset,
+                        expected_kind: Some(db::AssetKind::Prefab),
+                        pinned_revision: None,
+                    },
+                )]),
+                ..Default::default()
+            },
         },
-    });
+    ));
     Panel {
         doc,
         target_export,
@@ -1190,10 +1224,7 @@ fn lesson(
     panel_asset: db::AssetId,
     panel: &Panel,
 ) -> SceneDocument {
-    let mut doc = SceneDocument::new("Lesson")
-        .migrate_behavior()
-        .unwrap()
-        .unwrap();
+    let mut doc = SceneDocument::new("Lesson");
     let mut components = Vec::new();
     for name in ["A", "B"] {
         let entity = doc
@@ -1220,7 +1251,13 @@ fn lesson(
         ui_resource,
         project,
         panel_asset,
-        &panel.doc.behavior.as_ref().unwrap().definition,
+        &panel
+            .doc
+            .attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap(),
         panel.target_export,
     );
     let setter_input = def
@@ -1300,21 +1337,24 @@ fn lesson(
     edge(&mut def, g, previous.0, previous.1, log, "exec");
     edge(&mut def, g, text, "out", log, "value");
     log_handler(&mut def, ids, "scene.closed", "SCENE_CLOSED");
-    doc.behavior = Some(SceneEmbeddedBehavior {
-        definition: def,
-        slot: BehaviorSlot {
-            targets,
-            resources: BTreeMap::from([(
-                ui_resource,
-                SceneBehaviorResource {
-                    asset: panel_asset,
-                    kind: db::AssetKind::Custom("ui".into()),
-                    revision: None,
-                },
-            )]),
-            ..Default::default()
+    doc.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+        ids.generate(),
+        EmbeddedBehavior {
+            definition: def,
+            slot: BehaviorSlot {
+                targets,
+                resources: BTreeMap::from([(
+                    ui_resource,
+                    SceneBehaviorResource {
+                        asset: panel_asset,
+                        kind: db::AssetKind::Custom("ui".into()),
+                        revision: None,
+                    },
+                )]),
+                ..Default::default()
+            },
         },
-    });
+    ));
     let _ = (asset, engine);
     doc
 }
@@ -1387,6 +1427,12 @@ pub(super) struct Fixture {
     pub(super) prepared: Arc<PreparedRunInput>,
     panel: Panel,
 }
+impl Fixture {
+    pub(super) fn button(&self, name: &str) -> ui_editor::UiNodeId {
+        self.panel.buttons[name]
+    }
+}
+
 async fn fixture() -> Fixture {
     fixture_with_mutator(None).await
 }
@@ -1431,19 +1477,37 @@ async fn fixture_with_mutator_and_output(
     if output {
         for (definition, ready, closed, prefix) in [
             (
-                &mut scene.behavior.as_mut().unwrap().definition,
+                &mut scene
+                    .attachment
+                    .as_mut()
+                    .unwrap()
+                    .inline_definition_mut()
+                    .unwrap(),
                 "scene.ready",
                 "scene.closed",
                 "SCENE_OUTPUT",
             ),
             (
-                &mut engine.doc.scene.behavior.as_mut().unwrap().definition,
+                &mut engine
+                    .doc
+                    .scene
+                    .attachment
+                    .as_mut()
+                    .unwrap()
+                    .inline_definition_mut()
+                    .unwrap(),
                 "prefab.ready",
                 "prefab.closed",
                 "PREFAB_OUTPUT",
             ),
             (
-                &mut panel.doc.behavior.as_mut().unwrap().definition,
+                &mut panel
+                    .doc
+                    .attachment
+                    .as_mut()
+                    .unwrap()
+                    .inline_definition_mut()
+                    .unwrap(),
                 "ui.mount",
                 "ui.unmount",
                 "UI_OUTPUT",
@@ -1480,7 +1544,7 @@ async fn fixture_with_mutator_and_output(
             db::AssetKind::Scene,
             "Lesson.scene",
             "cell.scene",
-            scene_editor::SceneProjectAdapter::new_behavior()
+            scene_editor::SceneProjectAdapter::new()
                 .encode(&scene)
                 .unwrap(),
         ),
@@ -1489,7 +1553,7 @@ async fn fixture_with_mutator_and_output(
             db::AssetKind::Prefab,
             "Engine.prefab",
             "cell.prefab",
-            scene_editor::PrefabProjectAdapter::new_behavior()
+            scene_editor::PrefabProjectAdapter::new()
                 .encode(&engine.doc)
                 .unwrap(),
         ),
@@ -1498,7 +1562,7 @@ async fn fixture_with_mutator_and_output(
             db::AssetKind::Custom("ui".into()),
             "EnginePanel.eui",
             "cell.ui",
-            ui_editor::UiProjectAdapter::behavior_authoring()
+            ui_editor::UiProjectAdapter::new()
                 .encode_layout(&panel.doc)
                 .unwrap(),
         ),
@@ -1518,7 +1582,6 @@ async fn fixture_with_mutator_and_output(
     let mut floating = BTreeMap::new();
     for capability in [
         "asset.view",
-        "project.migrate",
         "project.checkpoint",
         "project.domain.edit",
         "project.domain.commit",
@@ -1685,28 +1748,17 @@ async fn fixture_with_mutator_and_output(
     .await
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new_behavior()))
+        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
         .unwrap();
     session
         .register_domain_adapter(Arc::new(scene_editor::ThreeDResourceAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::behavior_authoring()))
+        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
         .unwrap();
-    let request = ProjectCommandRequest {
-        command_id: ids.generate(),
-        expected_revision: session.revision(),
-        principal: principal.clone(),
-        label: "Set real published epoch nine baseline".into(),
-        merge_key: None,
-        dry_run: false,
-        command: ProjectCommand::MigrateDomains { assets: vec![] },
-    };
-    let result = session.execute(&request).await;
-    assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
     if let Some(mutate) = mutate {
         // The original formal fixture is valid before introducing a navigation
         // cycle. Save the target Scene normally, then author the UI relation.
@@ -1738,7 +1790,7 @@ async fn fixture_with_mutator_and_output(
         );
         assert!(
             requested_ui
-                .behavior
+                .attachment
                 .as_ref()
                 .unwrap()
                 .slot
@@ -1804,7 +1856,7 @@ async fn fixture_with_mutator_and_output(
     }
 }
 fn read_ui(session: &Session, asset: db::AssetId) -> ui_editor::layout_document::LayoutDocument {
-    ui_editor::UiProjectAdapter::behavior_authoring()
+    ui_editor::UiProjectAdapter::new()
         .decode_layout(&session.state().working_copies[&asset].bytes)
         .unwrap()
 }
@@ -1851,7 +1903,7 @@ async fn graph_edit(
     kind: BlueprintEditKind,
 ) {
     let ui = read_ui(session, asset);
-    let def = &ui.behavior.as_ref().unwrap().definition;
+    let def = &ui.attachment.as_ref().unwrap().inline_definition().unwrap();
     let editor =
         BlueprintEditor::from_graph_data(&def.graphs.iter().find(|g| g.id == graph).unwrap().data)
             .unwrap();
@@ -1885,7 +1937,7 @@ async fn author_navigation(
     use cell_semantics::SemanticValue as V;
     let name = |s: &str| s.parse().unwrap();
     let ui = read_ui(session, asset);
-    let def = &ui.behavior.as_ref().unwrap().definition;
+    let def = &ui.attachment.as_ref().unwrap().inline_definition().unwrap();
     let play = def
         .bindings
         .iter()
@@ -1900,15 +1952,17 @@ async fn author_navigation(
     let graph = handler.graph;
     let entry = handler.entry;
     let definition = def.id;
-    let calls: Vec<_> = def
-        .graphs
-        .iter()
-        .find(|g| g.id == graph)
-        .unwrap()
-        .data
+    let data = &def.graph(graph).unwrap();
+    let calls: Vec<_> = data
         .nodes
         .iter()
-        .filter(|node| node.template == NodeTemplate::PublicCall)
+        .filter(|node| {
+            node.template == NodeTemplate::PublicCall
+                && data
+                    .connections
+                    .iter()
+                    .any(|edge| edge.from_node == entry && edge.to_node == node.id)
+        })
         .map(|node| node.id)
         .collect();
     for node in calls {
@@ -1935,10 +1989,11 @@ async fn author_navigation(
     .await;
     let ui = read_ui(session, asset);
     let binding = ui
-        .behavior
+        .attachment
         .as_ref()
         .unwrap()
-        .definition
+        .inline_definition()
+        .unwrap()
         .bindings
         .iter()
         .find(|b| b.name == "NavigationScene")
@@ -1962,7 +2017,9 @@ async fn author_navigation(
     let mut created = Vec::new();
     for template in [NodeTemplate::GetBinding, NodeTemplate::HostTask] {
         let previous: Vec<_> = read_ui(session, asset)
-            .behavior
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
             .unwrap()
             .definition
             .graphs
@@ -1987,10 +2044,11 @@ async fn author_navigation(
         .await;
         let ui = read_ui(session, asset);
         let g = ui
-            .behavior
+            .attachment
             .as_ref()
             .unwrap()
-            .definition
+            .inline_definition()
+            .unwrap()
             .graphs
             .iter()
             .find(|g| g.id == graph)
@@ -2044,10 +2102,11 @@ async fn author_navigation(
     ] {
         let ui = read_ui(session, asset);
         let g = &ui
-            .behavior
+            .attachment
             .as_ref()
             .unwrap()
-            .definition
+            .inline_definition()
+            .unwrap()
             .graphs
             .iter()
             .find(|g| g.id == graph)

@@ -24,4 +24,4 @@ pub use provider::{SemanticProvider, SemanticProviderError, SemanticQuery};
 pub use value::{SemanticValue, SemanticValueKind, SemanticValueSchema};
 
 /// Version of the serialized semantic exchange schema.
-pub const SEMANTIC_SCHEMA_VERSION: u32 = 2;
+pub const SEMANTIC_SCHEMA_VERSION: u32 = 1;

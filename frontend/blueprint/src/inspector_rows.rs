@@ -631,7 +631,7 @@ mod tests {
         let node = graph.add_node(template, Vec2::new(10., 10.));
         let graph = Arc::new(graph);
         let context = BlueprintEditContext {
-            graph: blueprint_editor::GraphTarget::LegacyMain,
+            graph: crate::test_support::current_graph(&graph),
             project: ProjectId::from_bytes([1; 16]).unwrap(),
             asset: AssetId::from_bytes([2; 16]).unwrap(),
             project_revision: cell_project::ProjectRevision::new(1),
@@ -767,7 +767,8 @@ mod tests {
             VariableDeclaration,
         };
         use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-        let (views, mut ui, mut rows, graph, node, legacy) = fixture_for(NodeTemplate::GetVariable);
+        let (views, mut ui, mut rows, graph, node, original) =
+            fixture_for(NodeTemplate::GetVariable);
         let mut ids = SequenceIdGenerator::new(870_000);
         let mut definition = BlueprintDefinition::new(ids.generate());
         let graph_id = ids.generate();
@@ -789,7 +790,7 @@ mod tests {
                 definition: definition.id,
                 graph: graph_id,
             },
-            ..legacy
+            ..original
         };
         views.set_edit_context(Some(context), false, false);
         views.sync_author_snapshot(graph.clone(), context, Some(node), String::new());

@@ -94,9 +94,7 @@ impl CellEditor {
             discard: id("settings-discard")?,
             notice: id("settings-notice-visible")?,
             notice_text: id("settings-notice-text")?,
-            upgrade: id("settings-upgrade")?,
             reload: id("settings-reload")?,
-            upgrade_visible: id("settings-upgrade-visible")?,
             reload_visible: id("settings-reload-visible")?,
         };
         let key = self
@@ -212,7 +210,6 @@ impl CellEditor {
         self.project_settings.snapshot.as_ref().is_some_and(|s| {
             self.settings_lease_current(s.lease)
                 && !s.settings.read_only
-                && !s.settings.requires_upgrade
                 && s.settings.external_settings.is_none()
         }) && self.project_controller.has_project_write_access()
             && self.project_settings.pending.is_none()
@@ -228,11 +225,6 @@ impl CellEditor {
         let editable = self.settings_fields_editable();
         let dirty = self.project_settings.dirty();
         let writable = self.project_controller.has_project_write_access();
-        let upgrade = self
-            .project_settings
-            .snapshot
-            .as_ref()
-            .is_some_and(|s| s.settings.requires_upgrade);
         let external = self
             .project_settings
             .snapshot
@@ -280,24 +272,14 @@ impl CellEditor {
         enabled(&mut self.declarative, ids.refresh, !busy);
         enabled(
             &mut self.declarative,
-            ids.upgrade,
-            upgrade && writable && !busy,
-        );
-        enabled(
-            &mut self.declarative,
             ids.reload,
-            external && writable && !busy && !upgrade,
+            external && writable && !busy,
         );
-        for (id, shown) in [
-            (ids.upgrade_visible, upgrade),
-            (ids.reload_visible, external && !upgrade),
-        ] {
+        for (id, shown) in [(ids.reload_visible, external)] {
             visible(&mut self.declarative, id, shown);
         }
         let notice = if self.project_settings.read_failed || self.project_settings.stale {
             self.project_settings.status.clone()
-        } else if upgrade {
-            "此项目使用旧配置格式。升级会创建备份和检查点，并归档原撤销历史。现有主入口以项目已确认状态为准。".into()
         } else if external {
             "检测到 project.json 的外部修改。点击“载入文件更改”后再编辑；其它未保存文档会保留。"
                 .into()
@@ -491,11 +473,6 @@ impl CellEditor {
             },
         );
         let (heading, description, button) = match intent {
-            ConfirmIntent::Upgrade => (
-                "升级项目格式",
-                "将创建备份和检查点，并归档原撤销历史。请先保存项目中的编辑。升级后支持 project.json 与设置页统一保存。",
-                "确认升级",
-            ),
             ConfirmIntent::Reload => (
                 "重新载入项目设置",
                 "重新载入会放弃此页未保存的输入，其他文档的编辑不受影响。",
@@ -526,7 +503,7 @@ impl CellEditor {
                     .unwrap()
                     .set_label(button);
             });
-        if matches!(intent, ConfirmIntent::Upgrade | ConfirmIntent::Reload) {
+        if matches!(intent, ConfirmIntent::Reload) {
             visible(&mut self.declarative, discard_visible, false);
         } else {
             let can_save = self.settings_fields_editable()

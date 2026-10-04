@@ -870,7 +870,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         {
             return Err(budget("prepared graph exceeds project history budget"));
         }
-        self.ensure_change_epoch(&change).await?;
+        self.validate_change_documents(&change).await?;
         self.validate_import_seal(&seal, &request.principal, context)
             .await
             .map_err(import_error)?;

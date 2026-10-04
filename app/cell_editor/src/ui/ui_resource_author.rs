@@ -373,7 +373,7 @@ impl CellEditor {
         let context = self
             .project_controller
             .ui_resource_author_context()
-            .ok_or("请先打开 UI5 界面并选择容器或资源实例；旧格式需显式迁移")?;
+            .ok_or("请先打开界面并选择容器或资源实例")?;
         let session = self.project_controller.ui_resource_author_source(context)?;
         let revision = context.project_revision;
         self.ui_resource_author.context = Some(context);
@@ -524,8 +524,7 @@ impl CellEditor {
                     self.ui_resource_author.status = error;
                 }
             } else {
-                self.ui_resource_author.status =
-                    "原 UI 作者来源已退休；请打开 UI5 界面并刷新".into();
+                self.ui_resource_author.status = "原 UI 作者来源已退休；请打开界面并刷新".into();
                 let _ = self.mount_ui_resource_form();
             }
         }
@@ -855,7 +854,7 @@ impl CellEditor {
                 .and_then(|d| d.nodes.get(&c.node))
         });
         let is_resource = selected_node.is_some_and(|n| n.resource_instance.is_some());
-        let context_name = selected_node.map_or("请选择 UI5 作者节点".into(), |n| {
+        let context_name = selected_node.map_or("请选择界面作者节点".into(), |n| {
             format!("当前作者节点：{}", n.name)
         });
         for (key, text) in [
@@ -1686,7 +1685,7 @@ mod actual_command_tests {
         activate_checked(&mut app, declare);
         wait(&mut app);
         let declared = author(&app, child);
-        let doc = UiProjectAdapter::composition_authoring()
+        let doc = UiProjectAdapter::new()
             .decode_layout(&declared.document.bytes)
             .unwrap();
         assert!(
@@ -1712,7 +1711,7 @@ mod actual_command_tests {
             "behavior.ensure",
             BTreeMap::new(),
         );
-        let child_doc = UiProjectAdapter::composition_authoring()
+        let child_doc = UiProjectAdapter::new()
             .decode_layout(&author(&app, child).document.bytes)
             .unwrap();
         let definition = child_doc
@@ -1731,7 +1730,7 @@ mod actual_command_tests {
                 (key("behavior.type"), SemanticValue::Text("number".into())),
             ]),
         );
-        let child_doc = UiProjectAdapter::composition_authoring()
+        let child_doc = UiProjectAdapter::new()
             .decode_layout(&author(&app, child).document.bytes)
             .unwrap();
         let variable = child_doc
@@ -1797,7 +1796,7 @@ mod actual_command_tests {
         activate_checked(&mut app, create);
         wait(&mut app);
         let after = author(&app, owner);
-        let doc = UiProjectAdapter::composition_authoring()
+        let doc = UiProjectAdapter::new()
             .decode_layout(&after.document.bytes)
             .unwrap();
         let instance_node = doc
@@ -1853,7 +1852,7 @@ mod actual_command_tests {
         let apply = property_field(&mut app, "slot-apply");
         activate_checked(&mut app, apply);
         wait(&mut app);
-        let property_doc = UiProjectAdapter::composition_authoring()
+        let property_doc = UiProjectAdapter::new()
             .decode_layout(&author(&app, owner).document.bytes)
             .unwrap();
         assert_eq!(
@@ -1871,7 +1870,7 @@ mod actual_command_tests {
         let reset = property_field(&mut app, "slot-reset");
         activate_checked(&mut app, reset);
         wait(&mut app);
-        let property_doc = UiProjectAdapter::composition_authoring()
+        let property_doc = UiProjectAdapter::new()
             .decode_layout(&author(&app, owner).document.bytes)
             .unwrap();
         assert!(
@@ -1886,7 +1885,7 @@ mod actual_command_tests {
             .project_controller
             .ui_create_widget("Label", Some(parent));
         settle(&mut app, Some(outcome));
-        let local = UiProjectAdapter::composition_authoring()
+        let local = UiProjectAdapter::new()
             .decode_layout(&author(&app, owner).document.bytes)
             .unwrap()
             .nodes
@@ -1913,7 +1912,7 @@ mod actual_command_tests {
             .unwrap();
         activate_checked(&mut app, attach);
         wait(&mut app);
-        let content_doc = UiProjectAdapter::composition_authoring()
+        let content_doc = UiProjectAdapter::new()
             .decode_layout(&author(&app, owner).document.bytes)
             .unwrap();
         assert_eq!(content_doc.parent_of(local), Some(instance_node));
@@ -1946,7 +1945,7 @@ mod actual_command_tests {
         activate_checked(&mut app, detach);
         wait(&mut app);
         let after = author(&app, owner);
-        let content_doc = UiProjectAdapter::composition_authoring()
+        let content_doc = UiProjectAdapter::new()
             .decode_layout(&after.document.bytes)
             .unwrap();
         assert_eq!(content_doc.parent_of(local), Some(parent));

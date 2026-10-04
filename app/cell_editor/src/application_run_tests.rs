@@ -16,8 +16,8 @@ use db::{AssetKind, BlobId};
 #[derive(Default)]
 struct TestHost {
     log: Vec<String>,
-    sources: Vec<LocalSource>,
-    objects: Vec<(LocalSource, RuntimeObjectHandle)>,
+    sources: Vec<blueprint::OwnerLocalSource>,
+    objects: Vec<(blueprint::OwnerLocalSource, RuntimeObjectHandle)>,
     seen: Vec<OwnerHandle>,
     retired: Vec<OwnerHandle>,
     fail: Option<&'static str>,
@@ -70,7 +70,31 @@ impl ApplicationHost for TestHost {
         if self.fail == Some("asset") {
             return Err("asset failed".into());
         }
+        Ok(Vec::new())
+    }
+    fn prepare_binding_asset(
+        &mut self,
+        owner: OwnerHandle,
+        asset: &FrozenRunAsset,
+        site: blueprint::BindingOwner,
+    ) -> Result<Vec<blueprint::OwnerLocalSource>, String> {
+        self.prepare_asset(owner, asset)?;
+        if self.sources.iter().any(|source| source.owner != site) {
+            return Err("foreign physical owner".into());
+        }
         Ok(self.sources.clone())
+    }
+    fn bind_binding_objects(
+        &mut self,
+        _: OwnerHandle,
+        objects: &[(blueprint::OwnerLocalSource, RuntimeObjectHandle)],
+    ) -> Result<(), String> {
+        self.log.push("bind".into());
+        self.objects = objects.to_vec();
+        if self.fail == Some("bind") {
+            return Err("bind failed".into());
+        }
+        Ok(())
     }
     fn bind_objects(
         &mut self,
@@ -78,7 +102,9 @@ impl ApplicationHost for TestHost {
         objects: &[(LocalSource, RuntimeObjectHandle)],
     ) -> Result<(), String> {
         self.log.push("bind".into());
-        self.objects = objects.to_vec();
+        if !objects.is_empty() {
+            return Err("static fixture has no local binding".into());
+        }
         if self.fail == Some("bind") {
             return Err("bind failed".into());
         }
@@ -88,7 +114,7 @@ impl ApplicationHost for TestHost {
 struct Fixture {
     input: Arc<PreparedRunInput>,
     variable: VariableId,
-    local: Option<LocalSource>,
+    local: Option<blueprint::OwnerLocalSource>,
     bytes: Vec<u8>,
 }
 fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
@@ -110,6 +136,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         data_type: PinType::Number,
         default: AuthorValue::Number(0.),
     });
+    definition.main_event_graph = Some(graph);
     definition.graphs.push(GraphDefinition {
         locals: vec![],
         id: graph,
@@ -156,8 +183,16 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
     ];
     definition.graphs[0].data.connections = wires;
     definition.events.push(EventDeclaration {
-        host_event: None,
-        entry: None,
+        host_event: Some(
+            match kind {
+                RunEntryKind::Blueprint => "blueprint.ready",
+                RunEntryKind::Ui => "ui.mount",
+                RunEntryKind::Scene => "scene.ready",
+                RunEntryKind::Prefab => "prefab.ready",
+            }
+            .into(),
+        ),
+        entry: Some(begin_id),
         id: event,
         name: "Ready".into(),
         parameters: vec![],
@@ -184,22 +219,23 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
     let mut local = None;
     let (asset_kind, bytes) = match kind {
         RunEntryKind::Blueprint => {
-            let doc = blueprint_editor::StandaloneBlueprintDocument {
-                schema_version: 3,
-                behavior: EmbeddedBehavior {
-                    definition,
-                    slot: BehaviorSlot::default(),
-                },
-                main_graph: graph,
-                legacy_view: None,
-            };
+            let doc = blueprint_editor::BlueprintProgramDocument::new(
+                blueprint_editor::BehaviorAttachment::from_inline(
+                    ids.generate(),
+                    EmbeddedBehavior {
+                        definition,
+                        slot: BehaviorSlot::default(),
+                    },
+                ),
+                graph,
+            );
             (
                 AssetKind::Blueprint,
-                blueprint_editor::encode_definition(&doc).unwrap(),
+                blueprint_editor::encode_program(&doc).unwrap(),
             )
         }
         RunEntryKind::Ui => {
-            let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
+            let adapter = ui_editor::UiProjectAdapter::new();
             let mut json: serde_json::Value =
                 serde_json::from_slice(&adapter.create_document(asset).unwrap()).unwrap();
             let mut behavior = EmbeddedBehavior::<
@@ -228,31 +264,40 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
                     object: node.into_raw(),
                 });
             }
-            json["behavior"] = serde_json::to_value(behavior).unwrap();
+            json["attachment"] = serde_json::to_value(
+                blueprint_editor::BehaviorAttachment::from_inline(ids.generate(), behavior),
+            )
+            .unwrap();
             let bytes = serde_json::to_vec(&json).unwrap();
             adapter.validate_document(&bytes).unwrap();
             (AssetKind::Custom("ui".into()), bytes)
         }
         RunEntryKind::Scene => {
-            let adapter = scene_editor::SceneProjectAdapter::new_behavior();
+            let adapter = scene_editor::SceneProjectAdapter::new();
             let mut doc = adapter
                 .decode(&adapter.create_document(asset).unwrap())
                 .unwrap();
-            doc.behavior = Some(EmbeddedBehavior {
-                definition,
-                slot: BehaviorSlot::default(),
-            });
+            doc.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+                ids.generate(),
+                EmbeddedBehavior {
+                    definition,
+                    slot: BehaviorSlot::default(),
+                },
+            ));
             (AssetKind::Scene, adapter.encode(&doc).unwrap())
         }
         RunEntryKind::Prefab => {
-            let adapter = scene_editor::PrefabProjectAdapter::new_behavior();
+            let adapter = scene_editor::PrefabProjectAdapter::new();
             let mut doc = adapter
                 .decode(&adapter.create_document(asset).unwrap())
                 .unwrap();
-            doc.scene.behavior = Some(EmbeddedBehavior {
-                definition,
-                slot: BehaviorSlot::default(),
-            });
+            doc.scene.attachment = Some(blueprint_editor::BehaviorAttachment::from_inline(
+                ids.generate(),
+                EmbeddedBehavior {
+                    definition,
+                    slot: BehaviorSlot::default(),
+                },
+            ));
             (AssetKind::Prefab, adapter.encode(&doc).unwrap())
         }
     };
@@ -288,6 +333,11 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         author_cursor: None,
     });
     let input = Arc::new(prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap());
+    let local = local.map(|source| blueprint::OwnerLocalSource {
+        owner: input.binding_plans[&key].binding_owner,
+        kind: source.kind,
+        object: source.object,
+    });
     Fixture {
         input,
         variable,
@@ -455,7 +505,7 @@ fn missing_local_or_failed_static_host_steps_retire_all_candidates() {
         let f = fixture(RunEntryKind::Ui, true);
         let mut source = f.local.unwrap();
         if fail == "foreign" {
-            source.owner.resource = cell_id::SystemIdGenerator
+            source.owner.asset = cell_id::SystemIdGenerator
                 .generate::<db::AssetId>()
                 .into_raw();
         }
@@ -586,7 +636,7 @@ fn static_documents_without_behavior_mount_without_an_instance_and_keep_running(
         let mut frozen = (*f.input.frozen).clone();
         let asset = frozen.assets.get_mut(&frozen.root).unwrap();
         let mut json: serde_json::Value = serde_json::from_slice(&asset.bytes).unwrap();
-        json["behavior"] = serde_json::Value::Null;
+        json["attachment"] = serde_json::Value::Null;
         let bytes = serde_json::to_vec(&json).unwrap();
         asset.fingerprint = BlobId::for_bytes(&bytes);
         asset.bytes = Arc::new(bytes);

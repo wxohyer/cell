@@ -4,15 +4,21 @@
 
 ## 格式与代码来源
 
-| 正文 | 正式入口 | 门槛 |
+| 正文 | 正式入口 | 必填文件身份 |
 | --- | --- | --- |
-| Blueprint 2/3 | 原 `new`／`definition_authoring`／`public_interface_authoring` | 保留原门槛与原编码 |
-| Blueprint 4 | `BlueprintProjectAdapter::reuse_authoring()` | Project epoch 11 |
-| Library 4 | `BlueprintLibraryProjectAdapter`，`Custom("blueprint_library")` | Project epoch 11 |
+| Blueprint Program v1 | `BlueprintProjectAdapter::new/default` | `cell-baseline-1` / `cell.blueprint_program` / 1 |
+| Blueprint Library v1 | `BlueprintLibraryProjectAdapter::new/default`，`Custom("blueprint_library")` | `cell-baseline-1` / `cell.blueprint_library` / 1 |
 
-`BlueprintProgramDocument` 保存 `attachment`、`main_graph` 和旧导航种子。附件的代码源严格互斥：Inline 保存定义；Shared 仅保存真正 Library 资源引用和 DefinitionId。Library 的领域为 `cell.blueprint_library`，仅含定义与抽象宿主/绑定合同，没有实际 Widget/entity UUID 或实例 Slot。
+`BlueprintProgramDocument` 保存 `attachment` 和实际 `main_graph`。附件代码源严格互斥：
+Inline 保存定义；Shared 只保存真实 Library 资源引用和 DefinitionId。Library 不保存宿主树或实例 Slot。
+三个身份字段必须显式存在；只读写当前新基线，不探测旧文件或进行版本转换。
 
-旧正文普通编辑和保存保持原格式。新事实写入旧格式返回 NeedsMigration；显式迁移保存双镜像的稳定身份。默认资产正文工厂按资产派生初始 SlotId，重复只读构造保持字节一致。普通 ensure、删除后重新创建和跨源 rebind 使用新身份。
+默认资产正文工厂按资产派生初始 SlotId，重复只读构造保持字节一致。普通 ensure、删除后重新创建
+和跨源 rebind 使用新身份。新程序直接拥有一个事件主图和显式 ready 入口；事件处理器共用主图，
+Function/Task/Command 保持独立作用域。无事件的 Definition 可使用 `main_event_graph=None`。
+新参数化事件入口直接生成真实数据输出；不提供旧事件画布归并或输出格式转换命令。
+
+所有图操作接收真实 `GraphTarget::Definition`；缺失上下文不猜名字、不生成替代图身份。
 
 `behavior.extract_shared` 只由 Project 的 `ExtractDomainArtifact` 接收，原子创建 Library 并替换拥有者附件。提取保留现有 SlotId、Definition 和成员 ID；保存基线与当前作者镜像由 Project 分别处理。Shared 图必须在真实 Library 作者资源上编辑。
 
@@ -51,6 +57,6 @@ App 按确切代码来源与 ABI 缓存同一 Program Arc；各端点的 `Instan
 
 ## 复制与发现
 
-完整资源复制统一重映射 Definition、Graph、类型/成员、Local、变量、接口、端口和节点身份。Shared Slot 的外部复合字面量必须提供原始受授权 Library 定义；没有证据的兼容入口明确拒绝，不猜外来 namespace。确切 pin 必须有完整 revision map，不能降为 latest。
+完整资源复制统一重映射 Definition、Graph、类型/成员、Local、变量、接口、端口和节点身份。Shared Slot 的外部复合字面量必须提供原始受授权 Library 定义；没有完整来源证据的入口明确拒绝，不猜外来 namespace。确切 pin 必须有完整 revision map，不能降为 latest。
 
 领域 Query 发布真实端点的公开合同，以及一次源类型目录和抽象绑定类别。Query-only 元数据不进入持久 Diff；大字段显式省略并报告字节数，需要继续查询真实 Library。模板、参数和合法类型以正式 operation_schema 与 typed Inspector choices 为准。

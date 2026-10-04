@@ -24,7 +24,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        Self::with_adapter(UiProjectAdapter::layout_authoring()).await
+        Self::with_adapter(UiProjectAdapter::new()).await
     }
     async fn with_adapter(adapter: UiProjectAdapter) -> Self {
         let mut ids = SequenceIdGenerator::new(1_000);
@@ -53,7 +53,6 @@ impl Fixture {
             .unwrap();
         for capability in [
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.resource.create",
             "project.resource.duplicate",
@@ -150,86 +149,10 @@ fn name(value: &str) -> SemanticName {
 }
 
 #[test]
-fn formal_layout_codecs_format_compact_documents_and_keep_embedded_identities() {
-    use cell_project::ProjectDomainAdapter;
-    let mut ids = SequenceIdGenerator::new(92_000_000);
-    for (schema, adapter) in [
-        (3, UiProjectAdapter::layout_authoring()),
-        (4, UiProjectAdapter::behavior_authoring()),
-        (5, UiProjectAdapter::composition_authoring()),
-    ] {
-        let asset = ids.generate();
-        let mut source = adapter.create_document(asset).unwrap();
-        if schema >= 4 {
-            source = adapter
-                .apply_action(
-                    asset,
-                    &source,
-                    0,
-                    &SemanticActionRequest {
-                        request_id: ids.generate(),
-                        target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-                        operation: name("behavior.ensure"),
-                        arguments: BTreeMap::new(),
-                        expected_revision: Some(0),
-                        dry_run: false,
-                    },
-                )
-                .unwrap()
-                .bytes;
-        }
-        let source_value: serde_json::Value = serde_json::from_slice(&source).unwrap();
-        let compact = serde_json::to_vec(&source_value).unwrap();
-        let document = adapter.decode_layout(&compact).unwrap();
-        assert_eq!(document.schema_version, schema);
-        let formatted = adapter.encode_layout(&document).unwrap();
-        assert!(
-            std::str::from_utf8(&formatted)
-                .unwrap()
-                .starts_with(&format!("{{\n  \"schema_version\": {schema},"))
-        );
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&formatted).unwrap(),
-            source_value
-        );
-        let reopened = adapter.decode_layout(&formatted).unwrap();
-        assert_eq!(reopened, document);
-        assert_eq!(adapter.encode_layout(&reopened).unwrap(), formatted);
-        assert_eq!(reopened.root, UiProjectAdapter::initial_root(asset));
-        match schema {
-            4 => assert!(reopened.behavior.is_some()),
-            5 => assert!(
-                reopened
-                    .attachment
-                    .as_ref()
-                    .unwrap()
-                    .source
-                    .inline_definition()
-                    .is_some()
-            ),
-            _ => {}
-        }
-    }
-}
-
-#[test]
-fn schema_five_resource_slots_use_formal_commands_undo_conflict_and_save_reopen() {
+fn current_resource_slots_use_formal_commands_undo_conflict_and_save_reopen() {
     pollster::block_on(async {
-        let adapter = UiProjectAdapter::composition_authoring();
-        let mut f = Fixture::with_adapter(UiProjectAdapter::composition_authoring()).await;
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[])
-            .await
-            .unwrap();
-        assert_eq!(plan.target_epoch(), 11);
-        let migrated = f.session.apply_domain_migration(plan).await;
-        assert_eq!(
-            migrated.status,
-            ProjectCommandStatus::Applied,
-            "{:?}",
-            migrated.diagnostics
-        );
+        let adapter = UiProjectAdapter::new();
+        let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
         let parent = f.asset;
         let project = f.session.state().catalog.project_id;
         f.execute(ProjectCommand::CreateAsset {
@@ -378,7 +301,7 @@ fn schema_five_resource_slots_use_formal_commands_undo_conflict_and_save_reopen(
         .await
         .unwrap();
         reopened
-            .register_domain_adapter(Arc::new(UiProjectAdapter::composition_authoring()))
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
             .unwrap();
         assert_eq!(reopened.state().working_copies[&parent].bytes, accepted);
         assert_eq!(reopened.state().working_copies[&child].bytes, source);
@@ -387,65 +310,14 @@ fn schema_five_resource_slots_use_formal_commands_undo_conflict_and_save_reopen(
 }
 
 #[test]
-fn schema_five_ordinary_old_save_preserves_four_and_migration_allocates_stable_slot() {
-    use cell_project::ProjectDomainAdapter;
-    let mut ids = SequenceIdGenerator::new(91_000_000);
-    let asset = ids.generate();
-    let old = UiProjectAdapter::behavior_authoring();
-    let bytes = old.create_document(asset).unwrap();
-    let request = SemanticActionRequest {
-        request_id: ids.generate(),
-        target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        operation: name("behavior.ensure"),
-        arguments: BTreeMap::new(),
-        expected_revision: Some(0),
-        dry_run: false,
-    };
-    let legacy = old.apply_action(asset, &bytes, 0, &request).unwrap().bytes;
-    let latest = UiProjectAdapter::composition_authoring();
-    let read = latest.decode_layout(&legacy).unwrap();
-    assert_eq!(read.schema_version, 4);
-    assert_eq!(latest.encode_layout(&read).unwrap(), legacy);
-    let first = latest.migrate_document(asset, &legacy).unwrap().unwrap();
-    let second = latest.migrate_document(asset, &legacy).unwrap().unwrap();
-    assert_eq!(first.bytes, second.bytes);
-    let migrated = latest.decode_layout(&first.bytes).unwrap();
-    assert_eq!(migrated.schema_version, 5);
-    assert!(migrated.behavior.is_none());
-    assert_eq!(
-        migrated
-            .attachment
-            .as_ref()
-            .unwrap()
-            .source
-            .inline_definition(),
-        read.behavior.as_ref().map(|b| &b.definition)
-    );
-    assert_eq!(latest.minimum_document_epoch(&first.bytes).unwrap(), 11);
-}
-
-#[test]
-fn schema_five_inline_extraction_and_shared_slot_edit_are_formal_atomic_history() {
+fn current_inline_extraction_and_shared_slot_edit_are_formal_atomic_history() {
     pollster::block_on(async {
-        let mut f = Fixture::with_adapter(UiProjectAdapter::composition_authoring()).await;
+        let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
         f.session
             .register_domain_adapter(Arc::new(
                 blueprint_editor::BlueprintLibraryProjectAdapter::new(),
             ))
             .unwrap();
-        let migration = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[])
-            .await
-            .unwrap();
-        assert_eq!(migration.target_epoch(), 11);
-        let result = f.session.apply_domain_migration(migration).await;
-        assert_eq!(
-            result.status,
-            ProjectCommandStatus::Applied,
-            "{:?}",
-            result.diagnostics
-        );
         let action = SemanticActionRequest {
             request_id: f.ids.generate(),
             target: blueprint_editor::behavior::behavior_owner_ref(f.asset.into_raw()),
@@ -459,7 +331,7 @@ fn schema_five_inline_extraction_and_shared_slot_edit_are_formal_atomic_history(
             request: action,
         })
         .await;
-        let adapter = UiProjectAdapter::composition_authoring();
+        let adapter = UiProjectAdapter::new();
         let doc = adapter
             .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
@@ -755,7 +627,7 @@ fn schema_five_inline_extraction_and_shared_slot_edit_are_formal_atomic_history(
         .await
         .unwrap();
         reopened
-            .register_domain_adapter(Arc::new(UiProjectAdapter::composition_authoring()))
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
             .unwrap();
         reopened
             .register_domain_adapter(Arc::new(
@@ -772,10 +644,10 @@ fn schema_five_inline_extraction_and_shared_slot_edit_are_formal_atomic_history(
 }
 
 #[test]
-fn schema_three_edit_undo_redo_save_and_reopen_share_project_history() {
+fn current_edit_undo_redo_save_and_reopen_share_project_history() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let root = UiProjectAdapter::initial_root(f.asset);
         let create = f.action(
             root,
@@ -825,148 +697,13 @@ fn schema_three_edit_undo_redo_save_and_reopen_share_project_history() {
         .await
         .unwrap();
         reopened
-            .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
             .unwrap();
         let saved = &reopened.state().working_copies[&f.asset];
         assert!(!saved.dirty);
         assert_eq!(
             adapter.decode_layout(&saved.bytes).unwrap().layout(child),
             Some(&slot)
-        );
-    });
-}
-#[test]
-fn schema_two_dirty_migration_uses_barrier_and_reopens_schema_three() {
-    pollster::block_on(async {
-        use cell_project::ProjectDomainAdapter;
-        let mut f = Fixture::new().await;
-        let legacy = UiProjectAdapter::new();
-        let old = legacy.create_document(f.asset).unwrap();
-        let mut state = f.session.state().clone();
-        state.working_copies.insert(
-            f.asset,
-            cell_project::ProjectWorkingCopy {
-                domain: "cell.ui".into(),
-                revision: 9,
-                bytes: old.clone().into(),
-                dirty: true,
-            },
-        );
-        f.session = ProjectResourceSession::create(
-            MemoryStorage::default(),
-            state,
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(40000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        f.session
-            .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
-            .unwrap();
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.asset])
-            .await
-            .unwrap();
-        assert!(plan.needs_migration());
-        let result = f.session.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        let migrated = f.session.state().working_copies[&f.asset].clone();
-        assert!(migrated.dirty);
-        assert_eq!(migrated.revision, 10);
-        let adapter = UiProjectAdapter::layout_authoring();
-        let document = adapter.decode_layout(&migrated.bytes).unwrap();
-        assert_eq!(document.root, legacy.decode(&old).unwrap().root);
-        let mut reopened = ProjectResourceSession::open(
-            f.session.into_storage(),
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(90000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
-        assert_eq!(
-            reopened.state().working_copies[&f.asset].bytes,
-            migrated.bytes
-        );
-        assert!(!reopened.history_state().can_undo);
-        let plan = reopened
-            .prepare_domain_migration(f.principal, &[f.asset])
-            .await
-            .unwrap();
-        assert!(!plan.needs_migration());
-    });
-}
-
-#[test]
-fn schema_two_saved_and_dirty_images_migrate_with_identical_wrapper_identity() {
-    pollster::block_on(async {
-        let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
-        let root = UiProjectAdapter::initial_root(f.asset);
-        let create = f.action(
-            root,
-            "ui.widget_create",
-            BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("button".into()))]),
-            0,
-        );
-        f.execute(create).await;
-        f.execute(ProjectCommand::CommitWorkingCopy {
-            asset: f.asset,
-            message: "legacy baseline".into(),
-        })
-        .await;
-        let revision = f.session.state().working_copies[&f.asset].revision;
-        let edit = f.action(
-            root,
-            "ui.property_set",
-            BTreeMap::from([
-                (name("ui.property_name"), SemanticValue::Text("text".into())),
-                (
-                    name("ui.property_value"),
-                    SemanticValue::Text("dirty title".into()),
-                ),
-            ]),
-            revision,
-        );
-        f.execute(edit).await;
-        let mut reopened = ProjectResourceSession::open(
-            f.session.into_storage(),
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(80000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        reopened
-            .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
-            .unwrap();
-        let plan = reopened
-            .prepare_domain_migration(f.principal, &[f.asset])
-            .await
-            .unwrap();
-        assert_eq!(plan.entries().len(), 2);
-        let result = reopened.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        let draft = &reopened.state().working_copies[&f.asset];
-        assert!(draft.dirty);
-        let adapter = UiProjectAdapter::layout_authoring();
-        let dirty = adapter.decode_layout(&draft.bytes).unwrap();
-        assert_eq!(dirty.nodes[&root].text, "dirty title");
-        use cell_storage::{OperationContext, Storage};
-        let storage = reopened.into_storage();
-        let saved = storage
-            .read(
-                &"project://Content/UI/Main.eui".parse().unwrap(),
-                &OperationContext::default(),
-            )
-            .unwrap();
-        let baseline = adapter.decode_layout(&saved).unwrap();
-        assert_eq!(baseline.nodes[&root].text, "");
-        assert_eq!(
-            baseline.nodes[&root].children[0].child,
-            dirty.nodes[&root].children[0].child
         );
     });
 }
@@ -983,7 +720,7 @@ fn frame_creation_installs_content_atomically_and_survives_history_and_reopen() 
             0,
         );
         f.execute(create).await;
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let created = f.session.state().working_copies[&f.asset].bytes.clone();
         let document = adapter.decode_layout(&created).unwrap();
         let frame = document.nodes[&root].children[0].child;
@@ -1030,7 +767,7 @@ fn frame_creation_installs_content_atomically_and_survives_history_and_reopen() 
         .await
         .unwrap();
         reopened
-            .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
             .unwrap();
         let doc = adapter
             .decode_layout(&reopened.state().working_copies[&f.asset].bytes)
@@ -1044,7 +781,7 @@ fn frame_creation_installs_content_atomically_and_survives_history_and_reopen() 
 fn content_replacement_prepare_history_and_save_reopen_preserve_author_state() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let root = UiProjectAdapter::initial_root(f.asset);
         let create = f.action(
             root,
@@ -1121,7 +858,7 @@ fn batch_layout_and_delete_are_single_history_steps_and_failed_batch_preserves_s
     pollster::block_on(async {
         use ui_editor::layout_document::{StoredItemLayout, StoredLength, StoredSlot};
         let mut f = Fixture::new().await;
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let root = UiProjectAdapter::initial_root(f.asset);
         for revision in 0..2 {
             let command = f.action(
@@ -1245,9 +982,7 @@ fn batch_layout_and_delete_are_single_history_steps_and_failed_batch_preserves_s
         reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
         let saved = &reopened.state().working_copies[&f.asset];
         assert!(!saved.dirty);
-        let document = UiProjectAdapter::layout_authoring()
-            .decode_layout(&saved.bytes)
-            .unwrap();
+        let document = UiProjectAdapter::new().decode_layout(&saved.bytes).unwrap();
         for (id, slot) in children.iter().zip(&slots) {
             assert_eq!(document.layout(*id), Some(slot));
         }
@@ -1260,7 +995,7 @@ fn remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_valu
         use ui_editor::layout_document::{StoredLength, StoredSlot};
         for tag in ["GridPanel", "UniformGridPanel", "WrapBox", "DockPanel"] {
             let mut f = Fixture::new().await;
-            let adapter = UiProjectAdapter::layout_authoring();
+            let adapter = UiProjectAdapter::new();
             let root = UiProjectAdapter::initial_root(f.asset);
             let create = f.action(
                 root,
@@ -1339,7 +1074,7 @@ fn remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_valu
             .await
             .unwrap();
             reopened
-                .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
+                .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
                 .unwrap();
             let saved = &reopened.state().working_copies[&f.asset];
             assert!(!saved.dirty);
@@ -1358,213 +1093,11 @@ fn remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_valu
 }
 
 #[test]
-fn l6_multi_child_canvas_migration_builds_hits_and_reopens_with_stable_sources() {
-    use eui::{PointerState, UiInput, UiScene};
-    use math::Vec2;
-    use ui_editor::{EditorDocument, WidgetKind, layout_document::LayoutBudget};
-
-    fn exercise(
-        document: &ui_editor::layout_document::LayoutDocument,
-        children: &[ui_editor::NodeId],
-    ) {
-        let registry = eui::WidgetFactoryRegistry::new();
-        let lowered = document.to_ir(&registry, LayoutBudget::default()).unwrap();
-        let mut output = lowered
-            .document
-            .build(
-                &eui::StyleSheet::parse(&document.stylesheet).unwrap(),
-                &registry,
-            )
-            .unwrap();
-        let sources: BTreeMap<_, _> = lowered
-            .sources
-            .iter()
-            .map(|(key, node)| (*node, output.source_widget(*key).unwrap()))
-            .collect();
-        let mut scene =
-            UiScene::from_boxed_with_font(output.take_root(), eui::FontAtlas::default());
-        scene.set_root_slot_layout(true);
-        let size = Vec2::new(800.0, 600.0);
-        let frame = scene.update(size, UiInput::default());
-        assert!(
-            !frame.mesh.vertices.is_empty(),
-            "the migrated document must actually render"
-        );
-        let expected = [
-            Vec2::new(28.5, 38.25),
-            Vec2::new(208.0, 58.0),
-            Vec2::new(368.0, 118.0),
-        ];
-        for (node, expected) in children.iter().zip(expected) {
-            let widget = sources[node];
-            let bounds = scene.with_widget(widget, |widget| widget.bounds()).unwrap();
-            assert_eq!(bounds.min, expected);
-            assert_eq!(bounds.size(), Vec2::new(120.0, 36.0));
-            let position = bounds.min + Vec2::new(12.0, 12.0);
-            scene.update(
-                size,
-                UiInput {
-                    pointer: Some(PointerState {
-                        position,
-                        pressed: true,
-                        released: false,
-                    }),
-                    pointer_pressed: true,
-                    ..Default::default()
-                },
-            );
-            scene.update(
-                size,
-                UiInput {
-                    pointer: Some(PointerState {
-                        position,
-                        pressed: false,
-                        released: true,
-                    }),
-                    ..Default::default()
-                },
-            );
-            assert_eq!(
-                scene.focused_widget(),
-                Some(widget),
-                "each migrated sibling must remain independently hittable"
-            );
-        }
-    }
-
-    pollster::block_on(async {
-        let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
-        let legacy = UiProjectAdapter::new();
-        let mut old = EditorDocument::empty("Multiple legacy children");
-        let positions = [
-            Vec2::new(10.5, 20.25),
-            Vec2::new(190.0, 40.0),
-            Vec2::new(350.0, 100.0),
-        ];
-        let mut children = Vec::new();
-        for (index, position) in positions.into_iter().enumerate() {
-            let id = old.add_node(old.root, WidgetKind::Button).unwrap();
-            let node = old.node_mut(id).unwrap();
-            node.name = format!("legacy-button-{index}");
-            node.text = format!("Button {index}");
-            node.position = position;
-            node.size = Vec2::new(120.0, 36.0);
-            children.push(id);
-        }
-        let mut state = f.session.state().clone();
-        state.working_copies.insert(
-            f.asset,
-            cell_project::ProjectWorkingCopy {
-                domain: "cell.ui".into(),
-                revision: 0,
-                bytes: legacy.encode(&old).unwrap().into(),
-                dirty: true,
-            },
-        );
-        f.session = ProjectResourceSession::create(
-            MemoryStorage::default(),
-            state,
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(600_000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        f.session.register_domain_adapter(Arc::new(legacy)).unwrap();
-        f.execute(ProjectCommand::CommitWorkingCopy {
-            asset: f.asset,
-            message: "legacy multi-child baseline".into(),
-        })
-        .await;
-        let revision = f.session.state().working_copies[&f.asset].revision;
-        let edit = f.action(
-            children[1],
-            "ui.property_set",
-            BTreeMap::from([
-                (name("ui.property_name"), SemanticValue::Text("text".into())),
-                (
-                    name("ui.property_value"),
-                    SemanticValue::Text("Unsaved second button".into()),
-                ),
-            ]),
-            revision,
-        );
-        f.execute(edit).await;
-        f.session = ProjectResourceSession::open(
-            f.session.into_storage(),
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(700_000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        f.session
-            .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
-            .unwrap();
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.asset])
-            .await
-            .unwrap();
-        assert_eq!(
-            plan.entries().len(),
-            2,
-            "both saved and dirty images must migrate"
-        );
-        let result = f.session.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        let adapter = UiProjectAdapter::layout_authoring();
-        let migrated = adapter
-            .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
-            .unwrap();
-        assert_eq!(migrated.root, old.root);
-        assert_eq!(migrated.nodes[&old.root].children.len(), 1);
-        let wrapper = migrated.nodes[&old.root].children[0].child;
-        assert_eq!(
-            migrated.nodes[&wrapper]
-                .children
-                .iter()
-                .map(|edge| edge.child)
-                .collect::<Vec<_>>(),
-            children
-        );
-        assert_eq!(migrated.nodes[&children[1]].text, "Unsaved second button");
-        assert!(
-            !f.session.history_state().can_undo,
-            "migration installs a history barrier"
-        );
-        exercise(&migrated, &children);
-        f.execute(ProjectCommand::CommitWorkingCopy {
-            asset: f.asset,
-            message: "migrated multi-child layout".into(),
-        })
-        .await;
-        let mut reopened = ProjectResourceSession::open(
-            f.session.into_storage(),
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(800_000),
-            Default::default(),
-        )
-        .await
-        .unwrap();
-        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
-        let saved = &reopened.state().working_copies[&f.asset];
-        assert!(!saved.dirty);
-        let restored = UiProjectAdapter::layout_authoring()
-            .decode_layout(&saved.bytes)
-            .unwrap();
-        assert_eq!(restored, migrated);
-        assert_eq!(restored.nodes[&old.root].children[0].child, wrapper);
-        exercise(&restored, &children);
-    });
-}
-
-#[test]
 fn property_batch_is_one_project_edit_with_atomic_failure_history_save_and_reopen() {
     use ui_editor::author_commands::{UiAuthorCommandPlan, UiPropertyEdit};
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let root = UiProjectAdapter::initial_root(f.asset);
         for revision in 0..2 {
             let create = f.action(
@@ -1688,23 +1221,10 @@ fn property_batch_is_one_project_edit_with_atomic_failure_history_save_and_reope
 }
 
 #[test]
-fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_authority() {
+fn current_handler_creation_undo_conflict_save_reopen_preserves_single_authority() {
     pollster::block_on(async {
-        let mut f = Fixture::with_adapter(UiProjectAdapter::behavior_authoring()).await;
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[])
-            .await
-            .unwrap();
-        assert_eq!(plan.target_epoch(), 9);
-        let migrated = f.session.apply_domain_migration(plan).await;
-        assert_eq!(
-            migrated.status,
-            ProjectCommandStatus::Applied,
-            "{:?}",
-            migrated.diagnostics
-        );
-        let adapter = UiProjectAdapter::behavior_authoring();
+        let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
+        let adapter = UiProjectAdapter::new();
         let root = UiProjectAdapter::initial_root(f.asset);
         let create = f.action(
             root,
@@ -1715,7 +1235,7 @@ fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_autho
         f.execute(create).await;
         let before = f.session.state().working_copies[&f.asset].bytes.clone();
         let document = adapter.decode_layout(&before).unwrap();
-        assert_eq!(document.schema_version, 4);
+        assert_eq!(document.schema_version, 1);
         let button = document.nodes[&root].children[0].child;
         let author_revision = f.session.state().working_copies[&f.asset].revision;
         let owner = blueprint_editor::behavior::behavior_owner_ref(f.asset.into_raw());
@@ -1742,8 +1262,12 @@ fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_autho
         };
         f.execute(command).await;
         let accepted = f.session.state().working_copies[&f.asset].bytes.clone();
-        let behavior = adapter.decode_layout(&accepted).unwrap().behavior.unwrap();
-        assert_eq!(behavior.definition.handlers.len(), 1);
+        let behavior = adapter
+            .decode_layout(&accepted)
+            .unwrap()
+            .attachment
+            .unwrap();
+        assert_eq!(behavior.inline_definition().unwrap().handlers.len(), 1);
         assert_eq!(
             behavior.slot.targets.values().next().unwrap().node(),
             button
@@ -1777,7 +1301,7 @@ fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_autho
             adapter
                 .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
                 .unwrap()
-                .behavior
+                .attachment
                 .as_ref(),
             Some(&behavior)
         );
@@ -1791,169 +1315,14 @@ fn schema_four_handler_creation_undo_conflict_save_reopen_preserves_single_autho
         .await
         .unwrap();
         reopened
-            .register_domain_adapter(Arc::new(UiProjectAdapter::behavior_authoring()))
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
             .unwrap();
         let saved = &reopened.state().working_copies[&f.asset];
         assert!(!saved.dirty);
         let restored = adapter.decode_layout(&saved.bytes).unwrap();
-        assert_eq!(restored.behavior.as_ref(), Some(&behavior));
+        assert_eq!(restored.attachment.as_ref(), Some(&behavior));
         assert_eq!(restored.nodes[&button].text, "Login");
     });
-}
-
-#[test]
-fn ui_latest_writer_is_nine_but_basic_behavior_stays_eight_and_advanced_content_requires_nine() {
-    use blueprint_definition::{
-        EventDeclaration, InterfaceDeclaration, InterfaceKind, PinType, PortDeclaration,
-    };
-    use cell_project::ProjectDomainAdapter;
-    let mut ids = SequenceIdGenerator::new(9_310_000);
-    let asset = ids.generate();
-    let adapter = UiProjectAdapter::behavior_authoring();
-    assert_eq!(adapter.minimum_project_epoch(), 9);
-    let bytes = adapter.create_document(asset).unwrap();
-    assert_eq!(adapter.minimum_document_epoch(&bytes).unwrap(), 8);
-    let request = SemanticActionRequest {
-        request_id: ids.generate(),
-        target: blueprint_editor::behavior::behavior_owner_ref(asset.into_raw()),
-        operation: name("behavior.ensure"),
-        arguments: BTreeMap::new(),
-        expected_revision: Some(0),
-        dry_run: false,
-    };
-    let basic = adapter
-        .apply_action(asset, &bytes, 0, &request)
-        .unwrap()
-        .bytes;
-    assert_eq!(adapter.minimum_document_epoch(&basic).unwrap(), 8);
-    assert_eq!(adapter.decode_layout(&basic).unwrap().schema_version, 4);
-    for ty in [PinType::Handle, PinType::Resource] {
-        let mut document = adapter.decode_layout(&basic).unwrap();
-        document
-            .behavior
-            .as_mut()
-            .unwrap()
-            .definition
-            .events
-            .push(EventDeclaration {
-                host_event: None,
-                entry: None,
-                id: ids.generate(),
-                name: "resource_or_owner".into(),
-                parameters: vec![PortDeclaration {
-                    id: ids.generate(),
-                    name: "value".into(),
-                    data_type: ty,
-                }],
-            });
-        let encoded = adapter.encode_layout(&document).unwrap();
-        assert_eq!(adapter.minimum_document_epoch(&encoded).unwrap(), 9);
-        assert_eq!(adapter.decode_layout(&encoded).unwrap(), document);
-    }
-    for kind in [InterfaceKind::Function, InterfaceKind::Task] {
-        let mut document = adapter.decode_layout(&basic).unwrap();
-        document
-            .behavior
-            .as_mut()
-            .unwrap()
-            .definition
-            .interfaces
-            .push(InterfaceDeclaration {
-                id: ids.generate(),
-                name: "callable_draft".into(),
-                kind,
-                inputs: Vec::new(),
-                outputs: Vec::new(),
-                graph: None,
-                variable: None,
-                event: None,
-            });
-        let encoded = adapter.encode_layout(&document).unwrap();
-        assert_eq!(adapter.minimum_document_epoch(&encoded).unwrap(), 9);
-        assert_eq!(adapter.decode_layout(&encoded).unwrap(), document);
-    }
-}
-
-#[test]
-fn schema_two_and_three_saved_and_dirty_images_explicitly_migrate_to_four() {
-    for source_adapter in [
-        UiProjectAdapter::new(),
-        UiProjectAdapter::layout_authoring(),
-    ] {
-        pollster::block_on(async {
-            let mut f = Fixture::with_adapter(source_adapter).await;
-            let root = UiProjectAdapter::initial_root(f.asset);
-            let create = f.action(
-                root,
-                "ui.widget_create",
-                BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text("button".into()))]),
-                0,
-            );
-            f.execute(create).await;
-            f.execute(ProjectCommand::CommitWorkingCopy {
-                asset: f.asset,
-                message: "legacy baseline".into(),
-            })
-            .await;
-            let revision = f.session.state().working_copies[&f.asset].revision;
-            let edit = f.action(
-                root,
-                "ui.property_set",
-                BTreeMap::from([
-                    (name("ui.property_name"), SemanticValue::Text("text".into())),
-                    (
-                        name("ui.property_value"),
-                        SemanticValue::Text("dirty title".into()),
-                    ),
-                ]),
-                revision,
-            );
-            f.execute(edit).await;
-            let mut reopened = ProjectResourceSession::open(
-                f.session.into_storage(),
-                ProjectAccessMode::Writable,
-                SequenceIdGenerator::new(80000),
-                Default::default(),
-            )
-            .await
-            .unwrap();
-            reopened
-                .register_domain_adapter(Arc::new(UiProjectAdapter::behavior_authoring()))
-                .unwrap();
-            let plan = reopened
-                .prepare_domain_migration(f.principal, &[f.asset])
-                .await
-                .unwrap();
-            assert_eq!(plan.entries().len(), 2);
-            assert_eq!(plan.target_epoch(), 9);
-            let result = reopened.apply_domain_migration(plan).await;
-            assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-            let draft = &reopened.state().working_copies[&f.asset];
-            assert!(draft.dirty);
-            assert!(!reopened.history_state().can_undo);
-            let adapter = UiProjectAdapter::behavior_authoring();
-            let dirty = adapter.decode_layout(&draft.bytes).unwrap();
-            assert_eq!(dirty.schema_version, 4);
-            assert!(dirty.behavior.is_none());
-            assert_eq!(dirty.nodes[&root].text, "dirty title");
-            use cell_storage::{OperationContext, Storage};
-            let storage = reopened.into_storage();
-            let saved = storage
-                .read(
-                    &"project://Content/UI/Main.eui".parse().unwrap(),
-                    &OperationContext::default(),
-                )
-                .unwrap();
-            let baseline = adapter.decode_layout(&saved).unwrap();
-            assert_eq!(baseline.schema_version, 4);
-            assert!(baseline.behavior.is_none());
-            assert_eq!(baseline.nodes[&root].text, "");
-            assert_eq!(
-                baseline.nodes[&root].children[0].child,
-                dirty.nodes[&root].children[0].child
-            );
-        });
-    }
 }
 
 async fn behavior_request(
@@ -1984,22 +1353,13 @@ async fn behavior_request(
 }
 
 #[test]
-fn ui5_constructor_and_declaration_source_share_one_real_image_without_weakening_kind_checks() {
+fn ui_constructor_and_declaration_source_share_one_real_image_without_weakening_kind_checks() {
     use blueprint_definition::{AuthorValue, DeclarationSource, QualifiedInterface};
     use ui_editor::resource_instance::UiConstructorProperty;
     pollster::block_on(async {
         for pinned in [false, true] {
-            let adapter = UiProjectAdapter::composition_authoring();
-            let mut f = Fixture::with_adapter(UiProjectAdapter::composition_authoring()).await;
-            let migration = f
-                .session
-                .prepare_domain_migration(f.principal.clone(), &[])
-                .await
-                .unwrap();
-            assert_eq!(
-                f.session.apply_domain_migration(migration).await.status,
-                ProjectCommandStatus::Applied
-            );
+            let adapter = UiProjectAdapter::new();
+            let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
             let parent = f.asset;
             let project = f.session.state().catalog.project_id;
             f.execute(ProjectCommand::CreateAsset {
@@ -2274,7 +1634,7 @@ fn ui5_constructor_and_declaration_source_share_one_real_image_without_weakening
             .await
             .unwrap();
             reopened
-                .register_domain_adapter(Arc::new(UiProjectAdapter::composition_authoring()))
+                .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
                 .unwrap();
             let doc = adapter
                 .decode_layout(&reopened.state().working_copies[&parent].bytes)

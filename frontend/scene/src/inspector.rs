@@ -1,10 +1,5 @@
 //! Read-only Scene Inspector summaries from the authorized resource snapshot.
-use cell_3d::{
-    document::{
-        CameraProjection, EffectClockBinding, LightKind, SceneComponent, SceneComponentKind,
-    },
-    light::PunctualLight,
-};
+use cell_3d::document::{CameraProjection, EffectClockBinding, SceneComponent, SceneComponentKind};
 use scene_editor::SceneResourceSnapshot;
 
 /// The formal type name of one authored component instance.
@@ -20,12 +15,19 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
         SceneComponentKind::GaussianRenderer { .. } => "GaussianRenderer",
         SceneComponentKind::Animator { .. } => "Animator",
         SceneComponentKind::Camera { .. } => "相机（Camera）",
+        kind if cell_3d::camera_controller::CameraControllerConfig::from_component(kind)
+            .is_some() =>
+        {
+            crate::inspector_camera_controller::name(
+                cell_3d::camera_controller::CameraControllerConfig::from_component(kind)
+                    .unwrap()
+                    .kind(),
+            )
+        }
         SceneComponentKind::PointLight(_) => "点光源（PointLight）",
         SceneComponentKind::DirectionalLight(_) => "太阳光（DirectionalLight）",
         SceneComponentKind::SpotLight(_) => "聚光灯（SpotLight）",
         SceneComponentKind::AreaLight(_) => "面光源（AreaLight）",
-        SceneComponentKind::PunctualLight { .. } => "PunctualLight",
-        SceneComponentKind::Light { .. } => "Light",
         SceneComponentKind::PrefabInstance { .. } => "PrefabInstance",
         SceneComponentKind::Custom { type_name, .. } if !type_name.trim().is_empty() => type_name,
         SceneComponentKind::Custom { .. } => "Custom",
@@ -40,28 +42,25 @@ pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComp
     match &component.kind {
         kind if crate::inspector_parametric::is_parametric(kind) => String::new(),
         SceneComponentKind::Transform(_) => String::new(),
+        kind if cell_3d::camera_controller::CameraControllerConfig::from_component(kind).is_some() => String::new(),
         SceneComponentKind::MeshRenderer {
             model,
-            materials,
             material_bindings,
             cast_shadows,
             receive_shadows,
         } => format!(
-            "{}\n材质引用：{} · 槽覆盖：{}\n投射阴影：{} · 接收阴影：{}",
+            "{}\n槽覆盖：{}\n投射阴影：{} · 接收阴影：{}",
             model_component_summary(snapshot, *model),
-            materials.len(),
             material_bindings.len(),
             yes_no(*cast_shadows),
             yes_no(*receive_shadows),
         ),
         SceneComponentKind::SkinnedMeshRenderer {
             model,
-            materials,
             skin,
         } => format!(
-            "{}\n材质引用：{}\n蒙皮：{}",
+            "{}\n蒙皮：{}",
             model_component_summary(snapshot, *model),
-            materials.len(),
             skin.as_deref().unwrap_or("未指定"),
         ),
         SceneComponentKind::GaussianRenderer { source } => {
@@ -139,68 +138,16 @@ pub fn component_summary(snapshot: &SceneResourceSnapshot, component: &SceneComp
             light.width_meters,
             light.height_meters,
         ),
-        SceneComponentKind::PunctualLight { light } => match light {
-            PunctualLight::Directional {
-                color_linear,
-                illuminance_lux,
-            } => format!(
-                "类型：方向光\n线性颜色：{}\n照度：{} lx",
-                color_text(color_linear),
-                illuminance_lux,
-            ),
-            PunctualLight::Point {
-                color_linear,
-                intensity_candela,
-                range_meters,
-            } => format!(
-                "类型：点光\n线性颜色：{}\n光强：{} cd\n范围：{}",
-                color_text(color_linear),
-                intensity_candela,
-                range_meters.map_or_else(|| "未限制".into(), |range| format!("{range} m")),
-            ),
-            PunctualLight::Spot {
-                color_linear,
-                intensity_candela,
-                range_meters,
-                inner_cone_angle_rad,
-                outer_cone_angle_rad,
-            } => format!(
-                "类型：聚光\n线性颜色：{}\n光强：{} cd\n范围：{}\n内锥角：{}° · 外锥角：{}°",
-                color_text(color_linear),
-                intensity_candela,
-                range_meters.map_or_else(|| "未限制".into(), |range| format!("{range} m")),
-                inner_cone_angle_rad.to_degrees() * 2.0,
-                outer_cone_angle_rad.to_degrees() * 2.0,
-            ),
-        },
-        SceneComponentKind::Light {
-            kind,
-            color,
-            intensity,
-            range,
-        } => format!(
-            "类型：{}\n颜色：{}\n强度：{} · 范围：{}",
-            match kind {
-                LightKind::Directional => "方向光",
-                LightKind::Point => "点光",
-                LightKind::Spot => "聚光",
-            },
-            color_text(color),
-            intensity,
-            range,
-        ),
         SceneComponentKind::PrefabInstance {
             prefab,
             instance,
             local_to_entity,
-            overrides,
             material_bindings,
         } => format!(
-            "Prefab：{}\n实例：{}\n对象映射：{} · 属性覆盖：{}\n材质覆盖：{} · 渲染图元：{}",
+            "Prefab：{}\n实例：{}\n对象映射：{}\n材质覆盖：{} · 渲染图元：{}",
             short_id(prefab),
             short_id(instance),
             local_to_entity.len(),
-            overrides.len(),
             material_bindings.len(),
             snapshot.projection.draws.iter().filter(|draw| matches!(draw.entity,
                 cell_3d::projection::ProjectedEntityId::Prefab { instance: id, .. } if id == *instance)).count(),
@@ -342,8 +289,11 @@ mod tests {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model: loaded,
-                    materials: vec![loaded],
-                    material_bindings: vec![],
+                    material_bindings: vec![cell_3d::document::MeshMaterialBinding {
+                        model: loaded,
+                        slot: cell_3d::asset::LocalId::new("surface:first").unwrap(),
+                        material: None,
+                    }],
                     cast_shadows: true,
                     receive_shadows: false,
                 },
@@ -356,8 +306,13 @@ mod tests {
                 entity,
                 SceneComponentKind::MeshRenderer {
                     model: pending,
-                    materials: vec![pending, pending],
-                    material_bindings: vec![],
+                    material_bindings: ["surface:first", "surface:second"]
+                        .map(|slot| cell_3d::document::MeshMaterialBinding {
+                            model: pending,
+                            slot: cell_3d::asset::LocalId::new(slot).unwrap(),
+                            material: None,
+                        })
+                        .to_vec(),
                     cast_shadows: false,
                     receive_shadows: true,
                 },
@@ -385,13 +340,13 @@ mod tests {
         assert!(first_text.contains(&short_id(loaded)));
         assert!(!first_text.contains(&short_id(pending)));
         assert!(first_text.contains("网格：1 · 图元：1"));
-        assert!(first_text.contains("材质引用：1"));
+        assert!(first_text.contains("槽覆盖：1"));
         assert!(first_text.contains("投射阴影：是 · 接收阴影：否"));
         assert!(second_text.contains(&short_id(pending)));
         assert!(!second_text.contains(&short_id(loaded)));
         assert!(!second_text.contains("网格：1"));
         assert!(second_text.contains("模型数据：等待资源就绪"));
-        assert!(second_text.contains("材质引用：2"));
+        assert!(second_text.contains("槽覆盖：2"));
         assert!(second_text.contains("投射阴影：否 · 接收阴影：是"));
     }
 
@@ -402,30 +357,28 @@ mod tests {
         let mut component = SceneComponent {
             id: ids.generate(),
             entity: ids.generate(),
-            kind: SceneComponentKind::PunctualLight {
-                light: PunctualLight::Point {
-                    color_linear: [1., 0.5, 0.25],
-                    intensity_candela: 40.,
-                    range_meters: Some(12.),
-                },
-            },
+            kind: SceneComponentKind::PointLight(cell_3d::light::PointLight {
+                color_linear: [1., 0.5, 0.25],
+                intensity_candela: 40.,
+                range_meters: Some(12.),
+            }),
         };
-        assert_eq!(component_name(&component.kind), "PunctualLight");
+        assert_eq!(component_name(&component.kind), "点光源（PointLight）");
         let physical = component_summary(&snapshot, &component);
         assert!(physical.contains("光强：40 cd"));
         assert!(physical.contains("范围：12 m"));
-        component.kind = SceneComponentKind::Light {
-            kind: LightKind::Spot,
-            color: [0.2; 3],
-            intensity: 7.,
-            range: 9.,
-        };
-        assert_eq!(component_name(&component.kind), "Light");
-        let legacy = component_summary(&snapshot, &component);
-        assert!(legacy.contains("类型：聚光"));
-        assert!(legacy.contains("强度：7 · 范围：9"));
-        assert!(!legacy.contains("40"));
-        assert!(!legacy.contains(" cd"));
+        component.kind = SceneComponentKind::DirectionalLight(cell_3d::light::DirectionalLight {
+            color_linear: [0.2; 3],
+            illuminance_lux: 7.,
+        });
+        assert_eq!(
+            component_name(&component.kind),
+            "太阳光（DirectionalLight）"
+        );
+        let directional = component_summary(&snapshot, &component);
+        assert!(directional.contains("照度：7 lx"));
+        assert!(!directional.contains("40"));
+        assert!(!directional.contains(" cd"));
         component.kind = SceneComponentKind::Custom {
             type_name: "WeatherEmitter".into(),
             properties: BTreeMap::from([("clouds".into(), SceneValue::Bool(true))]),

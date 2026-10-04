@@ -21,6 +21,8 @@ const MAX_COORDINATE: f64 = 1e7;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BlueprintFragment {
+    format_generation: String,
+    schema_id: String,
     domain: String,
     schema_version: u32,
     nodes: Vec<FragmentNode>,
@@ -121,6 +123,8 @@ pub fn copy_blueprint_fragment(
         });
     }
     let fragment = BlueprintFragment {
+        format_generation: blueprint_definition::FORMAT_GENERATION.into(),
+        schema_id: "cell.blueprint_fragment".into(),
         domain: FRAGMENT_DOMAIN.into(),
         schema_version: FRAGMENT_SCHEMA_VERSION,
         nodes: stored,
@@ -191,7 +195,11 @@ fn decode_fragment(payload: &str) -> Result<BlueprintEditor, ProjectCommandError
     }
     let fragment: BlueprintFragment =
         serde_json::from_str(payload).map_err(|error| invalid(error.to_string()))?;
-    if fragment.domain != FRAGMENT_DOMAIN || fragment.schema_version != FRAGMENT_SCHEMA_VERSION {
+    if fragment.format_generation != blueprint_definition::FORMAT_GENERATION
+        || fragment.schema_id != "cell.blueprint_fragment"
+        || fragment.domain != FRAGMENT_DOMAIN
+        || fragment.schema_version != FRAGMENT_SCHEMA_VERSION
+    {
         return Err(invalid("Unsupported Blueprint fragment domain or schema"));
     }
     if fragment.nodes.is_empty()
@@ -354,11 +362,9 @@ fn invalid(message: impl Into<String>) -> ProjectCommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::BlueprintProjectAdapter;
 
     #[test]
     fn fragment_capacity_and_late_position_failure_leave_destination_unchanged() {
-        let adapter = BlueprintProjectAdapter::new();
         let mut source = BlueprintEditor::new();
         let first = source.add_node(NodeTemplate::Float, Vec2::ZERO);
         let payload = copy_blueprint_fragment(&source, &[first]).unwrap();
@@ -366,11 +372,11 @@ mod tests {
         for _ in 0..MAX_FRAGMENT_NODES {
             destination.add_node(NodeTemplate::Float, Vec2::ZERO);
         }
-        let before = adapter.encode(&destination).unwrap();
+        let before = destination.to_graph_data().unwrap();
         let selected = destination.selected_node;
         assert!(paste_blueprint_fragment(&mut destination, &payload, 0., 0.).is_err());
         assert_eq!(destination.selected_node, selected);
-        assert_eq!(adapter.encode(&destination).unwrap(), before);
+        assert_eq!(destination.to_graph_data().unwrap(), before);
         destination.nodes.pop();
         assert!(paste_blueprint_fragment(&mut destination, &payload, 0., 0.).is_ok());
         assert_eq!(destination.nodes.len(), MAX_FRAGMENT_NODES);
@@ -378,11 +384,11 @@ mod tests {
         let second = source.add_node(NodeTemplate::Float, Vec2::new(1e7, 0.));
         let payload = copy_blueprint_fragment(&source, &[first, second]).unwrap();
         let mut destination = BlueprintEditor::default();
-        let before = adapter.encode(&destination).unwrap();
+        let before = destination.to_graph_data().unwrap();
         let selected = destination.selected_node;
         assert!(paste_blueprint_fragment(&mut destination, &payload, 1., 0.).is_err());
         assert_eq!(destination.selected_node, selected);
-        assert_eq!(adapter.encode(&destination).unwrap(), before);
+        assert_eq!(destination.to_graph_data().unwrap(), before);
     }
 
     #[test]

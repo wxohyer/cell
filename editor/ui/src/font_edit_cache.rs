@@ -79,7 +79,15 @@ impl Page {
 
 struct Root {
     schema_version: u32,
-    behavior: Option<Arc<crate::behavior::UiEmbeddedBehavior>>,
+    attachment: Option<
+        Arc<
+            blueprint_definition::BehaviorAttachment<
+                crate::behavior::UiBehaviorResource,
+                crate::behavior::UiBehaviorTarget,
+            >,
+        >,
+    >,
+    public_slots: Arc<BTreeMap<crate::UiPublicSlotId, crate::resource_instance::UiPublicSlot>>,
     title: Arc<String>,
     root: NodeId,
     stylesheet: Arc<String>,
@@ -117,7 +125,8 @@ impl Root {
         let nodes: Vec<_> = document.nodes.into_values().map(Arc::new).collect();
         Ok(Self {
             schema_version: document.schema_version,
-            behavior: document.behavior.map(Arc::new),
+            attachment: document.attachment.map(Arc::new),
+            public_slots: Arc::new(document.public_slots),
             title: Arc::new(document.title),
             root: document.root,
             stylesheet: Arc::new(document.stylesheet),
@@ -130,22 +139,34 @@ impl Root {
     fn encode(&self) -> Result<Vec<u8>, ProjectCommandError> {
         #[derive(Serialize)]
         struct Image<'a> {
+            format_generation: &'a str,
+            schema_id: &'a str,
             schema_version: u32,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            behavior: Option<&'a crate::behavior::UiEmbeddedBehavior>,
             title: &'a str,
             root: NodeId,
-            nodes: Vec<&'a UiLayoutNode>,
+            nodes: Vec<crate::layout_document::composition::ResourceNode>,
             stylesheet: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            attachment: Option<
+                &'a blueprint_definition::BehaviorAttachment<
+                    crate::behavior::UiBehaviorResource,
+                    crate::behavior::UiBehaviorTarget,
+                >,
+            >,
+            public_slots:
+                &'a BTreeMap<crate::UiPublicSlotId, crate::resource_instance::UiPublicSlot>,
         }
         let mut nodes = Vec::with_capacity(self.page.len());
         self.page.visit(&mut nodes);
         let bytes = serde_json::to_vec_pretty(&Image {
+            format_generation: crate::layout_document::UI_FORMAT_GENERATION,
+            schema_id: crate::layout_document::UI_SCHEMA_ID,
             schema_version: self.schema_version,
-            behavior: self.behavior.as_deref(),
+            attachment: self.attachment.as_deref(),
+            public_slots: &self.public_slots,
             title: &self.title,
             root: self.root,
-            nodes,
+            nodes: nodes.into_iter().map(Into::into).collect(),
             stylesheet: &self.stylesheet,
         })
         .map_err(adapter_error)?;
@@ -237,15 +258,7 @@ impl UiProjectAdapter {
         let root = if let Some(root) = self.font_cache.get(hash) {
             root
         } else {
-            if !super::layout_adapter::is_layout(bytes)? {
-                return Ok(None);
-            }
             let document = self.decode_layout(bytes)?;
-            // The sparse cache emits the legacy node wire representation. Use
-            // the full schema-5 adapter until that cache can preserve typed nodes.
-            if document.schema_version == 5 {
-                return Ok(None);
-            }
             let root = Arc::new(Root::from_document(document)?);
             if let Ok(mut cache) = self.font_cache.state.lock() {
                 cache.stats.full_decodes += 1;
@@ -337,7 +350,8 @@ impl UiProjectAdapter {
         };
         let next = Arc::new(Root {
             schema_version: root.schema_version,
-            behavior: root.behavior.clone(),
+            attachment: root.attachment.clone(),
+            public_slots: root.public_slots.clone(),
             title: root.title.clone(),
             root: root.root,
             stylesheet: root.stylesheet.clone(),
@@ -346,7 +360,7 @@ impl UiProjectAdapter {
             page: root.page.replace(index, Arc::new(node)),
             text_bytes,
         });
-        // Compatibility publication still encodes the full image. It is measured separately,
+        // Publication still encodes the full image. It is measured separately,
         // never represented as constant-time or as a completed sub-millisecond transaction.
         let output = next.encode()?;
         self.font_cache.insert(db::BlobId::for_bytes(&output), next);
@@ -370,7 +384,7 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     fn fixture(count: usize) -> (UiProjectAdapter, AssetId, LayoutDocument, Vec<NodeId>) {
-        let adapter = UiProjectAdapter::layout_authoring();
+        let adapter = UiProjectAdapter::new();
         let asset = SequenceIdGenerator::new(550_000).generate();
         let mut doc = LayoutDocument::new("Font", UiLayoutNode::new("OverlayPanel"));
         doc.stylesheet = "Label { font-size: 18; color: token(color.text); }".into();
@@ -416,7 +430,7 @@ mod tests {
     }
     #[test]
     fn sparse_font_edit_formats_compact_input_and_preserves_document_identity() {
-        for schema_version in [3, 4] {
+        for schema_version in [1] {
             let (adapter, asset, mut doc, ids) = fixture(2);
             doc.schema_version = schema_version;
             let encoded = adapter.encode_layout(&doc).unwrap();
@@ -429,7 +443,7 @@ mod tests {
             let actual = adapter.apply_action(asset, &compact, 0, &request).unwrap();
             assert_eq!(actual, expected);
             let text = std::str::from_utf8(&actual.bytes).unwrap();
-            assert!(text.starts_with(&format!("{{\n  \"schema_version\": {schema_version},")));
+            assert!(text.starts_with("{\n  \"format_generation\": \"cell-baseline-1\","));
             assert!(!text.ends_with('\n'));
             let reopened = adapter.decode_layout(&actual.bytes).unwrap();
             assert_eq!(reopened.root, doc.root);
@@ -580,7 +594,7 @@ mod tests {
         let stats = adapter.font_edit_stats();
         assert_eq!(stats.full_decodes, 1);
         assert_eq!(stats.copied_nodes, 5);
-        assert_eq!(stats.full_encodes, 5); // legacy publication cost is not hidden
+        assert_eq!(stats.full_encodes, 5); // full publication cost is not hidden
         let final_doc = adapter.decode_layout(&bytes).unwrap();
         for index in [0, 999, 500, 1, 998] {
             assert_eq!(final_doc.nodes[&ids[index]].attributes["font-size"], "23");

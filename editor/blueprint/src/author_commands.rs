@@ -99,13 +99,6 @@ fn position_valid(position: Vec2) -> bool {
 }
 
 impl BlueprintAuthorPlan {
-    pub fn from_kind(
-        asset: AssetId,
-        document: &BlueprintEditor,
-        kind: BlueprintEditKind,
-    ) -> Result<Option<Self>, BlueprintPlanError> {
-        Self::from_kind_for_graph(asset, crate::GraphTarget::LegacyMain, document, kind)
-    }
     pub fn from_kind_for_graph(
         asset: AssetId,
         graph: crate::GraphTarget,
@@ -304,6 +297,13 @@ mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
 
+    fn graph_target() -> crate::GraphTarget {
+        let mut ids = cell_id::SequenceIdGenerator::new(4_710_000);
+        crate::GraphTarget::Definition {
+            definition: ids.generate(),
+            graph: ids.generate(),
+        }
+    }
     #[test]
     fn property_and_pin_plans_bind_complete_author_identity() {
         let mut ids = cell_id::SystemIdGenerator;
@@ -313,8 +313,9 @@ mod tests {
         let other_node: NodeId = ids.generate();
         let other_pin: BlueprintPinId = ids.generate();
         let document = BlueprintEditor::new();
-        let property = BlueprintAuthorPlan::from_kind(
+        let property = BlueprintAuthorPlan::from_kind_for_graph(
             asset,
+            graph_target(),
             &document,
             BlueprintEditKind::SetProperty {
                 node,
@@ -326,14 +327,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             property.target,
-            blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
+            blueprint_ref(asset, "blueprint.node", graph_target().node_path(node))
         );
         assert_eq!(
             property.arguments[&name("blueprint.property_value")],
             SemanticValue::Bool(false)
         );
-        let connected = BlueprintAuthorPlan::from_kind(
+        let connected = BlueprintAuthorPlan::from_kind_for_graph(
             asset,
+            graph_target(),
             &document,
             BlueprintEditKind::Connect {
                 from_node: node,
@@ -346,18 +348,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             connected.target,
-            blueprint_ref(
-                asset,
-                "blueprint.pin",
-                format!("graph/main/node/{node}/pin/{pin}")
-            )
+            blueprint_ref(asset, "blueprint.pin", graph_target().pin_path(node, pin))
         );
         assert_eq!(
             connected.arguments[&name("blueprint.target_pin")],
             SemanticValue::Reference(Box::new(blueprint_ref(
                 asset,
                 "blueprint.pin",
-                format!("graph/main/node/{other_node}/pin/{other_pin}")
+                graph_target().pin_path(other_node, other_pin)
             )))
         );
     }
@@ -369,8 +367,9 @@ mod tests {
         let node: NodeId = ids.generate();
         let document = BlueprintEditor::new();
         assert!(matches!(
-            BlueprintAuthorPlan::from_kind(
+            BlueprintAuthorPlan::from_kind_for_graph(
                 asset,
+                graph_target(),
                 &document,
                 BlueprintEditKind::MoveMany {
                     positions: vec![(node, Vec2::new(f32::NAN, 1.))]
@@ -382,9 +381,14 @@ mod tests {
             })
         ));
         assert!(
-            BlueprintAuthorPlan::from_kind(asset, &document, BlueprintEditKind::Save)
-                .unwrap()
-                .is_none()
+            BlueprintAuthorPlan::from_kind_for_graph(
+                asset,
+                graph_target(),
+                &document,
+                BlueprintEditKind::Save
+            )
+            .unwrap()
+            .is_none()
         );
     }
 }

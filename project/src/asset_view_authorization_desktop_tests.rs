@@ -8,19 +8,22 @@ async fn fixture() -> (tempfile::TempDir, DesktopProjectSession, Vec<db::AssetId
     let root = temp.path().join("AuthorizeViews.cell");
     let seed = 98_900_000;
     let project = SequenceIdGenerator::new(seed).generate();
-    let workspace =
+    let _workspace =
         ProjectWorkspace::create(&root, ProjectManifest::new(project, "AuthorizeViews")).unwrap();
     let storage = DesktopFsStorage::builder()
-        .mount(
-            StorageScheme::Project,
-            workspace.layout().resource_storage_root(),
-        )
+        .mount(StorageScheme::Project, &root)
         .build()
         .unwrap();
+    let catalog = ResourceCatalog::new(project, "AuthorizeViews");
+    let state = crate::ProjectResourceState::new(catalog, Default::default()).unwrap();
     drop(
-        ResourceRepository::create(storage, SequenceIdGenerator::new(seed), "AuthorizeViews")
-            .await
-            .unwrap(),
+        crate::ProjectResourceSession::create_with_system_ids(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+        )
+        .await
+        .unwrap(),
     );
     let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
         .await
@@ -155,7 +158,7 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
 }
 
 #[test]
-fn legacy_unmanaged_desktop_explicitly_rejects_synchronous_authorization() {
+fn missing_authority_explicitly_rejects_synchronous_authorization() {
     pollster::block_on(async {
         let (_temp, mut session, assets) = fixture().await;
         let project = session.manifest.project_id;

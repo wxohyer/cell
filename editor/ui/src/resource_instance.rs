@@ -6,7 +6,6 @@ use cell_project::ProjectDomainAssetReference;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const RESOURCE_DOCUMENT_SCHEMA_VERSION: u32 = 5;
 pub const RESOURCE_INSTANCE_TAG: &str = "ResourceInstance";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

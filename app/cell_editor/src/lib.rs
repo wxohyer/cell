@@ -21,11 +21,13 @@ mod editor_input;
 mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
+mod format_registry;
 pub mod frozen_scene_input;
 mod output_service;
 pub mod run_compile;
 pub mod run_input;
 mod run_output;
+mod runtime_camera_input;
 mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
@@ -60,8 +62,6 @@ mod resource_package_picker;
 mod scene_demo;
 #[cfg(test)]
 use scene_editor_frontend::scene_effects;
-use scene_editor_frontend::scene_execution;
-use scene_editor_frontend::scene_execution_view;
 mod scene_file_picker;
 use scene_editor_frontend::scene_gizmo;
 use scene_editor_frontend::scene_interaction;

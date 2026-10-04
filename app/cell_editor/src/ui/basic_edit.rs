@@ -8,7 +8,8 @@ use eui::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-const CLIPBOARD_PREFIX: &str = "cell-editor-fragment-v1\n";
+const CLIPBOARD_PREFIX: &str = "cell-baseline-1.editor-fragment.v1\n";
+const FRAGMENT_SCHEMA_ID: &str = "cell.editor_fragment";
 const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub(super) struct AuthorTarget {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FragmentEnvelope {
+    format_generation: String,
+    schema_id: String,
     version: u32,
     kind: String,
     project: db::ProjectId,
@@ -408,6 +411,8 @@ impl CellEditor {
             ),
         }?;
         let envelope = FragmentEnvelope {
+            format_generation: "cell-baseline-1".into(),
+            schema_id: FRAGMENT_SCHEMA_ID.into(),
             version: 1,
             kind: kind_name(target.kind).into(),
             project: target.context.project,
@@ -433,7 +438,11 @@ impl CellEditor {
             .ok_or("剪贴板中没有 Cell 编辑对象")?;
         let envelope: FragmentEnvelope =
             serde_json::from_str(json).map_err(|_| "Cell 剪贴板内容无效")?;
-        if envelope.version != 1 || envelope.kind != kind_name(target.kind) {
+        if envelope.format_generation != "cell-baseline-1"
+            || envelope.schema_id != FRAGMENT_SCHEMA_ID
+            || envelope.version != 1
+            || envelope.kind != kind_name(target.kind)
+        {
             return Err("剪贴板对象与当前编辑器类型不匹配".into());
         }
         if envelope.project != target.context.project {
@@ -487,18 +496,7 @@ impl CellEditor {
                     && context.project_revision == snapshot.project_revision
                     && context.document_revision == snapshot.author_revision
             })
-            && let Some(slot) = snapshot
-                .scene
-                .behavior
-                .as_ref()
-                .map(|behavior| &behavior.slot)
-                .or_else(|| {
-                    snapshot
-                        .scene
-                        .attachment
-                        .as_ref()
-                        .map(|attachment| &attachment.slot)
-                })
+            && let Some(slot) = snapshot.scene.attachment.as_ref().map(|a| &a.slot)
         {
             // A parent selection captures its whole subtree. Project validation remains
             // authoritative; this projection only explains the existing binding policy.
@@ -634,8 +632,12 @@ impl CellEditor {
         }
         match target.kind {
             HierarchyKind::Blueprint => {
+                let Some(context) = blueprint_context(target.context) else {
+                    self.basic_status("蓝图目标缺少完整图身份，请重新选择");
+                    return;
+                };
                 self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
-                    context: blueprint_context(target.context),
+                    context,
                     kind: crate::blueprint_actions::BlueprintEditKind::DeleteMany {
                         nodes: keys.iter().filter_map(|key| key.parse().ok()).collect(),
                     },
@@ -666,8 +668,12 @@ impl CellEditor {
         };
         match target.kind {
             HierarchyKind::Blueprint => {
+                let Some(context) = blueprint_context(target.context) else {
+                    self.basic_status("蓝图目标缺少完整图身份，请重新选择");
+                    return;
+                };
                 self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
-                    context: blueprint_context(target.context),
+                    context,
                     kind: crate::blueprint_actions::BlueprintEditKind::Paste {
                         payload,
                         offset: Vec2::new(32., 32.),
@@ -714,8 +720,12 @@ impl CellEditor {
                 let keys = self.editable_keys(target);
                 match target.kind {
                     HierarchyKind::Blueprint => {
+                        let Some(context) = blueprint_context(target.context) else {
+                            self.basic_status("蓝图目标缺少完整图身份，请重新选择");
+                            return;
+                        };
                         self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
-                            context: blueprint_context(target.context),
+                            context,
                             kind: crate::blueprint_actions::BlueprintEditKind::DuplicateMany {
                                 nodes: keys.iter().filter_map(|key| key.parse().ok()).collect(),
                                 offset: Vec2::new(32., 32.),
@@ -1009,18 +1019,109 @@ fn scene_duplicate_reason(error: String) -> String {
     }
 }
 
-fn blueprint_context(context: HierarchyContext) -> crate::blueprint_actions::BlueprintEditContext {
-    crate::blueprint_actions::BlueprintEditContext {
-        graph: match context.subdocument {
-            None => blueprint_editor::GraphTarget::LegacyMain,
-            Some((definition, graph)) => blueprint_editor::GraphTarget::Definition {
-                definition: blueprint_editor::DefinitionId::from_raw(definition),
-                graph: blueprint_editor::GraphId::from_raw(graph),
-            },
+fn blueprint_context(
+    context: HierarchyContext,
+) -> Option<crate::blueprint_actions::BlueprintEditContext> {
+    let (definition, graph) = context.subdocument?;
+    Some(crate::blueprint_actions::BlueprintEditContext {
+        graph: blueprint_editor::GraphTarget::Definition {
+            definition: blueprint_editor::DefinitionId::from_raw(definition),
+            graph: blueprint_editor::GraphId::from_raw(graph),
         },
         project: context.project,
         asset: context.asset,
         project_revision: context.project_revision,
         document_revision: context.document_revision,
+    })
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::super::blueprint_tests::fixture;
+    use super::*;
+    #[test]
+    fn foreign_clipboard_headers_are_rejected_before_payload_and_leave_author_history_unchanged() {
+        let (_temporary, mut app, asset) = fixture();
+        let context = app.hierarchy_context(HierarchyKind::Blueprint).unwrap();
+        let target = AuthorTarget {
+            kind: HierarchyKind::Blueprint,
+            context,
+            keys: Vec::new(),
+            primary: None,
+            widget: app.blueprint_views.canvas_geometry().unwrap().widget,
+            focus_generation: 0,
+        };
+        let project = context.project;
+        let session = app.project_controller.automation_session().unwrap();
+        let read_author = |session: &cell_project::ProjectSessionHandle| {
+            let revision = cell_project::ProjectRevision::new(
+                session.current_explorer_snapshot().unwrap().generation,
+            );
+            let body = pollster::block_on(session.read_author_document(
+                cell_project::ProjectAuthorDocumentRequest {
+                    project,
+                    asset,
+                    expected_project_revision: revision,
+                    max_bytes: 32 * 1024 * 1024,
+                },
+                Default::default(),
+            ))
+            .unwrap();
+            (
+                body.document.bytes,
+                body.document.revision,
+                body.document.dirty,
+            )
+        };
+        let before_author = read_author(&session);
+        let before = (
+            session.current_catalog().unwrap(),
+            session.history_state().unwrap(),
+        );
+        let envelope = serde_json::json!({
+            "format_generation":"cell-baseline-1", "schema_id":FRAGMENT_SCHEMA_ID,
+            "version":1,"kind":kind_name(target.kind),"project":project,"asset":asset,
+            "payload":"inner payload deliberately is not decoded for rejected envelopes"
+        });
+        for (field, value) in [
+            ("format_generation", None),
+            ("format_generation", Some(serde_json::json!("old"))),
+            ("schema_id", None),
+            ("schema_id", Some(serde_json::json!("cell.scene"))),
+            ("version", Some(serde_json::json!(99))),
+        ] {
+            let mut candidate = envelope.clone();
+            match value {
+                Some(value) => {
+                    candidate[field] = value;
+                }
+                None => {
+                    candidate.as_object_mut().unwrap().remove(field);
+                }
+            }
+            let text = format!("{CLIPBOARD_PREFIX}{}", candidate);
+            assert!(app.decode_author_fragment(&target, &text).is_err());
+            app.paste_author_target(&target, &text, None);
+            assert!(!app.project_controller.has_pending_operation());
+            assert_eq!(read_author(&session), before_author);
+            assert_eq!(
+                (
+                    session.current_catalog().unwrap(),
+                    session.history_state().unwrap()
+                ),
+                before
+            );
+        }
+        let old_prefix = format!("cell-editor-fragment-v1\n{}", envelope);
+        assert!(app.decode_author_fragment(&target, &old_prefix).is_err());
+        app.paste_author_target(&target, &old_prefix, None);
+        assert_eq!(read_author(&session), before_author);
+        assert_eq!(
+            (
+                session.current_catalog().unwrap(),
+                session.history_state().unwrap()
+            ),
+            before
+        );
     }
 }

@@ -17,7 +17,7 @@ use crate::{
     ProjectSessionErrorCode, ProjectSessionExternalPort, ProjectSessionExternalState,
     ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort, ProjectSnapshot,
     ProjectWriteLease, project_browser_snapshot, project_browser_snapshot_from_resource_state,
-    project_explorer_snapshot, project_explorer_snapshot_from_resource_state,
+    project_explorer_snapshot_from_resource_state,
 };
 
 pub struct DesktopProjectSession {
@@ -30,7 +30,6 @@ pub struct DesktopProjectSession {
     principal: PrincipalContext,
     resource: Option<Mutex<ProjectResourceSession<DesktopFsStorage>>>,
     command_ids: Mutex<SystemIdGenerator>,
-    migration_binding: std::sync::Arc<()>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<ProjectWriteLease>,
 }
@@ -581,7 +580,7 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
                 ProjectSessionPortError::new(
                     crate::ProjectSessionErrorCode::Unsupported,
                     "list adapter domains",
-                    "legacy read-only projects have no domain session",
+                    "current project authority is unavailable",
                 )
             })?
             .lock()
@@ -799,96 +798,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 })
         })
     }
-    fn prepare_domain_migration(
-        &self,
-        assets: Vec<db::AssetId>,
-        label: String,
-        expected_revision: ProjectRevision,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedDomainMigration> {
-        Box::pin(async move {
-            self.ensure_discovery_write_ready()
-                .map_err(|e| desktop_port_error("prepare domain migration", e))?;
-            crate::prepared_migration::validate_label(&label)?;
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    desktop_port_error(
-                        "prepare domain migration",
-                        DesktopProjectCommandError::ReadOnly,
-                    )
-                })?
-                .lock()
-                .map_err(|_| {
-                    desktop_port_error(
-                        "prepare domain migration",
-                        DesktopProjectCommandError::Poisoned,
-                    )
-                })?;
-            if resource.revision() != expected_revision {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    "prepare domain migration",
-                    "migration project revision changed",
-                ));
-            }
-            let mut plan = pollster::block_on(
-                resource.prepare_domain_migration(self.principal.clone(), &assets),
-            )
-            .map_err(|e| {
-                ProjectSessionPortError::from_command("prepare domain migration", e.code, e.message)
-            })?;
-            plan.label = label;
-            Ok(crate::ProjectPreparedDomainMigration::local(
-                plan,
-                self.migration_binding.clone(),
-            ))
-        })
-    }
-    fn apply_domain_migration(
-        &self,
-        prepared: crate::ProjectPreparedDomainMigration,
-    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
-        Box::pin(async move {
-            self.ensure_discovery_write_ready()
-                .map_err(|e| desktop_port_error("apply domain migration", e))?;
-            let plan = prepared.into_local(&self.migration_binding)?;
-            if plan.principal != self.principal {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::PermissionDenied,
-                    "apply domain migration",
-                    "migration principal differs from this session",
-                ));
-            }
-            let mut resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    desktop_port_error(
-                        "apply domain migration",
-                        DesktopProjectCommandError::ReadOnly,
-                    )
-                })?
-                .lock()
-                .map_err(|_| {
-                    desktop_port_error(
-                        "apply domain migration",
-                        DesktopProjectCommandError::Poisoned,
-                    )
-                })?;
-            let mut result = pollster::block_on(resource.apply_domain_migration(plan));
-            if result.status == crate::ProjectCommandStatus::Applied {
-                match self.external.lock() {
-                    Ok(mut watcher) => watcher.acknowledge(resource.last_publication().expect("applied migration publication")),
-                    Err(_) => result.diagnostics.push(crate::ProjectDiagnostic::new(
-                        crate::ProjectErrorCode::FaultedSession,
-                        "migration was Applied; external watcher is unavailable, reopen this session before further writes",
-                    )),
-                }
-            }
-            Ok(result)
-        })
-    }
+
     fn prepare_command(
         &self,
         command: ProjectCommand,
@@ -1178,10 +1088,7 @@ impl DesktopProjectSession {
         &self,
         command: &ProjectCommand,
     ) -> Result<(), DesktopProjectCommandError> {
-        if !matches!(
-            command,
-            ProjectCommand::RefreshProjectSettings { .. } | ProjectCommand::UpgradeProjectSettings
-        ) {
+        if !matches!(command, ProjectCommand::RefreshProjectSettings { .. }) {
             return self.ensure_discovery_write_ready();
         }
         // Only the exact Manifest candidate may pass. Unrelated external files remain blocked.
@@ -1214,7 +1121,20 @@ impl DesktopProjectSession {
         root: impl AsRef<Path>,
         access_mode: ProjectAccessMode,
     ) -> Result<Self, DesktopProjectOpenError> {
-        let mut workspace = ProjectWorkspace::open_for_migration(root.as_ref())?;
+        let mut workspace = ProjectWorkspace::open(root.as_ref())?;
+        let before_manifest = std::fs::read(workspace.layout().manifest_path())?;
+        let preflight_storage = DesktopFsStorage::builder()
+            .mount_read_only(StorageScheme::Project, workspace.layout().root())
+            .build()?;
+        crate::managed::preflight(&preflight_storage)
+            .await
+            .map_err(ProjectResourceSessionError::from)?;
+        let before_head = std::fs::read(
+            workspace
+                .layout()
+                .root()
+                .join(crate::publication::PROJECT_HEAD_PATH),
+        )?;
         let lease = match access_mode {
             ProjectAccessMode::ReadOnly => None,
             ProjectAccessMode::Writable => Some(ProjectWriteLease::acquire(
@@ -1230,8 +1150,29 @@ impl DesktopProjectSession {
                 .mount_read_only(StorageScheme::Project, workspace.layout().root())
                 .build()?,
         };
+        // Revalidate after lease acquisition; replacement cannot become a recovery write.
+        workspace = ProjectWorkspace::open(root.as_ref())?;
+        crate::managed::preflight(&root_storage)
+            .await
+            .map_err(ProjectResourceSessionError::from)?;
+        if std::fs::read(workspace.layout().manifest_path())? != before_manifest
+            || std::fs::read(
+                workspace
+                    .layout()
+                    .root()
+                    .join(crate::publication::PROJECT_HEAD_PATH),
+            )? != before_head
+        {
+            return Err(
+                ProjectResourceSessionError::Command(crate::ProjectCommandError::new(
+                    crate::ProjectErrorCode::RevisionConflict,
+                    "project changed while acquiring writer lease",
+                ))
+                .into(),
+            );
+        }
         if access_mode == ProjectAccessMode::Writable {
-            crate::managed::open_or_migrate(&root_storage)
+            crate::managed::recover(&root_storage)
                 .await
                 .map_err(ProjectResourceSessionError::from)?;
             workspace = ProjectWorkspace::open(root.as_ref())?;
@@ -1251,27 +1192,16 @@ impl DesktopProjectSession {
             });
         }
         let principal = local_principal(workspace.manifest().project_id, "desktop");
-        let managed = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
-            &root_storage,
-        ))
-        .head()
-        .await
-        .map_err(ProjectResourceSessionError::from)?
-        .is_some();
-        let resource = if managed {
-            let mut session =
-                ProjectResourceSession::open_with_system_ids(root_storage, access_mode).await?;
-            if access_mode == ProjectAccessMode::Writable {
-                let mut authorized_catalog = session.state().catalog.clone();
-                bootstrap_local_permissions(&mut authorized_catalog, &principal, "desktop")?;
-                session
-                    .replace_policies_from_trusted_host(authorized_catalog.policies)
-                    .await?;
-            }
-            Some(Mutex::new(session))
-        } else {
-            None
-        };
+        let mut authority =
+            ProjectResourceSession::open_with_system_ids(root_storage, access_mode).await?;
+        if access_mode == ProjectAccessMode::Writable {
+            let mut authorized_catalog = authority.state().catalog.clone();
+            bootstrap_local_permissions(&mut authorized_catalog, &principal, "desktop")?;
+            authority
+                .replace_policies_from_trusted_host(authorized_catalog.policies)
+                .await?;
+        }
+        let resource = Some(Mutex::new(authority));
         let mut core = ProjectSessionCore::new(
             workspace.manifest().project_id,
             workspace.manifest().name.clone(),
@@ -1280,25 +1210,19 @@ impl DesktopProjectSession {
             ProjectAccessMode::ReadOnly => crate::ProjectSessionState::ReadOnly,
             ProjectAccessMode::Writable => crate::ProjectSessionState::Writable,
         });
-        let explorer = resource.as_ref().map_or_else(
-            || {
-                project_explorer_snapshot(
-                    workspace.manifest(),
-                    &catalog,
-                    ProjectRevision::INITIAL,
-                    true,
-                )
-            },
-            |resource| {
-                let resource = resource.lock().expect("project resource session poisoned");
-                project_explorer_snapshot_from_resource_state(
-                    workspace.manifest(),
-                    resource.state(),
-                    resource.revision(),
-                    access_mode == ProjectAccessMode::ReadOnly,
-                )
-            },
-        );
+        let explorer = {
+            let authority = resource
+                .as_ref()
+                .expect("current project authority")
+                .lock()
+                .expect("new resource mutex");
+            project_explorer_snapshot_from_resource_state(
+                workspace.manifest(),
+                authority.state(),
+                authority.revision(),
+                access_mode == ProjectAccessMode::ReadOnly,
+            )
+        };
         let snapshot = core.snapshot_with_entries(explorer.entries.clone());
         let canonical_root = workspace.layout().root().canonicalize()?;
         let mut external = DesktopProjectWatcher::new(&canonical_root)?;
@@ -1321,7 +1245,6 @@ impl DesktopProjectSession {
             principal,
             resource,
             command_ids: Mutex::new(SystemIdGenerator),
-            migration_binding: std::sync::Arc::new(()),
             external: Mutex::new(external),
             _lease: lease,
         })
@@ -1527,16 +1450,14 @@ impl DesktopProjectSession {
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         let external_state = external.poll(resource.has_uncommitted_changes())?;
-        let settings_only = matches!(
-            command,
-            ProjectCommand::RefreshProjectSettings { .. } | ProjectCommand::UpgradeProjectSettings
-        ) && match &external_state {
-            ProjectExternalChangeState::ReloadAvailable { paths }
-            | ProjectExternalChangeState::Conflict { paths } => {
-                paths.iter().all(|p| p == "project.json")
-            }
-            ProjectExternalChangeState::Unchanged => true,
-        };
+        let settings_only = matches!(command, ProjectCommand::RefreshProjectSettings { .. })
+            && match &external_state {
+                ProjectExternalChangeState::ReloadAvailable { paths }
+                | ProjectExternalChangeState::Conflict { paths } => {
+                    paths.iter().all(|p| p == "project.json")
+                }
+                ProjectExternalChangeState::Unchanged => true,
+            };
         if external_state != ProjectExternalChangeState::Unchanged && !settings_only {
             return Err(DesktopProjectCommandError::ExternalChangesPending(
                 external_state,

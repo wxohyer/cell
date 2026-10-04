@@ -106,7 +106,7 @@ Blueprint 文档与显示/焦点切换，UI frontend 不依赖 Blueprint fronten
 已发送的 Pending/Unknown 作者请求与已确认的动作队列继续消费。
 
 Inspector 事件入口由 `ui_editor::behavior::event_capabilities` 的真实宿主能力投影：根选择提供
-挂载/移除，支持相应事件的控件提供激活/值改变/提交。旧格式显示需显式升级；Logic 表面不显示
+挂载/移除，支持相应事件的控件提供激活/值改变/提交。Logic 表面不显示
 Layout 事件按钮。Host 用 `set_author_project_context` 提供授权快照的精确 ProjectRevision，
 `begin_action_batch` 与 Pressed 冻结项目、资产、ProjectRevision、根、作者 revision 和事件目标。
 一次激活只排队 `UiAuthorAction::EnsureEventHandler(UiEventHandlerIntent)`。Host 先校验完整身份
@@ -121,8 +121,8 @@ Pending/Unknown 本身不算未确认编辑，新追加文字仍算。查询不�
 ## 独立运行实例
 
 `prepared_scene::PreparedUiDocument::from_layout/decode` 只读准备 UI 作者映像，
-支持 schema 2 静态原始树和 schema 3/4 容器树。schema 2 保留原节点身份、小数坐标和
-样式，不通过加载执行 Project 迁移。作者预览和运行实例复用 `PreparedUiScene`
+只接受 `cell-baseline-1` 的完整 schema 1，保留节点身份、父边 Slot 和资源组合。
+旧格式在只读准备时拒绝，不另走裸树 decoder，也不通过加载改写作者。作者预览和运行实例复用 `PreparedUiScene`
 构建、来源索引、共享字体/图片及父边映射；构建失败不替换之前的实例。
 
 `runtime_instance::RuntimeUiInstance` 独立拥有 UiScene、RuntimeUiState、来源映射与
@@ -234,7 +234,7 @@ RGB 数值使用 0–255 整数，Alpha 接受 0–1 有限数；保存继续使
 Inspector 的“事件 Events”组位于属性之后，每行保留事件名和添加／跳转图标。
 “⋯”菜单提供绑定已有事件与解除绑定；绑定选择器按需展开。折叠、菜单打开和选择
 均是临时视图状态；确认仍经原事件 Intent 和正式 Project Command。图标按钮提供
-独立辅助功能名称。新带参数事件的人工入口要求可承载输出的 UI schema 5。
+独立辅助功能名称。当前 schema 1 的带参数事件保留类型化输出端口。
 
 事件绑定主按钮使用截图对应的两种图标：未绑定为加号，已绑定为定位框与指针。
 Dropdown 的真实 Activated(Text) 点击动作使用冻结命令上下文，选择菜单不会误创建事件。

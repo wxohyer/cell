@@ -60,6 +60,7 @@ impl ApplicationRuntimeHost {
                 .supply_snapshot(source.as_ref().clone())
                 .map_err(|e| e.to_string())?;
         }
+        scene_host.validate_camera_pose_drivers()?;
         Ok(Self {
             input,
             scene_preview: false,

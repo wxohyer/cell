@@ -3,10 +3,13 @@ use super::*;
 use cell_project::task_host::ProjectTaskHost;
 use eui_components::FloatingToolPanelState;
 use serde::{Deserialize, Serialize};
-const KEY: &str = "scene-display-panel-v1";
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+const SCHEMA_ID: &str = "cell.scene_display_panel";
+const KEY: &str = "cell-baseline-1.scene-display-panel.v1";
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Preference {
+    format_generation: String,
+    schema_id: String,
     schema: u32,
     panel: FloatingToolPanelState,
     expanded: bool,
@@ -14,10 +17,26 @@ pub(super) struct Preference {
 impl Default for Preference {
     fn default() -> Self {
         Self {
+            format_generation: "cell-baseline-1".into(),
+            schema_id: SCHEMA_ID.into(),
             schema: 1,
             panel: scene_editor_frontend::scene_display::default_panel_state(),
             expanded: false,
         }
+    }
+}
+impl Preference {
+    fn validate(&self) -> bool {
+        self.format_generation == "cell-baseline-1"
+            && self.schema_id == SCHEMA_ID
+            && self.schema == 1
+            && self.panel.validate().is_ok()
+    }
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        (bytes.len() <= 16 * 1024)
+            .then(|| serde_json::from_slice::<Self>(bytes))
+            .and_then(Result::ok)
+            .filter(Self::validate)
     }
 }
 #[derive(Default)]
@@ -47,10 +66,7 @@ impl CellEditor {
             if owner == project && serial == self.display_panel_preferences.serial {
                 match result {
                     Ok(Some(bytes)) => {
-                        let decoded = (bytes.len() <= 16 * 1024)
-                            .then(|| serde_json::from_slice::<Preference>(&bytes))
-                            .and_then(Result::ok)
-                            .filter(|p| p.schema == 1 && p.panel.validate().is_ok());
+                        let decoded = Preference::decode(&bytes);
                         if let Some(state) = decoded {
                             self.display_panel_preferences.state = state;
                             self.display_panel_preferences.applied = None;
@@ -101,7 +117,7 @@ impl CellEditor {
             return;
         };
         if self.display_panel_preferences.applied != Some((project, asset)) {
-            let state = self.display_panel_preferences.state;
+            let state = self.display_panel_preferences.state.clone();
             self.declarative
                 .runtime_mut()
                 .scene_mut()
@@ -162,6 +178,9 @@ impl CellEditor {
             }
         }
         self.display_panel_preferences.serial += 1; // Retire an older asynchronous restore.
+        if !self.display_panel_preferences.state.validate() {
+            return;
+        }
         if let Ok(bytes) = serde_json::to_vec(&self.display_panel_preferences.state) {
             if let Some(outcome) = self
                 .project_controller
@@ -214,5 +233,37 @@ impl CellEditor {
             });
         self.persist_display_panel_preferences();
         true
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    #[test]
+    fn preference_current_roundtrip_rejects_old_missing_wrong_and_future_identity() {
+        let current = Preference::default();
+        assert!(current.validate());
+        let bytes = serde_json::to_vec(&current).unwrap();
+        assert_eq!(Preference::decode(&bytes), Some(current));
+        let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for (field, value) in [
+            ("format_generation", None),
+            ("format_generation", Some(serde_json::json!("old"))),
+            ("schema_id", None),
+            ("schema_id", Some(serde_json::json!("cell.ui"))),
+            ("schema", Some(serde_json::json!(99))),
+        ] {
+            let mut candidate = original.clone();
+            match value {
+                Some(value) => {
+                    candidate[field] = value;
+                }
+                None => {
+                    candidate.as_object_mut().unwrap().remove(field);
+                }
+            }
+            assert!(Preference::decode(&serde_json::to_vec(&candidate).unwrap()).is_none());
+        }
+        assert!(Preference::decode(&vec![b' '; 16 * 1024 + 1]).is_none());
     }
 }

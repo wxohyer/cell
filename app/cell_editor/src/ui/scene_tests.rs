@@ -21,16 +21,16 @@ mod material;
 #[path = "scene_parametric_tests.rs"]
 mod parametric;
 
-struct Fixture {
+pub(super) struct Fixture {
     // Keep the project and its user-state storage alive until after the app is dropped.
-    app: CellEditor,
-    _temporary: tempfile::TempDir,
+    pub(super) app: CellEditor,
+    pub(super) _temporary: tempfile::TempDir,
     first: SceneEntityId,
     second: SceneEntityId,
 }
 
 impl Fixture {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let temporary = tempfile::tempdir().unwrap();
         let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
             PlatformKind::Windows,
@@ -442,8 +442,34 @@ fn actual_secondary_click_opens_scene_menu_and_camera_row_creates_once() {
         })
         .flatten()
         .unwrap();
-    let target = (row.min + row.max) * 0.5;
-    input.pointer_moved(target);
+    input.pointer_moved((row.min + row.max) * 0.5);
+    let hover = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    fixture.app.process_frame(hover, SIZE);
+    assert_eq!(
+        revision(&fixture.app),
+        before,
+        "opening a submenu is view-only"
+    );
+    fn camera_leaf(node: &eui::SemanticsNode) -> Option<math::Rect> {
+        if node.semantics.label.as_deref() == Some("添加相机")
+            && node.semantics.expanded.is_none()
+            && node.enabled
+        {
+            return Some(node.bounds);
+        }
+        node.children.iter().find_map(camera_leaf)
+    }
+    let tree = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .semantics_tree()
+        .unwrap();
+    let leaf = camera_leaf(&tree).expect("visible camera submenu leaf");
+    input.pointer_moved((leaf.min + leaf.max) * 0.5);
     input.primary_pressed();
     let press = fixture
         .app
@@ -641,8 +667,10 @@ fn scene_light_inspector_submits_one_typed_parameter_command() {
         &mut fixture.app,
         &Default::default(),
         vec![
+            UiAction::new(power, UiActionKind::EditStarted),
             UiAction::new(power, UiActionKind::ValueChanged)
                 .with_value(UiActionValue::Number(125.)),
+            UiAction::new(power, UiActionKind::EditConfirmed),
         ],
     );
     settle(&mut fixture.app, None);
@@ -656,7 +684,9 @@ fn scene_light_inspector_submits_one_typed_parameter_command() {
         &mut fixture.app,
         &Default::default(),
         vec![
+            UiAction::new(power, UiActionKind::EditStarted),
             UiAction::new(power, UiActionKind::ValueChanged).with_value(UiActionValue::Number(-1.)),
+            UiAction::new(power, UiActionKind::EditConfirmed),
         ],
     );
     settle(&mut fixture.app, None);
@@ -723,6 +753,11 @@ fn light_parameter_drag_confirms_once_and_escape_blocks_held_reentry() {
     let mut input = UiInputCollector::default();
     let before = revision(&fixture.app);
     input.primary_pressed();
+    queue_frame(
+        &mut fixture.app,
+        &Default::default(),
+        vec![UiAction::new(power, UiActionKind::EditStarted)],
+    );
     for value in [110., 120., 125.] {
         queue_frame(
             &mut fixture.app,
@@ -739,7 +774,7 @@ fn light_parameter_drag_confirms_once_and_escape_blocks_held_reentry() {
     queue_frame(
         &mut fixture.app,
         &input.next_frame_with_delta(None, 0.),
-        Vec::new(),
+        vec![UiAction::new(power, UiActionKind::EditConfirmed)],
     );
     settle(&mut fixture.app, None);
     assert_eq!(revision(&fixture.app), before + 1);
@@ -752,13 +787,19 @@ fn light_parameter_drag_confirms_once_and_escape_blocks_held_reentry() {
     queue_frame(
         &mut fixture.app,
         &input.next_frame_with_delta(None, 0.),
-        vec![action(140.)],
+        vec![
+            UiAction::new(power, UiActionKind::EditStarted),
+            action(140.),
+        ],
     );
     input.key_input(UiInputKey::Escape, true, false);
     queue_frame(
         &mut fixture.app,
         &input.next_frame_with_delta(None, 0.),
-        vec![action(150.)],
+        vec![
+            UiAction::new(power, UiActionKind::EditCancelled),
+            action(150.),
+        ],
     );
     queue_frame(
         &mut fixture.app,
@@ -920,8 +961,10 @@ fn inspector_light_value_and_main_camera_survive_save_close_reopen() {
         &mut fixture.app,
         &Default::default(),
         vec![
+            UiAction::new(field, UiActionKind::EditStarted),
             UiAction::new(field, UiActionKind::ValueChanged)
                 .with_value(UiActionValue::Number(345.)),
+            UiAction::new(field, UiActionKind::EditConfirmed),
         ],
     );
     settle(&mut fixture.app, None);

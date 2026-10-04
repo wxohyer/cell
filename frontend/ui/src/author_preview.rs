@@ -799,7 +799,7 @@ mod tests {
         use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
         let mut ids = cell_id::SequenceIdGenerator::new(700_100);
         let asset: db::AssetId = ids.generate();
-        let adapter = ui_editor::UiProjectAdapter::layout_authoring();
+        let adapter = ui_editor::UiProjectAdapter::new();
         let registry = WidgetFactoryRegistry::default();
         let budget = LayoutBudget::default();
         let mut doc = LayoutDocument::new("Font preview", UiLayoutNode::new("OverlayPanel"));

@@ -82,6 +82,15 @@ pub enum UiEventKind {
     /// Device-independent keyboard-focus traversal, delegated before the outer ring.
     FocusNavigation(input::UiFocusNavigation),
     Key(UiKeyEvent),
+    /// Ordered normalized character key edges for registered input adapters.
+    /// Text editing remains on Text/IME; domain use cases must not consume these.
+    KeyState {
+        key: input::UiInputKey,
+        pressed: bool,
+        repeat: bool,
+        modifiers: UiModifiers,
+    },
+    Modifiers(UiModifiers),
     Text(UiTextEvent),
     Ime(UiImeEvent),
     Focus(UiFocusEvent),

@@ -164,3 +164,39 @@ Projection/FX composition and instance namespaces are supplied by the Scene Host
 Scene is synthesized by the renderer. Runtime active Gaussian transforms invalidate their
 cached cloud just as Mesh projections do. GPU submission pins keep in-flight payloads alive
 through retirement, and incomplete candidates retain the previous complete image.
+
+## Current Camera controller Inspector
+
+The current `cell-baseline-1` Inspector provides an entity-level **添加组件** menu and
+one retained group per actual Orbit, PlanarMove or Fly controller. Its Add/Replace/Remove
+choices consume the Scene domain adapter's current authoring affordances; the menu never
+infers dependency or exclusivity rules from component names. Supported immediate Add choices
+are Camera and the three complete controller configurations. Components requiring an external
+resource still use their existing resource-authoring entry points, so the menu does not create
+incomplete renderers or behavior resources.
+
+Controller fields include enable, movement/rotation/zoom, pitch and distance limits, world-up,
+smoothing, orbit inertia and orthographic bounds. Numeric input builds a complete validated
+candidate in `inspector_camera_controller::apply_intent`; invalid input preserves the previous
+legal Draft. The Host confirms that Draft through the existing single Project Command path.
+Structural actions carry the exact project, document, entity, component and author revision.
+Menu generations reject stale popup choices; replacement retires the previous component's
+widgets and identities. Camera removal is labelled **移除相机及控制器** when it has a controller.
+Transform retains its required group and has no removal operation. Read-only inspection keeps
+values visible and disables author actions. Current materials have one direct binding path;
+there is no format-upgrade tab or compatibility state.
+
+The retained `SceneExecutionView::encode(session)` service distinguishes its automatically
+selected camera plan from an explicitly installed Host plan. Automatic selection is bound to
+the exact `SceneRunId`, so reusing one view across authored-camera and editor-fallback Runs
+selects the new source correctly. Device/target `clear()` retains the current frozen seed;
+`clear_camera_plan()` retires both plan and owner. Resize or redraw within one Run does not
+capture a new initial view. This lifecycle is covered with repeated real execution-session
+start/stop and current projection pose resolution; GPU rendering is a separate gate.
+
+
+Scene 参数编辑消费通用控件的 `EditStarted/EditConfirmed/EditCancelled`，绑定完整来源、
+组件身份及读取版本；数值与连续颜色 Update 仅改变 Draft，未经 Begin 的数值事件被拒绝。
+确认立即提交一次正式 Project Command，失效或无变化退役租约；无效确认保留冻结目标以便
+Escape 取消或继续修正。参数提交不读取整帧 pointer-down 或 cancel 聚合值，因此同一批
+输入的先确认、后取消不会丢掉之前已确认的作品事务。

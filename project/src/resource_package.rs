@@ -11,7 +11,7 @@ use crate::*;
 
 pub const RESOURCE_PACKAGE_MAX_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MANIFEST: usize = 80 * 1024 * 1024;
-const MAGIC: &[u8; 8] = b"CELLPAK1";
+const MAGIC: &[u8; 8] = b"CELLPKB1";
 const OPERATION: &str = "resource package";
 
 #[derive(Clone, Debug)]
@@ -20,7 +20,7 @@ pub struct ResourcePackageExport {
     pub asset_count: usize,
 }
 
-/// Validate a package before a host performs any project-format migration.
+/// Validate a package before a host prepares an import.
 pub fn validate_resource_package(bytes: &[u8]) -> Result<(), ProjectSessionPortError> {
     decode(bytes).map(|_| ())
 }
@@ -28,6 +28,7 @@ pub fn validate_resource_package(bytes: &[u8]) -> Result<(), ProjectSessionPortE
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {
+    format_generation: String,
     schema: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_project: Option<db::ProjectId>,
@@ -517,19 +518,11 @@ pub async fn export_resource_package(
             "project changed during package export",
         ));
     }
-    let legacy_raw = assets
-        .values()
-        .all(|a| is_opaque_package_kind(&a.kind) && a.saved_images.len() == 1);
-    let mut packaged_assets: Vec<_> = assets.into_values().collect();
-    if legacy_raw {
-        for asset in &mut packaged_assets {
-            asset.saved_images.clear();
-        }
-    }
     let package = Package {
-        schema: if legacy_raw { 1 } else { 2 },
-        source_project: (!legacy_raw).then_some(snapshot.project_id),
-        assets: packaged_assets,
+        format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+        schema: 1,
+        source_project: Some(snapshot.project_id),
+        assets: assets.into_values().collect(),
         objects: objects
             .iter()
             .map(|(id, bytes)| PackageObject {
@@ -573,9 +566,9 @@ fn encode(
 }
 
 fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
-    if !matches!(package.schema, 1 | 2)
-        || (package.schema == 2 && package.source_project.is_none())
-        || (package.schema == 1 && package.source_project.is_some())
+    if package.schema != 1
+        || package.format_generation != db::CELL_FORMAT_GENERATION
+        || package.source_project.is_none()
     {
         return Err(invalid("unsupported resource package version"));
     }
@@ -602,11 +595,6 @@ fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
         total = total.checked_add(object.len).ok_or_else(budget)?;
     }
     for asset in &package.assets {
-        if package.schema == 1 && !asset.saved_images.is_empty() {
-            return Err(invalid(
-                "legacy package cannot claim historical source images",
-            ));
-        }
         for image in &asset.saved_images {
             if !exact.insert((asset.source.asset, image.revision))
                 || BlobId::for_bytes(&image.document) != image.hash
@@ -642,11 +630,10 @@ fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
                 used_objects.insert(blob.blob);
             }
         }
-        if package.schema == 2
-            && asset
-                .source
-                .revision
-                .is_some_and(|pin| !exact.contains(&(asset.source.asset, pin)))
+        if asset
+            .source
+            .revision
+            .is_some_and(|pin| !exact.contains(&(asset.source.asset, pin)))
         {
             return Err(invalid("package source has no exact saved baseline"));
         }
@@ -719,16 +706,13 @@ fn validate(package: &Package) -> Result<(), ProjectSessionPortError> {
             .iter()
             .chain(asset.saved_images.iter().flat_map(|i| &i.references))
         {
-            let revision = identities
+            let _revision = identities
                 .get(&reference.asset)
                 .ok_or_else(|| invalid("package dependency is missing"))?;
-            if reference.pinned_revision.is_some_and(|pin| {
-                if package.schema == 1 {
-                    Some(pin) != *revision
-                } else {
-                    !exact.contains(&(reference.asset, pin))
-                }
-            }) {
+            if reference
+                .pinned_revision
+                .is_some_and(|pin| !exact.contains(&(reference.asset, pin)))
+            {
                 return Err(invalid("package pinned dependency version does not match"));
             }
         }
@@ -877,7 +861,7 @@ pub async fn import_resource_package(
                         reference.asset,
                         reference.pinned_revision.is_some()
                     ),
-                    if package.schema == 2 && reference.pinned_revision.is_some() {
+                    if reference.pinned_revision.is_some() {
                         ImportAssetTarget::CandidateRevision {
                             key: target,
                             source_revision: reference.pinned_revision.unwrap(),
@@ -978,14 +962,17 @@ mod tests {
         let mut ids = SequenceIdGenerator::new(982_000);
         let bytes = b"portable resource bytes".to_vec();
         let hash = BlobId::for_bytes(&bytes);
+        let asset_id = ids.generate();
+        let revision_id = ids.generate();
         (
             Package {
+                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema: 1,
-                source_project: None,
+                source_project: Some(ids.generate()),
                 assets: vec![PackageAsset {
                     source: ImportAssetIdentity {
-                        asset: ids.generate(),
-                        revision: Some(ids.generate()),
+                        asset: asset_id,
+                        revision: Some(revision_id),
                     },
                     kind: AssetKind::Binary,
                     path: AssetPath::new("leaf.bin").unwrap(),
@@ -995,7 +982,13 @@ mod tests {
                     raw_content: Some(hash),
                     references: vec![],
                     blobs: vec![],
-                    saved_images: Vec::new(),
+                    saved_images: vec![PackageSavedImage {
+                        revision: revision_id,
+                        hash,
+                        document: bytes.clone(),
+                        references: vec![],
+                        blobs: vec![],
+                    }],
                 }],
                 objects: vec![PackageObject {
                     id: hash,

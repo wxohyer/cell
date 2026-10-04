@@ -1,5 +1,7 @@
 # M7 资源复用与类型合同
 
+> 格式代际说明（2026-10-04）：本文保留当时设计与数字；其中旧格式兼容、epoch 屏障和迁移方案已被[当前格式基线](format-baseline.md)取代，不是当前可调用 API。
+
 核对基线：M6 提交 `e47b1ad4`。本文记录 M7 的实施合同；各生产层已进入整合，最终证据以实施记录为准。
 格式迁移目标：BP4 / UI5 / Scene7 / Prefab7，Project epoch11 / Intent9。App 已注册新格式 Adapter；旧文档普通保存仍保持原版本，既有项目需要显式迁移。
 本合同接续[已批准实施计划](../development/embedded-blueprint-implementation-plan-2026-09-29.md)。拟议 API 仅在实现记录列明通过后成为当前能力。

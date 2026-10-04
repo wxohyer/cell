@@ -1,4 +1,7 @@
 #![cfg(not(target_arch = "wasm32"))]
+#[path = "current_project_fixture.rs"]
+mod current_project_fixture;
+
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
 use cell_storage::{DesktopFsStorage, StorageScheme};
@@ -25,6 +28,7 @@ fn desktop_asset_query_and_revision_bound_history_share_the_existing_session() {
                 .await
                 .unwrap(),
         );
+        crate::current_project_fixture::initialize(&root);
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
             .await
             .unwrap();

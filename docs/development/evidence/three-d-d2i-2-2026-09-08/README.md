@@ -1,7 +1,7 @@
 # D2i-2 稳定材质绑定格式与迁移
 
 基线 `8a293d7` 加本批候选，分支 `codex/three-d-foundation`。
-正式规范见 [Scene/Prefab v2](../../../../three_d/docs/material-bindings-v2.md)与
+正式规范见 [Scene/Prefab v2](../../../../three_d/docs/material-bindings.md)与
 [Project 关系协议](../../../../project/docs/domain-relations.md)。
 
 ## 结果与范围

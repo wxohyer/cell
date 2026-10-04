@@ -291,7 +291,7 @@ Mesh Filter 显示网格引用，Mesh Renderer 用材质列表表达渲染绑定
 
 材质引用默认共享，不因每个对象显示 Inspector 就复制 Material 或建独立 GPU 副本。编辑
 共享 Material 资产应显式进入该资产的作者操作并影响所有合法消费者；修改一个实例的覆盖
-只改当前完整槽目标。沿用[Cell 稳定材质绑定](../../three_d/docs/material-bindings-v2.md)，
+只改当前完整槽目标。沿用[Cell 稳定材质绑定](../../three_d/docs/material-bindings.md)，
 不照搬“任意扩展材质数组并重复绘制最后子网格”的其他引擎行为。多选时绝对赋值、相对
 增量和重置的差异须在设计稿中说明，未支持的批量操作不可假装成功。
 

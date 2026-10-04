@@ -50,11 +50,11 @@ impl fmt::Display for ActionId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionKind {
-    #[serde(rename = "digital", alias = "Digital")]
+    #[serde(rename = "digital")]
     Digital,
-    #[serde(rename = "axis1d", alias = "axis1_d", alias = "Axis1D")]
+    #[serde(rename = "axis1d")]
     Axis1D,
-    #[serde(rename = "axis2d", alias = "axis2_d", alias = "Axis2D")]
+    #[serde(rename = "axis2d")]
     Axis2D,
 }
 

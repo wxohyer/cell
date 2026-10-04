@@ -1,0 +1,9 @@
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.21s
+     Running unittests src/lib.rs (target/debug/deps/eui-19d737f53aa7b006)
+
+running 1 test
+test widgets::color_picker::tests::retained_color_drag_emits_one_ordered_edit_lifecycle ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 625 filtered out; finished in 11.92s
+

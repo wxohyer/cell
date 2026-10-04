@@ -176,16 +176,15 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
         );
         let changed = author(&app, asset);
         if asset == prefab {
-            let adapter = scene_editor::PrefabProjectAdapter::reuse_authoring();
+            let adapter = scene_editor::PrefabProjectAdapter::new();
             let before = adapter.decode(&original.document.bytes).unwrap();
             let after = adapter.decode(&changed.document.bytes).unwrap();
             assert_eq!(after.root, before.root);
             assert_eq!(after.scene.entities, before.scene.entities);
             assert_eq!(
                 after.schema_version,
-                cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+                cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
             );
-            assert!(after.scene.behavior.is_none());
             assert!(
                 after
                     .scene
@@ -195,7 +194,7 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
                     .is_some()
             );
         } else {
-            let adapter = scene_editor::SceneProjectAdapter::reuse_authoring();
+            let adapter = scene_editor::SceneProjectAdapter::new();
             assert_eq!(
                 adapter.decode(&changed.document.bytes).unwrap().entities,
                 adapter.decode(&original.document.bytes).unwrap().entities
@@ -216,14 +215,10 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
     ))
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(
-            scene_editor::SceneProjectAdapter::reuse_authoring(),
-        ))
+        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
         .unwrap();
     session
-        .register_domain_adapter(Arc::new(
-            scene_editor::PrefabProjectAdapter::reuse_authoring(),
-        ))
+        .register_domain_adapter(Arc::new(scene_editor::PrefabProjectAdapter::new()))
         .unwrap();
     use cell_project::ProjectSessionQueryPort;
     for asset in [scene, prefab] {
@@ -243,18 +238,18 @@ fn scene_and_prefab_graph_commands_keep_real_owner_and_pending_write_across_face
             "cold reopen preserves exact confirmed graph bytes"
         );
         let scene = if asset == prefab {
-            scene_editor::PrefabProjectAdapter::reuse_authoring()
+            scene_editor::PrefabProjectAdapter::new()
                 .decode(&document.document.bytes)
                 .unwrap()
                 .scene
         } else {
-            scene_editor::SceneProjectAdapter::reuse_authoring()
+            scene_editor::SceneProjectAdapter::new()
                 .decode(&document.document.bytes)
                 .unwrap()
         };
         assert_eq!(
             scene.schema_version,
-            cell_3d::document::SCENE_PARAMETRIC_SCHEMA_VERSION
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
         );
         assert!(
             scene
@@ -368,9 +363,7 @@ fn partial_transform_picker_confirms_one_transaction_and_reopens_exact_author_no
     ))
     .unwrap();
     session
-        .register_domain_adapter(Arc::new(
-            scene_editor::SceneProjectAdapter::main_event_authoring(),
-        ))
+        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
         .unwrap();
     use cell_project::ProjectSessionQueryPort;
     let reopened = pollster::block_on(session.read_author_document(

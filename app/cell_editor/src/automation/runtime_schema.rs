@@ -107,7 +107,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "run.ui.perform",
-            "Perform a declared semantic action on a target returned by run.ui.observe. Use that node's input_generation as expected_generation for controls in a changing display, or the strict owner generation for compatibility. Target semantics, value, geometry, action availability, mounting and driver/view/focus identity must still match. Exact owner/target required; write grant required. Input follows runtime model and event FIFO, not author properties. Values never echoed. Rejects paused, hidden, disabled, protected selection and stale targets.",
+            "Perform a declared semantic action on a target returned by run.ui.observe. Use that node's input_generation as expected_generation for controls in a changing display, or the strict owner generation when a node-specific generation is absent. Target semantics, value, geometry, action availability, mounting and driver/view/focus identity must still match. Exact owner/target required; write grant required. Input follows runtime model and event FIFO, not author properties. Values never echoed. Rejects paused, hidden, disabled, protected selection and stale targets.",
             object(
                 json!({"owner":owner(),"expected_generation":{"type":"string","minLength":1,"maxLength":1024},"target":target(),"action":action()}),
                 &["owner", "expected_generation", "target", "action"],

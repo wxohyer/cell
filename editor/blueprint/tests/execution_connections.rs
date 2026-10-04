@@ -1,4 +1,7 @@
+#[path = "support/current.rs"]
+mod current;
 use blueprint_editor::{BlueprintEditor, BlueprintProjectAdapter, NodeTemplate as T};
+use current::*;
 use math::Vec2;
 
 #[test]
@@ -71,10 +74,14 @@ fn stored_flow_fan_in_roundtrips_but_ambiguous_flow_and_data_are_rejected() {
         graph.connections
     );
     let mut raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let mut fork = raw["connections"][0].clone();
+    let mut fork =
+        raw["attachment"]["source"]["definition"]["graphs"][0]["data"]["connections"][0].clone();
     fork["to_node"] = serde_json::to_value(y).unwrap();
     fork["to_pin"] = serde_json::to_value(graph.node(y).unwrap().pin_id(0).unwrap()).unwrap();
-    raw["connections"].as_array_mut().unwrap().push(fork);
+    raw["attachment"]["source"]["definition"]["graphs"][0]["data"]["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(fork);
     assert!(adapter.decode(&serde_json::to_vec(&raw).unwrap()).is_err());
     let mut data = graph.to_graph_data().unwrap();
     let mut fork = data.connections[0].clone();
@@ -103,11 +110,15 @@ fn data_multi_source_stored_image_is_rejected_without_losing_first_value() {
     assert!(data.validate(Default::default()).is_err());
     let bytes = adapter.encode(&graph).unwrap();
     let mut raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    let mut duplicate = raw["connections"][0].clone();
+    let mut duplicate =
+        raw["attachment"]["source"]["definition"]["graphs"][0]["data"]["connections"][0].clone();
     duplicate["from_node"] = serde_json::to_value(b).unwrap();
     duplicate["from_pin"] =
         serde_json::to_value(graph.node(b).unwrap().pin_id(0).unwrap()).unwrap();
-    raw["connections"].as_array_mut().unwrap().push(duplicate);
+    raw["attachment"]["source"]["definition"]["graphs"][0]["data"]["connections"]
+        .as_array_mut()
+        .unwrap()
+        .push(duplicate);
     assert!(adapter.decode(&serde_json::to_vec(&raw).unwrap()).is_err());
     assert_eq!(
         adapter.decode(&bytes).unwrap().connections,

@@ -6,7 +6,6 @@ use cell_3d::{
     document::*,
 };
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use db::AssetId;
 
 struct Fixture {
     scene: SceneDocument,
@@ -30,7 +29,7 @@ impl Fixture {
                 root,
                 SceneComponentKind::MeshRenderer {
                     model,
-                    materials: Vec::new(),
+
                     material_bindings: Vec::new(),
                     cast_shadows: true,
                     receive_shadows: true,
@@ -110,7 +109,7 @@ fn invalid_binding(scene: &SceneDocument) {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v1_defaults_and_fixed_bytes_stay_unchanged_and_empty_fields_are_omitted() {
+fn current_defaults_and_fixed_bytes_preserve_identity_and_omit_empty_fields() {
     assert_eq!(SCENE_DOCUMENT_SCHEMA_VERSION, 1);
     assert_eq!(SceneDocument::new("New").schema_version, 1);
     for bytes in [
@@ -137,82 +136,27 @@ fn v1_defaults_and_fixed_bytes_stay_unchanged_and_empty_fields_are_omitted() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v1_rejects_each_new_binding_field_even_when_the_value_is_explicit_none() {
-    for mesh in [true, false] {
-        let mut fixture = Fixture::new();
-        if mesh {
-            let binding = fixture.mesh_binding.clone();
-            fixture.mesh_bindings().push(binding);
-        } else {
-            let binding = fixture.prefab_binding.clone();
-            fixture.prefab_bindings().push(binding);
-        }
-        let bytes = serde_json::to_vec(&fixture.scene).unwrap();
-        let reopened: SceneDocument = serde_json::from_slice(&bytes).unwrap();
-        invalid_binding(&reopened);
-        assert!(reopened.migrate_material_bindings().is_err());
-        assert_eq!(serde_json::to_vec(&reopened).unwrap(), bytes);
-    }
+fn current_binding_field_supports_explicit_none() {
+    let mut fixture = Fixture::new();
+    fixture.bind_both();
+    fixture.scene.validate().unwrap();
+    let bytes = serde_json::to_vec(&fixture.scene).unwrap();
+    let reopened: SceneDocument = serde_json::from_slice(&bytes).unwrap();
+    reopened.validate().unwrap();
+    assert_eq!(reopened, fixture.scene);
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn v2_rejects_legacy_mesh_skinned_and_prefab_values_without_mutating_v1() {
-    for mode in 0..3 {
-        let mut fixture = Fixture::new();
-        let material = fixture.ids.generate::<AssetId>();
-        match mode {
-            0 => {
-                let SceneComponentKind::MeshRenderer { materials, .. } = &mut fixture
-                    .scene
-                    .components
-                    .get_mut(&fixture.mesh)
-                    .unwrap()
-                    .kind
-                else {
-                    unreachable!()
-                };
-                materials.push(material);
-            }
-            1 => {
-                fixture
-                    .scene
-                    .components
-                    .get_mut(&fixture.mesh)
-                    .unwrap()
-                    .kind = SceneComponentKind::SkinnedMeshRenderer {
-                    model: fixture.mesh_binding.model,
-                    materials: vec![material],
-                    skin: None,
-                };
-            }
-            _ => {
-                let SceneComponentKind::PrefabInstance { overrides, .. } = &mut fixture
-                    .scene
-                    .components
-                    .get_mut(&fixture.instance)
-                    .unwrap()
-                    .kind
-                else {
-                    unreachable!()
-                };
-                overrides.push(PrefabOverride {
-                    local_key: "root".into(),
-                    property_path: "material".into(),
-                    value: SceneValue::Asset(material),
-                });
-            }
-        }
-        fixture.scene.validate().unwrap();
-        let before = serde_json::to_vec(&fixture.scene).unwrap();
-        assert_eq!(
-            fixture.scene.migrate_material_bindings(),
-            Err(SceneDocumentError::LegacyMaterialMigration)
-        );
-        assert_eq!(serde_json::to_vec(&fixture.scene).unwrap(), before);
-        fixture.scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
-        invalid_binding(&fixture.scene);
+fn current_codec_rejects_old_positional_materials_and_property_overrides() {
+    let fixture = Fixture::new();
+    let original = serde_json::to_value(&fixture.scene).unwrap();
+    for (component, field) in [(fixture.mesh, "materials"), (fixture.instance, "overrides")] {
+        let mut value = original.clone();
+        value["components"][component.to_string()]["kind"][field] = serde_json::json!([]);
+        assert!(serde_json::from_value::<SceneDocument>(value).is_err());
     }
+    assert_eq!(serde_json::to_value(&fixture.scene).unwrap(), original);
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -220,7 +164,7 @@ fn v2_rejects_legacy_mesh_skinned_and_prefab_values_without_mutating_v1() {
 fn duplicate_targets_are_rejected_independently_of_material_value() {
     for mesh in [true, false] {
         let mut fixture = Fixture::new();
-        fixture.scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+        fixture.scene.schema_version = SCENE_DOCUMENT_SCHEMA_VERSION;
         fixture.bind_both();
         fixture.scene.validate().unwrap();
         let material = Some(AssetRef {
@@ -245,7 +189,7 @@ fn duplicate_targets_are_rejected_independently_of_material_value() {
 fn foreign_model_or_definition_is_rejected_even_for_explicit_none() {
     for mesh in [true, false] {
         let mut fixture = Fixture::new();
-        fixture.scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+        fixture.scene.schema_version = SCENE_DOCUMENT_SCHEMA_VERSION;
         fixture.bind_both();
         let foreign = fixture.ids.generate();
         if mesh {
@@ -261,7 +205,7 @@ fn foreign_model_or_definition_is_rejected_even_for_explicit_none() {
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn definition_component_identity_keeps_equal_slot_names_distinct() {
     let mut fixture = Fixture::new();
-    fixture.scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+    fixture.scene.schema_version = SCENE_DOCUMENT_SCHEMA_VERSION;
     fixture.bind_both();
     let mut other_component = fixture.prefab_binding.clone();
     other_component.component = fixture.ids.generate();
@@ -278,96 +222,9 @@ fn definition_component_identity_keeps_equal_slot_names_distinct() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn empty_scene_migration_changes_only_version_and_repeating_is_noop() {
-    let fixture = Fixture::new();
-    let before = fixture.scene.clone();
-    let migrated = fixture.scene.migrate_material_bindings().unwrap().unwrap();
-    assert_eq!(fixture.scene, before);
-    assert_eq!(
-        migrated.schema_version,
-        SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION
-    );
-    let mut expected = before;
-    expected.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
-    assert_eq!(migrated, expected);
-    assert_eq!(migrated.migrate_material_bindings().unwrap(), None);
-    let bytes = serde_json::to_vec(&migrated).unwrap();
-    let reopened: SceneDocument = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(reopened.migrate_material_bindings().unwrap(), None);
-    assert_eq!(serde_json::to_vec(&reopened).unwrap(), bytes);
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn prefab_versions_must_match_and_migration_preserves_all_definition_ids() {
-    let mut ids = SequenceIdGenerator::new(32_000_000);
-    let prefab = PrefabDocument::new(ids.generate(), "Definition");
-    assert_eq!(prefab.schema_version, 1);
-    let migrated = prefab.migrate_material_bindings().unwrap().unwrap();
-    let mut expected = prefab.clone();
-    expected.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
-    expected.scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
-    assert_eq!(migrated, expected);
-    assert_eq!(migrated.root, prefab.root);
-    assert_eq!(migrated.migrate_material_bindings().unwrap(), None);
-    for (outer, inner) in [
-        (1, 2),
-        (2, 1),
-        (
-            SCENE_PARAMETRIC_SCHEMA_VERSION + 1,
-            SCENE_PARAMETRIC_SCHEMA_VERSION + 1,
-        ),
-    ] {
-        let mut invalid = prefab.clone();
-        invalid.schema_version = outer;
-        invalid.scene.schema_version = inner;
-        let before = serde_json::to_vec(&invalid).unwrap();
-        assert_eq!(
-            invalid.validate(),
-            Err(PrefabDocumentError::UnsupportedFormat)
-        );
-        assert!(invalid.migrate_material_bindings().is_err());
-        assert_eq!(serde_json::to_vec(&invalid).unwrap(), before);
-    }
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
-fn prefab_with_positional_materials_cannot_be_guessed_into_v2() {
-    let mut ids = SequenceIdGenerator::new(33_000_000);
-    let mut prefab = PrefabDocument::new(ids.generate(), "Legacy Definition");
-    let model = ids.generate();
-    let material = ids.generate();
-    prefab
-        .scene
-        .add_component(
-            &mut ids,
-            prefab.root,
-            SceneComponentKind::MeshRenderer {
-                model,
-                materials: vec![material],
-                material_bindings: Vec::new(),
-                cast_shadows: true,
-                receive_shadows: true,
-            },
-        )
-        .unwrap();
-    prefab.validate().unwrap();
-    let before = serde_json::to_vec(&prefab).unwrap();
-    assert_eq!(
-        prefab.migrate_material_bindings(),
-        Err(PrefabDocumentError::Scene(
-            SceneDocumentError::LegacyMaterialMigration
-        ))
-    );
-    assert_eq!(serde_json::to_vec(&prefab).unwrap(), before);
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
-#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn material_inheritance_explicit_none_floating_and_pin_survive_json_roundtrip() {
     let mut fixture = Fixture::new();
-    fixture.scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+    fixture.scene.schema_version = SCENE_DOCUMENT_SCHEMA_VERSION;
     let material = fixture.ids.generate();
     let pin = fixture.ids.generate();
     for (slot, value) in [
@@ -413,5 +270,4 @@ fn material_inheritance_explicit_none_floating_and_pin_survive_json_roundtrip() 
         assert_eq!(bindings[2]["material"]["revision"], pin.to_string());
         assert!(bindings.iter().all(|value| value["slot"] != "inherited"));
     }
-    assert_eq!(reopened.migrate_material_bindings().unwrap(), None);
 }

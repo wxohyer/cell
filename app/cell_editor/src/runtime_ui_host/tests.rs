@@ -127,7 +127,7 @@ fn document(
     session: &ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
     asset: db::AssetId,
 ) -> ui_editor::layout_document::LayoutDocument {
-    UiProjectAdapter::behavior_authoring()
+    UiProjectAdapter::new()
         .decode_layout(&session.state().working_copies[&asset].bytes)
         .unwrap()
 }
@@ -157,11 +157,11 @@ async fn create_node(
         .into(),
     )
     .await;
-    let GraphTarget::Definition { graph, .. } = target else {
-        unreachable!()
-    };
+    let GraphTarget::Definition { graph, .. } = target;
     let before: Vec<_> = before
-        .behavior
+        .attachment
+        .as_ref()
+        .map(crate::run_compile::test_support::inline_owned)
         .unwrap()
         .definition
         .graph(graph)
@@ -171,7 +171,9 @@ async fn create_node(
         .map(|n| n.id)
         .collect();
     document(session, asset)
-        .behavior
+        .attachment
+        .as_ref()
+        .map(crate::run_compile::test_support::inline_owned)
         .unwrap()
         .definition
         .graph(graph)
@@ -218,11 +220,11 @@ async fn connect(
     to: NodeId,
     input: &str,
 ) {
-    let GraphTarget::Definition { graph, .. } = target else {
-        unreachable!()
-    };
+    let GraphTarget::Definition { graph, .. } = target;
     let data = document(session, asset)
-        .behavior
+        .attachment
+        .as_ref()
+        .map(crate::run_compile::test_support::inline_owned)
         .unwrap()
         .definition
         .graph(graph)
@@ -269,7 +271,6 @@ impl Fixture {
             .unwrap();
         for capability in [
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.resource.create",
             "project.domain.edit",
@@ -296,14 +297,8 @@ impl Fixture {
         .await
         .unwrap();
         session
-            .register_domain_adapter(Arc::new(UiProjectAdapter::behavior_authoring()))
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
             .unwrap();
-        execute(
-            &mut session,
-            &principal,
-            ProjectCommand::MigrateDomains { assets: vec![] },
-        )
-        .await;
         execute(
             &mut session,
             &principal,
@@ -378,7 +373,11 @@ impl Fixture {
             .into(),
         )
         .await;
-        let behavior = document(&session, asset).behavior.unwrap();
+        let behavior = document(&session, asset)
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
+            .unwrap();
         let def = behavior.definition.id;
         let handler = behavior.definition.handlers[0].clone();
         let target = GraphTarget::Definition {
@@ -400,7 +399,9 @@ impl Fixture {
         )
         .await;
         let counter = document(&session, asset)
-            .behavior
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
             .unwrap()
             .definition
             .variables[0]
@@ -422,7 +423,9 @@ impl Fixture {
         )
         .await;
         let label_binding = document(&session, asset)
-            .behavior
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
             .unwrap()
             .definition
             .bindings
@@ -898,7 +901,11 @@ fn runtime_ui_host_close_invalidates_old_input_and_pending_delay_without_changin
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let doc = document(&f.session, f.asset);
-        let behavior = doc.behavior.unwrap();
+        let behavior = doc
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
+            .unwrap();
         let handler = behavior.definition.handlers[0].clone();
         let graph = GraphTarget::Definition {
             definition: behavior.definition.id,
@@ -1020,7 +1027,11 @@ fn runtime_ui_host_password_handler_loads_but_protected_payload_never_reaches_bl
             .into(),
         )
         .await;
-        let behavior = document(&f.session, f.asset).behavior.unwrap();
+        let behavior = document(&f.session, f.asset)
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
+            .unwrap();
         let handler = behavior
             .definition
             .handlers
@@ -1057,7 +1068,9 @@ fn runtime_ui_host_password_handler_loads_but_protected_payload_never_reaches_bl
         )
         .await;
         let variable = document(&f.session, f.asset)
-            .behavior
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
             .unwrap()
             .definition
             .variables
@@ -1228,7 +1241,11 @@ fn runtime_ui_host_initial_overrides_are_independent_and_invalid_override_retire
 fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecycle_once() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        let behavior = document(&f.session, f.asset).behavior.unwrap();
+        let behavior = document(&f.session, f.asset)
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
+            .unwrap();
         let definition = behavior.definition.id;
         let handler = behavior.definition.handlers[0].clone();
         let graph = GraphTarget::Definition {
@@ -1259,7 +1276,9 @@ fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecy
         )
         .await;
         let variable = document(&f.session, f.asset)
-            .behavior
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
             .unwrap()
             .definition
             .variables
@@ -1287,7 +1306,9 @@ fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecy
         )
         .await;
         let binding = document(&f.session, f.asset)
-            .behavior
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
             .unwrap()
             .definition
             .bindings
@@ -1469,12 +1490,12 @@ fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecy
     });
 }
 #[test]
-fn runtime_ui_host_static_schema_two_materializes_without_migration_or_author_change() {
+fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
     pollster::block_on(async {
         let mut ids = SequenceIdGenerator::new(22_000_000);
         let project = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
-        let mut catalog = ResourceCatalog::new(project, "old UI");
+        let mut catalog = ResourceCatalog::new(project, "current static UI");
         let scope = "project"
             .parse::<cell_permission::ScopePath>()
             .unwrap()
@@ -1482,7 +1503,6 @@ fn runtime_ui_host_static_schema_two_materializes_without_migration_or_author_ch
             .unwrap();
         for capability in [
             "asset.view",
-            "project.migrate",
             "project.checkpoint",
             "project.resource.create",
             "project.domain.edit",
@@ -1535,14 +1555,10 @@ fn runtime_ui_host_static_schema_two_materializes_without_migration_or_author_ch
         .await;
         let adapter = UiProjectAdapter::new();
         let doc = adapter
-            .decode(&session.state().working_copies[&asset].bytes)
+            .decode_layout(&session.state().working_copies[&asset].bytes)
             .unwrap();
-        let label = doc.nodes[&root].children[0];
-        for (field, value) in [
-            ("text", SemanticValue::Text("legacy static".into())),
-            ("x", SemanticValue::Number(12.5)),
-            ("y", SemanticValue::Number(7.25)),
-        ] {
+        let label = doc.nodes[&root].children[0].child;
+        for (field, value) in [("text", SemanticValue::Text("current static".into()))] {
             author(
                 &mut session,
                 &principal,
@@ -1578,7 +1594,7 @@ fn runtime_ui_host_static_schema_two_materializes_without_migration_or_author_ch
         assert!(run.root_instance().is_none());
         assert_eq!(
             host.driver(owner).unwrap().get_text(label).unwrap(),
-            "legacy static"
+            "current static"
         );
         let frame = host.arrange(owner, Vec2::new(800., 600.)).unwrap();
         assert!(frame.events.is_empty());
@@ -1595,7 +1611,7 @@ fn runtime_ui_host_static_schema_two_materializes_without_migration_or_author_ch
                 &session.state().working_copies[&asset].bytes
             )
             .unwrap()["schema_version"],
-            2
+            1
         );
         run.stop(&mut host);
     });
@@ -1617,7 +1633,11 @@ fn runtime_ui_host_paused_close_delivers_one_unmount_and_clears_owner_now() {
             .into(),
         )
         .await;
-        let behavior = document(&f.session, f.asset).behavior.unwrap();
+        let behavior = document(&f.session, f.asset)
+            .attachment
+            .as_ref()
+            .map(crate::run_compile::test_support::inline_owned)
+            .unwrap();
         let handler = behavior
             .definition
             .handlers

@@ -43,8 +43,7 @@ pub struct BehaviorAttachment<R, L> {
 }
 
 impl<R, L> BehaviorAttachment<R, L> {
-    /// The caller owns ID allocation and migration mapping. Decoding old data
-    /// must never generate a new persistent slot or implicitly change its format.
+    /// Construct an Inline attachment from a pure Definition/Slot author bundle.
     pub fn from_inline(slot_id: BehaviorSlotId, inline: EmbeddedBehavior<R, L>) -> Self {
         Self {
             slot_id,
@@ -74,14 +73,6 @@ impl<R, L> BehaviorAttachment<R, L> {
         }
         validate_behavior_slot(resolved, &self.slot, limits)
     }
-}
-
-/// A codec selects this representation from its explicit document version.
-/// Deliberately no untagged serde fallback between old and new formats.
-#[derive(Clone, Debug, PartialEq)]
-pub enum BehaviorContent<R, L> {
-    LegacyInline(EmbeddedBehavior<R, L>),
-    Attachment(BehaviorAttachment<R, L>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -281,16 +272,34 @@ mod tests {
 }
 
 /// A library owns code and abstract binding contracts, never a host object tree or Slot.
+pub const FORMAT_GENERATION: &str = "cell-baseline-1";
+pub const BLUEPRINT_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_library";
+pub const BLUEPRINT_LIBRARY_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "R:Deserialize<'de>"))]
 pub struct BlueprintLibraryDocument<R> {
+    pub format_generation: String,
+    pub schema_id: String,
     pub schema_version: u32,
     pub definition: BlueprintDefinition,
     pub requirements: LibraryRequirements<R>,
 }
 impl<R> BlueprintLibraryDocument<R> {
+    pub fn new(definition: BlueprintDefinition, requirements: LibraryRequirements<R>) -> Self {
+        Self {
+            format_generation: FORMAT_GENERATION.into(),
+            schema_id: BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
+            schema_version: BLUEPRINT_LIBRARY_SCHEMA_VERSION,
+            definition,
+            requirements,
+        }
+    }
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
-        if self.schema_version != 4 {
+        if self.format_generation != FORMAT_GENERATION
+            || self.schema_id != BLUEPRINT_LIBRARY_SCHEMA_ID
+            || self.schema_version != BLUEPRINT_LIBRARY_SCHEMA_VERSION
+        {
             return Err(DefinitionError::InvalidDeclaration(
                 "unsupported Blueprint Library schema".into(),
             ));
@@ -368,7 +377,9 @@ pub fn extract_inline_attachment<R: Clone, L: Clone, LibraryR>(
     };
     attachment.validate_resolved(definition, Default::default())?;
     let library = BlueprintLibraryDocument {
-        schema_version: 4,
+        format_generation: FORMAT_GENERATION.into(),
+        schema_id: BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
+        schema_version: BLUEPRINT_LIBRARY_SCHEMA_VERSION,
         definition: definition.clone(),
         requirements,
     };

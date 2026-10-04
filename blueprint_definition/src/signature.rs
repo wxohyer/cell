@@ -525,37 +525,8 @@ pub fn uses_program_features(definition: &BlueprintDefinition) -> bool {
             .iter()
             .any(|i| matches!(i.kind, InterfaceKind::Function | InterfaceKind::Task))
 }
-pub fn required_behavior_epoch(definition: &BlueprintDefinition) -> u32 {
-    if definition.graphs.iter().any(|graph| {
-        graph
-            .data
-            .nodes
-            .iter()
-            .any(|node| node.template == NodeTemplate::BeginPlay && !node.dynamic_pins.is_empty())
-    }) {
-        return 13;
-    }
-    if definition.main_event_graph.is_some()
-        || definition
-            .events
-            .iter()
-            .any(|e| e.host_event.is_some() || e.entry.is_some())
-    {
-        12
-    } else if uses_reuse_features(definition) {
-        11
-    } else if uses_public_interface_features(definition) {
-        10
-    } else if uses_program_features(definition) {
-        9
-    } else {
-        8
-    }
-}
 
-/// M7 reuse/compound/public-task features require the explicit new owner codec.
-/// Existing local Function/Task declarations and their old many-port signatures
-/// remain M3; only cross-owner imports/new nominal facts raise this floor.
+/// Detect compound declarations and cross-owner reuse facts for current capability reporting.
 pub fn uses_reuse_features(definition: &BlueprintDefinition) -> bool {
     if definition.graphs.iter().any(|graph| {
         graph

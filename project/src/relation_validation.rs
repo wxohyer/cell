@@ -73,15 +73,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             context,
         )
         .await?;
-        if head
-            .as_ref()
-            .is_none_or(|head| head.schema_version < evidence.minimum_epoch)
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "candidate author images require an explicit project format migration",
-            ));
-        }
+
         // A matching in-memory saved image may supply parsing bytes, but cannot conceal a
         // missing/corrupted immutable object. New candidate objects do not exist in storage yet.
         let existing: BTreeMap<_, _> = self
@@ -112,7 +104,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(evidence)
     }
 
-    pub(crate) async fn validate_resource_document_epoch(
+    pub(crate) async fn validate_resource_document(
         &self,
         asset: db::AssetId,
         bytes: &[u8],
@@ -127,21 +119,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         else {
             return Ok(());
         };
-        let minimum = adapter.minimum_document_epoch(bytes)?;
-        if minimum > 2 {
-            let head = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
-                &self.storage,
-            ))
-            .head()
-            .await
-            .map_err(|error| persistence_error(error.into()))?;
-            if head.is_none_or(|head| head.schema_version < minimum) {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "resource author image requires an explicit project format migration",
-                ));
-            }
-        }
+        adapter.validate_document(bytes)?;
         Ok(())
     }
 }

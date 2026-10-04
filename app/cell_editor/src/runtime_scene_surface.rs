@@ -22,7 +22,11 @@ pub(crate) struct RuntimeScenePresentation {
     bounds: Rect,
     capturing: bool,
     captured_button: Option<PointerButton>,
+    controller_mode: Option<cell_3d::camera_controller::CameraControllerKind>,
+    camera_input: crate::runtime_camera_input::CameraInputAdapter,
+    navigation: Vec<math::camera_navigation::NavigationIntent>,
     input_owner: Option<OwnerHandle>,
+    action_owner: Option<OwnerHandle>,
     dirty: bool,
     render_failed: bool,
 }
@@ -36,6 +40,9 @@ impl RuntimeScenePresentation {
         let image = ExternalImageId::new();
         let mut viewport = ImageViewport::new(image);
         viewport.set_alt("运行场景");
+        viewport.set_secondary_policy(
+            eui_components::ImageViewportSecondaryPolicy::ContextMenuShiftPan,
+        );
         Self {
             image,
             observer: OrbitCamera::default(),
@@ -44,7 +51,11 @@ impl RuntimeScenePresentation {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             capturing: false,
             captured_button: None,
+            controller_mode: None,
+            camera_input: Default::default(),
+            navigation: Vec::new(),
             input_owner: None,
+            action_owner: None,
             dirty: true,
             render_failed: false,
         }
@@ -52,8 +63,15 @@ impl RuntimeScenePresentation {
     /// Retire only transient viewport input. Image, observer, arranged bounds
     /// and GPU presentation remain intact; no runtime or author values change.
     pub fn retire_input(&mut self) {
+        self.observer.cancel_pan_inertia();
+        self.camera_input.clear();
+        self.navigation.clear();
+        self.action_owner = None;
         self.viewport = ImageViewport::new(self.image);
         self.viewport.set_alt("运行场景");
+        self.viewport.set_secondary_policy(
+            eui_components::ImageViewportSecondaryPolicy::ContextMenuShiftPan,
+        );
         self.viewport.arrange_in_slot(self.bounds);
         self.capturing = false;
         self.captured_button = None;
@@ -133,7 +151,35 @@ impl RuntimeScenePresentation {
         event: &UiEvent,
         hud_hit: bool,
     ) -> bool {
-        if ctx.phase() != UiEventPhase::Target {
+        if ctx.phase() != UiEventPhase::Target || self.render_failed || self.input_owner.is_none() {
+            return false;
+        }
+        if let Some(mode) = self.controller_mode {
+            let (consumed, intents) = self.camera_input.event(
+                &event.kind,
+                mode,
+                self.bounds,
+                ctx.is_focused(),
+                hud_hit || ctx.owns_overlay_keyboard(),
+            );
+            self.navigation.extend(intents);
+            if consumed {
+                if self.camera_input.capturing() {
+                    ctx.capture_pointer();
+                } else {
+                    ctx.release_pointer();
+                }
+                self.capturing = self.camera_input.capturing();
+                self.dirty = true;
+                ctx.stop_propagation();
+            }
+            return consumed;
+        }
+        if !matches!(
+            self.view.camera_plan(),
+            Some(scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(_))
+        ) || self.input_owner.is_none()
+        {
             return false;
         }
         let cancelled = matches!(event.kind,UiEventKind::Pointer(ref p) if p.kind==PointerEventKind::Cancel)
@@ -146,7 +192,8 @@ impl RuntimeScenePresentation {
             return true;
         }
         let ending = matches!(event.kind,UiEventKind::Pointer(ref p) if p.kind==PointerEventKind::Up && self.captured_button==Some(p.button));
-        if hud_hit && !self.capturing {
+        if (hud_hit || ctx.owns_overlay_keyboard()) && !self.capturing {
+            self.retire_input();
             return false;
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
@@ -163,11 +210,27 @@ impl RuntimeScenePresentation {
                 self.captured_button = Some(pointer.button);
             }
         }
+        self.action_owner = self.input_owner;
         self.viewport.handle_event(ctx, event);
         if ending {
-            self.retire_input();
+            // End retains this event batch's action lease so the Up coordinate is applied.
+            // Lifecycle cancellation/owner replacement retire it through retire_input instead.
+            self.capturing = false;
+            self.captured_button = None;
         }
         true
+    }
+    pub fn set_controller_mode(
+        &mut self,
+        mode: Option<cell_3d::camera_controller::CameraControllerKind>,
+    ) {
+        if self.controller_mode != mode {
+            self.retire_input();
+            self.controller_mode = mode;
+        }
+    }
+    pub fn take_navigation(&mut self) -> Vec<math::camera_navigation::NavigationIntent> {
+        std::mem::take(&mut self.navigation)
     }
     /// Decode only actions routed by the outer surface's viewport adapter.
     /// HUD actions carry their own IDs and must not be passed as this owner.
@@ -176,6 +239,14 @@ impl RuntimeScenePresentation {
         action: &UiAction,
         routed_owner: WidgetId,
     ) -> Result<bool, String> {
+        if !matches!(
+            self.view.camera_plan(),
+            Some(scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(_))
+        ) || self.action_owner.is_none()
+            || self.action_owner != self.input_owner
+        {
+            return Ok(false);
+        }
         let Some(action) = ImageViewportAction::from_ui(action, routed_owner) else {
             return Ok(false);
         };
@@ -254,6 +325,7 @@ impl RuntimeScenePresentation {
         self.view.clear_camera_plan();
         self.retire_input();
         self.input_owner = None;
+        self.controller_mode = None;
         self.render_failed = false;
         self.dirty = true;
         self.image
@@ -294,6 +366,23 @@ mod tests {
         let mut view = RuntimeScenePresentation::new();
         view.arrange(Rect::from_min_max(Vec2::ZERO, Vec2::new(400., 300.)))
             .unwrap();
+        use cell_id::IdGeneratorExt;
+        let lease = OwnerHandle {
+            run: cell_id::SystemIdGenerator.generate(),
+            owner: cell_id::SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        view.bind_owner(Some(lease));
+        view.install_camera_plan(
+            scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(
+                scene_editor_frontend::scene_camera::EditorViewSnapshot::from_observer(
+                    view.observer(),
+                    Vec2::new(400., 300.),
+                )
+                .unwrap(),
+            ),
+        );
+        view.action_owner = Some(lease);
         let owner = WidgetId::from_u128(10);
         let other = WidgetId::from_u128(11);
         let before = view.observer();

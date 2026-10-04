@@ -167,25 +167,7 @@ impl PublicInterfaceSignature {
         }
         Ok(())
     }
-    /// Explicit old wire gate. M7 data is accepted only by new format writers.
-    pub fn validate_legacy(&self) -> Result<(), DefinitionError> {
-        if self.kind == InterfaceKind::Task
-            || self.inputs.len() > 1
-            || self.outputs.len() > 1
-            || self.declaration_source.is_some()
-            || !self.required_types.is_empty()
-            || !self.required_import_types.is_empty()
-            || self.inputs.iter().chain(&self.outputs).any(|p| {
-                matches!(
-                    p.data_type,
-                    PinType::NamedType(_) | PinType::ImportedType { .. }
-                )
-            })
-        {
-            return Err(invalid("NeedsMigration: public ABI requires M7 format"));
-        }
-        self.validate()
-    }
+
     pub fn text_bytes(&self) -> usize {
         self.inputs
             .iter()

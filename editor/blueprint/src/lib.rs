@@ -7,15 +7,14 @@
 pub mod author_commands;
 pub mod author_signature;
 pub mod behavior;
-mod definition_document;
 mod fragment;
 pub mod graph_address;
 pub mod inspector_schema;
-pub mod main_event_graph;
 pub mod program_compiler;
+mod standalone_host;
 pub use program_compiler::{
     CompileModuleKind, CompileProgramInput, ProgramCompileError, ResolvedPublicInterfaceCatalog,
-    compile_legacy_program, compile_program, compile_program_with_interfaces,
+    compile_program, compile_program_with_interfaces,
 };
 mod model;
 mod project_adapter;
@@ -53,14 +52,11 @@ pub use blueprint_definition::{
     PortDeclaration, PortId, VariableDeclaration, VariableId,
 };
 
-pub use definition_document::{
-    LegacyViewSeed, NoLocalTarget, StandaloneBehaviorHost, StandaloneBlueprintDocument,
-    decode_definition, encode_definition,
-};
+pub use standalone_host::{NoLocalTarget, StandaloneBehaviorHost};
 
 pub use blueprint_definition::{
     CompareMode, HostCallProperty, HostOperation, HostOperationKind, HostSignature, node_signature,
-    required_behavior_epoch, uses_program_features, variable_type,
+    uses_program_features, variable_type,
 };
 
 pub use blueprint_definition::{
@@ -71,10 +67,10 @@ pub use blueprint_definition::{
 pub mod public_interface;
 
 pub use blueprint_definition::{
-    BehaviorAttachment, BehaviorContent, BehaviorSlotId, BehaviorSource, BindingRequirement,
-    CollectionProperty, EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements,
-    ObjectKind, ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId,
-    VariantId, validate_type_table,
+    BehaviorAttachment, BehaviorSlotId, BehaviorSource, BindingRequirement, CollectionProperty,
+    EnumVariantDeclaration, FieldId, LibraryHostKind, LibraryRequirements, ObjectKind,
+    ResourceKind, StructFieldDeclaration, TypeDeclaration, TypeDeclarationKind, TypeId, VariantId,
+    validate_type_table,
 };
 
 pub use blueprint_definition::{

@@ -64,6 +64,9 @@ pub struct InputNumber {
     edit_buffer: String,
     composition_pending: bool,
     edit_revision: u64,
+    edit_session: bool,
+    edit_session_value: f64,
+    submitted_value: Option<f64>,
     cursor: usize,
     selection_anchor: Option<usize>,
     enabled: bool,
@@ -121,6 +124,9 @@ impl InputNumber {
             edit_buffer: String::new(),
             composition_pending: false,
             edit_revision: 0,
+            edit_session: false,
+            edit_session_value: 0.,
+            submitted_value: None,
             cursor: 0,
             selection_anchor: None,
             enabled: true,
@@ -349,6 +355,7 @@ impl InputNumber {
     /// Cancel a stale owner/basis gesture without changing availability or stealing focus.
     /// This is not a commit and never emits a ValueChanged action.
     pub fn cancel_edit(&mut self) {
+        self.edit_session = false;
         self.active = None;
         self.dragging = false;
         self.drag_delta = 0.0;
@@ -723,6 +730,7 @@ impl InputNumber {
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> InputNumberEvent {
+        self.submitted_value = None;
         let mut result = InputNumberEvent::None;
 
         if !self.enabled {
@@ -833,6 +841,15 @@ impl InputNumber {
             if self.apply_text_edit(&edit) {
                 self.dirty = true;
             }
+            if edit.submit && !self.read_only && !self.composition_pending {
+                self.submitted_value = self
+                    .edit_buffer
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .map(|v| self.clamp_value(v));
+            }
             if edit.submit
                 && !self.read_only
                 && let Some(event) = self.commit_edit_buffer()
@@ -866,6 +883,51 @@ fn decimal_places(format: &str) -> Option<usize> {
 }
 
 impl Widget for InputNumber {
+    fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
+        if ctx.phase() != crate::UiEventPhase::Target {
+            return;
+        }
+        let cancelled = matches!(&event.kind,crate::UiEventKind::Pointer(p) if p.kind==crate::PointerEventKind::Cancel)
+            || matches!(&event.kind,crate::UiEventKind::Key(k) if k.key==crate::UiKey::Escape)
+            || matches!(&event.kind,crate::UiEventKind::Focus(f) if f.kind==crate::UiFocusEventKind::Out&&!ctx.is_window_focused());
+        if cancelled {
+            let had_edit = self.edit_session;
+            if had_edit {
+                self.value = self.edit_session_value;
+            }
+            self.edit_session = false;
+            self.cancel_edit();
+            ctx.release_pointer();
+            if had_edit || self.focused {
+                ctx.emit_action(crate::UiActionKind::EditCancelled);
+                ctx.stop_propagation();
+            }
+            return;
+        }
+        if let crate::UiEventKind::Pointer(p) = &event.kind {
+            if p.kind == crate::PointerEventKind::Down {
+                ctx.capture_pointer();
+            } else if p.kind == crate::PointerEventKind::Up {
+                ctx.release_pointer();
+            }
+        }
+        if let Some(mut interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            // A Move from a previously held button is not a new editing edge after Cancel,
+            // blur or owner retirement. Only a routed Down may acquire a fresh pointer lease.
+            if matches!(&event.kind,crate::UiEventKind::Pointer(p) if p.kind==crate::PointerEventKind::Move)
+                && self.active.is_none()
+            {
+                if let Some(pointer) = &mut interaction.pointer {
+                    pointer.pressed = false;
+                }
+            }
+            let update = self.apply_event_state(interaction, 0., ctx.motion_theme());
+            ctx.apply_widget_update(update);
+        }
+    }
+
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         Some(crate::ClipboardSnapshot {
             edit_revision: self.edit_revision,
@@ -927,7 +989,7 @@ impl Widget for InputNumber {
             return None;
         };
         let value = text.parse::<f64>().ok().filter(|v| v.is_finite())?;
-        Some(self.apply_event_state(
+        let mut update = self.apply_event_state(
             EventState {
                 focus: true,
                 text_edit: Some(TextEditState {
@@ -940,7 +1002,9 @@ impl Widget for InputNumber {
             },
             0.,
             MotionTheme::default(),
-        ))
+        );
+        update.actions.retain(|a| a.kind != UiActionKind::Submitted);
+        Some(update)
     }
 
     fn semantics(&self) -> WidgetSemantics {
@@ -970,6 +1034,23 @@ impl Widget for InputNumber {
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let mut interaction = interaction;
+        let pointer_begin = interaction.pointer.is_some_and(|p| {
+            p.pressed && self.active.is_none() && self.hit_test(p.position).is_some()
+        });
+        let text_begin = interaction.focus && interaction.text_edit.is_some();
+        let begin =
+            !self.edit_session && self.enabled && !self.read_only && (pointer_begin || text_begin);
+        if begin {
+            self.edit_session = true;
+            self.edit_session_value = self.value;
+        }
+        let confirm = self.edit_session
+            && (interaction.pointer.is_some_and(|p| p.released)
+                || interaction
+                    .text_edit
+                    .as_ref()
+                    .is_some_and(|e| e.submit && !self.composition_pending)
+                || (self.focused && !interaction.focus));
         let clipboard = interaction.text_edit.as_mut().map(|edit| {
             let request = (
                 edit.copy,
@@ -987,6 +1068,11 @@ impl Widget for InputNumber {
         });
         let event = InputNumber::update_interaction(self, interaction);
         let mut update = WidgetUpdate::default();
+        if begin {
+            update
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::EditStarted));
+        }
         if self.enabled
             && self.focused
             && !self.dragging
@@ -1016,13 +1102,33 @@ impl Widget for InputNumber {
             }
         }
         self.advance_motion(delta_seconds, motion_theme);
-        let (kind, value) = match event {
-            InputNumberEvent::None => return update,
-            InputNumberEvent::Changed(value) => (UiActionKind::ValueChanged, value),
-            InputNumberEvent::Incremented(value) => (UiActionKind::Incremented, value),
-            InputNumberEvent::Decremented(value) => (UiActionKind::Decremented, value),
+        let scalar = match event {
+            InputNumberEvent::None => None,
+            InputNumberEvent::Changed(v) => Some((UiActionKind::ValueChanged, v)),
+            InputNumberEvent::Incremented(v) => Some((UiActionKind::Incremented, v)),
+            InputNumberEvent::Decremented(v) => Some((UiActionKind::Decremented, v)),
         };
-        update.with_action(UiAction::new(self.id, kind).with_value(UiActionValue::Number(value)))
+        if let Some((kind, value)) = scalar {
+            update
+                .actions
+                .push(UiAction::new(self.id, kind).with_value(UiActionValue::Number(value)));
+        }
+        // Submitted is the explicit Enter event exposed to runtime behaviors. It is distinct
+        // from the generic editing receipt (which also covers drag Up and ordinary blur).
+        if let Some(value) = self.submitted_value.take() {
+            update.actions.push(
+                UiAction::new(self.id, UiActionKind::Submitted)
+                    .with_value(UiActionValue::Number(value)),
+            );
+        }
+        if confirm {
+            self.edit_session = false;
+            update.actions.push(
+                UiAction::new(self.id, UiActionKind::EditConfirmed)
+                    .with_value(UiActionValue::Number(self.value)),
+            );
+        }
+        update
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -2057,7 +2163,14 @@ mod drag_snap_tests {
     fn down(runtime: &mut UiRuntime, collector: &mut UiInputCollector, origin: Vec2) {
         collector.pointer_moved(origin);
         collector.primary_pressed();
-        assert!(frame(runtime, collector).actions.is_empty());
+        assert_eq!(
+            frame(runtime, collector)
+                .actions
+                .iter()
+                .map(|a| a.kind)
+                .collect::<Vec<_>>(),
+            vec![UiActionKind::EditStarted]
+        );
     }
     #[test]
     fn real_collector_drag_preserves_default_continuous_values_and_optional_whole_steps() {
@@ -2134,5 +2247,109 @@ mod drag_snap_tests {
                 input.set_value(3.25);
                 assert_eq!(input.value(), 3.25);
             });
+    }
+    #[test]
+    fn lifecycle_keeps_ordered_same_batch_begin_updates_and_last_up_confirmation() {
+        let (mut runtime, id, mut collector, origin) = fixture(false, 12., 1.);
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        for i in 1..=100 {
+            collector.pointer_moved(origin + Vec2::new(i as f32, 0.));
+        }
+        collector.primary_released();
+        let actions = frame(&mut runtime, &mut collector).actions;
+        assert_eq!(actions.first().unwrap().kind, UiActionKind::EditStarted);
+        assert_eq!(actions.last().unwrap().kind, UiActionKind::EditConfirmed);
+        assert_eq!(actions.last().unwrap().value, UiActionValue::Number(24.5));
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::EditStarted)
+                .count(),
+            1
+        );
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::EditConfirmed)
+                .count(),
+            1
+        );
+        assert!(
+            actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::ValueChanged)
+                .count()
+                >= 90
+        );
+        assert!(actions.iter().all(|a| a.source == id));
+    }
+    #[test]
+    fn lifecycle_escape_or_window_blur_cancels_and_held_move_cannot_restart() {
+        for blur in [false, true] {
+            let (mut runtime, id, mut collector, origin) = fixture(false, 12., 1.);
+            down(&mut runtime, &mut collector, origin);
+            collector.pointer_moved(origin + Vec2::new(20., 0.));
+            frame(&mut runtime, &mut collector);
+            if blur {
+                collector.focus_lost();
+            } else {
+                collector.key_input(UiInputKey::Escape, true, false);
+            }
+            let cancelled = frame(&mut runtime, &mut collector);
+            assert!(
+                cancelled
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == UiActionKind::EditCancelled)
+            );
+            assert!(
+                !cancelled
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == UiActionKind::EditConfirmed)
+            );
+            assert_eq!(value(&runtime, id), 12.);
+            if blur {
+                collector.focus_gained();
+                frame(&mut runtime, &mut collector);
+            }
+            collector.pointer_moved(origin + Vec2::new(50., 0.));
+            let held = frame(&mut runtime, &mut collector);
+            assert!(!held.actions.iter().any(|a| matches!(
+                a.kind,
+                UiActionKind::EditStarted | UiActionKind::ValueChanged
+            )));
+            assert_eq!(value(&runtime, id), 12.);
+        }
+    }
+    #[test]
+    fn lifecycle_text_enter_confirms_and_later_same_batch_escape_does_not_erase_receipt() {
+        let (mut runtime, id, mut collector, _) = fixture(false, 12., 1.);
+        runtime.focus_widget(id);
+        runtime.update(SIZE);
+        collector.command(UiInputCommand::SelectAll);
+        collector.insert_text("17.5");
+        collector.key_input(UiInputKey::Enter, true, false);
+        collector.key_input(UiInputKey::Escape, true, false);
+        let actions = frame(&mut runtime, &mut collector).actions;
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::EditConfirmed)
+                .count(),
+            1
+        );
+        let confirmed = actions
+            .iter()
+            .position(|a| a.kind == UiActionKind::EditConfirmed)
+            .unwrap();
+        if let Some(cancelled) = actions
+            .iter()
+            .position(|a| a.kind == UiActionKind::EditCancelled)
+        {
+            assert!(confirmed < cancelled);
+        }
+        assert_eq!(value(&runtime, id), 17.5);
     }
 }

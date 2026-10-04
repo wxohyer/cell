@@ -1,0 +1,163 @@
+    Checking cell_graphics v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/graphics)
+    Checking input v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/input)
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/three_d)
+    Checking blueprint_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/blueprint)
+    Checking cell_icons v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/icons)
+    Checking eui v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui)
+    Checking editor_resources v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/resources)
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/three_d_tools)
+    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/scene)
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_components)
+    Checking render v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/render)
+    Checking editor_ui_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/shared)
+    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/ui)
+    Checking eui_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_project)
+    Checking ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/ui)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_winit)
+    Checking effect_render_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/effect_runtime)
+    Checking resource_browser v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/resource_browser)
+    Checking scene_view v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene_view)
+    Checking blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/blueprint)
+    Checking scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene)
+    Checking asset_preview v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/asset_preview)
+    Checking cell_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/app/cell_editor)
+warning: unused imports: `SceneExecutionReadStep` and `SceneExecutionRead`
+  --> app/cell_editor/src/project_controller.rs:94:39
+   |
+94 | pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
+   |                                       ^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `scene_editor_frontend::scene_execution_view`
+  --> app/cell_editor/src/lib.rs:66:5
+   |
+66 | use scene_editor_frontend::scene_execution_view;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `owner` is never used
+  --> app/cell_editor/src/run_compile.rs:95:4
+   |
+95 | fn owner(
+   |    ^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: method `camera_plan` is never used
+   --> app/cell_editor/src/runtime_scene_surface.rs:279:12
+    |
+ 37 | impl RuntimeScenePresentation {
+    | ----------------------------- method in this implementation
+...
+279 |     pub fn camera_plan(&self) -> Option<scene_editor_frontend::scene_camera::RunCameraPlan> {
+    |            ^^^^^^^^^^^
+
+warning: variant `SceneRun` is never constructed
+  --> app/cell_editor/src/titlebar_toolbar.rs:34:5
+   |
+12 | pub(crate) enum ToolbarOwner {
+   |                 ------------ variant in this enum
+...
+34 |     SceneRun {
+   |     ^^^^^^^^
+   |
+   = note: `ToolbarOwner` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+warning: methods `scene_execution_read_gate_busy` and `set_scene_payload_loading_suspended` are never used
+   --> app/cell_editor/src/project_controller.rs:583:19
+    |
+359 | impl ProjectController {
+    | ---------------------- methods in this implementation
+...
+583 |     pub(crate) fn scene_execution_read_gate_busy(&self) -> bool {
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+591 |     pub fn set_scene_payload_loading_suspended(&mut self, suspended: bool) {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `SceneExecutionRead` is never constructed
+ --> app/cell_editor/src/project_controller/scene_execution_read.rs:6:19
+  |
+6 | pub(crate) struct SceneExecutionRead {
+  |                   ^^^^^^^^^^^^^^^^^^
+
+warning: methods `scene_execution_source_is_current` and `scene_execution_read` are never used
+  --> app/cell_editor/src/project_controller/scene_execution_read.rs:20:19
+   |
+15 | impl ProjectController {
+   | ---------------------- methods in this implementation
+...
+20 |     pub(crate) fn scene_execution_source_is_current(
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+56 |     pub(crate) fn scene_execution_read(
+   |                   ^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `SceneExecutionReadStep` is never constructed
+  --> app/cell_editor/src/project_controller/scene_execution_read.rs:79:19
+   |
+79 | pub(crate) struct SceneExecutionReadStep {
+   |                   ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `step` is never used
+  --> app/cell_editor/src/project_controller/scene_execution_read.rs:86:25
+   |
+85 | impl SceneExecutionRead {
+   | ----------------------- method in this implementation
+86 |     pub(crate) async fn step(mut self) -> Result<SceneExecutionReadStep, String> {
+   |                         ^^^^
+
+warning: function `validate_execution_identity` is never used
+   --> app/cell_editor/src/project_controller/scene_execution_read.rs:146:4
+    |
+146 | fn validate_execution_identity(
+    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `cell_editor` (lib) generated 11 warnings (run `cargo fix --lib -p cell_editor` to apply 2 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.55s

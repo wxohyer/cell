@@ -113,6 +113,13 @@ pub enum SceneEditRequest {
         camera: SceneCamera,
         transform: SceneTransform,
     },
+    CreateControlledCamera {
+        parent: Option<SceneEntityId>,
+        name: String,
+        camera: SceneCamera,
+        controller: cell_3d::camera_controller::CameraControllerConfig,
+        transform: SceneTransform,
+    },
     AddAnimator {
         entity: SceneEntityId,
         clips: Vec<AssetId>,
@@ -133,16 +140,34 @@ pub enum SceneEditRequest {
         component: SceneComponentId,
         camera: SceneCamera,
     },
+    AddCamera {
+        entity: SceneEntityId,
+        camera: SceneCamera,
+    },
+    AddCameraController {
+        entity: SceneEntityId,
+        config: cell_3d::camera_controller::CameraControllerConfig,
+    },
+    SetCameraController {
+        component: SceneComponentId,
+        config: cell_3d::camera_controller::CameraControllerConfig,
+    },
+    ReplaceCameraController {
+        component: SceneComponentId,
+        config: cell_3d::camera_controller::CameraControllerConfig,
+    },
+    RemoveCameraController {
+        component: SceneComponentId,
+    },
+    RemoveComponent {
+        component: SceneComponentId,
+    },
     SetMainCamera {
         camera: Option<SceneComponentId>,
     },
     SetEntityActive {
         entity: SceneEntityId,
         active: bool,
-    },
-    ConvertLegacyLight {
-        component: cell_3d::document::SceneComponentId,
-        light: cell_3d::light::PunctualLight,
     },
     CreateEntity {
         parent: Option<SceneEntityId>,
@@ -428,8 +453,12 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
         };
     }
 
-    let convert_legacy = matches!(&request, SceneEditRequest::ConvertLegacyLight { .. });
+    let create_controller = match &request {
+        SceneEditRequest::CreateControlledCamera { controller, .. } => Some(controller.clone()),
+        _ => None,
+    };
     let clone_entities = matches!(&request, SceneEditRequest::CloneEntities { .. });
+    let replacing_controller = matches!(&request, SceneEditRequest::ReplaceCameraController { .. });
     let (reference, operation, arguments) = match request {
         SceneEditRequest::InstantiateEffect {
             parent,
@@ -672,6 +701,89 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 BTreeMap::new(),
             )
         }
+        SceneEditRequest::AddCamera { entity, camera } => {
+            require_entity(&scene, entity)?;
+            camera
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.camera_add",
+                BTreeMap::from([(
+                    semantic_name("scene.camera"),
+                    SemanticValue::Text(
+                        serde_json::to_string(&camera)
+                            .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                    ),
+                )]),
+            )
+        }
+        SceneEditRequest::AddCameraController { entity, config } => {
+            require_entity(&scene, entity)?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.camera_controller_add",
+                crate::camera_controller_editing::arguments(&config).map_err(adapter_error)?,
+            )
+        }
+        SceneEditRequest::SetCameraController { component, config }
+        | SceneEditRequest::ReplaceCameraController { component, config } => {
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Camera controller"))?;
+            let old =
+                cell_3d::camera_controller::CameraControllerConfig::from_component(&stored.kind)
+                    .ok_or_else(|| {
+                        error(Code::InvalidTarget, "target is not a Camera controller")
+                    })?;
+            if replacing_controller == (old.kind() == config.kind()) {
+                return Err(error(
+                    Code::InvalidRequest,
+                    "same-kind controller edits use Set; a different kind requires Replace",
+                ));
+            }
+            if old == config {
+                return Ok(None);
+            }
+            let operation = if !replacing_controller {
+                "scene.camera_controller_set"
+            } else {
+                "scene.camera_controller_replace"
+            };
+            (
+                component_ref(target.scene, stored.entity, component),
+                operation,
+                crate::camera_controller_editing::arguments(&config).map_err(adapter_error)?,
+            )
+        }
+        SceneEditRequest::RemoveCameraController { component } => {
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing Camera controller"))?;
+            if cell_3d::camera_controller::CameraControllerConfig::from_component(&stored.kind)
+                .is_none()
+            {
+                return Err(error(
+                    Code::InvalidTarget,
+                    "target is not a Camera controller",
+                ));
+            }
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.camera_controller_remove",
+                BTreeMap::new(),
+            )
+        }
+        SceneEditRequest::RemoveComponent { component } => {
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing author component"))?;
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.component_remove",
+                BTreeMap::new(),
+            )
+        }
         SceneEditRequest::CreateLight {
             parent,
             name,
@@ -754,6 +866,13 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             name,
             camera,
             transform,
+        }
+        | SceneEditRequest::CreateControlledCamera {
+            parent,
+            name,
+            camera,
+            transform,
+            ..
         } => {
             camera
                 .validate()
@@ -763,7 +882,11 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
             (
                 parent_reference(target.scene, &scene, parent)?,
-                "scene.camera_create",
+                if create_controller.is_some() {
+                    "scene.controlled_camera_create"
+                } else {
+                    "scene.camera_create"
+                },
                 BTreeMap::from([
                     (semantic_name("scene.name"), SemanticValue::Text(name)),
                     (
@@ -780,48 +903,46 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                                 .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
                         ),
                     ),
-                ]),
+                ])
+                .into_iter()
+                .chain(
+                    create_controller
+                        .as_ref()
+                        .map(crate::camera_controller_editing::arguments)
+                        .transpose()
+                        .map_err(adapter_error)?
+                        .unwrap_or_default(),
+                )
+                .collect(),
             )
         }
-        SceneEditRequest::SetLight { component, light }
-        | SceneEditRequest::ConvertLegacyLight { component, light } => {
+        SceneEditRequest::SetLight { component, light } => {
             light
                 .validate()
                 .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
             let stored = scene
                 .component(component)
                 .ok_or_else(|| error(Code::InvalidTarget, "missing light component"))?;
-            let correct_type = if convert_legacy {
-                matches!(
-                    stored.kind,
-                    cell_3d::document::SceneComponentKind::Light { .. }
+            let correct_type = matches!(
+                (&stored.kind, &light),
+                (
+                    SceneComponentKind::PointLight(_),
+                    cell_3d::light::PunctualLight::Point { .. }
+                ) | (
+                    SceneComponentKind::DirectionalLight(_),
+                    cell_3d::light::PunctualLight::Directional { .. }
+                ) | (
+                    SceneComponentKind::SpotLight(_),
+                    cell_3d::light::PunctualLight::Spot { .. }
                 )
-            } else {
-                match (&stored.kind, &light) {
-                    (SceneComponentKind::PunctualLight { .. }, _) => true,
-                    (
-                        SceneComponentKind::PointLight(_),
-                        cell_3d::light::PunctualLight::Point { .. },
-                    ) => true,
-                    (
-                        SceneComponentKind::DirectionalLight(_),
-                        cell_3d::light::PunctualLight::Directional { .. },
-                    ) => true,
-                    (
-                        SceneComponentKind::SpotLight(_),
-                        cell_3d::light::PunctualLight::Spot { .. },
-                    ) => true,
-                    _ => false,
-                }
-            };
+            );
             if !correct_type {
                 return Err(error(
                     Code::InvalidTarget,
-                    "light type must match its component; legacy lights require explicit conversion",
+                    "light type must match its component",
                 ));
             }
             let unchanged = match &stored.kind {
-                SceneComponentKind::PunctualLight { light: current } => current == &light,
                 SceneComponentKind::PointLight(current) => {
                     cell_3d::light::PunctualLight::from(current) == light
                 }
@@ -836,11 +957,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             if unchanged {
                 return Ok(None);
             }
-            let operation = if convert_legacy {
-                "scene.light_convert_legacy"
-            } else {
-                "scene.light_set"
-            };
+            let operation = "scene.light_set";
             (
                 component_ref(target.scene, stored.entity, component),
                 operation,
@@ -965,10 +1082,6 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                     (
                         semantic_name("scene.model"),
                         SemanticValue::Text(model.to_string()),
-                    ),
-                    (
-                        semantic_name("scene.materials"),
-                        SemanticValue::List(Vec::new()),
                     ),
                 ]),
             )
@@ -1298,7 +1411,7 @@ async fn prepare_command(
 
 /// Recover only the exact animation family retained by the import baseline for this Prefab's
 /// single Model. Names and paths are deliberately ignored. Edited clips cannot silently inherit
-/// the baseline because Scene v5 Animator references still float by AssetId.
+/// the baseline because current Animator references still float by AssetId.
 async fn imported_animation_clips(
     port: &dyn ProjectSessionQueryPort,
     target: SceneEditTarget,

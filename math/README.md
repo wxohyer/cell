@@ -44,3 +44,9 @@ cargo clippy -p math --all-targets -- -D warnings
 节点、次数、控制点、权重和参数域校验返回错误而非 assert；迭代 de Boor 在齐次坐标中计算，
 支持严格正权重及重复内部节点，不将无权 B-spline 冒充 NURBS。领域层在分配前继续实施
 采样与工作量预算。该数学接口不持有作者点身份或编辑器状态。
+
+
+`camera_navigation` 提供非序列化的 f64 相机姿态、轨道、平面及自由移动纯求解。
+输入为 Move/Look/Orbit/Pan/Zoom/Cancel 等设备无关意图；对角移动保持速度，单次控制积分
+最多使用 0.1 秒，暂停/失焦由调用方 Cancel 清输入与惯性。初始 roll 和越界 pitch 保留，
+转向只限制继续向外的增量。父级下姿态回写用严格 `decompose_trs` 拒绝剪切或退化。

@@ -1,6 +1,6 @@
 # 文件格式新基线与相机控制器重构实施方案
 
-状态：用户已批准开始实施；P1 接通与验证中，P2 在隔离工作树推进。日期：2026-10-04。源码核对基线：`main@3d0ffc48`。
+状态：P0–P5 代码与格式基线已实施；P6 自动、真实 GPU 与浏览器存储回归通过；整库门禁已完成，唯一失败修复后 App 全目标复验通过；实际窗口验收受工具访问限制。日期：2026-10-04。源码核对基线：`main@3d0ffc48`。
 
 本方案把当前已经实现的作品能力作为新起点：废弃旧 Cell 工程的兼容与转换，统一当前文件格式；
 新增轨道、平面漫游、自由飞行三种相机控制器；场景预览未设置主相机时继承当前编辑视角。
@@ -8,7 +8,7 @@
 
 依据用户提供的《Transform + Camera + CameraController》资料及当前源码重新核对。
 资料中保留旧工程、通过版本迁移新增控制器，以及“已有 Camera 但未设主相机就报错”的建议，
-均由本次用户要求取代。本文包含设计决策、删除范围、实施顺序及验收条件，不代表功能已经完成。
+均由本次用户要求取代。本文记录已批准的设计决策、删除范围、实施顺序及验收条件；实际实施与验证见[证据记录](evidence/format-baseline-camera-2026-10-04/README.md)。
 
 ## 一 本次采用的决策
 
@@ -28,7 +28,7 @@
 “废弃旧项目”在本方案中表示停止支持和迁移。磁盘旧项目目录的实际清理是独立操作，
 不由程序重构批量删除。新样例、QA 工程和测试工厂全部按新基线重新创建。
 
-## 二 当前事实与重构落点
+## 二 审批基线的源码事实与重构落点
 
 | 范围 | 当前源码事实 | 本次改变 |
 | --- | --- | --- |
@@ -133,15 +133,15 @@
 
 具体删除入口重点包括：
 
-- [Project 领域迁移](../../project/src/domain_migration.rs)、[prepared migration](../../project/src/prepared_migration.rs)、
+- `project/src/domain_migration.rs`（删除入口）、`project/src/prepared_migration.rs`（删除入口）、
   [受管状态](../../project/src/managed.rs)、[Session 引用](../../project/src/session_refs.rs)、
-  [项目设置](../../project/src/settings.rs)、[旧导入](../../db/src/legacy_import.rs)。
+  [项目设置](../../project/src/settings.rs)、`db/src/legacy_import.rs`（删除入口）。
 - [Scene 旧 codec](../../three_d/src/document/scene_codec.rs)、
   [材质绑定升级](../../three_d/src/document/material_bindings.rs)、
   [Scene Adapter](../../editor/scene/src/project_adapter.rs)、[Prefab Adapter](../../editor/scene/src/prefab.rs)。
 - [Blueprint Adapter](../../editor/blueprint/src/project_adapter.rs)、
   [Program Adapter](../../editor/blueprint/src/program_adapter.rs)、
-  [UI 旧布局迁移](../../editor/ui/src/layout_migration.rs)、[UI Adapter](../../editor/ui/src/project_adapter.rs)。
+  `editor/ui/src/layout_migration.rs`（删除入口）、[UI Adapter](../../editor/ui/src/project_adapter.rs)。
 
 实施按符号及实际调用闭包删除，不按 `legacy` / `default` / `migration` 字符串批量删除。
 例如 `staging.rs` 同时含当前发布辅助；`PunctualLight` 仍服务正式 Model/渲染；

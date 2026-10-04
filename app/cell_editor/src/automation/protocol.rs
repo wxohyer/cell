@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 1;
+pub const REQUEST_SCHEMA_ID: &str = "cell.automation_request";
+pub const REPLY_SCHEMA_ID: &str = "cell.automation_reply";
+pub const INSTANCE_SCHEMA_ID: &str = "cell.automation_instance";
+
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_OPERATIONS: usize = 128;
@@ -13,8 +17,6 @@ pub const TOMBSTONE_TTL_SECONDS: u64 = 600;
 pub const MAX_TOMBSTONE_SUMMARY_BYTES: usize = 512;
 pub const MAX_RECEIPT_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_PREPARED_BYTES: usize = 32 * 1024 * 1024;
-pub const MAX_MIGRATIONS: usize = 4;
-pub const MAX_MIGRATION_BYTES: usize = 256 * 1024 * 1024;
 
 /// Fail serialization before allocating beyond the negotiated budget.
 pub fn encode_bounded(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, BridgeError> {
@@ -46,6 +48,8 @@ pub fn encode_bounded(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, B
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Envelope {
+    pub format_generation: String,
+    pub schema_id: String,
     pub version: u32,
     /// Caller-generated correlation only; duplicate IDs are rejected, never replayed.
     pub request_id: String,
@@ -91,14 +95,6 @@ pub enum Request {
     },
     Apply {
         prepared: String,
-    },
-    MigrationPrepare {
-        assets: Vec<db::AssetId>,
-        label: String,
-        expected_revision: ProjectRevision,
-    },
-    MigrationApply {
-        migration: String,
     },
     Operation {
         operation: String,
@@ -276,7 +272,77 @@ impl From<cell_project::ProjectSessionPortError> for BridgeError {
 }
 pub type Reply = Result<Value, BridgeError>;
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResponseEnvelope {
+    pub format_generation: String,
+    pub schema_id: String,
+    pub version: u32,
+    pub request_id: Option<String>,
+    pub reply: Reply,
+}
+impl ResponseEnvelope {
+    pub fn new(request_id: Option<String>, reply: Reply) -> Self {
+        Self {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REPLY_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id,
+            reply,
+        }
+    }
+    pub fn validate(&self, request_id: &str) -> Result<(), BridgeError> {
+        if self.format_generation != db::CELL_FORMAT_GENERATION
+            || self.schema_id != REPLY_SCHEMA_ID
+            || self.version != PROTOCOL_VERSION
+        {
+            return Err(BridgeError::unsupported("automation reply format mismatch"));
+        }
+        if self
+            .request_id
+            .as_deref()
+            .is_some_and(|id| id != request_id)
+            || (self.request_id.is_none() && self.reply.is_ok())
+        {
+            return Err(BridgeError::new(
+                "transport",
+                "automation reply correlation mismatch",
+            ));
+        }
+        Ok(())
+    }
+}
+impl Envelope {
+    pub fn validate(&self) -> Result<(), BridgeError> {
+        if self.format_generation != db::CELL_FORMAT_GENERATION
+            || self.schema_id != REQUEST_SCHEMA_ID
+            || self.version != PROTOCOL_VERSION
+        {
+            return Err(BridgeError::unsupported(
+                "automation request format mismatch",
+            ));
+        }
+        Ok(())
+    }
+}
+impl Instance {
+    pub fn validate(&self) -> Result<(), BridgeError> {
+        if self.format_generation != db::CELL_FORMAT_GENERATION
+            || self.schema_id != INSTANCE_SCHEMA_ID
+            || self.protocol != PROTOCOL_VERSION
+        {
+            return Err(BridgeError::unsupported(
+                "automation instance format mismatch",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Instance {
+    pub format_generation: String,
+    pub schema_id: String,
     pub protocol: u32,
     pub instance: String,
     pub pid: u32,
@@ -295,7 +361,7 @@ pub enum OperationState {
     Unknown,
 }
 pub fn capabilities() -> Value {
-    let mut value = serde_json::json!({"protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","domain.migration.prepare","domain.migration.apply","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"migration_handles":MAX_MIGRATIONS,"migration_plan_bytes":MAX_MIGRATION_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"legacy_binding_properties":false,"binding_operations_scope":"formal typed behavior commands only; legacy ui.binding_set and free behavior attributes remain unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
+    let mut value = serde_json::json!({"format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.automation_capabilities","protocol":PROTOCOL_VERSION,"transport":"same_user_unix_socket", "features":["editor.state","editor.capabilities","project.catalog","document.query","capabilities.discover","command.prepare","command.apply","operation.get","operation.wait","operation.ack","project.entrypoint","project.save_all","document.save","history.undo","history.redo","editor.view_intent","preview.observe","preview.perform","resource.import3d.prepare","resource.import3d.cancel","project.create","project.open","run.start","run.test_ui","run.cancel_start","run.pause","run.resume","run.stop","run.observe","run.ui.observe","run.ui.perform","run.interfaces"],"limits":{"import_staging_jobs":2,"import_staging_output_bytes":512_u64*1024*1024,"import3d_root_bytes":64_u64*1024*1024,"import3d_input_bytes":128_u64*1024*1024,"import3d_standard_output_bytes":128_u64*1024*1024,"request_bytes":MAX_MESSAGE_BYTES,"response_bytes":MAX_RESULT_BYTES,"operations":MAX_OPERATIONS,"tombstones":MAX_TOMBSTONES,"tombstone_ttl_seconds":TOMBSTONE_TTL_SECONDS,"tombstone_summary_bytes":MAX_TOMBSTONE_SUMMARY_BYTES,"prepared":MAX_PREPARED,"receipt_bytes":MAX_RECEIPT_BYTES,"prepared_bytes":MAX_PREPARED_BYTES,"prepared_ttl_seconds":300,"receipt_ttl_seconds":600},"durable_deduplication":false,"binding_operations":true,"binding_operations_scope":"formal typed behavior commands; free author binding attributes are unavailable","typed_behavior_operations":"declared by the owner domain adapter; free behavior attributes remain unavailable"});
     if let Some(features) = value["features"].as_array_mut() {
         for (name, ..) in super::debug_schema::inputs() {
             features.push(serde_json::json!(name));
@@ -309,8 +375,92 @@ mod tests {
     use super::*;
     #[test]
     fn envelope_cannot_accept_self_reported_principal() {
-        let input = serde_json::json!({"version":1,"instance":"instance","request_id":"id","grant":"grant","principal":"admin","request":{"method":"state"}});
+        let input = serde_json::json!({"format_generation":db::CELL_FORMAT_GENERATION,"schema_id":REQUEST_SCHEMA_ID,"version":1,"instance":"instance","request_id":"id","grant":"grant","principal":"admin","request":{"method":"state"}});
         assert!(serde_json::from_value::<Envelope>(input).is_err());
+    }
+    #[test]
+    fn baseline_identity_is_required_for_requests_replies_and_instance_registry() {
+        let request = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: "id".into(),
+            instance: "startup".into(),
+            grant: None,
+            request: Request::State,
+        };
+        let reply =
+            ResponseEnvelope::new(Some("id".into()), Ok(serde_json::json!({"state":"ready"})));
+        let instance = Instance {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: INSTANCE_SCHEMA_ID.into(),
+            protocol: PROTOCOL_VERSION,
+            instance: "startup".into(),
+            pid: 0,
+            started_unix_ms: 0,
+            executable: String::new(),
+            build: String::new(),
+            socket: String::new(),
+        };
+        request.validate().unwrap();
+        reply.validate("id").unwrap();
+        instance.validate().unwrap();
+        for (kind, encoded) in [
+            (0, serde_json::to_value(&request).unwrap()),
+            (1, serde_json::to_value(&reply).unwrap()),
+            (2, serde_json::to_value(&instance).unwrap()),
+        ] {
+            for field in ["format_generation", "schema_id"] {
+                let mut old = encoded.clone();
+                old.as_object_mut().unwrap().remove(field);
+                let accepted = match kind {
+                    0 => serde_json::from_value::<Envelope>(old).is_ok(),
+                    1 => serde_json::from_value::<ResponseEnvelope>(old).is_ok(),
+                    _ => serde_json::from_value::<Instance>(old).is_ok(),
+                };
+                assert!(!accepted, "missing {field} must reject format {kind}");
+            }
+        }
+        let mut request = request;
+        request.format_generation = "old".into();
+        assert!(request.validate().is_err());
+        let mut reply = reply;
+        reply.schema_id = REQUEST_SCHEMA_ID.into();
+        assert!(reply.validate("id").is_err());
+        let mut instance = instance;
+        instance.protocol = 2;
+        assert!(instance.validate().is_err());
+    }
+    #[test]
+    fn reply_correlations_and_removed_migration_methods_are_strict() {
+        let reply = ResponseEnvelope::new(Some("original".into()), Ok(serde_json::json!({})));
+        assert!(reply.validate("reader").is_err());
+        assert!(
+            ResponseEnvelope::new(None, Ok(serde_json::json!({})))
+                .validate("reader")
+                .is_err()
+        );
+        assert!(
+            ResponseEnvelope::new(
+                None,
+                Err(BridgeError::new("invalid_request", "before acceptance"))
+            )
+            .validate("reader")
+            .is_ok()
+        );
+        for method in ["migration_prepare", "migration_apply"] {
+            assert!(
+                serde_json::from_value::<Request>(serde_json::json!({"method":method})).is_err()
+            );
+        }
+        let features = capabilities()["features"].clone();
+        assert!(
+            features
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|name| !name.as_str().unwrap().starts_with("domain.migration."))
+        );
     }
     #[test]
     fn bounded_encoding_has_exact_budget() {

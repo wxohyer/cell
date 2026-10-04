@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn frozen_large_projection_yields_and_cooperates_with_read_cancellation() {
         let mut ids = SequenceIdGenerator::new(766);
-        let mut scene = SceneDocument::new_parametric("Large read");
+        let mut scene = SceneDocument::new("Large read");
         let entity = scene.create_entity(&mut ids, None, "Grid").unwrap();
         let component = ids.generate();
         scene

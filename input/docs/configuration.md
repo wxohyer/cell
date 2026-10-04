@@ -4,6 +4,9 @@
 
 ```ron
 (
+    format_generation: "cell-baseline-1",
+    schema_id: "cell.input_config",
+    schema_version: 1,
     contexts: [
         (
             name: "gameplay",
@@ -97,7 +100,7 @@
 - `kind` 是枚举，使用不带引号的 `digital`、`axis1d`、`axis2d`；
 - Binding 采用内部标签，`type` 必须是字符串，例如 `type: "keyboard"`。
 
-旧配置中的裸标识符 `axis1_d`、`axis2_d` 仍作为兼容别名接受；新配置应统一使用
+旧配置中的裸标识符 `axis1d`、`axis2d` 仍作为兼容别名接受；新配置应统一使用
 `axis1d`、`axis2d`。不要把 `kind` 写成字符串，例如 `kind: "axis2d"` 不能解析。
 
 ## 顶层与 Context 字段
@@ -290,6 +293,9 @@ triggers: [(type: "chord", action: "player.aim")]
 
 ```ron
 (
+    format_generation: "cell-baseline-1",
+    schema_id: "cell.input_config",
+    schema_version: 1,
     contexts: [
         (
             name: "modal",

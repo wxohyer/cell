@@ -1,92 +1,44 @@
 # db
 
-`db` 是 Cell 工程数据的持久化 crate。注意：项目级 Markdown 文档位于仓库根目录的
-`docs/`，本目录名称表示领域中的 Document，不是通用文档目录。
+`db` 拥有 Cell 的资源目录、内容寻址版本、工程容器模型、权限与可逆历史内核。
+项目编排由 `cell_project` 负责，领域正文由各领域 Adapter 校验。
 
-## 职责
+## 当前格式
 
-- 使用统一类型化 ID 标识工程、资源、资源版本和工程检查点；
-- 定义 `.cell`、`.cellarchive` 和 `.cellpack` 的容器身份，并创建、打开和校验 `.cell`
-  目录工程；
-- 维护可仅加载元数据的资源目录；
-- 使用 SHA-256 内容寻址对象存储正文，相同内容只保存一份；
-- 提交不可变资源版本、建立工程检查点并切换当前版本；
-- 以可逆领域操作和原子 `ChangeSet` 提供有预算、可合并的撤销/重做内核；
-- 只读导入旧 RON 工程，并把旧文档、画布和节点 ID 确定性迁移为类型化 ID；
-- 定义 `Project`、`Document`、`Canvas` 和持久化节点模型；
-- 加载和保存工程数据；
-- 在 Desktop 兼容层通过 `ProjectRepository` 和事务控制旧 RON 工程写入；
-- 提供快照式撤销/重做历史。
-
-在 aarch64 上为 sha2 0.10 启用运行时硬件 SHA 检测与软件回退，避免大块资源校验完全走软件循环；
-哈希算法和 BlobId 字节格式保持 SHA-256，不改变任何存量资源身份。
-
-## 非职责
-
-- 不执行 Blueprint 图；
-- 不处理画布命中测试或节点绘制；
-- 不拥有 winit、wgpu 或 UI 生命周期；
-- 不作为其他 crate 文档的存放目录。
+Cell 自有工程采用必填 `format_generation: "cell-baseline-1"`。
+Manifest `format_version`、Catalog `schema_version` 与受管 Head 均为 1。
+缺少基线标识、其他基线和未知版本明确拒绝；旧 RON 工程、转换器和旧文档状态仓库已删除。
+资源修订、Blob ID、Checkpoint 和事务 generation 继续使用各自语义。
 
 ## 公共入口
 
-- `ResourceRepository` / `ResourceCatalog`
-- `validate_catalog`：供加载与上层事务候选共同使用的只读不变量校验
-- `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest` / `ProjectContainerKind`
-- `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`
-- `AssetRecord` / `AssetRevision` / `ProjectCheckpoint`
-- `ReversibleOperation` / `ChangeSet` / `OperationHistory`
-- `LegacyProjectImporter` / `DocumentSnapshot`
-- `AuthorizedResourceRepository` / `ResourceCapability`
-- `ProjectLoader` / `ProjectSaver`
-- `ProjectRepository` / `ProjectTransaction`
-- `History`
-- `Project` / `Document` / `Canvas`
+- `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest`：创建、只读解析和校验 `.cell` 目录。
+- `ResourceRepository` / `ResourceCatalog` / `validate_catalog`：元数据目录、退休身份、不可变版本与检查点。
+- `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`：持久身份及 SHA-256 内容寻址。
+- `AuthorizedResourceRepository` / `ResourceCapability`：统一读取权限与审计。
+- `ReversibleOperation` / `ChangeSet` / `OperationHistory`：有预算的可逆操作历史。
 
-## 多 Blob 读取
+新建 `.cell` 工作区在隐藏暂存目录完成 Manifest、当前 Catalog、Session 与 Head 直接发布，
+再通过 ProjectStoreProvider 原子公开路径。仅 `ProjectWorkspace::create` 不代表已创建完整可打开项目。
+`ResourceRepository` 未受管模式服务于受控初始资源暂存；受管写入统一由 ProjectSession 发布。
+受管读取验证当前 Head 的基线和 Catalog 摘要，不按历史 schema 选择 decoder。
 
-`AssetRevision.blobs` 的每个角色在版本内唯一。`ResourceRepository::load_revision_blob`
-按角色读取单个 Blob；现有 `load_revision` / `load_current` 继续读取 `content`。
-读取前检查调用预算与对象 metadata，读取时将上限收紧到声明长度，返回前校验长度、SHA-256
-和取消状态。缺角色返回 `BlobRoleNotFound`；缺对象或损坏不能返回部分资源。
-同一版本其它角色缺块不会阻止读取已请求的完好 Blob；完整资源图可用性由上层提交/加载校验。
+## 多 Blob 与版本
 
-不可信请求使用 `AuthorizedResourceRepository::load_revision_blob`，先验证资产读取权限和
-版本归属，再访问 Blob。单 Blob 预算不是整个导入任务的累计预算。
-该增量不新增受管工程的写入旁路；多 Blob 原子导入由 ProjectSession 的后续暂存/发布增量提供。
+每个 `AssetRevision.blobs` 角色唯一。`load_revision_blob` 按角色读取具体版本，先检查权限、
+资产归属、metadata 和调用预算，读取后验证长度、SHA-256 与取消状态。
+完整项目关系和作者正文由 Project/领域 Adapter 校验，db 不执行 Blueprint 或 UI。
+在 aarch64 上启用 sha2 的硬件检测与软件回退；内容寻址字节仍使用 SHA-256。
 
-## 验证
+`.cellpack` 当前打包与身份重映射由 `cell_project` 拥有；扩展名识别不代表 db 自行实现包导入。
+第三方来源格式继续由正式导入器负责，新 Cell 输出采用当前基线。
+
+## 验证与导航
 
 ```bash
-cargo test -p db
+cargo test --locked -p db
 ```
 
-新资源仓库基于 `cell_storage::AsyncStorage`，因此内存、桌面和 Web 后端共享同一领域
-契约。非受管仓库打开时读取 `project://catalog.json`；受管仓库读取 Head 指向且摘要校验通过的
-Catalog，不读取作者正文。当前读取支持 Head 2–10；Head 8 为内嵌行为、Head 9 为程序节点、
-Head 10 为公开跨实例接口的上层格式屏障，旧版本读取器必须拒绝未支持的版本。
-普通打开不迁移作品；新项目初始版本由 Project 创建流程决定；
-db 不解释三维格式或代替 Project 迁移与关系校验。资源正文位于
-`project://objects/<hash-prefix>/<sha256>`，在请求具体版本时才读取并校验。
-
-当前实现已包含资源级不可变版本、内容去重、当前版本回退、工程检查点和通用操作式
-撤销/重做内核。旧的 RON `ProjectRepository` API 仅在 Desktop 保留，仍使用快照式 `History`；
-其读写已统一经过 `cell_storage`，文档使用内容寻址文件并最后原子切换 Manifest，因此失败不会
-破坏最后有效快照，但尚未接入新目录和操作内核。`LegacyProjectImporter` 可以只读加载旧目录，并通过单次
-原子目录发布导入新仓库；源目录不会被改写。`AuthorizedResourceRepository` 为不可信
-用户请求统一执行资源权限判定和审计，策略随目录持久化；底层 `ResourceRepository`
-仅供可信宿主和内部迁移使用。自动恢复日志和发布包仍属于后续实施范围，不能视为现有
-API。
-
-`ProjectWorkspace::create` 可以建立包含 `project.json`、`Content/` 和内部 `.cell/` 的新
-目录工程；应用把 `ProjectLayout::resource_storage_root()` 返回的 `.cell/` 路径挂载为
-`project://`，再用 `ResourceRepository::create` 初始化资源目录。`.cellarchive` 归档和
-`.cellpack` 发布包目前尚未实现，不能把扩展名识别误认为已有压缩、签名或挂载能力。
-
-已接受的资源、版本、加载和权限演进方案见
-[文档与资源管理系统](../docs/architecture/document-resource-system.md)，工程文件组织见
-[工程容器格式](../docs/architecture/project-container-format.md)。其中每项能力以本文和源码
-标明的落地状态为准。
-
-Managed Project Head reader 支持 epoch 13 的参数事件输出工程；作者事实和迁移
-仍由领域 Adapter 与 ProjectSession 校验，资源仓库不解释蓝图节点。
+[文档与资源管理系统](../docs/architecture/document-resource-system.md) ·
+[工程容器格式](../docs/architecture/project-container-format.md) ·
+[ProjectSession](../project/README.md)

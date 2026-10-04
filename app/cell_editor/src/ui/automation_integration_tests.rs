@@ -451,8 +451,12 @@ fn host_close_gate_waits_for_formal_and_external_mutating_work() {
 }
 
 #[test]
-fn external_author_plan_preserves_current_definition_graph_and_legacy_alias_still_rejects() {
-    let (_temporary, app, _asset) = fixture();
+fn external_author_plan_preserves_current_definition_graph_and_rejects_foreign_graph() {
+    let (_temporary, mut app, asset) = fixture();
+    let other = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    open(&mut app, other);
+    let foreign = app.project_controller.blueprint_snapshot().unwrap().graph;
+    open(&mut app, asset);
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     assert!(
         matches!(
@@ -461,8 +465,9 @@ fn external_author_plan_preserves_current_definition_graph_and_legacy_alias_stil
         ),
         "formal fixture must exercise modern graph identity"
     );
-    let old = BlueprintAuthorPlan::from_kind(
+    let old = BlueprintAuthorPlan::from_kind_for_graph(
         snapshot.asset,
+        foreign,
         &snapshot.document,
         BlueprintEditKind::Create {
             template: NodeTemplate::Float,
@@ -488,18 +493,14 @@ fn external_author_plan_preserves_current_definition_graph_and_legacy_alias_stil
     };
     let error = pollster::block_on(session.prepare_command(
         stale,
-        "拒绝旧图别名".into(),
+        "拒绝其他定义的图".into(),
         snapshot.project_revision,
     ))
     .err()
-    .expect("legacy graph alias must be rejected");
+    .expect("foreign graph identity must be rejected");
     assert_eq!(
         error.code(),
         cell_project::ProjectSessionErrorCode::InvalidRequest
-    );
-    assert!(
-        error.to_string().contains("stale") || error.to_string().contains("legacy"),
-        "{error}"
     );
     assert_eq!(session.current_catalog().unwrap(), before_catalog);
     assert_eq!(session.history_state().unwrap(), before_history);
@@ -513,6 +514,6 @@ fn external_author_plan_preserves_current_definition_graph_and_legacy_alias_stil
     assert_eq!(
         session.history_state().unwrap(),
         before_history,
-        "neither rejected alias nor valid prepare may author a change"
+        "neither rejected foreign identity nor valid prepare may author a change"
     );
 }

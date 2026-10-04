@@ -20,9 +20,6 @@ pub(super) fn references(doc: &LayoutDocument) -> Vec<Ref> {
             refs.push(resource.clone());
         }
     }
-    if let Some(b) = &doc.behavior {
-        refs.extend(b.slot.resources.values().cloned());
-    }
     for signature in doc
         .nodes
         .values()
@@ -34,12 +31,6 @@ pub(super) fn references(doc: &LayoutDocument) -> Vec<Ref> {
                 .and_then(|a| a.source.inline_definition())
                 .into_iter()
                 .flat_map(|d| d.imports.iter().map(|i| &i.signature)),
-        )
-        .chain(
-            doc.behavior
-                .as_ref()
-                .into_iter()
-                .flat_map(|b| b.definition.imports.iter().map(|i| &i.signature)),
         )
     {
         if let Some(source) = signature.declaration_source {
@@ -108,11 +99,6 @@ pub(super) fn instance_contract(
 ) -> Result<SemanticValue, ProjectCommandError> {
     let body = descriptor_bytes(&instance.resource, descriptors)?
         .ok_or_else(|| invalid("UI instance source descriptor not loaded"))?;
-    if !layout_adapter::is_layout(body)? {
-        return layout_adapter::json_semantic(
-            serde_json::json!({"schema_version":2,"public_slots":[],"constructor_exports":[]}),
-        );
-    }
     let doc = adapter.decode_layout(body)?;
     let project = descriptors
         .project()
@@ -136,7 +122,6 @@ pub(super) fn instance_contract(
         .attachment
         .as_ref()
         .and_then(|a| a.source.inline_definition())
-        .or_else(|| doc.behavior.as_ref().map(|b| &b.definition))
         .or_else(|| shared.as_ref().map(|s| &s.definition));
     let source = definition.map(|d| {
         shared
@@ -203,13 +188,9 @@ pub(super) fn validate(
             continue;
         };
         if matches!(actual_kind, AssetKind::Custom(kind) if kind == "ui") {
-            if layout_adapter::is_layout(body)? {
-                let child = adapter.decode_layout(body)?;
-                queue.extend(references(&child));
-                resolved.insert(key, child);
-            } else {
-                adapter.decode(body)?;
-            }
+            let child = adapter.decode_layout(body)?;
+            queue.extend(references(&child));
+            resolved.insert(key, child);
         } else if matches!(actual_kind, AssetKind::Custom(kind) if kind == "blueprint_library") {
             let library = blueprint_editor::library_document::decode_library(body)?;
             for requirement in library.requirements.bindings.values() {
@@ -234,16 +215,6 @@ pub(super) fn validate(
     let mut done = BTreeSet::new();
     visit(root_key, &resolved, &mut visiting, &mut done, 0)?;
     for doc in resolved.values() {
-        if let Some(behavior) = &doc.behavior {
-            let check = blueprint_editor::public_interface::validate_interface_imports(
-                behavior,
-                descriptors,
-                Clone::clone,
-            )?;
-            if check != Check::Complete {
-                return Ok(check);
-            }
-        }
         if let Some(a) = &doc.attachment {
             if let Some(definition) = a.source.inline_definition() {
                 let check = blueprint_editor::public_interface::validate_interface_imports_parts(
@@ -334,7 +305,7 @@ pub(super) fn validate(
             let child = resolved.get(&(instance.resource.asset, instance.resource.pinned_revision));
             if child.is_none() && (!instance.properties.is_empty() || !node.children.is_empty()) {
                 return Err(invalid(
-                    "legacy UI resource does not declare constructor properties or public slots",
+                    "UI resource source is missing the authorized current document",
                 ));
             }
             if let Some(child) = child {
@@ -358,7 +329,6 @@ pub(super) fn validate(
                         .attachment
                         .as_ref()
                         .and_then(|a| a.source.inline_definition())
-                        .or_else(|| child.behavior.as_ref().map(|b| &b.definition))
                         .or_else(|| shared.as_ref().map(|s| &s.definition))
                         .ok_or_else(|| {
                             invalid("constructor properties require a resolved definition source")

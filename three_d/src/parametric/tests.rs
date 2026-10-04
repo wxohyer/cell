@@ -50,7 +50,7 @@ fn all_mesh_defaults_have_expected_topology_and_ccw() {
 #[test]
 fn schemas_roundtrip_all_presets_and_reject_old_writer() {
     let mut ids = ids();
-    let mut scene = SceneDocument::new_parametric("Generators");
+    let mut scene = SceneDocument::new("Generators");
     for kind in ParametricMeshKind::ALL {
         let e = scene.create_entity(&mut ids, None, "Mesh").unwrap();
         scene
@@ -69,10 +69,10 @@ fn schemas_roundtrip_all_presets_and_reject_old_writer() {
     let decoded: SceneDocument = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(scene, decoded);
     decoded.validate().unwrap();
-    scene.schema_version = 8;
+    scene.schema_version = 2;
     assert_eq!(
         scene.validate(),
-        Err(SceneDocumentError::UnsupportedSchema(8))
+        Err(SceneDocumentError::UnsupportedSchema(2))
     );
 }
 #[test]
@@ -231,7 +231,7 @@ fn tube_normals_and_caps_are_valid_for_all_defaults() {
 fn duplicate_cross_component_point_ids_rejected() {
     let mut ids = ids();
     let curve = CurvePreset::BezierCurve.default_curve(&mut ids);
-    let mut scene = SceneDocument::new_parametric("Duplicate");
+    let mut scene = SceneDocument::new("Duplicate");
     for _ in 0..2 {
         let e = scene.create_entity(&mut ids, None, "Curve").unwrap();
         scene
@@ -294,7 +294,7 @@ fn cancellation_retires_partial_generation_before_final_result() {
 #[test]
 fn metadata_validation_is_not_a_derived_geometry_proof() {
     let mut ids = ids();
-    let mut scene = SceneDocument::new_parametric("Collapsed tube");
+    let mut scene = SceneDocument::new("Collapsed tube");
     let e = scene.create_entity(&mut ids, None, "Torus").unwrap();
     scene
         .add_component(

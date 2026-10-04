@@ -9,6 +9,7 @@ editor_ui_shared = { path = "../shared" }
 cell_3d = { workspace = true }
 cell_graphics = { workspace = true }
 cell_project = { workspace = true }
+cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 db = { path = "../../db" }
 editor_resources = { path = "../../editor/resources" }

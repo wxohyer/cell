@@ -1,4 +1,7 @@
 #![cfg(not(target_arch = "wasm32"))]
+
+#[path = "support/current_project.rs"]
+mod current_project;
 use cell_3d::{
     asset::{AssetData, AssetDocument},
     document::{PrefabDocument, SceneComponentKind, SceneDocument, SceneTransform},
@@ -185,7 +188,7 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
         // A consuming Scene is not a package companion: only the retained import
         // record opts in to reverse ownership. Merely using the model/prefab does not.
         source
-            .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new_runtime()))
+            .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
             .unwrap();
         assert_eq!(
             source
@@ -513,6 +516,9 @@ async fn fixture_with_prefab(register_prefab: bool) -> (tempfile::TempDir, Deskt
         .await
         .unwrap();
     assert_eq!(repository.catalog().project_id, project);
+    let catalog = repository.catalog().clone();
+    drop(repository);
+    current_project::initialize_current(&root, catalog).await;
     let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
         .await
         .unwrap();
@@ -599,7 +605,7 @@ async fn retained_sidecar(
     assert_eq!(BlobId::for_bytes(&bytes), source.digest);
     let sidecar: SourceSidecar = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(sidecar.schema_id, "cell.gltf_sidecar");
-    assert_eq!(sidecar.schema_version, 2);
+    assert_eq!(sidecar.schema_version, 1);
     assert_eq!(sidecar.snapshot_digest, record.recipe.snapshot_digest);
     assert!(
         record
@@ -636,13 +642,13 @@ fn assert_two_instances_project_published_resources(
         .filter_map(|component| {
             if let SceneComponentKind::MeshRenderer {
                 model,
-                materials,
+                material_bindings,
                 cast_shadows,
                 receive_shadows,
                 ..
             } = &component.kind
             {
-                Some((model, materials, cast_shadows, receive_shadows))
+                Some((model, material_bindings, cast_shadows, receive_shadows))
             } else {
                 None
             }
@@ -789,6 +795,25 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
                     )
                 })
                 .collect();
+            let exact = cell_project::ProjectDocumentIdentityMap {
+                assets: identities
+                    .iter()
+                    .map(|(old, new)| (*old, new.asset))
+                    .collect(),
+                revisions: record
+                    .references()
+                    .iter()
+                    .filter_map(|reference| {
+                        reference.revision.map(|pin| {
+                            (
+                                (reference.asset, pin),
+                                identities[&reference.asset].revision.unwrap(),
+                            )
+                        })
+                    })
+                    .collect(),
+                ..Default::default()
+            };
             let blocks: Vec<_> = record
                 .blocks
                 .iter()
@@ -811,7 +836,12 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
                 bindings: &bindings,
             };
             let copied = ImportRecordAdapter::new()
-                .prepare_package_document(record_id, &contents[&record_id], &context, &identities)
+                .prepare_package_document_with_identities(
+                    record_id,
+                    &contents[&record_id],
+                    &context,
+                    &exact,
+                )
                 .unwrap();
             let copied = ImportRecord::decode(&copied).unwrap();
             assert_eq!(copied.sources, record.sources);
@@ -1008,8 +1038,8 @@ fn prefab_adapter_resolves_a_formal_document_and_rejects_invalid_context() {
     assert_eq!(document.scene.name, "Imported Prefab");
     assert!(document.scene.components.values().any(|component| matches!(
         &component.kind,
-        SceneComponentKind::MeshRenderer { model: actual, materials, .. }
-            if *actual == model && materials.is_empty()
+        SceneComponentKind::MeshRenderer { model: actual, material_bindings, .. }
+            if *actual == model && material_bindings.is_empty()
     )));
 
     let wrong_kind = ImportDocumentContext {

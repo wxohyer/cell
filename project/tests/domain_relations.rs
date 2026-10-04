@@ -69,7 +69,7 @@ impl Document {
     }
     fn decode(bytes: &[u8]) -> Result<Self, ProjectCommandError> {
         let document: Self = serde_json::from_slice(bytes).map_err(invalid)?;
-        if !matches!(document.schema, 1 | 2)
+        if document.schema != 1
             || document.members.iter().any(String::is_empty)
             || document.members.iter().collect::<BTreeSet<_>>().len() != document.members.len()
             || document
@@ -222,55 +222,27 @@ impl ProjectDomainAdapter for MemberAdapter {
             reverse_diff: Default::default(),
         })
     }
-    fn duplicate_document(
+    fn duplicate_document_with_identities(
         &self,
         _: AssetId,
         _: AssetId,
         bytes: &[u8],
-        mapping: &BTreeMap<AssetId, AssetId>,
+        mapping: &ProjectDocumentIdentityMap,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         let mut document = Document::decode(bytes)?;
         if let Some(reference) = &mut document.reference
-            && let Some(target) = mapping.get(&reference.asset)
+            && mapping.assets.contains_key(&reference.asset)
         {
-            if reference.revision.is_some() {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "pinned copy needs revision mapping",
-                ));
-            }
-            reference.asset = *target;
+            let identity = mapping.remap(ImportAssetIdentity {
+                asset: reference.asset,
+                revision: reference.revision,
+            })?;
+            reference.asset = identity.asset;
+            reference.revision = identity.revision;
         }
         Ok(document.bytes())
     }
-    fn migrate_document(
-        &self,
-        _: AssetId,
-        bytes: &[u8],
-    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
-        let mut document = Document::decode(bytes)?;
-        if document.schema == 2 {
-            return Ok(None);
-        }
-        // The synthetic legacy label can name the member after migration. This
-        // gives the integration test a locally valid conversion whose new cross-
-        // resource target must be checked, independently of the old author image.
-        if let Some(member) = document.note.strip_prefix("legacy-member:") {
-            document
-                .reference
-                .as_mut()
-                .ok_or_else(|| invalid("legacy member alias lacks a descriptor"))?
-                .member = member.to_owned();
-            document.note.clear();
-        }
-        document.schema = 2;
-        Ok(Some(ProjectDomainMigration {
-            from_schema: 1,
-            to_schema: 2,
-            bytes: document.bytes(),
-            identity_map: BTreeMap::new(),
-        }))
-    }
+
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
         Ok(ProjectDomainSchema {
             schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
@@ -278,8 +250,9 @@ impl ProjectDomainAdapter for MemberAdapter {
             operations: vec![],
         })
     }
-    fn query_snapshot(
+    fn query_snapshot_with_project(
         &self,
+        _: db::ProjectId,
         _: AssetId,
         bytes: &[u8],
         revision: u64,
@@ -342,7 +315,6 @@ impl Fixture {
                 "project.domain.edit",
                 "project.domain.commit",
                 "project.checkpoint",
-                "project.migrate",
             ] {
                 catalog
                     .policies
@@ -1121,183 +1093,5 @@ fn external_descriptor_acceptance_cannot_break_an_unchanged_owner() {
             "rejecting acceptance must not overwrite the user's external file"
         );
         assert_eq!(f.saved_document(f.descriptor).members, vec!["a", "b"]);
-    });
-}
-
-#[test]
-fn migration_preparation_validates_the_converted_member_and_preserves_old_images() {
-    pollster::block_on(async {
-        let mut f = Fixture::new().await;
-        let mut legacy = Document::owner(f.descriptor, "a");
-        legacy.note = "legacy-member:missing".into();
-        f.edit(f.owner, legacy.clone()).await;
-        assert_eq!(
-            Document::decode(&f.read(f.owner).await.unwrap().document.bytes).unwrap(),
-            legacy
-        );
-        let before = f.snapshot();
-        let error = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.owner])
-            .await
-            .err()
-            .expect("converted member must be validated before a migration plan is returned");
-        assert_eq!(error.code, ProjectErrorCode::InvalidTarget);
-        f.unchanged(&before);
-        assert_eq!(f.saved_document(f.owner).schema, 1);
-        assert_eq!(
-            Document::decode(&f.session.state().working_copies[&f.owner].bytes).unwrap(),
-            legacy
-        );
-    });
-}
-
-#[test]
-fn migration_apply_rechecks_dependency_content_before_changing_head_or_history() {
-    pollster::block_on(async {
-        let mut f = Fixture::new().await;
-        f.edit(f.owner, Document::owner(f.descriptor, "b")).await;
-        let before = f.snapshot();
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.owner])
-            .await
-            .unwrap();
-        assert_eq!(
-            plan.entries().len(),
-            2,
-            "saved and dirty author images both migrate"
-        );
-        f.unchanged(&before);
-        let blob = f.saved_blob(f.descriptor);
-        let original = f
-            .session
-            .storage()
-            .read(&object_path(blob.blob), &OperationContext::default())
-            .unwrap();
-        f.session
-            .storage()
-            .write_atomic(
-                &object_path(blob.blob),
-                &vec![b'x'; original.len()],
-                &OperationContext::default(),
-            )
-            .unwrap();
-        let result = f.session.apply_domain_migration(plan).await;
-        assert!(
-            !matches!(
-                result.status,
-                ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
-            ),
-            "{result:?}"
-        );
-        f.unchanged(&before);
-        assert!(
-            f.session
-                .storage()
-                .metadata(&path(".cell/domain-migrations/active.json"))
-                .is_err(),
-            "failed pre-publication relation validation must not install a migration intent"
-        );
-        f.session
-            .storage()
-            .write_atomic(
-                &object_path(blob.blob),
-                &original,
-                &OperationContext::default(),
-            )
-            .unwrap();
-        f.read(f.owner).await.unwrap();
-    });
-}
-
-#[test]
-fn successful_migration_preserves_saved_and_dirty_relations_after_read_only_reopen() {
-    pollster::block_on(async {
-        let mut f = Fixture::new().await;
-        f.edit(f.owner, Document::owner(f.descriptor, "b")).await;
-        let before = f.snapshot();
-        assert!(before.history.can_undo);
-        let old_saved = f.session.state().catalog.assets[&f.owner].current_revision;
-        let plan = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.owner])
-            .await
-            .unwrap();
-        assert!(
-            plan.entries().iter().all(|entry| entry.asset == f.owner
-                && entry.from_schema == 1
-                && entry.to_schema == 2)
-        );
-        let checkpoint = plan.checkpoint();
-        f.unchanged(&before);
-        let result = f.session.apply_domain_migration(plan).await;
-        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
-        let intent: serde_json::Value = serde_json::from_slice(
-            &f.session
-                .storage()
-                .read(
-                    &path(".cell/domain-migrations/active.json"),
-                    &OperationContext::default(),
-                )
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            intent["schema"], 2,
-            "old recovery must reject an intent with relation guards"
-        );
-        assert!(
-            intent["relation_objects"]
-                .as_object()
-                .unwrap()
-                .contains_key(&f.saved_blob(f.descriptor).blob.to_string())
-        );
-        assert!(
-            f.session
-                .state()
-                .catalog
-                .checkpoints
-                .contains_key(&checkpoint)
-        );
-        assert_ne!(
-            f.session.state().catalog.assets[&f.owner].current_revision,
-            old_saved
-        );
-        assert!(
-            !f.session.history_state().can_undo,
-            "old-format history remains behind the migration barrier"
-        );
-        assert_eq!(
-            f.saved_document(f.descriptor).schema,
-            1,
-            "migrating the owner does not silently migrate its saved dependency"
-        );
-        let saved = f.saved_document(f.owner);
-        assert_eq!(saved.schema, 2);
-        assert_eq!(saved.reference.unwrap().member, "a");
-        let draft = f.read(f.owner).await.unwrap().document;
-        assert!(draft.dirty);
-        assert_eq!(Document::decode(&draft.bytes).unwrap().schema, 2);
-        assert_eq!(
-            Document::decode(&draft.bytes)
-                .unwrap()
-                .reference
-                .unwrap()
-                .member,
-            "b"
-        );
-        let repeated = f
-            .session
-            .prepare_domain_migration(f.principal.clone(), &[f.owner])
-            .await
-            .unwrap();
-        assert!(repeated.entries().is_empty());
-        assert!(!repeated.needs_migration());
-        let f = f.reopen().await;
-        let reopened = f.snapshot();
-        assert_eq!(f.read(f.owner).await.unwrap().document, draft);
-        assert_eq!(f.saved_document(f.owner).schema, 2);
-        f.unchanged(&reopened);
     });
 }

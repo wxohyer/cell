@@ -136,9 +136,7 @@ pub(crate) fn validate(
     descriptors: &ProjectDomainDescriptors,
 ) -> Result<Check, ProjectCommandError> {
     // The old author format keeps its established single-document interpretation.
-    if scene.schema_version == 1 {
-        return Ok(Check::Complete);
-    }
+
     let mut missing = Vec::new();
     // Parse each verified descriptor once per callback, even when thousands of bindings
     // share it. Project already bounds the aggregate descriptor bytes across callbacks.
@@ -239,41 +237,22 @@ pub(crate) fn validate(
     }
 }
 
-fn remap_material(
-    value: &mut Option<AssetRef>,
-    assets: &BTreeMap<AssetId, AssetId>,
-    identities: Option<&BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
-) -> Result<(), ProjectCommandError> {
-    if let Some(value) = value {
-        crate::package_remap::reference(value, assets, identities)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn remap(
-    scene: &mut SceneDocument,
-    assets: &BTreeMap<AssetId, AssetId>,
-    identities: Option<&BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
-) -> Result<(), ProjectCommandError> {
+/// Definition-local material slot addresses follow their copied definition.
+/// Material AssetRefs have already been rewritten with exact revision identities.
+pub(crate) fn remap_local_sources(scene: &mut SceneDocument, assets: &BTreeMap<AssetId, AssetId>) {
     for component in scene.components.values_mut() {
-        crate::parametric_editing::map_surface(&mut component.kind, |surface| {
-            remap_material(&mut surface.material, assets, identities)
-        })?;
         match &mut component.kind {
             C::MeshRenderer {
                 material_bindings, ..
             } => {
                 for binding in material_bindings {
                     binding.model = assets.get(&binding.model).copied().unwrap_or(binding.model);
-                    remap_material(&mut binding.material, assets, identities)?;
                 }
             }
             C::PrefabInstance {
                 material_bindings, ..
             } => {
                 for binding in material_bindings {
-                    // Definition-local identities only move with their Definition, never with
-                    // this Scene's local entities or an independently copied external Model.
                     if let Some(&definition) = assets.get(&binding.prefab) {
                         let namespace = cell_id::NamespacedIdGenerator::new(*definition.as_raw());
                         binding.prefab = definition;
@@ -283,29 +262,9 @@ pub(crate) fn remap(
                         binding.model =
                             assets.get(&binding.model).copied().unwrap_or(binding.model);
                     }
-                    remap_material(&mut binding.material, assets, identities)?;
                 }
             }
             _ => {}
         }
     }
-    Ok(())
-}
-
-pub(crate) fn identity_map(scene: &SceneDocument) -> BTreeMap<String, String> {
-    let mut identities: Vec<String> = scene
-        .entities
-        .keys()
-        .map(ToString::to_string)
-        .chain(scene.components.keys().map(ToString::to_string))
-        .collect();
-    for component in scene.components.values() {
-        if let Some(curve) = cell_3d::parametric::ParametricCurve::from_component(&component.kind) {
-            identities.extend(curve.point_ids().into_iter().map(|id| id.to_string()));
-        }
-        if let C::PrefabInstance { instance, .. } = component.kind {
-            identities.push(instance.to_string());
-        }
-    }
-    identities.into_iter().map(|id| (id.clone(), id)).collect()
 }

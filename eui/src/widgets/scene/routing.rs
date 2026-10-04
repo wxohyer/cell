@@ -344,6 +344,7 @@ pub(super) fn dispatch_capture_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
+    ctx.set_window_focused(frame.window_focused.unwrap_or(true));
     let semantic_activation = frame.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
@@ -411,6 +412,7 @@ pub(super) fn dispatch_target_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
+    ctx.set_window_focused(frame.window_focused.unwrap_or(true));
     let semantic_activation = frame.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
@@ -466,6 +468,7 @@ pub(super) fn dispatch_bubble_phase(
         frame.focus_visible,
         frame.motion_theme,
     );
+    ctx.set_window_focused(frame.window_focused.unwrap_or(true));
     let semantic_activation = frame.semantic_activation_target == Some(widget.id());
     ctx.set_activation_context(
         widget.activation_focus_policy() == crate::ActivationFocusPolicy::Preserve
@@ -494,6 +497,8 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
         UiEventKind::Pointer(pointer) => pointer.position -= translation,
         UiEventKind::Wheel(wheel) => wheel.position -= translation,
         UiEventKind::FocusNavigation(_)
+        | UiEventKind::KeyState { .. }
+        | UiEventKind::Modifiers(_)
         | UiEventKind::Key(_)
         | UiEventKind::Text(_)
         | UiEventKind::Ime(_)

@@ -18,7 +18,7 @@ pub struct BlueprintDocument {
 }
 
 pub struct BlueprintToolbarState<'a> {
-    // Compatibility snapshot for existing Host integrations. The document has
+    // Current Host toolbar presentation state. The document has
     // no local toolbar; all command presentation belongs to the window TitleBar.
     pub active: bool,
     pub ready: bool,

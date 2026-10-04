@@ -25,7 +25,7 @@ use crate::{
     project_browser_snapshot_from_resource_state, project_explorer_snapshot_from_resource_state,
 };
 
-const INDEX_DATABASE: &str = "cell-editor-project-index-v1";
+const INDEX_DATABASE: &str = "cell-baseline-1-project-index";
 const INDEX_PATH: &str = "projects/index.json";
 const INDEX_SCHEMA_VERSION: u32 = 1;
 const MANIFEST_PATH: &str = "project.json";
@@ -667,90 +667,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 })
         })
     }
-    fn prepare_domain_migration(
-        &self,
-        assets: Vec<db::AssetId>,
-        label: String,
-        expected_revision: ProjectRevision,
-    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedDomainMigration> {
-        Box::pin(async move {
-            crate::prepared_migration::validate_label(&label)?;
-            let resource = self
-                .writable_resource()
-                .map_err(|e| web_port_error("prepare domain migration", e))?;
-            if resource.revision() != expected_revision
-                || self.generation.has_external_generation(resource.revision())
-            {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    "prepare domain migration",
-                    "migration revision or external generation changed",
-                ));
-            }
-            let mut plan = resource
-                .prepare_domain_migration(self.principal.clone(), &assets)
-                .await
-                .map_err(|e| {
-                    ProjectSessionPortError::from_command(
-                        "prepare domain migration",
-                        e.code,
-                        e.message,
-                    )
-                })?;
-            if self.generation.has_external_generation(resource.revision()) {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::ExternalConflict,
-                    "prepare domain migration",
-                    "external generation changed during preparation",
-                ));
-            }
-            plan.label = label;
-            Ok(crate::ProjectPreparedDomainMigration::local(
-                plan,
-                self.migration_binding.clone(),
-            ))
-        })
-    }
-    fn apply_domain_migration(
-        &self,
-        prepared: crate::ProjectPreparedDomainMigration,
-    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
-        Box::pin(async move {
-            let plan = prepared.into_local(&self.migration_binding)?;
-            if plan.principal != self.principal {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::PermissionDenied,
-                    "apply domain migration",
-                    "migration principal differs from this session",
-                ));
-            }
-            let mut resource = self
-                .writable_resource()
-                .map_err(|e| web_port_error("apply domain migration", e))?;
-            if self.generation.has_external_generation(resource.revision()) {
-                return Err(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::ExternalConflict,
-                    "apply domain migration",
-                    "external generation changed",
-                ));
-            }
-            resource.begin_write();
-            let mut result = resource.apply_domain_migration(plan).await;
-            resource.finish();
-            if result.status == ProjectCommandStatus::Applied {
-                if let Err(error) = self.generation.publish(result.revision) {
-                    result.diagnostics.push(crate::ProjectDiagnostic::new(
-                        crate::ProjectErrorCode::OperationFailed,
-                        format!(
-                            "project generation notification failed: {}",
-                            js_message(error)
-                        ),
-                    ));
-                }
-            }
-            Ok(result)
-        })
-    }
+
     fn prepare_command(
         &self,
         command: ProjectCommand,
@@ -941,6 +858,7 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 struct StoredWebProjectIndex {
+    format_generation: String,
     schema_version: u32,
     projects: BTreeMap<ProjectId, WebProjectRecord>,
     /// Imported projects are staged in a separate database before index publication.
@@ -1008,7 +926,9 @@ impl WebProjectIndex {
         {
             Ok(bytes) => {
                 let index: StoredWebProjectIndex = serde_json::from_slice(&bytes)?;
-                if index.schema_version != INDEX_SCHEMA_VERSION {
+                if index.format_generation != db::CELL_FORMAT_GENERATION
+                    || index.schema_version != INDEX_SCHEMA_VERSION
+                {
                     return Err(WebProjectError::UnsupportedIndexSchema {
                         expected: INDEX_SCHEMA_VERSION,
                         actual: index.schema_version,
@@ -1017,6 +937,7 @@ impl WebProjectIndex {
                 Ok(index)
             }
             Err(StorageError::NotFound(_)) => Ok(StoredWebProjectIndex {
+                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
                 schema_version: INDEX_SCHEMA_VERSION,
                 projects: BTreeMap::new(),
                 databases: BTreeMap::new(),
@@ -1041,7 +962,6 @@ pub struct WebProjectSession {
     principal: PrincipalContext,
     resource: crate::web_resource_cell::WebResourceCell,
     command_ids: RefCell<SystemIdGenerator>,
-    migration_binding: std::sync::Arc<()>,
     generation: WebProjectGenerationChannel,
     _lease: Option<WebProjectWriteLease>,
 }
@@ -1136,7 +1056,6 @@ impl WebProjectSession {
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
-            migration_binding: std::sync::Arc::new(()),
             generation,
             _lease: Some(lease),
         })
@@ -1147,10 +1066,39 @@ impl WebProjectSession {
         access_mode: ProjectAccessMode,
         database: &str,
     ) -> Result<Self, WebProjectError> {
+        let preflight_storage = WebHybridStorage::open(database).await?;
+        let before_manifest = preflight_storage
+            .read_async(&manifest_path()?, &OperationContext::default())
+            .await?;
+        let manifest: ProjectManifest = serde_json::from_slice(&before_manifest)?;
+        manifest.validate()?;
+        crate::managed::preflight(&preflight_storage)
+            .await
+            .map_err(ProjectResourceSessionError::from)?;
+        let head_path = VirtualPath::new(
+            StorageScheme::Project,
+            crate::publication::PROJECT_HEAD_PATH,
+        )?;
+        let before_head = preflight_storage
+            .read_async(&head_path, &OperationContext::default())
+            .await?;
         let lease = match access_mode {
             ProjectAccessMode::ReadOnly => None,
             ProjectAccessMode::Writable => Some(WebProjectWriteLease::acquire(project).await?),
         };
+        if preflight_storage
+            .read_async(&manifest_path()?, &OperationContext::default())
+            .await?
+            != before_manifest
+            || preflight_storage
+                .read_async(&head_path, &OperationContext::default())
+                .await?
+                != before_head
+        {
+            return Err(WebProjectError::Browser(
+                "project changed while acquiring writer lease".into(),
+            ));
+        }
         Self::open_with_lease(project, access_mode, database, lease).await
     }
 
@@ -1165,13 +1113,10 @@ impl WebProjectSession {
             .read_async(&manifest_path()?, &OperationContext::default())
             .await?;
         let mut manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
-        if manifest.format_version == 1 && access_mode == ProjectAccessMode::Writable {
-            let mut validation = manifest.clone();
-            validation.format_version = db::PROJECT_FORMAT_VERSION;
-            validation.validate()?;
-        } else {
-            manifest.validate()?;
-        }
+        manifest.validate()?;
+        crate::managed::preflight(&storage)
+            .await
+            .map_err(ProjectResourceSessionError::from)?;
         if manifest.project_id != project {
             return Err(WebProjectError::ProjectIdentityMismatch {
                 requested: project,
@@ -1204,7 +1149,6 @@ impl WebProjectSession {
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
-            migration_binding: std::sync::Arc::new(()),
             generation,
             _lease: lease,
         })
@@ -1451,7 +1395,7 @@ impl WebProjectSessionRegistry {
             .await
             .map_err(|error| store_error(error.into()))?;
         let unique: ProjectCommandId = SystemIdGenerator.generate();
-        let database = format!("cell-project-import-{project}-{unique}");
+        let database = format!("cell-baseline-1-project-import-{project}-{unique}");
         let storage = WebHybridStorage::open(&database)
             .await
             .map_err(|error| store_error(error.into()))?;
@@ -1570,7 +1514,7 @@ impl WebProjectSessionRegistry {
 }
 
 fn project_database_name(project: ProjectId) -> String {
-    format!("cell-project-{project}")
+    format!("cell-baseline-1-project-{project}")
 }
 
 /// Best effort cleanup of an attempt-owned, never-registered database. Remove individual

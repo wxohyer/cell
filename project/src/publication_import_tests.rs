@@ -38,7 +38,7 @@ fn imported_blocks_stay_out_of_atomic_batch_and_all_reads_are_bounded() {
             .await
             .unwrap();
         let journal = p.journal(prepared.0).await.unwrap();
-        assert_eq!(journal.schema_version, 3);
+        assert_eq!(journal.schema_version, 1);
         for hash in blocks.keys() {
             assert!(
                 p.optional(&resource_object_path(*hash).unwrap())
@@ -236,19 +236,19 @@ fn import_installation_does_not_overwrite_external_content_or_publish_damaged_bl
 }
 
 #[test]
-fn imported_object_journal_rejects_noncanonical_targets_and_reads_legacy_schema_two() {
+fn imported_object_journal_rejects_noncanonical_targets_and_reads_current_schema_one() {
     pollster::block_on(async {
         let p = ProjectPublisher::new(MemoryStorage::default());
         let mut ids = SequenceIdGenerator::default();
         let base = initial(&p, &mut ids).await;
-        let legacy = p.journal(base.commit_id).await.unwrap();
-        assert_eq!(legacy.schema_version, 2);
+        let current = p.journal(base.commit_id).await.unwrap();
+        assert_eq!(current.schema_version, 1);
         assert!(
-            !String::from_utf8(serde_json::to_vec(&legacy).unwrap())
+            !String::from_utf8(serde_json::to_vec(&current).unwrap())
                 .unwrap()
                 .contains("immutable_bytes")
         );
-        p.validate_journal(&legacy).unwrap();
+        p.validate_journal(&current).unwrap();
         let blocks = staged_blocks(&p, 1, 64).await;
         let prepared = p
             .prepare_checked_with_objects(

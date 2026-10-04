@@ -11,7 +11,6 @@ mod desktop_startup;
 mod diff;
 mod domain;
 mod domain_extraction;
-mod domain_migration;
 mod domain_query;
 mod domain_relations;
 mod error;
@@ -46,7 +45,6 @@ pub use package_source_read::{ProjectSavedAuthorDocument, ProjectSavedAuthorDocu
 mod resource_read;
 #[cfg(feature = "memory-first-authoring")]
 pub mod session_autosave;
-#[cfg(feature = "memory-first-authoring")]
 pub mod session_recovery;
 pub use resource_package::{
     RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
@@ -64,9 +62,7 @@ pub use lifecycle::{
     ProjectLifecycleCommand, ProjectLifecycleCommands, ProjectLifecycleOutcome,
     ProjectLifecycleRequest, ProjectLifecycleResult,
 };
-mod prepared_migration;
 mod transaction;
-pub use prepared_migration::{ProjectDomainMigrationPreview, ProjectPreparedDomainMigration};
 mod user_state_writer;
 #[cfg(target_arch = "wasm32")]
 mod web_external;
@@ -90,7 +86,7 @@ pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
-    ProjectDomainAssetReference, ProjectDomainMigration,
+    ProjectDomainAssetReference,
 };
 pub use domain_extraction::*;
 pub use domain_query::{
@@ -113,11 +109,11 @@ pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExt
 pub use history::ProjectSessionSaveResult;
 pub use history::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
-    ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, PROJECT_SETTINGS_EPOCH, ProjectAssetPage,
-    ProjectAssetQuery, ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor,
-    ProjectEditSessionId, ProjectResourceSession, ProjectResourceSessionError,
-    ProjectSessionAuthorImage, ProjectSessionEditRequest, ProjectSessionEditResult,
-    ProjectSessionEditStatus, ProjectSettingsQuery, ProjectSettingsView,
+    ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
+    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
+    ProjectResourceSession, ProjectResourceSessionError, ProjectSessionAuthorImage,
+    ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
+    ProjectSettingsQuery, ProjectSettingsView,
 };
 pub use identity::ProjectEntryRef;
 pub use import_graph::{
@@ -157,10 +153,7 @@ pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,
 };
-pub use staging::{
-    PreparedProjectCommit, ProjectCommitError, ProjectCommitId, ProjectCommitPhase,
-    ProjectCommitPlan, ProjectRecoveryReport, ProjectStaging,
-};
+pub use staging::{ProjectCommitError, ProjectCommitId, ProjectCommitPlan, ProjectRecoveryReport};
 pub(crate) use staging::{
     commit_resource_state, initialize_resource_state, recover_resource_state,
 };
@@ -206,8 +199,6 @@ pub use external_plan::{
 };
 
 pub use prepared::{PreparedProjectCommand, ProjectCommandPreview, ProjectPreparedCommand};
-
-pub use domain_migration::{DomainMigrationEntry, ProjectDomainMigrationPlan};
 
 pub mod task_host;
 

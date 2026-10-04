@@ -1,6 +1,6 @@
 //! Resolve user requests against implemented features and a consumer's admitted limits.
 use super::{
-    ShadingMode as LegacyShading, ShadingSettings, StaticRenderError, StaticSceneRenderer,
+    ShadingMode as RendererShading, ShadingSettings, StaticRenderError, StaticSceneRenderer,
     StaticSceneView, StudioEnvironment,
 };
 use cell_3d::display::*;
@@ -59,28 +59,6 @@ pub struct ResolvedRenderPlan {
     pub reasons: Vec<RenderPolicyReason>,
 }
 impl ResolvedRenderPlan {
-    /// Preserve existing view choices during staged migration. Studio IBL remains opt-in.
-    pub fn legacy_request(
-        settings: ShadingSettings,
-        studio: Option<StudioEnvironment>,
-        purpose: ViewPurpose,
-    ) -> DisplayRequest {
-        let mut request = DisplayRequest::preset(DisplayPreset::EditPreview, purpose);
-        (request.shading, request.lighting) = match settings.mode {
-            LegacyShading::FlatColor => (ShadingMode::FlatColor, LightingSource::None),
-            LegacyShading::BaseColor => (ShadingMode::UnlitTextured, LightingSource::None),
-            LegacyShading::Scene => (ShadingMode::SceneLit, LightingSource::Scene),
-            LegacyShading::MaterialPreview => (ShadingMode::SceneLit, LightingSource::StudioLights),
-        };
-        request.shadows = false;
-        request.studio_ibl = studio.is_some();
-        request.environment_background = studio.is_some_and(|s| s.background);
-        request.environment_intensity = studio.map_or(1., |s| s.intensity);
-        request.environment_rotation_radians = studio.map_or(0., |s| s.rotation_radians);
-        request.exposure = settings.exposure;
-        request.tone_mapping = settings.tone_mapping;
-        request
-    }
     pub fn resolve(
         request: DisplayRequest,
         caps: RenderPolicyCapabilities,
@@ -200,10 +178,12 @@ impl ResolvedRenderPlan {
             return Err(StaticRenderError::NonFinite);
         }
         let mode = match (self.actual.shading, self.actual.lighting) {
-            (ShadingMode::FlatColor, _) => LegacyShading::FlatColor,
-            (ShadingMode::SceneLit, LightingSource::StudioLights) => LegacyShading::MaterialPreview,
-            (ShadingMode::SceneLit, _) => LegacyShading::Scene,
-            _ => LegacyShading::BaseColor,
+            (ShadingMode::FlatColor, _) => RendererShading::FlatColor,
+            (ShadingMode::SceneLit, LightingSource::StudioLights) => {
+                RendererShading::MaterialPreview
+            }
+            (ShadingMode::SceneLit, _) => RendererShading::Scene,
+            _ => RendererShading::BaseColor,
         };
         let studio = self.actual.studio_ibl.then_some(StudioEnvironment {
             intensity: self.actual.environment_intensity,
@@ -249,26 +229,28 @@ impl ResolvedRenderPlan {
 mod tests {
     use super::*;
     #[test]
-    fn legacy_preview_keeps_direct_lights_and_ibl_independent() {
-        for (mode, expected) in [
-            (LegacyShading::BaseColor, LightingSource::None),
-            (LegacyShading::Scene, LightingSource::Scene),
-            (LegacyShading::MaterialPreview, LightingSource::StudioLights),
+    fn current_shading_requests_keep_direct_lighting_and_ibl_independent() {
+        for (shading, lighting, ibl) in [
+            (ShadingMode::FlatColor, LightingSource::None, false),
+            (ShadingMode::UnlitTextured, LightingSource::None, false),
+            (ShadingMode::SceneLit, LightingSource::Scene, false),
+            (ShadingMode::SceneLit, LightingSource::StudioLights, false),
+            (ShadingMode::SceneLit, LightingSource::None, true),
         ] {
-            let request = ResolvedRenderPlan::legacy_request(
-                ShadingSettings {
-                    mode,
-                    ..Default::default()
-                },
-                None,
-                ViewPurpose::ModelPreview,
-            );
+            let request = DisplayRequest {
+                shading,
+                lighting,
+                studio_ibl: ibl,
+                shadows: false,
+                tone_mapping: shading == ShadingMode::SceneLit,
+                ..DisplayRequest::preset(DisplayPreset::EditPreview, ViewPurpose::SceneEdit)
+            };
             let plan = ResolvedRenderPlan::resolve(request, Default::default(), Default::default())
                 .unwrap();
-            assert_eq!(plan.actual.lighting, expected);
-            assert!(!plan.actual.studio_ibl);
-            assert!(!plan.actual.shadows);
-            assert_eq!(plan.actual.tone_mapping, mode != LegacyShading::BaseColor);
+            assert_eq!(plan.actual, request);
+            assert_eq!(plan.demand.studio_ibl, ibl);
+            assert_eq!(plan.demand.pbr_maps, shading == ShadingMode::SceneLit);
+            assert!(plan.reasons.is_empty());
         }
     }
     #[test]

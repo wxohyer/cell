@@ -45,7 +45,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             change.apply(&mut candidate).map_err(operation_error)?;
         }
         // Resolve references only after all saved versions exist. Describe dependency changes
-        // explicitly as well: legacy dirty copies may not have a complete dependency index.
+        // explicitly as well: dirty copies can introduce references absent from the saved index.
         let mut reads = std::collections::BTreeSet::new();
         for asset in &dirty {
             let adapter = self.adapter_for(*asset)?;

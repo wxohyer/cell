@@ -136,8 +136,12 @@ impl ApplicationRunSurface {
         let mut shared = self.shared.borrow_mut();
         let Some(live) = shared.as_mut() else { return };
         live.bounds = self.bounds;
-        live.scene_presentation
-            .bind_owner(live.host.scene_host.active_scene());
+        if live
+            .scene_presentation
+            .bind_owner(live.host.scene_host.active_scene())
+        {
+            live.host.scene_host.cancel_camera_navigation();
+        }
         // Containers may arrange an intermediate zero slot before their final
         // positive pass. Outer visibility/input gates cover actual hidden views;
         // this provisional allocation must not retire a mounted driver's focus.
@@ -209,6 +213,11 @@ impl ApplicationRunSurface {
         live.regions = next;
     }
     fn blur(live: &mut LiveApplicationUi) {
+        live.host.scene_host.cancel_camera_navigation();
+        live.scene_presentation.retire_input();
+        Self::blur_ui(live);
+    }
+    fn blur_ui(live: &mut LiveApplicationUi) {
         if let Some(owner) = live.focused.take() {
             let _ = live.host.blur_owner(owner);
         }
@@ -550,16 +559,24 @@ impl Widget for ApplicationRunSurface {
             }),
             _ => region.is_some(),
         };
-        if live.host.scene_host.active_scene().is_some()
+        live.scene_presentation
+            .set_controller_mode(live.host.scene_host.camera_controller_kind());
+        let camera_consumed = live.run.observe().state == RunState::Running
+            && live.host.scene_host.active_scene().is_some()
             && live
                 .scene_presentation
-                .handle_event(ctx, event, hud_hit || self.capture.is_some())
-        {
-            if matches!(&event.kind, UiEventKind::Pointer(p) if p.kind == PointerEventKind::Down) {
-                Self::blur(live);
+                .handle_event(ctx, event, hud_hit || self.capture.is_some());
+        let navigation = live.scene_presentation.take_navigation();
+        if let Err(error) = live.host.scene_host.camera_navigation(navigation) {
+            self.diagnostic = Some(error.to_string());
+        }
+        if camera_consumed {
+            if matches!(&event.kind,UiEventKind::Pointer(p) if p.kind==PointerEventKind::Down) {
+                Self::blur_ui(live);
                 ctx.request_focus();
             }
             self.dirty = true;
+            ctx.request_paint();
             return;
         }
         if live.run.observe().state != RunState::Running {
@@ -742,10 +759,9 @@ mod tests {
         let mut root = ui_editor::layout_document::UiLayoutNode::new("TextInput");
         root.text = "initial".into();
         let node = root.id;
-        let document =
-            ui_editor::layout_document::LayoutDocument::new_behavior_document("Run", root);
+        let document = ui_editor::layout_document::LayoutDocument::new("Run", root);
         let bytes = Arc::new(
-            ui_editor::UiProjectAdapter::behavior_authoring()
+            ui_editor::UiProjectAdapter::new()
                 .encode_layout(&document)
                 .unwrap(),
         );

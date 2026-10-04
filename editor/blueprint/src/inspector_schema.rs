@@ -709,18 +709,17 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                     }),
             ),
             P::Local(_) => {
-                if let crate::GraphTarget::Definition { definition, graph } = ctx.graph {
-                    if let Some(g) = d.graphs.iter().find(|g| g.id == graph) {
-                        result.extend(g.locals.iter().map(|v| ReferenceChoice {
-                            label: v.name.clone(),
-                            value: V::Reference(Box::new(crate::local_authoring::local_ref(
-                                ctx.document,
-                                definition,
-                                graph,
-                                v.id,
-                            ))),
-                        }));
-                    }
+                let crate::GraphTarget::Definition { definition, graph } = ctx.graph;
+                if let Some(g) = d.graphs.iter().find(|g| g.id == graph) {
+                    result.extend(g.locals.iter().map(|v| ReferenceChoice {
+                        label: v.name.clone(),
+                        value: V::Reference(Box::new(crate::local_authoring::local_ref(
+                            ctx.document,
+                            definition,
+                            graph,
+                            v.id,
+                        ))),
+                    }));
                 }
             }
             P::Variable(_) => result.extend(d.variables.iter().map(|v| ReferenceChoice {
@@ -748,7 +747,6 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                             v.graph
                                 == match ctx.graph {
                                     crate::GraphTarget::Definition { graph, .. } => Some(graph),
-                                    _ => None,
                                 }
                         }
                         _ => false,
@@ -759,9 +757,7 @@ pub fn choices(node: &BlueprintNode, field: Field, ctx: &InspectorContext) -> Ve
                     }),
             ),
             P::Parameter(_) => {
-                let crate::GraphTarget::Definition { graph, .. } = ctx.graph else {
-                    return result;
-                };
+                let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
                 for h in d.handlers.iter().filter(|h| h.graph == graph) {
                     if let Some(event) = d.events.iter().find(|e| e.id == h.event) {
                         for p in &event.parameters {
@@ -861,17 +857,13 @@ pub fn field_value(
                 return Some(
                     local
                         .and_then(|id| {
-                            if let crate::GraphTarget::Definition { definition, graph } = ctx.graph
-                            {
-                                Some(V::Reference(Box::new(crate::local_authoring::local_ref(
-                                    ctx.document,
-                                    definition,
-                                    graph,
-                                    id,
-                                ))))
-                            } else {
-                                None
-                            }
+                            let crate::GraphTarget::Definition { definition, graph } = ctx.graph;
+                            Some(V::Reference(Box::new(crate::local_authoring::local_ref(
+                                ctx.document,
+                                definition,
+                                graph,
+                                id,
+                            ))))
                         })
                         .unwrap_or(V::Null),
                 );

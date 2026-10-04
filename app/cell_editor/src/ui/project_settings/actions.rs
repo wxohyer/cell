@@ -114,9 +114,6 @@ impl CellEditor {
             if action.source == ids.save {
                 self.hide_settings_confirmation();
                 match intent {
-                    ConfirmIntent::Upgrade => {
-                        self.dispatch_settings_write(SettingsWrite::Upgrade, None, None)
-                    }
                     ConfirmIntent::Reload => {
                         self.discard_settings_draft();
                         self.query_settings_again();
@@ -268,16 +265,6 @@ impl CellEditor {
             } else {
                 self.refresh_settings_from_file();
             }
-        } else if action.source == ids.upgrade {
-            if self.project_controller.has_project_write_access()
-                && self
-                    .project_settings
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|s| s.settings.requires_upgrade)
-            {
-                self.show_settings_confirmation(ConfirmIntent::Upgrade);
-            }
         } else if action.source == ids.clear {
             if self.settings_fields_editable()
                 && let Some(draft) = self.project_settings.draft.as_mut()
@@ -321,7 +308,6 @@ impl CellEditor {
         }
         if let Some(snapshot) = &self.project_settings.snapshot
             && snapshot.settings.external_settings.is_some()
-            && !snapshot.settings.requires_upgrade
         {
             self.dispatch_settings_write(
                 SettingsWrite::Refresh {

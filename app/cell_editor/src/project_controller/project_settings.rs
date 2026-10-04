@@ -13,7 +13,6 @@ pub(crate) enum SettingsWrite {
     Refresh {
         manifest: db::BlobId,
     },
-    Upgrade,
 }
 
 impl ProjectController {
@@ -72,7 +71,6 @@ impl ProjectController {
                 },
                 "载入项目文件设置",
             ),
-            SettingsWrite::Upgrade => (ProjectCommand::UpgradeProjectSettings, "升级项目设置格式"),
         };
         let label = label.to_owned();
         let pending = format!("{label}…");

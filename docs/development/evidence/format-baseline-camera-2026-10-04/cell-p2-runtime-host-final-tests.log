@@ -1,0 +1,63 @@
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui)
+   Compiling eui_components v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_components)
+   Compiling render v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/render)
+   Compiling editor_ui_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/shared)
+   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/editor/ui)
+   Compiling eui_project v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_project)
+   Compiling ui_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/ui)
+   Compiling resource_browser v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/resource_browser)
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/eui_winit)
+   Compiling effect_render_shared v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/effect_runtime)
+   Compiling scene_view v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene_view)
+   Compiling blueprint_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/blueprint)
+   Compiling scene_editor_frontend v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/scene)
+   Compiling asset_preview v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/frontend/asset_preview)
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/format-baseline/Cell/app/cell_editor)
+warning: unused import: `scene_editor_frontend::scene_execution`
+  --> app/cell_editor/src/lib.rs:65:5
+   |
+65 | use scene_editor_frontend::scene_execution;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `scene_editor_frontend::scene_execution_view`
+  --> app/cell_editor/src/lib.rs:66:5
+   |
+66 | use scene_editor_frontend::scene_execution_view;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `owner` is never used
+  --> app/cell_editor/src/run_compile.rs:95:4
+   |
+95 | fn owner(
+   |    ^^^^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: `cell_editor` (lib test) generated 3 warnings (run `cargo fix --lib -p cell_editor --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.89s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-723f2a8e92246932)
+
+running 18 tests
+test runtime_scene_host::tests::aggregate_effect_budget_applies_to_composed_scene_not_each_child ... ok
+test runtime_scene_host::tests::combining_runtime_prefab_rejects_total_light_budget_before_mutating_projection ... ok
+test runtime_scene_host::tests::direct_symbolic_camera_pose_analysis_checks_full_owner_entity_and_object_kind ... ok
+test runtime_scene_host::tests::camera_pose_preflight_reports_direct_write_conflict_before_runtime_start_and_allows_disabled_controller ... ok
+test runtime_scene_host::tests::effect_identity_uses_full_owner_generation_and_never_reuses_retired_ids ... ok
+test runtime_scene_host::tests::dynamic_prefab_uses_view_namespace_and_retirement_removes_every_composed_entity ... ok
+test runtime_scene_host::tests::explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_scene_owner ... ok
+test runtime_scene_host::tests::failed_or_cancelled_preparation_completes_plan_without_replacing_current_scene ... ok
+test runtime_scene_host::tests::live_transform_read_modify_set_preserves_other_components_and_author_state ... ok
+test runtime_scene_host::tests::frozen_source_pool_bounds_distinct_snapshots_and_counts_shared_source_once ... ok
+test runtime_scene_host::tests::namespace_composition_preserves_light_cloud_bounds_and_rejects_nested_aliases ... ok
+test runtime_scene_host::tests::malformed_provenance_block_hash_and_late_preparation_cannot_enter_runtime ... ok
+test runtime_scene_host::tests::navigation_work_belongs_to_application_and_detach_does_not_cancel_preparation ... ok
+test runtime_scene_host::tests::query_static_prefab_returns_only_public_owner_and_rejects_foreign_component ... ok
+test runtime_scene_host::tests::real_project_two_static_prefab_owners_isolate_trs_active_and_preserve_author_history ... ok
+test runtime_scene_host::tests::source_allocation_budget_charges_distinct_ram_and_keeps_shared_pins ... ok
+test runtime_scene_host::tests::rejecting_debug_effect_cancels_only_its_exact_external_preparation ... ok
+test runtime_scene_host::tests::static_prefab_destroy_is_queued_once_and_retires_only_its_runtime_namespace ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 710 filtered out; finished in 6.99s
+

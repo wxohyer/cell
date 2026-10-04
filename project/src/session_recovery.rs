@@ -8,7 +8,7 @@ use crate::{
     ProjectWorkingCopy,
 };
 
-const MAGIC: &[u8; 8] = b"CELLREC1";
+const MAGIC: &[u8; 8] = b"CELLRCB1";
 pub const MAX_RECOVERY_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RECOVERY_LOG_BYTES: usize = 64 * 1024 * 1024;
 
@@ -45,6 +45,8 @@ pub(crate) async fn discard_published_segments<S: AsyncStorage>(
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryHeader {
+    pub format_generation: String,
+    pub schema_version: u32,
     pub project: ProjectId,
     pub base_head: BlobId,
     pub session: ProjectEditSessionId,
@@ -437,6 +439,11 @@ impl RecoveryLog {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, RecoveryLogError> {
+        if self.header.format_generation != db::CELL_FORMAT_GENERATION
+            || self.header.schema_version != 1
+        {
+            return Err(RecoveryLogError::Corrupt);
+        }
         let mut bytes = Vec::with_capacity(self.encoded_len);
         bytes.extend_from_slice(MAGIC);
         append_record(&mut bytes, &self.header)?;
@@ -454,6 +461,9 @@ impl RecoveryLog {
         }
         let (header, mut offset): (RecoveryHeader, usize) =
             read_record(bytes, MAGIC.len())?.ok_or(RecoveryLogError::Corrupt)?;
+        if header.format_generation != db::CELL_FORMAT_GENERATION || header.schema_version != 1 {
+            return Err(RecoveryLogError::Corrupt);
+        }
         let mut log = Self::new(header);
         while offset < bytes.len() {
             match read_record::<RecoveryFrame>(bytes, offset)? {
@@ -627,6 +637,8 @@ mod tests {
         assert_eq!(patch.apply(Some(&old)).unwrap(), Some(new.clone()));
         assert_eq!(patch.apply(None), Err(RecoveryLogError::Precondition));
         let header = RecoveryHeader {
+            format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+            schema_version: 1,
             project: cell_id::SystemIdGenerator.generate(),
             base_head: BlobId::for_bytes(b"published"),
             session: cell_id::SystemIdGenerator.generate(),
@@ -683,6 +695,8 @@ mod tests {
     fn persists_only_explicit_batches() {
         pollster::block_on(async {
             let header = RecoveryHeader {
+                format_generation: db::CELL_FORMAT_GENERATION.to_owned(),
+                schema_version: 1,
                 project: cell_id::SystemIdGenerator.generate(),
                 base_head: BlobId::for_bytes(b"published"),
                 session: cell_id::SystemIdGenerator.generate(),
@@ -712,4 +726,47 @@ mod tests {
             assert_eq!(RecoveryLog::decode(&bytes).unwrap().log, log);
         });
     }
+}
+
+/// Validate every current recovery segment before acquiring a write lease.
+pub(crate) async fn preflight<S: AsyncStorage>(storage: &S) -> Result<(), RecoveryLogError> {
+    let mut queue = vec![VirtualPath::new(
+        cell_storage::StorageScheme::Project,
+        ".cell/recovery",
+    )?];
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    while let Some(root) = queue.pop() {
+        let entries = match storage.list_async(&root).await {
+            Ok(e) => e,
+            Err(StorageError::NotFound(_)) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            files += 1;
+            if files > 2048 {
+                return Err(RecoveryLogError::Budget);
+            }
+            if entry.is_directory {
+                queue.push(entry.path);
+                continue;
+            }
+            if !entry.path.path().ends_with(".rec") {
+                continue;
+            }
+            let meta = storage.metadata_async(&entry.path).await?;
+            bytes = bytes
+                .checked_add(meta.len)
+                .ok_or(RecoveryLogError::Budget)?;
+            if bytes > MAX_RECOVERY_LOG_BYTES as u64 {
+                return Err(RecoveryLogError::Budget);
+            }
+            RecoveryLog::decode(
+                &storage
+                    .read_async(&entry.path, &OperationContext::default())
+                    .await?,
+            )?;
+        }
+    }
+    Ok(())
 }

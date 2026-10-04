@@ -1,6 +1,6 @@
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_storage::{MemoryStorage, Storage};
+use cell_storage::MemoryStorage;
 use db::{AssetId, AssetKind, AssetPath, AssetRecord, HistoryLimits, ResourceCatalog};
 
 struct Fixture<S> {
@@ -12,7 +12,7 @@ struct Fixture<S> {
 }
 
 impl<S: AsyncStorage> Fixture<S> {
-    async fn new(storage: S, legacy: bool) -> Self {
+    async fn new(storage: S, _unused: bool) -> Self {
         let mut ids = SequenceIdGenerator::new(73_000_000);
         let project = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
@@ -55,7 +55,7 @@ impl<S: AsyncStorage> Fixture<S> {
             serde_json::json!({"enabled": true, "value": "keep"}),
         );
         let path = VirtualPath::new(StorageScheme::Project, MANIFEST_PATH).unwrap();
-        if !legacy {
+        {
             storage
                 .write_atomic_async(
                     &path,
@@ -74,17 +74,7 @@ impl<S: AsyncStorage> Fixture<S> {
         )
         .await
         .unwrap();
-        if legacy {
-            session
-                .storage()
-                .write_atomic_async(
-                    &path,
-                    &serde_json::to_vec_pretty(&manifest).unwrap(),
-                    &OperationContext::default(),
-                )
-                .await
-                .unwrap();
-        }
+
         session
             .register_entrypoint_policy(crate::ProjectEntrypointPolicy {
                 role: "main".into(),
@@ -154,7 +144,7 @@ fn settings_and_main_are_one_reversible_publication_and_invalid_main_changes_not
     pollster::block_on(async {
         let mut f = Fixture::new(MemoryStorage::default(), false).await;
         let initial = f.view().await;
-        assert!(!initial.requires_upgrade);
+
         let mut settings = initial.settings.clone();
         settings.name = "Engine".into();
         settings.author = "Cell".into();
@@ -423,67 +413,6 @@ fn settings_require_asset_view_for_accepted_external_and_unchanged_main() {
             !result.diagnostics[0]
                 .message
                 .contains(&external.blueprint.to_string())
-        );
-    });
-}
-
-#[test]
-fn old_projects_require_an_explicit_barrier_and_keep_the_session_entrypoint() {
-    pollster::block_on(async {
-        let mut f = Fixture::new(MemoryStorage::default(), true).await;
-        assert_eq!(
-            f.execute(ProjectCommand::SetEntrypoint {
-                role: "main".into(),
-                asset: Some(f.blueprint)
-            })
-            .await
-            .status,
-            ProjectCommandStatus::Applied
-        );
-        let view = f.view().await;
-        assert!(view.requires_upgrade);
-        let legacy_hash = view.manifest_hash;
-        let mut new_settings = view.settings.clone();
-        new_settings.author = "new".into();
-        assert_eq!(
-            f.execute(ProjectCommand::UpdateProjectSettings {
-                settings: new_settings,
-                expected_manifest: view.manifest_hash
-            })
-            .await
-            .status,
-            ProjectCommandStatus::Conflict
-        );
-        let before = f.session.revision();
-        let result = f.execute(ProjectCommand::UpgradeProjectSettings).await;
-        assert_eq!(
-            result.status,
-            ProjectCommandStatus::Applied,
-            "{:?}",
-            result.diagnostics
-        );
-        assert_eq!(
-            result.revision.value(),
-            before.value() + 2,
-            "existing migration barrier and final publication"
-        );
-        let view = f.view().await;
-        assert!(!view.requires_upgrade);
-        assert!(view.external_settings.is_none());
-        assert_eq!(view.settings.main, Some(f.blueprint));
-        assert_eq!(f.manifest().await.settings().main, Some(f.blueprint));
-        assert!(
-            f.session
-                .storage()
-                .metadata(
-                    &VirtualPath::new(
-                        StorageScheme::Project,
-                        format!(".cell/domain-migrations/objects/{}", legacy_hash.hex())
-                    )
-                    .unwrap()
-                )
-                .is_ok(),
-            "explicit upgrade preserves the original manifest backup"
         );
     });
 }

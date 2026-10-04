@@ -8,7 +8,6 @@ use db::AssetId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SCENE_EFFECTS_SCHEMA_VERSION: u32 = 4;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EffectComponent {
@@ -163,22 +162,9 @@ impl EffectComponent {
     }
 }
 impl SceneDocument {
-    pub fn migrate_effects(&self) -> Result<Option<Self>, SceneDocumentError> {
-        self.validate()?;
-        if self.schema_version >= SCENE_EFFECTS_SCHEMA_VERSION {
-            return Ok(None);
-        }
-        let mut result = self.migrate_runtime()?.unwrap_or_else(|| self.clone());
-        result.schema_version = SCENE_EFFECTS_SCHEMA_VERSION;
-        result.validate()?;
-        Ok(Some(result))
-    }
     pub(crate) fn validate_effects(&self) -> Result<(), SceneDocumentError> {
         for component in self.components.values() {
             if let SceneComponentKind::Effect(effect) = &component.kind {
-                if self.schema_version < SCENE_EFFECTS_SCHEMA_VERSION {
-                    return Err(SceneDocumentError::InvalidEffect);
-                }
                 effect.validate()?;
             }
         }

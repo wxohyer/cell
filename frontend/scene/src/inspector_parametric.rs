@@ -138,6 +138,10 @@ pub struct ParametricControls {
     editable_enabled: bool,
 }
 impl ParametricControls {
+    pub fn owns_parameter_edit(&self, source: WidgetId) -> bool {
+        self.numbers.values().any(|n| n.id == source) || source == self.color.0
+    }
+
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
         let id = |name: &str| {
             output.id(name).ok_or_else(|| DeclarativeError::Build {

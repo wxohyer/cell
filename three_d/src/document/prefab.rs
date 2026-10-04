@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrefabDocument {
-    pub format: String,
+    pub format_generation: String,
+    pub schema_id: String,
     pub schema_version: u32,
     pub root: SceneEntityId,
     pub scene: SceneDocument,
@@ -41,97 +42,12 @@ impl PrefabDocument {
             },
         );
         Self {
-            format: "cell.prefab".into(),
+            format_generation: crate::FORMAT_GENERATION.into(),
+            schema_id: "cell.prefab".into(),
             schema_version: 1,
             root,
             scene,
         }
-    }
-    pub fn new_light_camera(asset: AssetId, name: impl Into<String>) -> Self {
-        let mut prefab = Self::new(asset, name);
-        prefab.schema_version = super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
-        prefab.scene.schema_version = super::SCENE_LIGHT_CAMERA_SCHEMA_VERSION;
-        prefab
-    }
-    pub fn new_parametric(asset: AssetId, name: impl Into<String>) -> Self {
-        let mut prefab = Self::new_light_camera(asset, name);
-        prefab.schema_version = super::SCENE_PARAMETRIC_SCHEMA_VERSION;
-        prefab.scene.schema_version = super::SCENE_PARAMETRIC_SCHEMA_VERSION;
-        prefab
-    }
-    pub fn migrate_parametric(&self) -> Result<Option<Self>, PrefabDocumentError> {
-        self.validate()?;
-        let Some(scene) = self.scene.migrate_parametric()? else {
-            return Ok(None);
-        };
-        let mut result = self.clone();
-        result.schema_version = scene.schema_version;
-        result.scene = scene;
-        result.validate()?;
-        Ok(Some(result))
-    }
-    pub fn migrate_effects(&self) -> Result<Option<Self>, PrefabDocumentError> {
-        self.validate()?;
-        let Some(scene) = self.scene.migrate_effects()? else {
-            return Ok(None);
-        };
-        let mut result = self.clone();
-        result.schema_version = scene.schema_version;
-        result.scene = scene;
-        result.validate()?;
-        Ok(Some(result))
-    }
-
-    pub fn migrate_runtime(&self) -> Result<Option<Self>, PrefabDocumentError> {
-        self.validate()?;
-        let Some(scene) = self.scene.migrate_runtime()? else {
-            return Ok(None);
-        };
-        let mut upgraded = self.clone();
-        upgraded.schema_version = scene.schema_version;
-        upgraded.scene = scene;
-        upgraded.validate()?;
-        Ok(Some(upgraded))
-    }
-
-    pub fn migrate_gaussian(&self) -> Result<Option<Self>, PrefabDocumentError> {
-        self.validate()?;
-        let Some(scene) = self.scene.migrate_gaussian()? else {
-            return Ok(None);
-        };
-        let mut upgraded = self.clone();
-        upgraded.schema_version = scene.schema_version;
-        upgraded.scene = scene;
-        upgraded.validate()?;
-        Ok(Some(upgraded))
-    }
-
-    /// The nested scene stores one definition; Prefab remains its sole behavior owner.
-    pub fn migrate_behavior(&self) -> Result<Option<Self>, PrefabDocumentError> {
-        self.validate()?;
-        let Some(scene) = self.scene.migrate_behavior()? else {
-            return Ok(None);
-        };
-        let mut upgraded = self.clone();
-        upgraded.schema_version = scene.schema_version;
-        upgraded.scene = scene;
-        upgraded.validate()?;
-        Ok(Some(upgraded))
-    }
-
-    pub fn migrate_reuse(
-        &self,
-        slot: blueprint_definition::BehaviorSlotId,
-    ) -> Result<Option<Self>, PrefabDocumentError> {
-        self.validate()?;
-        let Some(scene) = self.scene.migrate_reuse(slot)? else {
-            return Ok(None);
-        };
-        let mut result = self.clone();
-        result.schema_version = scene.schema_version;
-        result.scene = scene;
-        result.validate()?;
-        Ok(Some(result))
     }
 
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
@@ -142,11 +58,9 @@ impl PrefabDocument {
         self.validate_inner(false)
     }
     fn validate_inner(&self, verify_geometry: bool) -> Result<(), PrefabDocumentError> {
-        if self.format != "cell.prefab"
-            || !matches!(
-                self.schema_version,
-                1..=super::SCENE_PARAMETRIC_SCHEMA_VERSION
-            )
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_id != "cell.prefab"
+            || self.schema_version != super::SCENE_DOCUMENT_SCHEMA_VERSION
             || self.schema_version != self.scene.schema_version
         {
             return Err(PrefabDocumentError::UnsupportedFormat);

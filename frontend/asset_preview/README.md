@@ -50,3 +50,9 @@ entries, so temporarily hidden pixels remain eligible for LRU reuse.
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
 `registration` contributes asset routing descriptors to the Shell.
+
+Derived thumbnail indices and pixel-object headers require `cell-baseline-1`, distinct
+`cell.thumbnail_index` / `cell.thumbnail_object` identities and format version 1.
+The `thumbnails/cell-baseline-1/v1` namespace isolates previous caches. Generator/profile
+versions retain algorithm semantics. Invalid headers are read-only cache misses; warm-hit
+authorization, hash, dependency, capacity and reopen checks still apply.

@@ -57,6 +57,9 @@ input.apply_config(config).expect("应用输入配置");
 
 ```ron
 (
+    format_generation: "cell-baseline-1",
+    schema_id: "cell.input_config",
+    schema_version: 1,
     contexts: [(
         name: "gameplay",
         priority: 100,
@@ -305,6 +308,9 @@ Context，以清理它们此前可能保存的按下状态；处理函数仍返�
 
 ```ron
 (
+    format_generation: "cell-baseline-1",
+    schema_id: "cell.input_config",
+    schema_version: 1,
     contexts: [
         (
             name: "menu",

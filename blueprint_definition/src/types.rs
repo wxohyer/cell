@@ -227,7 +227,7 @@ pub enum NodeTemplate {
 }
 
 impl NodeTemplate {
-    pub const LEGACY_ALL: [Self; 17] = [
+    pub const BASIC_ALL: [Self; 17] = [
         Self::BeginPlay,
         Self::Branch,
         Self::Boolean,
@@ -302,7 +302,7 @@ impl NodeTemplate {
         Self::SubscribePublicSignal,
     ];
     pub fn requires_definition_context(self) -> bool {
-        !Self::LEGACY_ALL.contains(&self)
+        !Self::BASIC_ALL.contains(&self)
     }
     pub fn has_dynamic_signature(self) -> bool {
         matches!(

@@ -95,38 +95,17 @@ impl ProjectController {
                         ),
                     ));
                 }
-                let migration = match session
-                    .execute_command(
-                        ProjectCommand::MigrateDomains { assets: Vec::new() },
-                        "升级项目资源格式以导入资源包（保留迁移备份）".into(),
-                    )
-                    .await
-                {
-                    Ok(result) => result,
-                    Err(error) => {
-                        return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
-                    }
-                };
-                let result = if matches!(
-                    migration.status,
-                    ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
-                ) {
-                    Some(
-                        cell_project::import_resource_package(
-                            session.as_ref(),
-                            &selected.bytes,
-                            selected.destination,
-                            migration.revision,
-                            OperationContext::default(),
-                        )
-                        .await,
-                    )
-                } else {
-                    None
-                };
-                ProjectTaskEvent::PackageImportCompleted { migration, result }
+                let result = cell_project::import_resource_package(
+                    session.as_ref(),
+                    &selected.bytes,
+                    selected.destination,
+                    selected.revision,
+                    OperationContext::default(),
+                )
+                .await;
+                ProjectTaskEvent::PackageImportCompleted { result }
             },
-            "正在校验资源包并准备项目格式…".into(),
+            "正在校验并导入资源包…".into(),
         )
     }
 }
@@ -218,7 +197,7 @@ mod tests {
                 .unwrap()
                 .generation,
             selected_revision.value(),
-            "damaged packages must fail before project-format migration"
+            "damaged packages must fail before author writes"
         );
         let initial =
             controller.import_resource_package(crate::resource_package_picker::SelectedPackage {

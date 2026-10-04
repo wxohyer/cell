@@ -22,7 +22,7 @@ const RENDERER: &str = "scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1";
 
 // Fixed v1 bytes retain the existing prefab-v1 fixture's root/Transform and add the
 // namespace-derived MeshRenderer. This expectation does not call the ID derivation code.
-const RESOLVED_V1: &str = r#"{"format":"cell.prefab","schema_version":1,"root":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","scene":{"schema_version":1,"name":"Prefab","roots":["sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b"],"entities":{"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b":{"id":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","name":"Prefab","active":true,"parent":null,"children":[],"components":["scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1"],"prefab_source":null}},"components":{"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c":{"id":"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"transform","translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}},"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1":{"id":"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"mesh_renderer","model":"asset:00000000-0000-0000-0000-000000000002","materials":[],"cast_shadows":true,"receive_shadows":true}}}}}"#;
+const RESOLVED_V1: &str = r#"{"format_generation":"cell-baseline-1","schema_id":"cell.prefab","schema_version":1,"root":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","scene":{"format_generation":"cell-baseline-1","schema_id":"cell.scene","schema_version":1,"name":"Prefab","roots":["sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b"],"entities":{"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b":{"id":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","name":"Prefab","active":true,"parent":null,"children":[],"components":["scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1"],"prefab_source":null}},"components":{"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c":{"id":"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"transform","translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}},"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1":{"id":"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"mesh_renderer","model":"asset:00000000-0000-0000-0000-000000000002","cast_shadows":true,"receive_shadows":true}}}}}"#;
 
 fn asset(value: &str) -> AssetId {
     value.parse().unwrap()
@@ -47,13 +47,13 @@ fn components(prefab: &PrefabDocument) -> BTreeSet<SceneComponentId> {
 fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
     assert_eq!(PREFAB_MODEL_BINDING, "model");
     let draft = PrefabImportDraft::new("Prefab");
-    let compact = br#"{"schema_id":"cell.prefab_import","schema_version":1,"name":"Prefab"}"#;
+    let compact = br#"{"format_generation":"cell-baseline-1","schema_id":"cell.prefab_import","schema_version":1,"name":"Prefab"}"#;
     let decoded = PrefabImportDraft::decode(compact).unwrap();
     assert_eq!(decoded, draft);
     let bytes = decoded.encode().unwrap();
     assert_eq!(
         bytes,
-        b"{\n  \"schema_id\": \"cell.prefab_import\",\n  \"schema_version\": 1,\n  \"name\": \"Prefab\"\n}"
+        b"{\n  \"format_generation\": \"cell-baseline-1\",\n  \"schema_id\": \"cell.prefab_import\",\n  \"schema_version\": 1,\n  \"name\": \"Prefab\"\n}"
     );
     let reopened = PrefabImportDraft::decode(&bytes).unwrap();
     assert_eq!(reopened, draft);
@@ -80,11 +80,11 @@ fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
         &prefab.scene.components[&renderer].kind,
         SceneComponentKind::MeshRenderer {
             model,
-            materials,
+            material_bindings,
             cast_shadows: true,
             receive_shadows: true,
             ..
-        } if *model == asset(MODEL_ASSET) && materials.is_empty()
+        } if *model == asset(MODEL_ASSET) && material_bindings.is_empty()
     ));
 
     let mut original_shell = prefab;
@@ -104,9 +104,9 @@ fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn animated_v2_resolves_ordered_clip_bindings_to_root_animator() {
+fn current_animated_draft_resolves_ordered_clip_bindings_to_root_animator() {
     let draft = PrefabImportDraft::new_animated("Animated Prefab", 2).unwrap();
-    assert_eq!(draft.schema_version, 2);
+    assert_eq!(draft.schema_version, 1);
     assert_eq!(draft.animation_count, 2);
     let compact = serde_json::to_vec(&draft).unwrap();
     let decoded = PrefabImportDraft::decode(&compact).unwrap();
@@ -230,10 +230,10 @@ fn model_binding_requires_exactly_one_unpinned_nonself_target() {
     )]);
     let self_reference = bindings(asset(PREFAB_ASSET));
     for (bindings, expected) in [
-        (missing, "Prefab draft requires one Model binding"),
+        (missing, "Prefab draft binding count"),
         (wrong_slot, "Prefab draft Model binding"),
-        (extra, "Prefab draft requires one Model binding"),
-        (pinned, "Prefab v1 cannot encode a pinned Model binding"),
+        (extra, "Prefab draft binding count"),
+        (pinned, "Prefab cannot encode pinned bindings"),
         (self_reference, "Prefab cannot be its own Model"),
     ] {
         let error = draft.resolve(asset(PREFAB_ASSET), &bindings).unwrap_err();
@@ -285,16 +285,12 @@ fn codec_rejects_malformed_unknown_and_oversized_input_with_distinct_errors() {
             Err(AssetError::Unsupported)
         ));
     }
-    let mut v1_with_animations = PrefabImportDraft::new("Prefab");
-    v1_with_animations.animation_count = 1;
-    let mut empty_v2 = PrefabImportDraft::new("Prefab");
-    empty_v2.schema_version = 2;
-    for draft in [v1_with_animations, empty_v2] {
-        assert!(matches!(
-            PrefabImportDraft::decode(&serde_json::to_vec(&draft).unwrap()),
-            Err(AssetError::Invalid("Prefab draft animation bindings"))
-        ));
-    }
+    let mut unknown = PrefabImportDraft::new("Prefab");
+    unknown.schema_version = 2;
+    assert!(matches!(
+        PrefabImportDraft::decode(&serde_json::to_vec(&unknown).unwrap()),
+        Err(AssetError::Unsupported)
+    ));
     assert!(matches!(
         PrefabImportDraft::new_animated("Prefab", 257),
         Err(AssetError::Invalid("Prefab draft animation bindings"))

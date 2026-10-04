@@ -20,6 +20,9 @@ pub enum SceneCreateKind {
     Spot,
     Area,
     Camera,
+    OrbitCamera,
+    PlanarMoveCamera,
+    FlyCamera,
 }
 
 pub struct SceneCreateGroup {
@@ -46,7 +49,13 @@ impl SceneCreateKind {
         Self::NurbsCircle,
     ];
     pub const LIGHT: [Self; 4] = [Self::Point, Self::Sun, Self::Spot, Self::Area];
-    pub const ALL: [Self; 17] = [
+    pub const CAMERA: [Self; 4] = [
+        Self::Camera,
+        Self::OrbitCamera,
+        Self::PlanarMoveCamera,
+        Self::FlyCamera,
+    ];
+    pub const ALL: [Self; 20] = [
         Self::Plane,
         Self::Cube,
         Self::Circle,
@@ -64,8 +73,16 @@ impl SceneCreateKind {
         Self::Spot,
         Self::Area,
         Self::Camera,
+        Self::OrbitCamera,
+        Self::PlanarMoveCamera,
+        Self::FlyCamera,
     ];
-    pub const GROUPS: [SceneCreateGroup; 3] = [
+    pub const GROUPS: [SceneCreateGroup; 4] = [
+        SceneCreateGroup {
+            label: "添加相机",
+            icon: "cell/resources/camera",
+            kinds: &Self::CAMERA,
+        },
         SceneCreateGroup {
             label: "添加网格 Mesh",
             icon: "cell/resources/mesh-parametric",
@@ -101,7 +118,10 @@ impl SceneCreateKind {
             Self::Sun => "太阳光",
             Self::Spot => "聚光灯",
             Self::Area => "面光源",
-            Self::Camera => "相机",
+            Self::Camera => "普通相机",
+            Self::OrbitCamera => "轨道相机",
+            Self::PlanarMoveCamera => "平面漫游相机",
+            Self::FlyCamera => "自由飞行相机",
         }
     }
     pub const fn menu_label(self) -> &'static str {
@@ -137,6 +157,9 @@ impl SceneCreateKind {
             Self::Spot => "创建聚光灯",
             Self::Area => "创建面光源",
             Self::Camera => "创建相机",
+            Self::OrbitCamera => "创建轨道相机",
+            Self::PlanarMoveCamera => "创建平面漫游相机",
+            Self::FlyCamera => "创建自由飞行相机",
         }
     }
     pub const fn icon(self) -> &'static str {
@@ -158,6 +181,9 @@ impl SceneCreateKind {
             Self::Spot => "cell/resources/light-spot",
             Self::Area => "cell/resources/light-area",
             Self::Camera => "cell/resources/camera",
+            Self::OrbitCamera => "cell/resources/camera-orbit",
+            Self::PlanarMoveCamera => "cell/resources/camera-planar",
+            Self::FlyCamera => "cell/resources/camera-fly",
         }
     }
 }

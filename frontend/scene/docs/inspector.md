@@ -72,3 +72,31 @@ Project Command 分配点身份，不在 Widget 内生成作者 ID。
 
 参数化 Mesh 与 Tube 使用正式 Generated 材质目标和一个稳定 surface 槽；Line 仅显示作者
 线性颜色和像素宽度，材质控件隐藏。默认表面无需隐藏资产。
+
+## 当前相机组件管理
+
+实体级“添加组件”菜单读取领域 Adapter 的动态 affordance；只有完整默认配置可立即创建的
+Camera、Orbit、PlanarMove、Fly 出现在这个入口。资源依赖组件沿已有资源关联入口创建。
+控制器依赖同实体 Camera，三种类型互斥；这些约束由领域目录和正式 Command 共同判断。
+每个可移除组件的标题菜单消费其 `component_remove` 能力；带控制器的 Camera 显示
+“移除相机及控制器”。唯一 Transform 保持固定且不可移除。
+
+控制器独立组展示启用、类型替换与全部配置参数。类型替换消费 `camera_controller_replace`，
+替换后重建以新 ComponentId 为键的组；普通参数编辑保留身份。数值输入只产生原子纯 Draft
+候选，完整配置校验失败不替换上一份合法候选。World-up、距离及俯仰的联动约束使用领域校验。
+菜单命令键携带展示代号并冻结项目、文档、实体、组件与作者修订；旧 popup 和旧字段事件
+不能获得新目标的写入资格。只读下保留配置展示并禁用结构与参数编辑。
+
+当前材质绑定直接编辑，旧格式标志、升级按钮及版本转换 Tab 已删除。
+
+## 有界滚动与输入坐标
+
+正式 Scene Tab 的既有 ScrollView 使用稳定视图 ID `scene-inspector-scroll`，通过有限的 Tab
+内容矩形分配高度；组件区保持正常内容高度，超出部分由同一 ScrollView 滚动。
+300×900 的保留式 EUI 回归保持 Transform、Camera 与控制器全部展开，逐一滚到三种控制器
+的所有可见数值字段并执行真实指针焦点验证，滚动和聚焦不修改作者正文。
+
+`UiInputCollector.scroll` 已接收逻辑内容偏移：正 Y 向下、负 Y 向上，平台 Adapter 已处理
+硬件滚轮方向。无焦点的数值字段不把滚动变成参数修改。ScrollView 通过子树平移绘制和命中；
+`Widget::bounds` 保留原布局坐标，验收实际屏幕位置应读取 `UiScene::semantics_tree` 中该节点
+的已平移 bounds，再使用同一命中路径验证，不能以原布局 Rect 判断字段不可达。

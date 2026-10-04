@@ -103,16 +103,17 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 | 组件 | 主要数据与职责 | 当前需要注意的边界 |
 | --- | --- | --- |
 | **Transform** | 局部位置、四元数旋转、缩放 | 每实体唯一；Inspector 与 Gizmo 的核心编辑对象 |
-| **MeshRenderer** | `model: AssetId`、稳定材质绑定、cast/receive shadow 标志 | 引用整个 Model；几何不内嵌 Scene。旧 `materials` 按位置列表仍在类型中，但非空列表被现行静态投影拒绝 |
+| **MeshRenderer** | `model: AssetId`、稳定材质绑定、cast/receive shadow 标志 | 引用整个 Model；几何不内嵌 Scene。旧按位置 `materials` 列表已删除；稳定材质槽经正式绑定命令编辑 |
 | **PrefabInstance** | Prefab AssetId、PrefabInstanceId、root 映射、覆盖数据 | Scene 保存实例放置根；Definition 子树在投影时展开。当前支持稳定材质覆盖，不支持任意字段 override/Unpack |
 | **Animator** | `controller`、有序 `clips`、`autoplay`、`speed` | 关联模型动画；正式运行拒绝非空 Animator Controller，并校验片段与目标模型身份 |
-| **SkinnedMeshRenderer** | Model AssetId、materials、skin 选择字段 | Scene 直接组件可做只读 rest-pose 归一化；Prefab Definition 内同类型仍被静态展开拒绝。不要把此枚举等同于完整蒙皮编辑器 |
+| **SkinnedMeshRenderer** | Model AssetId、skin 选择字段 | Scene 直接组件可做只读 rest-pose 归一化；Prefab Definition 内同类型仍被静态展开拒绝。不要把此枚举等同于完整蒙皮编辑器 |
 | **PointLight / DirectionalLight / SpotLight** | 分别持有 cd+range、lux、cd+range+锥角；共享 `PunctualLight` 运行投影 | 作者组件保持独立类型，Sun 是 Directional 的界面名称；Spot 锥角在作者值中是半角 radians |
 | **AreaLight** | 线性颜色、总光通量 lm、矩形局部宽高 | 单面朝本地 -Z；运行使用有界采样近似，不包含面积阴影 |
-| **Light** | 旧 kind、color、intensity、range | 遗留无单位灯光；投影统计 `legacy_light_count`，不作为现代灯光直接渲染。转换应通过明确的灯光转换请求 |
 | **Effect** | Effect 资源引用、enabled、seed、tint、intensity、锚点、时钟和动画相位映射 | 支持绑定 Scene/Prefab 实体、组件及 Model 节点；采样结果和播放时间不写回组件 |
 | **GaussianRenderer** | Gaussian 资源 AssetId | 产生单独的高斯投影，交给 GaussianRenderer 绘制；并非普通 MeshRenderer |
-| **Camera** | 透视垂直 FOV 或正交高度、near/far、世界位姿 | Scene v8 以精确 ComponentId 引用可空主相机；新格式运行要求有效主相机，编辑观察 Orbit 独立 |
+| **Camera** | 透视垂直 FOV 或正交高度、near/far、世界位姿 | 以精确 ComponentId 引用可空主相机；未指定时运行使用冻结的编辑后备视角，不存储该后备相机 |
+| **Orbit / PlanarMove / Fly CameraController** | 同一 Camera Entity 的独立导航配置 | 每实体至多一个；运行修改副本姿态，作者参数通过 Command 编辑；替换类型分配新 ID |
+| **Parametric Mesh / Bézier / NURBS** | 八种 Mesh 参数与两类曲线的 Circle/Free 模式 | 派生几何可重建，参数及曲线点 ID 是作者数据；Inspector、Gizmo 与无窗口 Command 共用验证 |
 | **Custom** | `type_name` 与类型化 `SceneValue` 属性表 | 可保存、查询和扫描引用；不会自动执行脚本。当前运行遇到激活实体上的 Custom 组件会明确拒绝启动 |
 
 组件细节入口：
@@ -121,13 +122,11 @@ TRS 编辑操作的是 Scene 内的实例放置根，不能理解成已经支持
 - [effects.rs](../../three_d/src/document/effects.rs)：`EffectComponent`、`EffectTarget`、锚点与时钟。
 - [material_bindings.rs](../../three_d/src/document/material_bindings.rs)：`MeshMaterialBinding` 与 `PrefabMaterialBinding`。
 - [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)：`execution_animation` / `inspect_document` 的运行支持范围。
-- [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：新格式运行从显式主相机生成 Mesh/FX/Gaussian 共用位姿；旧格式保留会话 observer。
+- [scene_execution_view.rs](../../frontend/scene/src/scene_execution_view.rs)：运行从显式主相机或内存后备相机生成 Mesh/FX/Gaussian 共用位姿。
 - [projection.rs](../../three_d/src/projection.rs)：直接 SkinnedMeshRenderer 归一化、Prefab 展开和绘制组件分支。
 
-当前 Scene/Prefab 接受文档 schema 1–8；新 Project 作者入口创建 v8，纯领域 `SceneDocument::new`
-仍是 v1 基础构造。稳定材质绑定从 v2 引入，PunctualLight 要求 v3，Effect 要求 v4，
-GaussianRenderer 要求 v5，v8 加入独立四灯组件与主相机。通过领域显式迁移和 Project
-迁移协议采用新格式；不要仅修改 JSON 中的版本数字。所有组件的字段校验和运行限制仍分别生效。
+当前 Scene/Prefab 仅接受 `cell-baseline-1` 与 schema 1 的完整当前格式。旧版本、转换与
+能力 epoch 门禁已删除，所有组件的具体字段、预算与运行限制继续由领域独立校验。
 
 ## 4. Prefab 与 Model 怎么组合
 
@@ -231,7 +230,7 @@ SceneControllerState 管理，切换 Scene 时会清空选择。场景中的 Cam
 | 要理解或扩展的内容 | 代码位置与检索符号 |
 | --- | --- |
 | 实体创建、删除、父子重挂与排序 | [scene.rs](../../three_d/src/document/scene.rs)：`create_entity`、`delete_entity`、`reparent`、`reorder` |
-| 给组件增加持久字段或新类型 | [scene.rs](../../three_d/src/document/scene.rs)：`SceneComponentKind`；随后核对 Adapter、Diff、资源引用及版本迁移 |
+| 给组件增加持久字段或新类型 | [scene.rs](../../three_d/src/document/scene.rs)：`SceneComponentKind`；随后核对 Adapter、Diff、资源引用及当前基线登记 |
 | 组件操作与可发现的语义能力 | [project_adapter.rs](../../editor/scene/src/project_adapter.rs)：`component_from_request`、`edit_document`；[discovery.rs](../../editor/scene/src/discovery.rs)：`referenced_assets` |
 | 无窗口实体/组件编辑请求 | [editing.rs](../../editor/scene/src/editing.rs)：`SceneEditRequest`、`prepare_scene_edit` |
 | GUI 命令提交 | [project_controller.rs](../../app/cell_editor/src/project_controller.rs)：`execute_scene_edit`、`scene_set_transform` |
@@ -240,7 +239,7 @@ SceneControllerState 管理，切换 Scene 时会清空选择。场景中的 Cam
 | Gizmo 的交互和几何 | [scene_interaction.rs](../../frontend/scene_view/src/scene_interaction.rs)、[scene_gizmo.rs](../../frontend/scene_view/src/scene_gizmo.rs) |
 | 视口相机、拾取、临时覆盖、GPU 准备 | [scene_preview.rs](../../frontend/scene_view/src/scene_preview.rs)：`ScenePreview` |
 | 当前场景如何加载资源 | [resource_snapshot.rs](../../editor/scene/src/resource_snapshot.rs)、[scene_load_plan.rs](../../editor/scene/src/scene_load_plan.rs)、[scene_loading.rs](../../app/cell_editor/src/project_controller/scene_loading.rs) |
-| 场景运行与停止、动画/Effect 采样 | [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)、[scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs)、[ui/scene_run.rs](../../app/cell_editor/src/ui/scene_run.rs) |
+| 场景运行与停止、动画/Effect 采样 | [scene_execution.rs](../../frontend/scene/src/scene_execution.rs)、[scene_effects.rs](../../frontend/scene_view/src/scene_effects.rs)、[runtime_scene_host.rs](../../app/cell_editor/src/runtime_scene_host.rs) |
 | 模型导入后如何成为可放置资源 | [static_import.rs](../../editor/scene/src/static_import.rs)、[prefab_import.rs](../../three_d/src/document/prefab_import.rs) |
 
 建议阅读顺序：`SceneDocument` → `SceneComponentKind` → `PrefabDocument` / `ModelAsset` →

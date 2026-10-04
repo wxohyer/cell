@@ -1,4 +1,4 @@
-//! Schema 4 program adapter helpers. Old format dispatch remains in project_adapter.
+//! Current Blueprint program adapter helpers; project_adapter selects no former codec.
 use crate::*;
 use cell_project::*;
 use cell_semantics::*;
@@ -55,12 +55,6 @@ pub fn snapshot(
     root.properties.insert(
         "blueprint.main_graph".parse().unwrap(),
         readonly(SemanticValue::Text(document.main_graph.to_string())),
-    );
-    root.properties.insert(
-        "blueprint.legacy_view".parse().unwrap(),
-        readonly(SemanticValue::Text(
-            serde_json::to_string(&document.legacy_view).map_err(|e| fail(e.to_string()))?,
-        )),
     );
     snapshot.canonicalize();
     Ok(snapshot)
@@ -128,51 +122,6 @@ pub fn apply(
     let mut document = decode_program(bytes)?;
     let oldsource = resolve(&document, descriptors)?;
     let before = snapshot(asset, revision, &document, oldsource.as_ref())?;
-    if request.operation.as_str() == "behavior.main_event_graph_normalize"
-        && let Some(definition) = document.attachment.inline_definition_mut()
-        && !definition
-            .handlers
-            .iter()
-            .any(|handler| handler.host_event == "blueprint.ready" && handler.target.is_none())
-        && !definition
-            .handlers
-            .iter()
-            .any(|handler| handler.graph == document.main_graph)
-        && !definition
-            .interfaces
-            .iter()
-            .any(|interface| interface.graph == Some(document.main_graph))
-    {
-        let entries: Vec<_> = definition
-            .graph(document.main_graph)
-            .unwrap()
-            .nodes
-            .iter()
-            .filter(|node| node.enabled && node.template == NodeTemplate::BeginPlay)
-            .map(|node| node.id)
-            .collect();
-        if let [entry] = entries.as_slice() {
-            // Preserve the exact legacy startup rule before adding any handlers
-            // to its graph. New declarations and the conversion publish together.
-            use cell_id::IdGeneratorExt;
-            let event = cell_id::SystemIdGenerator.generate();
-            definition.events.push(EventDeclaration {
-                host_event: None,
-                entry: None,
-                id: event,
-                name: "Blueprint ready".into(),
-                parameters: Vec::new(),
-            });
-            definition.handlers.push(EventHandlerDeclaration {
-                id: cell_id::SystemIdGenerator.generate(),
-                event,
-                graph: document.main_graph,
-                entry: *entry,
-                target: None,
-                host_event: "blueprint.ready".into(),
-            });
-        }
-    }
     let result = attachment_authoring::apply_attachment_request_with_sources(
         asset.into_raw(),
         revision,
@@ -193,17 +142,11 @@ pub fn apply(
         .unwrap();
     if let Some(main) = definition.main_event_graph {
         if document.main_graph != main
-            && !matches!(
-                request.operation.as_str(),
-                "behavior.source_set" | "behavior.main_event_graph_normalize"
-            )
+            && !matches!(request.operation.as_str(), "behavior.source_set")
         {
             return Err(fail(
                 "program main graph differs from the definition event canvas; explicitly rebind the source",
             ));
-        }
-        if document.main_graph != main {
-            document.legacy_view = None;
         }
         document.main_graph = main;
     } else if definition.graph(document.main_graph).is_none() {
@@ -212,7 +155,6 @@ pub fn apply(
             .first()
             .ok_or_else(|| fail("program requires main graph"))?
             .id;
-        document.legacy_view = None;
     }
     let after = snapshot(
         asset,
@@ -295,58 +237,36 @@ pub fn references(bytes: &[u8]) -> Result<Vec<ProjectDomainAssetReference>, Proj
     Ok(references)
 }
 pub fn empty(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-    encode_program(&BlueprintProgramDocument::from_legacy(
-        definition_document::empty_definition(asset.into_raw()),
-        cell_id::NamespacedIdGenerator::new(asset.into_raw())
-            .derive("behavior/schema4/default-slot"),
-    )?)
-}
-pub fn empty_in_main_event_mode(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-    let mut document = BlueprintProgramDocument::from_legacy(
-        definition_document::empty_definition(asset.into_raw()),
-        cell_id::NamespacedIdGenerator::new(asset.into_raw())
-            .derive("behavior/schema4/default-slot"),
-    )?;
-    document
-        .attachment
-        .inline_definition_mut()
-        .unwrap()
-        .main_event_graph = Some(document.main_graph);
-    encode_program(&document)
-}
-pub fn migrate(
-    asset: AssetId,
-    bytes: &[u8],
-) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
-    let schema: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| fail(e.to_string()))?;
-    if schema["schema_version"] == 4 {
-        decode_program(bytes)?;
-        return Ok(None);
-    }
-    let old = if schema["schema_version"] == 3 {
-        decode_definition(bytes)?
-    } else {
-        let step = BlueprintProjectAdapter::public_interface_authoring()
-            .migrate_document(asset, bytes)?
-            .ok_or_else(|| fail("migration unsupported"))?;
-        return migrate(asset, &step.bytes).map(|result| {
-            result.map(|mut r| {
-                r.from_schema = step.from_schema;
-                r.identity_map.extend(step.identity_map);
-                r
-            })
-        });
-    };
-    let slot = cell_id::NamespacedIdGenerator::new(asset.into_raw())
-        .derive("behavior/migration/schema4/slot");
-    let program = BlueprintProgramDocument::from_legacy(old, slot)?;
-    Ok(Some(ProjectDomainMigration {
-        from_schema: 3,
-        to_schema: 4,
-        bytes: encode_program(&program)?,
-        identity_map: Default::default(),
-    }))
+    let ids = cell_id::NamespacedIdGenerator::new(asset.into_raw());
+    let mut body = behavior::deterministic_initial_behavior(asset.into_raw());
+    let main = body.definition.graphs[0].id;
+    body.definition.main_event_graph = Some(main);
+    let event = ids.derive("behavior/ready-event");
+    let entry = ids.derive("behavior/ready-entry");
+    body.definition.events.push(EventDeclaration {
+        id: event,
+        name: "Blueprint ready".into(),
+        parameters: Vec::new(),
+        host_event: Some("blueprint.ready".into()),
+        entry: Some(entry),
+    });
+    body.definition.graphs[0].data.nodes.push(NodeData::new(
+        entry,
+        NodeTemplate::BeginPlay,
+        [0., 0.],
+    ));
+    body.definition.handlers.push(EventHandlerDeclaration {
+        id: ids.derive("behavior/ready-handler"),
+        event,
+        graph: main,
+        entry,
+        target: None,
+        host_event: "blueprint.ready".into(),
+    });
+    encode_program(&BlueprintProgramDocument::new(
+        BehaviorAttachment::from_inline(ids.derive("behavior/default-slot"), body),
+        main,
+    ))
 }
 pub fn duplicate(
     destination: AssetId,
@@ -359,12 +279,12 @@ pub fn duplicate(
         BehaviorSource::Inline { definition } => {
             let map = BehaviorIdentityMap::for_namespace(destination.into_raw(), definition)
                 .map_err(|e| fail(e.to_string()))?;
-            let legacy = EmbeddedBehavior {
+            let body = EmbeddedBehavior {
                 definition: definition.clone(),
                 slot: document.attachment.slot.clone(),
             };
             let mut result = behavior::remap_embedded_behavior(
-                &legacy,
+                &body,
                 &map,
                 &map_resource,
                 |local| match *local {},

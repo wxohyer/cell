@@ -2,7 +2,7 @@ use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
 fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, NodeId, NodeId) {
-    let adapter = UiProjectAdapter::layout_authoring();
+    let adapter = UiProjectAdapter::new();
     let asset = SequenceIdGenerator::new(820_000).generate();
     let mut doc = adapter
         .decode_layout(&adapter.create_layout_document(asset).unwrap())
@@ -198,7 +198,7 @@ fn content_replacement_supports_optional_empty_and_occupied_content() {
 }
 
 #[test]
-fn content_replacement_discovery_is_schema_three_and_target_specific() {
+fn content_replacement_discovery_is_current_and_target_specific() {
     let (adapter, asset, doc, frame, _) = fixture();
     let bytes = adapter.encode_layout(&doc).unwrap();
     let has_action = |node: &SemanticNode| {
@@ -206,11 +206,22 @@ fn content_replacement_discovery_is_schema_three_and_target_specific() {
             .iter()
             .any(|a| a.operation.as_str() == "ui.widget_replace_content")
     };
-    let view = adapter.query_snapshot(asset, &bytes, 5).unwrap();
+    let view = adapter
+        .query_snapshot_with_project(
+            db::ProjectManifest::new(
+                cell_id::IdGeneratorExt::generate::<db::ProjectId>(&mut cell_id::SystemIdGenerator),
+                "Current domain query",
+            )
+            .project_id,
+            asset,
+            &bytes,
+            5,
+        )
+        .unwrap();
     for node in &view.nodes {
         assert_eq!(
             has_action(node),
-            reference_widget(&node.reference).unwrap() == frame
+            reference_widget(&node.reference).is_ok_and(|id| id == frame)
         );
     }
     assert!(
@@ -226,36 +237,5 @@ fn content_replacement_discovery_is_schema_three_and_target_specific() {
                         .allowed
                         .contains(&SemanticValue::Text("VBox".into()))
             })
-    );
-    let legacy = UiProjectAdapter::new();
-    assert!(
-        !legacy
-            .operation_schema()
-            .unwrap()
-            .operations
-            .iter()
-            .any(|op| { op.action.operation.as_str() == "ui.widget_replace_content" })
-    );
-    let legacy_bytes = legacy.create_document(asset).unwrap();
-    assert!(
-        legacy
-            .query_snapshot(asset, &legacy_bytes, 5)
-            .unwrap()
-            .nodes
-            .iter()
-            .all(|n| !has_action(n))
-    );
-    assert!(
-        adapter
-            .query_snapshot(asset, &legacy_bytes, 5)
-            .unwrap()
-            .nodes
-            .iter()
-            .all(|n| !has_action(n))
-    );
-    assert!(
-        legacy
-            .apply_action(asset, &legacy_bytes, 5, &action(asset, frame, "VBox"))
-            .is_err()
     );
 }

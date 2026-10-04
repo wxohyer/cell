@@ -18,7 +18,7 @@ fn exact_copy_maps_two_pins_of_one_material_without_floating_or_changing_sources
     let pins = [ids.generate(), ids.generate()];
     let new_pins = [ids.generate(), ids.generate()];
     let mut scene = SceneDocument::new("exact pins");
-    scene.schema_version = 6;
+
     let entity = scene.create_entity(&mut ids, None, "renderer").unwrap();
     let component = ids.generate();
     scene
@@ -36,7 +36,7 @@ fn exact_copy_maps_two_pins_of_one_material_without_floating_or_changing_sources
                 model,
                 cast_shadows: true,
                 receive_shadows: true,
-                materials: vec![],
+
                 material_bindings: vec![
                     MeshMaterialBinding {
                         model,
@@ -58,7 +58,7 @@ fn exact_copy_maps_two_pins_of_one_material_without_floating_or_changing_sources
             },
         },
     );
-    let adapter = SceneProjectAdapter::new_behavior();
+    let adapter = SceneProjectAdapter::new();
     let bytes = adapter.encode(&scene).unwrap();
     let mut map = ProjectDocumentIdentityMap {
         destination_project: None,

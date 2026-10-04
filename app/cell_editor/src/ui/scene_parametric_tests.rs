@@ -100,7 +100,7 @@ fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models()
         );
     }
     let snapshot = f.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(snapshot.scene.schema_version, 9);
+    assert_eq!(snapshot.scene.schema_version, 1);
     assert_eq!(snapshot.projection.draws.len(), 8);
     assert_eq!(snapshot.projection.lines.len(), 4);
     assert!(snapshot.resources.models.is_empty());
@@ -162,6 +162,11 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
     let history = f.app.project_controller.history_state_for_test().undo_len;
     let mut input = UiInputCollector::default();
     input.primary_pressed();
+    queue_frame(
+        &mut f.app,
+        &Default::default(),
+        vec![UiAction::new(length, UiActionKind::EditStarted)],
+    );
     for i in 0..100 {
         queue_frame(
             &mut f.app,
@@ -185,7 +190,11 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
         );
     }
     input.primary_released();
-    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    queue_frame(
+        &mut f.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![UiAction::new(length, UiActionKind::EditConfirmed)],
+    );
     settle(&mut f.app, None);
     assert_eq!(revision(&f.app), before + 1);
     assert_eq!(
@@ -207,7 +216,7 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
     queue_frame(
         &mut f.app,
         &input.next_frame_with_delta(None, 0.),
-        vec![value(14.)],
+        vec![UiAction::new(length, UiActionKind::EditStarted), value(14.)],
     );
     queue_frame(
         &mut f.app,
@@ -218,7 +227,11 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
         matches!(f.app.editor_documents.active_scene_parameter_preview(), Some(SceneComponentKind::CubeMesh(v)) if v.length == 14.)
     );
     input.primary_released();
-    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    queue_frame(
+        &mut f.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![UiAction::new(length, UiActionKind::EditConfirmed)],
+    );
     settle(&mut f.app, None);
     assert_eq!(
         revision(&f.app),
@@ -236,7 +249,11 @@ fn parametric_inspector_hundred_updates_confirm_once_and_invalid_release_keeps_a
         accepted
     );
     input.key_input(UiInputKey::Escape, true, false);
-    queue_frame(&mut f.app, &input.next_frame_with_delta(None, 0.), vec![]);
+    queue_frame(
+        &mut f.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![UiAction::new(length, UiActionKind::EditCancelled)],
+    );
     assert!(f.app.scene_parameter_draft.is_none());
     assert!(
         f.app
@@ -329,7 +346,9 @@ fn parametric_terminal_rejection_retires_only_submitted_preview_and_still_consum
         &mut f.app,
         &Default::default(),
         vec![
+            UiAction::new(length, UiActionKind::EditStarted),
             UiAction::new(length, UiActionKind::ValueChanged).with_value(UiActionValue::Number(8.)),
+            UiAction::new(length, UiActionKind::EditConfirmed),
         ],
     );
     assert!(f.app.project_controller.has_pending_author_operation());

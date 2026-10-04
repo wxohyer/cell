@@ -1,11 +1,13 @@
 //! Compiles an authorized frozen closure; produces no author edits.
 mod shared;
+#[cfg(test)]
+pub(crate) mod test_support;
 use crate::run_input::{FrozenAssetKey, FrozenRunAsset, FrozenRunInput};
 use blueprint::{
-    CompiledBinding, CompiledProgram, FrozenResourceRef, HostOperationSpec, LocalSource,
-    ObjectKind, ResourceKind, ResourceVersion, SourceOwner,
+    CompiledProgram, FrozenResourceRef, HostOperationSpec, ObjectKind, ResourceKind,
+    ResourceVersion, SourceOwner,
 };
-use blueprint_editor::{BlueprintDefinition, CompileModuleKind, CompileProgramInput};
+use blueprint_editor::{BlueprintDefinition, CompileModuleKind};
 use db::AssetKind;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -90,61 +92,6 @@ pub fn frozen_reference(
         version,
     })
 }
-fn owner(
-    input: &FrozenRunInput,
-    asset: &FrozenRunAsset,
-    definition: &BlueprintDefinition,
-) -> SourceOwner {
-    SourceOwner {
-        project: input.project.into_raw(),
-        resource: asset.key.asset.into_raw(),
-        definition: definition.id,
-    }
-}
-fn compile<R, L>(
-    input: &FrozenRunInput,
-    asset: &FrozenRunAsset,
-    behavior: &blueprint_editor::EmbeddedBehavior<R, L>,
-    module: CompileModuleKind,
-    specs: &[HostOperationSpec],
-    interfaces: &blueprint_editor::ResolvedPublicInterfaceCatalog,
-    resource: impl Fn(&R) -> (db::AssetId, Option<db::AssetRevisionId>),
-    local: impl Fn(&L) -> Result<(ObjectKind, cell_id::CellId), String>,
-) -> Result<Arc<CompiledProgram>, String> {
-    let source = owner(input, asset, &behavior.definition);
-    let mut bindings = BTreeMap::new();
-    for (id, reference) in &behavior.slot.resources {
-        let (resource, pin) = resource(reference);
-        bindings.insert(
-            *id,
-            CompiledBinding::Resource(frozen_reference(input, resource, pin)?),
-        );
-    }
-    for (id, target) in &behavior.slot.targets {
-        let (kind, object) = local(target)?;
-        bindings.insert(
-            *id,
-            CompiledBinding::Local(LocalSource {
-                owner: source,
-                kind,
-                object,
-            }),
-        );
-    }
-    blueprint_editor::compile_program_with_interfaces(
-        CompileProgramInput {
-            owner: source,
-            definition: &behavior.definition,
-            initial_values: &behavior.slot.initial_values,
-            bindings: &bindings,
-            host_specs: specs,
-            module,
-        },
-        interfaces,
-    )
-    .map(Arc::new)
-    .map_err(|e| e.to_string())
-}
 const MAX_RUN_COMPILED_NODES: usize = 65_536;
 /// Only declarations decoded from exact authorized frozen bodies enter this
 /// catalog. A cached import signature or another version of the same asset is
@@ -159,11 +106,6 @@ fn resolve_public_interfaces(
         if let Some(definition) = definition {
             let resource = frozen_reference(input, key.asset, key.pinned)?;
             for export in &definition.interfaces {
-                if export.kind == blueprint_editor::InterfaceKind::Task
-                    && !record.as_ref().is_some_and(|r| r.modern)
-                {
-                    continue;
-                }
                 let qualified = blueprint_editor::QualifiedInterface {
                     project: input.project.into_raw(),
                     owner_asset: key.asset.into_raw(),
@@ -173,29 +115,10 @@ fn resolve_public_interfaces(
                 // Existing local functions may suspend, and incomplete exports
                 // can still be authored. They are not a synchronous public ABI;
                 // an actual import will fail exact catalog validation below.
-                let Ok(mut signature) =
-                    blueprint_editor::public_interface_signature(&definition, qualified)
-                else {
-                    continue;
+                let signature = match shared::signature(input, resource, qualified, 0) {
+                    Ok(signature) => signature.declaration,
+                    Err(_) => continue,
                 };
-                if record.as_ref().is_some_and(|r| r.modern) {
-                    let mut resolved =
-                        shared::signature(input, resource, qualified, 0)?.declaration;
-                    // This catalog serves only the unchanged legacy compiler.
-                    // Same-source Inline scalar ABI retains its original wire;
-                    // Shared code and M7 shapes require the formal plan path.
-                    if record
-                        .as_ref()
-                        .is_some_and(|r| r.source.resource == resource)
-                    {
-                        let mut legacy = resolved.clone();
-                        legacy.declaration_source = None;
-                        if legacy.validate_legacy().is_ok() {
-                            resolved = legacy;
-                        }
-                    }
-                    signature = resolved;
-                }
                 if catalog.insert((resource, qualified), signature).is_some() {
                     return Err("冻结公开接口身份重复".into());
                 }
@@ -269,17 +192,6 @@ pub fn prepare_graph_trial_from_entry(
         .get(&prepared.frozen.root)
         .ok_or("当前图没有行为程序")?;
     let graph = match context.graph {
-        blueprint_editor::GraphTarget::LegacyMain => {
-            if prepared.entry != RunEntryKind::Blueprint {
-                return Err("旧图只能在独立 Blueprint 试跑".into());
-            }
-            let entry = program
-                .startup
-                .first()
-                .and_then(|key| program.entries.get(key))
-                .ok_or("旧图没有启动入口")?;
-            entry.graph
-        }
         blueprint_editor::GraphTarget::Definition { definition, graph } => {
             if program.owner.definition != definition {
                 return Err("图试跑 Definition 来源不匹配".into());
@@ -346,113 +258,63 @@ fn prepare_run_internal(
     let mut binding_plans = BTreeMap::new();
     let mut code_cache = BTreeMap::new();
     let frozen_types = shared::frozen_types(&input)?;
-    let interfaces = resolve_public_interfaces(&input)?;
+    resolve_public_interfaces(&input)?;
     let mut compiled_budget = CompiledClosureBudget::default();
     for (key, asset) in &input.assets {
         let program = match asset.kind {
             AssetKind::Blueprint => {
-                let adapter = blueprint_editor::BlueprintProjectAdapter::new();
-                let header: serde_json::Value =
-                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
-                if header["schema_version"] == 4 {
-                    let document = blueprint_editor::decode_program(&asset.bytes)
-                        .map_err(|e| e.to_string())?;
+                let document =
+                    blueprint_editor::decode_program(&asset.bytes).map_err(|e| e.to_string())?;
+                let (program, plan) = shared::compile_attachment(
+                    &input,
+                    asset,
+                    &document.attachment,
+                    blueprint_editor::LibraryHostKind::Blueprint,
+                    CompileModuleKind::Blueprint {
+                        main_graph: document.main_graph,
+                    },
+                    specs,
+                    &frozen_types,
+                    &mut code_cache,
+                    Clone::clone,
+                    |target| match *target {},
+                )?;
+                binding_plans.insert(*key, plan);
+                Some(program)
+            }
+            AssetKind::Custom(ref name) if name == "ui" => {
+                let adapter = ui_editor::UiProjectAdapter::new();
+                let document = adapter
+                    .decode_layout(&asset.bytes)
+                    .map_err(|e| e.to_string())?;
+                if let Some(attachment) = &document.attachment {
                     let (program, plan) = shared::compile_attachment(
                         &input,
                         asset,
-                        &document.attachment,
-                        blueprint_editor::LibraryHostKind::Blueprint,
-                        CompileModuleKind::Blueprint {
-                            main_graph: document.main_graph,
-                        },
+                        attachment,
+                        blueprint_editor::LibraryHostKind::Ui,
+                        CompileModuleKind::Ui,
                         specs,
                         &frozen_types,
                         &mut code_cache,
                         Clone::clone,
-                        |target| match *target {},
+                        |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
                     )?;
                     binding_plans.insert(*key, plan);
                     Some(program)
-                } else if let Ok(document) = adapter.decode_definition(&asset.bytes) {
-                    Some(compile(
-                        &input,
-                        asset,
-                        &document.behavior,
-                        CompileModuleKind::Blueprint {
-                            main_graph: document.main_graph,
-                        },
-                        specs,
-                        &interfaces,
-                        |resource| (resource.asset, resource.pinned_revision),
-                        |target| match *target {},
-                    )?)
                 } else {
-                    let editor = adapter.decode(&asset.bytes).map_err(|e| e.to_string())?;
-                    Some(Arc::new(
-                        blueprint_editor::compile_legacy_program(
-                            input.project.into_raw(),
-                            key.asset.into_raw(),
-                            &editor,
-                        )
-                        .map_err(|e| e.to_string())?,
-                    ))
-                }
-            }
-            AssetKind::Custom(ref name) if name == "ui" => {
-                let adapter = ui_editor::UiProjectAdapter::behavior_authoring();
-                let header: serde_json::Value =
-                    serde_json::from_slice(&asset.bytes).map_err(|e| e.to_string())?;
-                if header["schema_version"].as_u64() == Some(2) {
-                    adapter.decode(&asset.bytes).map_err(|e| e.to_string())?;
                     None
-                } else {
-                    let document = adapter
-                        .decode_layout(&asset.bytes)
-                        .map_err(|e| e.to_string())?;
-                    if let Some(attachment) = &document.attachment {
-                        let (program, plan) = shared::compile_attachment(
-                            &input,
-                            asset,
-                            attachment,
-                            blueprint_editor::LibraryHostKind::Ui,
-                            CompileModuleKind::Ui,
-                            specs,
-                            &frozen_types,
-                            &mut code_cache,
-                            Clone::clone,
-                            |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
-                        )?;
-                        binding_plans.insert(*key, plan);
-                        Some(program)
-                    } else {
-                        document
-                            .behavior
-                            .as_ref()
-                            .map(|behavior| {
-                                compile(
-                                    &input,
-                                    asset,
-                                    behavior,
-                                    CompileModuleKind::Ui,
-                                    specs,
-                                    &interfaces,
-                                    |resource| (resource.asset, resource.pinned_revision),
-                                    |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
-                                )
-                            })
-                            .transpose()?
-                    }
                 }
             }
             AssetKind::Scene | AssetKind::Prefab => {
                 let prefab = asset.kind == AssetKind::Prefab;
                 let scene = if prefab {
-                    scene_editor::PrefabProjectAdapter::new_behavior()
+                    scene_editor::PrefabProjectAdapter::new()
                         .decode(&asset.bytes)
                         .map_err(|e| e.to_string())?
                         .scene
                 } else {
-                    scene_editor::SceneProjectAdapter::new_behavior()
+                    scene_editor::SceneProjectAdapter::new()
                         .decode(&asset.bytes)
                         .map_err(|e| e.to_string())?
                 };
@@ -498,50 +360,7 @@ fn prepare_run_internal(
                     binding_plans.insert(*key, plan);
                     Some(program)
                 } else {
-                    scene
-                    .behavior
-                    .as_ref()
-                    .map(|behavior| {
-                        compile(
-                            &input,
-                            asset,
-                            behavior,
-                            if prefab {
-                                CompileModuleKind::Prefab
-                            } else {
-                                CompileModuleKind::Scene
-                            },
-                            specs,
-                            &interfaces,
-                            |resource| (resource.asset, resource.revision),
-                            |target| {
-                                Ok(match *target {
-                                    cell_3d::document::SceneBehaviorTarget::Entity { entity } => {
-                                        (ObjectKind::Entity, entity.into_raw())
-                                    }
-                                    cell_3d::document::SceneBehaviorTarget::Component {
-                                        component,
-                                        ..
-                                    } => {
-                                        let kind = if scene.components.get(&component).is_some_and(
-                                            |component| {
-                                                matches!(
-                                                    component.kind,
-                                                    cell_3d::document::SceneComponentKind::Animator { .. }
-                                                )
-                                            },
-                                        ) {
-                                            ObjectKind::Animator
-                                        } else {
-                                            ObjectKind::Component
-                                        };
-                                        (kind, component.into_raw())
-                                    }
-                                })
-                            },
-                        )
-                    })
-                    .transpose()?
+                    None
                 }
             }
             _ => None,
@@ -591,19 +410,31 @@ mod tests {
             asset,
             pinned: None,
         };
-        let adapter = blueprint_editor::BlueprintProjectAdapter::definition_authoring();
-        let mut document = adapter
-            .decode_definition(&adapter.create_document(asset).unwrap())
-            .unwrap();
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
+        let mut document =
+            blueprint_editor::decode_program(&adapter.create_document(asset).unwrap()).unwrap();
+        let callable = ids.generate();
         document
-            .behavior
-            .definition
+            .attachment
+            .inline_definition_mut()
+            .unwrap()
+            .graphs
+            .push(blueprint_editor::GraphDefinition {
+                id: callable,
+                name: "Local object callable".into(),
+                locals: Vec::new(),
+                data: Default::default(),
+            });
+        document
+            .attachment
+            .inline_definition_mut()
+            .unwrap()
             .interfaces
             .push(blueprint_editor::InterfaceDeclaration {
                 id: ids.generate(),
                 name: "Local object function".into(),
                 kind: blueprint_editor::InterfaceKind::Function,
-                graph: Some(document.main_graph),
+                graph: Some(callable),
                 variable: None,
                 event: None,
                 inputs: vec![],
@@ -613,7 +444,7 @@ mod tests {
                     data_type: blueprint_editor::PinType::Object,
                 }],
             });
-        let bytes = adapter.encode_definition(&document).unwrap();
+        let bytes = blueprint_editor::encode_program(&document).unwrap();
         let fingerprint = db::BlobId::for_bytes(&bytes);
         let input = FrozenRunInput {
             project,

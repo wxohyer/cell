@@ -806,7 +806,7 @@ impl CompiledProgram {
                 || !self.required_bindings.contains_key(&template.binding)
                 || !self.import_signatures.contains_key(id)
             {
-                return Err("formal import lacks static binding/resolved contract or duplicates legacy import".into());
+                return Err("formal import lacks static binding/resolved contract or duplicates concrete import".into());
             }
             bytes = bytes.saturating_add(template.signature.text_bytes());
         }

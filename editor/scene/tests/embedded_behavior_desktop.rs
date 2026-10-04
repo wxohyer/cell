@@ -1,4 +1,7 @@
 #![cfg(not(target_arch = "wasm32"))]
+
+#[path = "support/current_project.rs"]
+mod current_project;
 use blueprint_editor::behavior::behavior_owner_ref;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
@@ -9,7 +12,7 @@ use scene_editor::{PrefabProjectAdapter, SceneProjectAdapter};
 use std::{collections::BTreeMap, sync::Arc};
 
 #[test]
-fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_behavior() {
+fn desktop_scene_and_prefab_current_commands_save_and_reopen_embedded_behavior() {
     pollster::block_on(async {
         for prefab in [false, true] {
             let temp = tempfile::tempdir().unwrap();
@@ -25,39 +28,25 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
                 )
                 .build()
                 .unwrap();
-            drop(
+            let repository =
                 ResourceRepository::create(storage, SequenceIdGenerator::new(seed), "Embedded")
                     .await
-                    .unwrap(),
-            );
+                    .unwrap();
+            let catalog = repository.catalog().clone();
+            drop(repository);
+            current_project::initialize_current(&root, catalog).await;
             let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
                 .await
                 .unwrap();
             if prefab {
                 session
-                    .register_domain_adapter(Arc::new(PrefabProjectAdapter::new_behavior()))
+                    .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
                     .unwrap();
             } else {
                 session
-                    .register_domain_adapter(Arc::new(SceneProjectAdapter::new_behavior()))
+                    .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
                     .unwrap();
             }
-            let bootstrap = ProjectSessionCommandPort::prepare_domain_migration(
-                &session,
-                Vec::new(),
-                "初始化新项目行为格式".into(),
-                session.revision(),
-            )
-            .await
-            .unwrap();
-            assert_eq!(bootstrap.preview().target_epoch, 9);
-            assert_eq!(
-                ProjectSessionCommandPort::apply_domain_migration(&session, bootstrap)
-                    .await
-                    .unwrap()
-                    .status,
-                ProjectCommandStatus::Applied
-            );
             let plan = ProjectSessionCommandPort::prepare_command(
                 &session,
                 ProjectCommand::CreateAsset {
@@ -86,22 +75,6 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
                     .unwrap()
                     .status,
                 ProjectCommandStatus::Applied
-            );
-            let plan = ProjectSessionCommandPort::prepare_domain_migration(
-                &session,
-                vec![asset],
-                "升级行为格式".into(),
-                session.revision(),
-            )
-            .await
-            .unwrap();
-            assert_eq!(plan.preview().target_epoch, 9);
-            assert_eq!(
-                ProjectSessionCommandPort::apply_domain_migration(&session, plan)
-                    .await
-                    .unwrap()
-                    .status,
-                ProjectCommandStatus::Validated
             );
             let document = ProjectSessionQueryPort::read_author_document(
                 &session,
@@ -172,11 +145,11 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
                 .unwrap();
             if prefab {
                 reopened
-                    .register_domain_adapter(Arc::new(PrefabProjectAdapter::new_behavior()))
+                    .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
                     .unwrap();
             } else {
                 reopened
-                    .register_domain_adapter(Arc::new(SceneProjectAdapter::new_behavior()))
+                    .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
                     .unwrap();
             }
             let document = ProjectSessionQueryPort::read_author_document(
@@ -197,17 +170,26 @@ fn desktop_scene_and_prefab_use_opaque_migration_commands_and_reopen_embedded_be
                     .starts_with("{\n  ")
             );
             let scene = if prefab {
-                PrefabProjectAdapter::new_behavior()
+                PrefabProjectAdapter::new()
                     .decode(&document.document.bytes)
                     .unwrap()
                     .scene
             } else {
-                SceneProjectAdapter::new_behavior()
+                SceneProjectAdapter::new()
                     .decode(&document.document.bytes)
                     .unwrap()
             };
-            assert_eq!(scene.schema_version, 6);
-            assert_eq!(scene.behavior.unwrap().definition.handlers.len(), 1);
+            assert_eq!(scene.schema_version, 1);
+            assert_eq!(
+                scene
+                    .attachment
+                    .unwrap()
+                    .inline_definition()
+                    .unwrap()
+                    .handlers
+                    .len(),
+                1
+            );
             assert!(!document.document.dirty);
         }
     });

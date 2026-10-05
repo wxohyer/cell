@@ -1,5 +1,6 @@
 //! Optional portable software path tracing. Hosts own source reads, submission and polling.
 mod camera;
+pub use camera::{CameraClipAdjustment, CameraSnapshot};
 #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
 pub mod denoise_oidn;
 pub mod input;

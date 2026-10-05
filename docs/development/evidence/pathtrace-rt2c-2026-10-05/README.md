@@ -34,3 +34,20 @@ renderer/view FramePins提交，验证中心128/64/32/255、透明角0；未只�
 payload_bytes只包含唯一canonical blocks＋verified allocations，上限384 MiB，解码
 另限128 MiB。Trace Vec复制、PreparedScene、冻结输入、规范元数据和旧快照不在其中，
 尚不能宣称统一峰值内存准入。舞台共同派生、灯光／相机一致及Native模式接线仍未验收。
+
+## 共享灯组与相机
+
+基线 `032ad927`。[命令／原始结果](lights-camera-results.json) 记录7项CPU、12项Metal
+材质（含2项新回归）及6项Metal灯光／阴影回归；render wasm和Arena all-targets编译。
+新灯组不创建作者身份，16个Spot的积分强度对应radiance×面积；反面不照亮模型，
+五面light-box使用80槽。有效方向光使用原主方向阴影，矩形组无隐藏方向补光。退化
+方向候选在prepare时失败，旧画面和灯组保留。
+
+共享相机GPU测试使用同一大世界f64原点、source aspect和64²目标；两后端透视／正交
+coverage对照允许边缘AA差异，near/far排除几何时均全透明。派生near/far明确返回并
+同时传给两后端；原CLI尚未采用新policy。本轮不比较两后端RGB或帧率，不是Native
+分屏交互验收。既有HDR／材质／阴影回归均通过；没有浏览器GPU运行或shader更改。
+
+独立只读审查发现Punctual的有限零方向矩阵可被接受，已修正并补CPU/GPU回归。第一次
+透明相机回读触发原thumbnail helper的不透明断言，改为对不透明clear仍严格检查；
+没有放宽既有不透明缩略图用例。舞台共同派生、CPU峰值和工作台接线继续推进。

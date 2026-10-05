@@ -1,5 +1,6 @@
 #[path = "view_graph.rs"]
 mod view_graph;
+use super::preview_lighting::LightSlice;
 use crate::core::resource_budget::{
     ConsumerId, FramePins, PhysicalKey, Reservation, ResourceBudgetError, ResourceClass,
     ResourceInfo, ResourceLease,
@@ -149,6 +150,7 @@ pub struct StaticSceneView {
     shading: ShadingSettings,
     pub(super) scene_lights_enabled: bool,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
+    preview_lights: Option<PreparedPreviewLights>,
     pub(super) studio: Option<StudioEnvironment>,
     pub(super) environment_image: Option<super::environment_image::EnvironmentImageBinding>,
     preview_light_intensity: f32,
@@ -237,6 +239,7 @@ impl StaticSceneView {
             shading: ShadingSettings::default(),
             scene_lights_enabled: true,
             transient_lights: None,
+            preview_lights: None,
             studio: None,
             environment_image: None,
             preview_light_intensity: 1.,
@@ -355,7 +358,20 @@ impl StaticSceneView {
             }
         }
         self.transient_lights = lights;
+        self.preview_lights = None;
         Ok(())
+    }
+    /// Replace only this view's temporary rig. None restores the accepted renderer lights.
+    /// Prepared inputs are immutable and bounded; this operation does not upload or write a document.
+    pub fn set_preview_lights(&mut self, lights: Option<PreparedPreviewLights>) {
+        self.preview_lights = lights;
+        self.transient_lights = None;
+    }
+    fn lights<'a>(&'a self, accepted: &'a [cell_3d::projection::ProjectedLight]) -> LightSlice<'a> {
+        self.preview_lights.as_ref().map_or_else(
+            || LightSlice::Author(self.transient_lights.as_deref().unwrap_or(accepted)),
+            LightSlice::Preview,
+        )
     }
     pub fn shading(&self) -> ShadingSettings {
         self.shading
@@ -707,9 +723,9 @@ impl StaticSceneRenderer {
             camera,
             view.shading,
             if view.scene_lights_enabled {
-                view.transient_lights.as_deref().unwrap_or(&self.lights)
+                view.lights(&self.lights)
             } else {
-                &[]
+                LightSlice::Author(&[])
             },
             view.studio,
             view.preview_light_intensity,
@@ -891,7 +907,7 @@ impl StaticSceneRenderer {
             None => (None, DirectionalShadowStatus::Disabled),
             Some(settings) => match super::shadow::prepare(
                 self,
-                view.transient_lights.as_deref().unwrap_or(&self.lights),
+                view.lights(&self.lights),
                 camera,
                 settings,
                 view.shading.mode,
@@ -1226,7 +1242,7 @@ impl StaticSceneRenderer {
                     forward: plan.direction,
                 },
                 view.shading,
-                &[],
+                LightSlice::Author(&[]),
                 None,
                 0.,
             )?;

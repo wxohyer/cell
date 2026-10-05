@@ -72,6 +72,21 @@ Scene 直接光包含 Directional、Point 和 Spot。Spot 使用局部 -Z 方向
 来自完整世界变换，退化世界面积拒绝。该近似无遮挡采样和软阴影，不应用于宣称
 真实面积阴影。GPU 实际像素回归比较正反朝向照明。
 
+### 不带作者身份的临时灯组
+
+`PreparedPreviewLights::prepare(&[PreviewLight])` 提供 Host 私有的冻结灯组；
+`StaticSceneView::set_preview_lights` 只替换该视图，None 恢复 renderer 的已接受灯光。
+它与 editor `set_transient_lights` 互斥，不生成作者 Scene／Component 身份，不读文件或
+写入项目。所有参数、非零方向、面积和 packed 数量在发布前校验；失败候选保留旧灯组。
+
+Punctual 使用正式 `PunctualLight` 与世界变换；Rectangle 接受 corner、两个边向量及线性
+radiance，朝向 cross(u,v)。每面固定4×4个Spot采样，每样本强度为radiance×世界面积/16；
+Spot 的余弦衰减实现单面 Lambert 近似。复用96槽camera ABI，最多6面且无其它灯，
+因此旧五面 light-box 也可表示；超过packed额度显式拒绝，不静默删灯或加入补光。
+没有面积阴影、遮挡采样或间接自发光；主方向光仍使用同一阴影入口。作者灯光的原ID
+tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向、五面灯、方向阴影、失败
+候选和恢复，见[RT2c证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/README.md)。
+
 `OrbitCamera` 提供无持久状态的编辑器观察相机：以 f64 观察中心重基，支持旋转、平移、
 滚轮缩放和双轴视野取景。取景保留实际场景包围球中心，因此平移后再旋转不会将仍在
 视野内的原场景错误地裁到远平面外。它不读取 Widget 或修改 Scene；逻辑像素输入由应用提供。

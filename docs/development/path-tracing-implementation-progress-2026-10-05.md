@@ -166,3 +166,23 @@ Cornell／材质球／Rover 的 PNG 和三份 NPY 共12个文件与 RT2b 当前�
 canonical payload只计唯一 blocks 与 verified allocations；Trace 深拷贝、来源 bytes、
 规范元数据、PreparedScene及旧／新快照仍分别受阶段上限约束，整体峰值准入尚待补齐。
 本段没有把内置样例或舞台从 PreparedScene 反推成作者资源，也尚未接入 Native 分屏。
+
+### 共享灯光与相机入口
+
+基线 `032ad927`，验证完成于2026-10-06。正式 `PreparedPreviewLights` 不创建作者身份，
+复用96槽灯光uniform；矩形发光面采用4×4采样，五面旧light-box可表示，超过额度明确
+拒绝。主方向阴影复用原入口。独立审阅发现有限但退化的方向矩阵可替换旧灯组，已在
+prepare前拒绝，保留有效候选；作者灯光既有ID tie顺序不变。
+
+`render::pathtrace::CameraSnapshot` 使用现有Trace射线基生成正式StaticCamera，保留同一
+f64 origin、source aspect、输出尺寸及近远裁剪。零透视near以scene extent×1e-5（下限
+1e-20）派生；无far正交相机以冻结bounds加margin派生有限far；调整信息显式返回，
+同一值同时进入trace/raster，不静默改作者正值。无限远透视保留None。此策略尚未接入
+Arena UI，因此不改变当前CLI对照或默认观察相机。
+
+7项CPU回归、12项实际Metal材质回归与6项实际Metal灯光／阴影回归通过；相机GPU
+测试比较大世界原点下透视／正交和两条裁剪，AA边界允许少量coverage差异，不宣称
+两种渲染的RGB等价。render wasm及Arena all-targets编译通过，见[本段原始结果](evidence/pathtrace-rt2c-2026-10-05/lights-camera-results.json)。
+最初透明coverage回读触发旧thumbnail helper的不透明断言，改为只对不透明clear检查；
+既有全部缩略图用例仍保留该断言。Native模式／分屏、舞台共同派生与整体CPU峰值准入
+仍在实施；本段没有新增依赖、修改shader或作者格式。

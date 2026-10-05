@@ -16,6 +16,7 @@ mod lines;
 mod orbit;
 mod outline;
 mod policy;
+mod preview_lighting;
 mod scene;
 mod shader_source;
 mod shadow;
@@ -37,6 +38,7 @@ pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use policy::{
     RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason, ResolvedRenderPlan,
 };
+pub use preview_lighting::{PreparedPreviewLights, PreviewLight};
 pub use scene::{
     PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
     StreamedResourceError, StreamedResourceStatus,

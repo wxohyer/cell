@@ -109,6 +109,10 @@ impl PreparedScene {
     pub fn origin(&self) -> [f64; 3] {
         self.origin
     }
+    /// Bounds in the same rebased coordinate system as tracing input cameras.
+    pub fn bounds(&self) -> [[f32; 3]; 2] {
+        [self.bounds_min, self.bounds_max]
+    }
     pub fn triangle_count(&self) -> usize {
         self.triangles.len()
     }

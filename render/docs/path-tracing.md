@@ -49,4 +49,15 @@ secondary 继续访问完整场景。guide/debug 复用同一 primary 射线。
 `output_extent(longest_edge)` 供 Host 按源 aspect 选择图像尺寸，PNG/读回必须用实际 width/height。
 来源 camera 选择和 canonical TRS 元数据由 Host adapter 负责，不由 render 读取 glTF 文件。
 
+Host可冻结 `CameraSnapshot`，以同一TraceCamera、rebased bounds、f64 origin及输出尺寸
+获得trace/raster两种相机。矩阵直接使用正式Trace射线基，保留source aspect和WebGPU
+深度0..1；不经OrbitCamera重设clip。零透视near派生为max(scene extent×1e-5,1e-20)，
+无far正交相机取冻结bounds前向深度加4倍extent margin；两项调整由
+`CameraClipAdjustment`显式返回，同时应用两条路径。正值作者clip和无限远透视保持。
+不可表示或不可逆矩阵先拒绝。`PreparedScene::bounds()`仅提供只读重基边界。
+此快照不是作者格式，当前Arena UI/CLI尚未采用该共享policy。
+
+实际Metal [同相机回归](../tests/material_preview_gpu.rs) 对照大世界原点、source aspect、
+透视／正交与near/far的主可见性。coverage边界允许AA差异，不宣称RGB等价或浏览器运行。
+
 实际正交覆盖率及近／远裁剪由 [GPU Job 回归](../tests/pathtrace_job.rs) 检查。

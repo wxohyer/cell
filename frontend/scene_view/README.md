@@ -7,7 +7,7 @@ command, document storage, history or queue submission is owned here. This is a
 low-level reusable view package, not another editor. Validate with
 `cargo test --locked -p scene_view` and Cell Editor Scene/Prefab integration tests.
 
-Scene helpers project Point, Sun, Spot, Area and Camera shapes into the viewport
+Scene helpers project Point, Sun, Spot, Area, Camera and AudioSource shapes into the viewport
 overlay, with bounded hit targets mapped back to exact author entities. The
 Inspector's “从此相机查看” overrides only observation state; Orbit navigation exits it.
 作者相机的矩阵、eye 和正交化 right/up 同时供 Mesh、FX 与 Gaussian 使用；
@@ -99,3 +99,20 @@ Camera 同样采用后备视角；显式失效主引用或与冻结来源不匹�
 当前 Animator 只采样 Model 节点，不直接驱动 Scene Camera/父实体 TRS；不能据此声称已验收
 Scene 相机父级动画。运行输入的焦点/消费/捕获租约归 Host 的窄 Input Adapter。
 Camera 视锥继续使用共享 helper；选中 Orbit Camera 显示只读 pivot/距离辅助线，不写作者 Mesh。
+
+## Audio distance helpers
+
+AudioSource entities without meshes retain a viewport speaker glyph and the existing 14px
+hit radius. Only actual author entity identities are exposed; inactive projected entities
+and expanded Prefab-local targets do not become new editable author targets. Multiple
+sources on one entity share its speaker glyph, within the existing 128-helper icon budget.
+
+`ProjectedHelpers::add_selected_audio_ranges` adds read-only inner and outer world-distance
+guides for enabled 3D sources on the selected active author entity. Each radius uses three
+world-aligned, 24-segment great circles through the existing finite/near-depth projection
+and world-line overlay path. Zero inner radius has no visible circle; 2D or disabled sources
+do not show distance guides. The per-frame source limit is 128 radius pairs. Entity/parent
+scale and orientation do not multiply radii; the origin follows the projected world pose.
+These guides add no hit targets, radius drag handles, persistent geometry or playback state.
+The Host invokes the selected-range method when assembling its helper mesh; Inspector
+Drafts can supply an unpublished immutable preview source through that same path.

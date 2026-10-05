@@ -531,6 +531,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         .operations
         .extend(blueprint_editor::behavior::behavior_operation_schema().operations);
     crate::camera_controller_editing::register(&mut schema);
+    crate::audio_editing::register(&mut schema);
     schema
 }
 fn light_parameters() -> Vec<cell_semantics::SemanticParameter> {
@@ -631,5 +632,15 @@ pub(crate) fn referenced_assets(
     refs.extend(crate::behavior::references(scene));
     refs.extend(crate::material_bindings::references(scene));
     refs.extend(crate::effect_bindings::references(scene));
+    refs.extend(scene.components.values().filter_map(|c| match &c.kind {
+        C::AudioSource(source) => source.clip.as_ref().map(|clip| {
+            cell_project::ProjectDomainAssetReference {
+                asset: clip.asset,
+                expected_kind: Some(db::AssetKind::Audio),
+                pinned_revision: clip.revision,
+            }
+        }),
+        _ => None,
+    }));
     refs
 }

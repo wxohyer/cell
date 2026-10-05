@@ -37,6 +37,7 @@ cargo test --locked --workspace --all-targets
 | `project/` | UI 无关的项目会话契约、MetadataOnly 打开、单写者租约与 Explorer 投影 |
 | `core/` | 全工作区共享的 ECS、运行时变量、命令与控制事件 |
 | `console/` | 平台无关的 Console 会话、脱敏历史、输出与补全展示模型 |
+| `audio/` | 有界音频解码、Native/Web 设备、混音、空间衰减与 Owner 播放生命周期 |
 | `math/` | 数学、几何和通用算法 |
 | `graphics/` | CPU 二维绘制协议、UI Mesh 与 SVG |
 | `icons/` | 图标源包、分类、稳定引用、注册与 SVG/PNG CPU 光栅化 |

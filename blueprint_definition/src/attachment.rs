@@ -140,6 +140,7 @@ impl<R> LibraryRequirements<R> {
                                 | ObjectKind::Entity
                                 | ObjectKind::Component
                                 | ObjectKind::Animator
+                                | ObjectKind::AudioSource
                         ),
                         LibraryHostKind::Prefab => matches!(
                             object_kind,
@@ -147,6 +148,7 @@ impl<R> LibraryRequirements<R> {
                                 | ObjectKind::Entity
                                 | ObjectKind::Component
                                 | ObjectKind::Animator
+                                | ObjectKind::AudioSource
                         ),
                     };
                     if !valid {
@@ -338,8 +340,8 @@ impl<R> BlueprintLibraryDocument<R> {
                     "ui.value_changed",
                     "ui.submitted",
                 ][..],
-                LibraryHostKind::Scene => &["scene.ready", "scene.closed"][..],
-                LibraryHostKind::Prefab => &["prefab.ready", "prefab.closed"][..],
+                LibraryHostKind::Scene => &["scene.ready", "scene.closed", "audio.ended"][..],
+                LibraryHostKind::Prefab => &["prefab.ready", "prefab.closed", "audio.ended"][..],
             };
             if !allowed.contains(&handler.host_event.as_str()) {
                 return Err(DefinitionError::InvalidDeclaration(
@@ -348,12 +350,39 @@ impl<R> BlueprintLibraryDocument<R> {
             }
             let local = matches!(
                 handler.host_event.as_str(),
-                "ui.activate" | "ui.value_changed" | "ui.submitted"
+                "ui.activate" | "ui.value_changed" | "ui.submitted" | "audio.ended"
             );
             if local != handler.target.is_some() {
                 return Err(DefinitionError::InvalidDeclaration(
                     "library event target requirement mismatch".into(),
                 ));
+            }
+            if handler.host_event == "audio.ended" {
+                let target = handler.target.ok_or(DefinitionError::InvalidBinding)?;
+                if !matches!(
+                    self.requirements.bindings.get(&target),
+                    Some(BindingRequirement::Local {
+                        object_kind: ObjectKind::AudioSource
+                    })
+                ) {
+                    return Err(DefinitionError::InvalidBinding);
+                }
+                let event = self
+                    .definition
+                    .events
+                    .iter()
+                    .find(|event| event.id == handler.event)
+                    .ok_or(DefinitionError::InvalidBinding)?;
+                if event.parameters.len() != 2
+                    || event.parameters[0].name != "serial"
+                    || event.parameters[0].data_type != crate::PinType::Integer
+                    || event.parameters[1].name != "reason"
+                    || event.parameters[1].data_type != crate::PinType::Text
+                {
+                    return Err(DefinitionError::InvalidDeclaration(
+                        "audio.ended requires serial: Integer and reason: Text".into(),
+                    ));
+                }
             }
         }
         Ok(())

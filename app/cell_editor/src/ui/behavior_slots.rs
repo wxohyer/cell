@@ -232,6 +232,11 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
                                     candidate.kind.as_str(),
                                     "scene.component.animator" | "prefab.component.animator"
                                 ),
+                                "audio_source" => matches!(
+                                    candidate.kind.as_str(),
+                                    "scene.component.audio_source"
+                                        | "prefab.component.audio_source"
+                                ),
                                 "component" => {
                                     candidate.kind.as_str().starts_with("scene.component.")
                                         || candidate.kind.as_str().starts_with("prefab.component.")

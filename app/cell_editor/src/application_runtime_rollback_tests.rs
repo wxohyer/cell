@@ -260,6 +260,7 @@ fn fixture(child: bool) -> Fixture {
             textures: Default::default(),
             animations: Default::default(),
             gaussians: Default::default(),
+            audios: Default::default(),
             blocks: Default::default(),
             current_versions: versions.keys().map(|&v| (v.asset, v)).collect(),
             projection,

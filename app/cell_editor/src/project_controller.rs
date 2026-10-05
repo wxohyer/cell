@@ -1,6 +1,8 @@
 mod automation_port;
 mod browser_port;
 mod entrypoints;
+#[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
+pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod lifecycle;
 mod project_save;
@@ -77,6 +79,7 @@ const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "cell-baseline-1-project-browser-vi
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
+mod audio;
 mod effects;
 mod images;
 mod material_previews;
@@ -1227,6 +1230,24 @@ impl ProjectController {
             (
                 ProjectEntryRef::Asset { id },
                 ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Audio,
+                },
+            ) => {
+                let mut source = cell_3d::audio::AudioSource::default();
+                source.clip = Some(cell_3d::asset::AssetRef {
+                    asset: id,
+                    revision: None,
+                });
+                SceneEditRequest::CreateAudioSource {
+                    parent: None,
+                    name: name.clone(),
+                    source,
+                    transform: Default::default(),
+                }
+            }
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
                     asset_kind: AssetKind::Prefab,
                 },
             ) => SceneEditRequest::InstantiatePrefab {
@@ -1257,7 +1278,7 @@ impl ProjectController {
             _ => {
                 return scene_controller_error(
                     ProjectSessionErrorCode::InvalidTarget,
-                    "场景拖入只接受当前项目的单个 Prefab、特效或高斯模型",
+                    "场景拖入只接受当前项目的单个 Prefab、特效、高斯模型或声音",
                 );
             }
         };

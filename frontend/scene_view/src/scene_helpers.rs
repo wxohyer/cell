@@ -1,6 +1,7 @@
-//! Disposable projected light/camera helpers. Their identity always resolves to an author entity.
+//! Disposable projected light/camera/audio helpers. Their identity always resolves to an author entity.
 use cell_3d::{
-    document::{SceneDocument, SceneEntityId},
+    audio::AudioSpatialMode,
+    document::{SceneComponentKind, SceneDocument, SceneEntityId},
     light::PunctualLight,
     projection::{ProjectedComponentId, ProjectedEntityId, ProjectedLightId, SceneProjection},
 };
@@ -10,6 +11,9 @@ use render::three_d::{GizmoMesh, GizmoVertex, StaticCamera};
 const MAX_HELPERS: usize = 128;
 const COLOR_LIGHT: [f32; 4] = [0.864, 0.639, 0.216, 0.9];
 const COLOR_CAMERA: [f32; 4] = [0.342, 0.702, 0.873, 0.9];
+const COLOR_AUDIO: [f32; 4] = [0.40, 0.77, 0.56, 0.9];
+const COLOR_AUDIO_INNER: [f32; 4] = [0.21, 0.44, 0.30, 0.65];
+const COLOR_AUDIO_OUTER: [f32; 4] = [0.15, 0.31, 0.22, 0.45];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -18,6 +22,7 @@ enum Kind {
     Spot,
     Area,
     Camera,
+    Audio,
 }
 #[derive(Clone, Copy)]
 struct Helper {
@@ -128,7 +133,92 @@ impl ProjectedHelpers {
                 camera_frustum(&mut result.mesh, camera, size, authored);
             }
         }
+        // Audio has no render primitive. Reuse the projection's full world pose and activity,
+        // but expose only real author entity identities, never expanded Prefab-local targets.
+        for projected in &projection.entities {
+            if result.entries.len() >= MAX_HELPERS {
+                break;
+            }
+            let ProjectedEntityId::Author(entity) = projected.id else {
+                continue;
+            };
+            if !projected.active {
+                continue;
+            }
+            let has_source = document.entities.get(&entity).is_some_and(|owner| {
+                owner.components.iter().any(|id| {
+                    document.components.get(id).is_some_and(|component| {
+                        matches!(component.kind, SceneComponentKind::AudioSource(_))
+                    })
+                })
+            });
+            if has_source {
+                result.push(
+                    entity,
+                    Kind::Audio,
+                    projected.world,
+                    camera,
+                    size,
+                    None,
+                    None,
+                );
+            }
+        }
         result
+    }
+
+    /// Selected-source world distance guides. These are read-only overlay geometry,
+    /// independent of entity scale and orientation, allocating no author IDs or hit targets.
+    pub fn add_selected_audio_ranges(
+        &mut self,
+        document: &SceneDocument,
+        projection: &SceneProjection,
+        camera: StaticCamera,
+        size: Vec2,
+        selected: Option<SceneEntityId>,
+    ) {
+        if size.x <= 0. || size.y <= 0. {
+            return;
+        }
+        let Some(owner) = selected.and_then(|id| document.entities.get(&id)) else {
+            return;
+        };
+        let Some(projected) = projection
+            .entities
+            .iter()
+            .find(|entity| entity.id == ProjectedEntityId::Author(owner.id) && entity.active)
+        else {
+            return;
+        };
+        let sources = owner.components.iter().filter_map(|id| {
+            let component = document.components.get(id)?;
+            match &component.kind {
+                SceneComponentKind::AudioSource(source)
+                    if source.enabled && source.spatial_mode == AudioSpatialMode::ThreeD =>
+                {
+                    Some(source)
+                }
+                _ => None,
+            }
+        });
+        for source in sources.take(MAX_HELPERS) {
+            sphere_range(
+                &mut self.mesh,
+                camera,
+                size,
+                projected.world.columns()[3],
+                source.inner_radius,
+                COLOR_AUDIO_INNER,
+            );
+            sphere_range(
+                &mut self.mesh,
+                camera,
+                size,
+                projected.world.columns()[3],
+                source.outer_radius,
+                COLOR_AUDIO_OUTER,
+            );
+        }
     }
 
     /// View-only Orbit guide for the selected Camera. It adds neither geometry nor hit targets
@@ -218,12 +308,41 @@ impl ProjectedHelpers {
         let Some((center, depth)) = project(camera, size, world.columns()[3]) else {
             return;
         };
-        let color = if kind == Kind::Camera {
-            COLOR_CAMERA
-        } else {
-            COLOR_LIGHT
+        let color = match kind {
+            Kind::Camera => COLOR_CAMERA,
+            Kind::Audio => COLOR_AUDIO,
+            _ => COLOR_LIGHT,
         };
         match kind {
+            Kind::Audio => {
+                let corners = [
+                    (-10., -4.),
+                    (-5., -4.),
+                    (2., -9.),
+                    (2., 9.),
+                    (-5., 4.),
+                    (-10., 4.),
+                ]
+                .map(|(x, y)| center + Vec2::new(x, y));
+                for index in 0..corners.len() {
+                    line(
+                        &mut self.mesh,
+                        corners[index],
+                        corners[(index + 1) % corners.len()],
+                        color,
+                    );
+                }
+                for radius in [6., 10.] {
+                    let point = |index: usize| {
+                        let angle = -std::f32::consts::FRAC_PI_3
+                            + index as f32 * (2. * std::f32::consts::FRAC_PI_3) / 8.;
+                        center + Vec2::new(3. + radius * angle.cos(), radius * angle.sin())
+                    };
+                    for index in 0..8 {
+                        line(&mut self.mesh, point(index), point(index + 1), color);
+                    }
+                }
+            }
             Kind::Point => {
                 circle(&mut self.mesh, center, 8., color);
                 line(
@@ -369,6 +488,18 @@ fn point_range(
     center: [f64; 3],
     radius: f64,
 ) {
+    sphere_range(mesh, camera, size, center, radius, [0.36, 0.27, 0.10, 0.45]);
+}
+
+/// Three world-aligned great circles, each with a fixed 24-segment output budget.
+fn sphere_range(
+    mesh: &mut GizmoMesh,
+    camera: StaticCamera,
+    size: Vec2,
+    center: [f64; 3],
+    radius: f64,
+    color: [f32; 4],
+) {
     if !radius.is_finite() || radius <= 0. {
         return;
     }
@@ -388,7 +519,7 @@ fn point_range(
                 size,
                 position(index),
                 position(index + 1),
-                [0.36, 0.27, 0.10, 0.45],
+                color,
             );
         }
     }

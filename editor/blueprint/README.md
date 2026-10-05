@@ -44,6 +44,11 @@ Function/Task/Command 图保持独立作用域；没有事件的 Definition 可�
 编译从当前 Definition、已冻结的资源/声明来源、宿主目录和 Slot 初值构建运行程序。
 运行时不读 Widget 状态，不改作者文档；Shared code 来源与实例 Slot/Owner 状态分离。
 公开 ABI 校验引用实际完整来源，支持当前多端口、Function/Task 与受控 nominal 类型。
+声音控制复用 HostQuery/HostCommand 的动态签名、Inspector 操作选项和统一行为作者命令。
+`audio.play/play_one_shot` 提供序号输出；`audio.is_playing` 提供布尔查询；音量、音高和 Fade 由宿主校验范围。
+`audio.ended` 创建正式组件事件，参数直接出现在入口数据 pin；Inline/Shared 编译均核验
+Scene/Prefab 模块、AudioSource 绑定和固定 serial/reason 签名。资源声明支持 expected_kind=audio。
+
 
 当前数据和编译细节见 [受控数据作者说明](docs/controlled-runtime-authoring.md)。
 历史分阶段记录仅用于追溯，旧格式门槛和转换方案不构成当前读取行为。

@@ -41,6 +41,7 @@ pub enum CellEditorCommand {
     NewScene,
     NewPrefab,
     ImportImages,
+    ImportAudio,
     ImportGaussian,
     Undo,
     Redo,
@@ -85,6 +86,7 @@ impl CellEditorCommand {
             Self::NewScene => "file.new-scene",
             Self::NewPrefab => "file.new-prefab",
             Self::ImportImages => "file.import-images",
+            Self::ImportAudio => "file.import-audio",
             Self::ImportGaussian => "file.import-gaussian",
             Self::Undo => "edit.undo",
             Self::Redo => "edit.redo",
@@ -129,6 +131,7 @@ impl CellEditorCommand {
             Self::NewScene => "创建场景",
             Self::NewPrefab => "创建预构建",
             Self::ImportImages => "导入图片",
+            Self::ImportAudio => "导入声音…",
             Self::ImportGaussian => "导入高斯模型",
             Self::Undo => "撤销",
             Self::Redo => "恢复",
@@ -182,6 +185,7 @@ impl CellEditorCommand {
             | Self::ImportGlb
             | Self::Rename
             | Self::ImportImages
+            | Self::ImportAudio
             | Self::ImportGaussian
             | Self::NewPrefab
             | Self::SceneHierarchy
@@ -221,6 +225,7 @@ impl CellEditorCommand {
             | Self::ResumeProject
             | Self::StopProject
             | Self::ImportImages
+            | Self::ImportAudio
             | Self::NewPrefab
             | Self::CreateCheckpoint
             | Self::SetMainEntrypoint
@@ -254,6 +259,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewScene,
     CellEditorCommand::NewPrefab,
     CellEditorCommand::ImportImages,
+    CellEditorCommand::ImportAudio,
     CellEditorCommand::ImportGaussian,
 ];
 
@@ -337,6 +343,7 @@ pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
     NeedsProjectSelection(ProjectSelectionPurpose),
     NeedsImageSelection,
+    NeedsAudioSelection,
     NeedsGaussianSelection,
     NeedsProjectImport,
     NeedsProjectSettings,
@@ -454,6 +461,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::NewScene
             | CellEditorCommand::NewPrefab
             | CellEditorCommand::ImportImages
+            | CellEditorCommand::ImportAudio
             | CellEditorCommand::ImportGaussian => project.can_modify_project(),
             CellEditorCommand::SetMainEntrypoint => {
                 project.can_set_main_entrypoint(&context.selected_entries)
@@ -523,6 +531,9 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ImportGlb => return CellEditorCommandExecution::NeedsGlbSelection,
             CellEditorCommand::ImportImages => {
                 return CellEditorCommandExecution::NeedsImageSelection;
+            }
+            CellEditorCommand::ImportAudio => {
+                return CellEditorCommandExecution::NeedsAudioSelection;
             }
             CellEditorCommand::ImportGaussian => {
                 return CellEditorCommandExecution::NeedsGaussianSelection;

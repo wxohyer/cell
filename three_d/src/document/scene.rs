@@ -22,6 +22,8 @@ pub struct SceneDocument {
     pub components: BTreeMap<SceneComponentId, SceneComponent>,
     /// The authored Scene camera. Project and asset identity come from the containing document.
     pub main_camera: Option<SceneComponentId>,
+    /// The explicitly selected listener; absent means the frozen runtime camera.
+    pub main_audio_listener: Option<SceneComponentId>,
     pub attachment: Option<super::SceneBehaviorAttachment>,
 }
 
@@ -36,6 +38,7 @@ impl SceneDocument {
             entities: BTreeMap::new(),
             components: BTreeMap::new(),
             main_camera: None,
+            main_audio_listener: None,
             attachment: None,
         }
     }
@@ -156,6 +159,9 @@ impl SceneDocument {
                     if self.main_camera == Some(component) {
                         self.main_camera = None;
                     }
+                    if self.main_audio_listener == Some(component) {
+                        self.main_audio_listener = None;
+                    }
                 }
             }
         }
@@ -261,6 +267,19 @@ impl SceneDocument {
         let has_camera = existing
             .iter()
             .any(|id| matches!(self.components[id].kind, SceneComponentKind::Camera { .. }));
+        if matches!(kind, SceneComponentKind::AudioListener(_))
+            && existing.iter().any(|id| {
+                matches!(
+                    self.components[id].kind,
+                    SceneComponentKind::AudioListener(_)
+                )
+            })
+        {
+            return Err(SceneDocumentError::DuplicateAudioListener(entity));
+        }
+        if let SceneComponentKind::AudioSource(source) = &kind {
+            source.validate()?;
+        }
         let has_controller = existing.iter().any(|id| {
             crate::camera_controller::CameraControllerConfig::from_component(
                 &self.components[id].kind,
@@ -324,6 +343,12 @@ impl SceneDocument {
         if self.main_camera.is_some_and(|id| removed.contains(&id)) {
             self.main_camera = None;
         }
+        if self
+            .main_audio_listener
+            .is_some_and(|id| removed.contains(&id))
+        {
+            self.main_audio_listener = None;
+        }
         self.entities
             .get_mut(&entity)
             .expect("component owner exists")
@@ -383,6 +408,21 @@ impl SceneDocument {
         Ok(())
     }
 
+    pub fn set_main_audio_listener(
+        &mut self,
+        listener: Option<SceneComponentId>,
+    ) -> Result<(), SceneDocumentError> {
+        if listener.is_some_and(|id| {
+            !self.components.get(&id).is_some_and(|component| {
+                matches!(component.kind, SceneComponentKind::AudioListener(_))
+            })
+        }) {
+            return Err(SceneDocumentError::InvalidMainAudioListener);
+        }
+        self.main_audio_listener = listener;
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
         self.validate_inner(true)
     }
@@ -425,6 +465,7 @@ impl SceneDocument {
             }
             stack.extend(stored.children.iter().map(|id| (*id, Some(entity))));
             let mut transforms = 0;
+            let mut audio_listeners = 0;
             let mut cameras = 0;
             let mut controllers = 0;
             for component_id in &stored.components {
@@ -499,6 +540,11 @@ impl SceneDocument {
                     SceneComponentKind::AreaLight(light) => Some(light.validate()),
                     _ => None,
                 };
+                match &component.kind {
+                    SceneComponentKind::AudioSource(source) => source.validate()?,
+                    SceneComponentKind::AudioListener(_) => audio_listeners += 1,
+                    _ => {}
+                }
                 if light_valid.is_some_and(|result| result.is_err()) {
                     return Err(SceneDocumentError::InvalidLight);
                 }
@@ -527,6 +573,9 @@ impl SceneDocument {
             if cameras > 1 {
                 return Err(SceneDocumentError::DuplicateCamera(entity));
             }
+            if audio_listeners > 1 {
+                return Err(SceneDocumentError::DuplicateAudioListener(entity));
+            }
             if controllers > 1 {
                 return Err(SceneDocumentError::DuplicateCameraController(entity));
             }
@@ -549,6 +598,14 @@ impl SceneDocument {
             .find(|id| !components_seen.contains(id))
         {
             return Err(SceneDocumentError::InvalidComponentOwner(*id));
+        }
+        if self.main_audio_listener.is_some_and(|id| {
+            !self
+                .components
+                .get(&id)
+                .is_some_and(|c| matches!(c.kind, SceneComponentKind::AudioListener(_)))
+        }) {
+            return Err(SceneDocumentError::InvalidMainAudioListener);
         }
         if let Some(main) = self.main_camera {
             if !self.components.get(&main).is_some_and(|component| {
@@ -615,6 +672,8 @@ pub struct SceneComponent {
 #[serde(rename_all = "snake_case", tag = "component", deny_unknown_fields)]
 pub enum SceneComponentKind {
     Transform(SceneTransform),
+    AudioSource(crate::audio::AudioSource),
+    AudioListener(crate::audio::AudioListener),
     Effect(super::EffectComponent),
     PlaneMesh(crate::parametric::PlaneMesh),
     CubeMesh(crate::parametric::CubeMesh),
@@ -863,6 +922,12 @@ pub enum SceneDocumentError {
     CameraControllerRequiresCamera(SceneEntityId),
     #[error("invalid camera controller parameter: {0}")]
     InvalidCameraController(&'static str),
+    #[error("invalid audio parameter: {0}")]
+    InvalidAudio(&'static str),
+    #[error("Scene entity has multiple AudioListener components: {0}")]
+    DuplicateAudioListener(SceneEntityId),
+    #[error("invalid main AudioListener reference")]
+    InvalidMainAudioListener,
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Project adapters and semantic editing for Cell 3D documents.
 
 mod attachment;
+mod audio_editing;
 mod behavior;
 mod camera_controller_editing;
 mod discovery;

@@ -64,6 +64,9 @@ fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str,
             return (icon, None);
         }
         return match &components[0].kind {
+            SceneComponentKind::AudioSource(_) | SceneComponentKind::AudioListener(_) => {
+                ("cell/resources/audio", None)
+            }
             SceneComponentKind::PointLight(_) => ("cell/resources/light-point", None),
             SceneComponentKind::DirectionalLight(_) => ("cell/resources/light-sun", None),
             SceneComponentKind::SpotLight(_) => ("cell/resources/light-spot", None),
@@ -80,6 +83,8 @@ fn entity_icon(document: &SceneDocument, entity: &SceneEntity) -> (&'static str,
                 Some(kind.name())
             } else {
                 match component.kind {
+                    SceneComponentKind::AudioSource(_) => Some("AudioSource"),
+                    SceneComponentKind::AudioListener(_) => Some("AudioListener"),
                     SceneComponentKind::PointLight(_) => Some("Point"),
                     SceneComponentKind::DirectionalLight(_) => Some("Sun"),
                     SceneComponentKind::SpotLight(_) => Some("Spot"),

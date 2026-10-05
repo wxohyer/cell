@@ -60,6 +60,7 @@ fn fixture(enabled: bool) -> Fixture {
         textures: Default::default(),
         animations: Default::default(),
         gaussians: Default::default(),
+        audios: Default::default(),
         blocks: Default::default(),
         current_versions: Default::default(),
         projection: Default::default(),
@@ -764,10 +765,11 @@ fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases()
     let mut f = camera_fixture(None);
     let menu = f.groups.control_id(None, "scene-component-add").unwrap();
     let commands = menu_commands(&f, menu);
-    assert_eq!(commands.len(), 3);
+    assert_eq!(commands.len(), 5);
     assert!(
         commands
             .iter()
+            .filter(|(key, _, _)| !key.contains(":audio-"))
             .all(|(_, label, _)| label.contains("控制器"))
     );
     f.groups.begin_frame(false, false, false, false, false);
@@ -798,7 +800,9 @@ fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases()
     f.snapshot.author_revision += 1;
     sync(&mut f);
     assert!(
-        menu_commands(&f, menu).is_empty(),
+        menu_commands(&f, menu)
+            .iter()
+            .all(|(key, _, _)| key.contains(":audio-")),
         "domain removes mutually exclusive Add choices"
     );
     assert!(
@@ -828,7 +832,11 @@ fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases()
             .iter()
             .map(|(_, label, _)| label.as_str())
             .collect::<Vec<_>>(),
-        vec!["相机 Camera"]
+        vec![
+            "相机 Camera",
+            "声音源 AudioSource",
+            "声音监听器 AudioListener"
+        ]
     );
     f.context.enabled = false;
     sync(&mut f);
@@ -1241,4 +1249,31 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
             "scroll and input focus never mutate the author model"
         );
     }
+}
+
+#[test]
+fn audio_source_inspector_sync_uses_label_status_widget_without_panicking() {
+    let mut f = fixture(true);
+    let source = f
+        .snapshot
+        .scene
+        .add_component(
+            &mut cell_id::SystemIdGenerator,
+            f.entity,
+            SceneComponentKind::AudioSource(cell_3d::audio::AudioSource::default()),
+        )
+        .unwrap();
+    sync(&mut f);
+    let status = control(&f, source, "scene-audio-status");
+    assert_eq!(
+        f.ui.runtime()
+            .scene()
+            .with_widget(status, |widget| widget.as_any().is::<eui::Label>()),
+        Some(true),
+    );
+    assert!(
+        f.groups
+            .control_id(Some(source), "scene-audio-volume")
+            .is_some()
+    );
 }

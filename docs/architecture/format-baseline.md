@@ -43,6 +43,13 @@ ProjectSession 是作品唯一权威。连续交互先 Draft；确认后一次 C
 仅存在于运行内存，停止后丢弃，不保存到 Scene/Prefab、Project 历史或个人视图偏好。
 有效显式主相机优先；已经指定但失效的主引用保留错误，不用后备视角掩盖问题。
 
+## 声音组件
+
+当前 Scene/Prefab 基线包含 AudioSource 的有界纯配置和 AudioListener；Scene 另外可选
+`main_audio_listener` 组件身份。声音 clip 是既有 AssetRef 的浮动/精确版本引用，WAV/MP3/OGG
+保持第三方原始编码，不新增 Cell 声音文件 envelope。播放游标、PCM 和设备属于运行内存。
+未绑定 clip 可保存；精确绑定按同一权限/版本校验提交与重开。Prefab 不保存主监听器。
+
 ## CLI 与 MCP 输出
 
 本机 Socket 使用正式请求/回执 envelope 与 request ID 校验。独立 CLI stdout 使用自己的只读包装：

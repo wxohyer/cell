@@ -307,6 +307,7 @@ pub(crate) fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
         animations,
         gaussians: Default::default(),
+        audios: Default::default(),
         blocks,
         current_versions,
         projection,

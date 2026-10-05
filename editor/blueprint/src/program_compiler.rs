@@ -1141,6 +1141,38 @@ fn compile_program_checked(
             .iter()
             .find(|e| e.id == handler.event)
             .unwrap();
+        if handler.host_event == "audio.ended" {
+            if !matches!(module, CompileModuleKind::Scene | CompileModuleKind::Prefab) {
+                return Err(error("audio.ended requires a Scene or Prefab host"));
+            }
+            let target = handler
+                .target
+                .ok_or_else(|| error("audio.ended requires an AudioSource target"))?;
+            let target_kind = if formal.is_some() {
+                match program.required_bindings.get(&target) {
+                    Some(blueprint::CompiledBindingRequirement::Local { object_kind }) => {
+                        Some(*object_kind)
+                    }
+                    _ => None,
+                }
+            } else {
+                match bindings.get(&target) {
+                    Some(CompiledBinding::Local(local)) => Some(local.kind),
+                    _ => None,
+                }
+            };
+            if target_kind != Some(blueprint::ObjectKind::AudioSource)
+                || event.parameters.len() != 2
+                || event.parameters[0].name != "serial"
+                || event.parameters[0].data_type != PinType::Integer
+                || event.parameters[1].name != "reason"
+                || event.parameters[1].data_type != PinType::Text
+            {
+                return Err(error(
+                    "audio.ended requires an AudioSource target and serial: Integer / reason: Text",
+                ));
+            }
+        }
         let key = EntryKey::Handler(handler.id);
         program.entries.insert(
             key,

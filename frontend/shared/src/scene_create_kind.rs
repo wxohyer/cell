@@ -3,6 +3,10 @@
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum SceneCreateKind {
+    SpatialAudio,
+    AmbientAudio,
+    MusicAudio,
+    NarrationAudio,
     Plane,
     Cube,
     Circle,
@@ -55,7 +59,17 @@ impl SceneCreateKind {
         Self::PlanarMoveCamera,
         Self::FlyCamera,
     ];
-    pub const ALL: [Self; 20] = [
+    pub const AUDIO: [Self; 4] = [
+        Self::SpatialAudio,
+        Self::AmbientAudio,
+        Self::MusicAudio,
+        Self::NarrationAudio,
+    ];
+    pub const ALL: [Self; 24] = [
+        Self::SpatialAudio,
+        Self::AmbientAudio,
+        Self::MusicAudio,
+        Self::NarrationAudio,
         Self::Plane,
         Self::Cube,
         Self::Circle,
@@ -77,7 +91,12 @@ impl SceneCreateKind {
         Self::PlanarMoveCamera,
         Self::FlyCamera,
     ];
-    pub const GROUPS: [SceneCreateGroup; 4] = [
+    pub const GROUPS: [SceneCreateGroup; 5] = [
+        SceneCreateGroup {
+            label: "添加声音",
+            icon: "cell/resources/audio",
+            kinds: &Self::AUDIO,
+        },
         SceneCreateGroup {
             label: "添加相机",
             icon: "cell/resources/camera",
@@ -102,6 +121,10 @@ impl SceneCreateKind {
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::SpatialAudio => "空间音效",
+            Self::AmbientAudio => "环境声音",
+            Self::MusicAudio => "背景音乐",
+            Self::NarrationAudio => "解说声音",
             Self::Plane => "平面",
             Self::Cube => "方盒",
             Self::Circle => "圆面",
@@ -140,6 +163,10 @@ impl SceneCreateKind {
     }
     pub const fn command_label(self) -> &'static str {
         match self {
+            Self::SpatialAudio => "创建空间音效",
+            Self::AmbientAudio => "创建环境声音",
+            Self::MusicAudio => "创建背景音乐",
+            Self::NarrationAudio => "创建解说声音",
             Self::Plane => "创建平面",
             Self::Cube => "创建方盒",
             Self::Circle => "创建圆面",
@@ -164,6 +191,9 @@ impl SceneCreateKind {
     }
     pub const fn icon(self) -> &'static str {
         match self {
+            Self::SpatialAudio | Self::AmbientAudio | Self::MusicAudio | Self::NarrationAudio => {
+                "cell/resources/audio"
+            }
             Self::Plane => "cell/resources/mesh-plane",
             Self::Cube => "cell/resources/mesh-box",
             Self::Circle => "cell/resources/mesh-disk",

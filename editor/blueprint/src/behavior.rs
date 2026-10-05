@@ -219,6 +219,7 @@ pub fn parse_resource_reference(
             "scene" => Ok(db::AssetKind::Scene),
             "prefab" => Ok(db::AssetKind::Prefab),
             "animation" => Ok(db::AssetKind::Animation),
+            "audio" => Ok(db::AssetKind::Audio),
             "model" => Ok(db::AssetKind::Model),
             "material" => Ok(db::AssetKind::Material),
             "texture" => Ok(db::AssetKind::Texture),
@@ -3191,6 +3192,7 @@ pub fn host_operation_inventory(
                                         blueprint::ObjectKind::Entity => "entity",
                                         blueprint::ObjectKind::Component => "component",
                                         blueprint::ObjectKind::Animator => "animator",
+                                        blueprint::ObjectKind::AudioSource => "audio_source",
                                     };
                                     fields.insert(
                                         name("blueprint.object_kind"),
@@ -3268,6 +3270,7 @@ pub fn resource_reference_semantic(
             db::AssetKind::Material => "material",
             db::AssetKind::Texture => "texture",
             db::AssetKind::Animation => "animation",
+            db::AssetKind::Audio => "audio",
             db::AssetKind::Binary => "binary",
             db::AssetKind::Custom(name) => name.as_str(),
             _ => return Err(failure("unsupported resource category")),

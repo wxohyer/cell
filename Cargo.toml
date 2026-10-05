@@ -35,6 +35,7 @@ members = [
     "eui_control",
     "eui_winit",
     "animation",
+    "audio",
     "core",
     "console",
     "app/cell_editor",
@@ -52,6 +53,11 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+cell_audio = { path = "audio" }
+kira = { version = "=0.12.5", default-features = false, features = ["cpal", "wav", "pcm", "mp3", "ogg", "vorbis"] }
+cpal = { version = "=0.18.2", default-features = false }
+symphonia = { version = "=0.6.0", default-features = false, features = ["wav", "pcm", "mp3", "ogg", "vorbis"] }
+wasm-bindgen-futures = "0.4"
 blueprint = { path = "blueprint" }
 cell_runtime = { path = "runtime" }
 blueprint_definition = { path = "blueprint_definition" }

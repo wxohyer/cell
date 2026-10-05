@@ -90,6 +90,11 @@ impl SceneUi {
         self.widgets.set_canvas_ids(ids);
     }
 
+    /// Authorized catalog choices; this never loads resources or changes author state.
+    pub fn set_audio_options(&mut self, options: Vec<crate::inspector_audio::AudioClipOption>) {
+        self.components.set_audio_options(options);
+    }
+
     pub fn inspector_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.components.outputs_mut()
     }

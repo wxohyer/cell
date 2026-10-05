@@ -41,6 +41,8 @@ impl SceneUi {
         inspector_is_editor: bool,
         preview_error: Option<&str>,
     ) {
+        self.presentation
+            .set_audio_options(controller.scene_audio_options().unwrap_or_default());
         self.presentation.sync(
             ui,
             SceneUiFrame {

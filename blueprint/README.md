@@ -66,6 +66,15 @@ cargo test -p blueprint
 匹配实际注册的 frozen spec，不能通过自由字符串执行 RPC。
 Scene Transform 的 `rotation_euler_degrees` 为本地 XYZ 欧拉角（度）；它不是作者存储的 Quaternion。
 Animator seek 为秒，运行宿主进一步检查有限 speed >= 0 与冻结 clip 库存。
+AudioSource 操作包括 `audio.play/play_one_shot/pause/resume/stop/set_volume/set_pitch/fade/is_playing`。
+Play 与 PlayOneShot 返回 Integer `serial`，仅用于关联结束事件，不能作为 RuntimeObjectHandle；
+Pause/Resume/Stop 控制该声音源的全部 voices，Play 的持续播放不重复叠加，OneShot 遵守组件并发配置。
+Volume 范围 0..1、Pitch 范围 0.125..8；Fade 的目标音量范围 0..1，duration 为 0..60 秒，均要求有限值。
+这些范围由实际音频宿主校验，纯 ABI 只发布类型签名。IsPlaying 是 Query，返回 Boolean `value`。
+`audio.ended` 只接受真实 AudioSource 目标，参数为 `serial: Integer` 与 `reason: Text`；
+原因目录为 finished/stopped/replaced/stolen/inactive，关闭 Owner 后不再向退休实例发布事件。
+组件私有访问沿用完整 Run/Owner/类别/object/generation 校验，不从 Widget 读取运行状态。
+
 
 运行对象采用带 Run/Owner/对象类别/object CellId/generation 的 RuntimeObjectHandle。
 冻结资源引用区分 Published 精确 revision 与已确认作者镜像 fingerprint；BindingId 在实例

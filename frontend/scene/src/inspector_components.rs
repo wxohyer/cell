@@ -24,6 +24,7 @@ struct ComponentView {
     collapse: WidgetId,
     remove: WidgetId,
     controller: ControllerControls,
+    audio: crate::inspector_audio::AudioControls,
     can_remove: bool,
     frame_can_remove: bool,
     summary: WidgetId,
@@ -56,6 +57,7 @@ pub struct ComponentInspectors {
     add: Option<WidgetId>,
     capability_version: Option<(ProjectId, AssetId, cell_project::ProjectRevision, u64)>,
     capabilities: Option<cell_semantics::SemanticSnapshot>,
+    audio_options: Vec<crate::inspector_audio::AudioClipOption>,
     management_actions: BTreeMap<String, ParameterAction>,
     management_frame: BTreeMap<String, ParameterAction>,
     management_signature: Option<(
@@ -85,11 +87,15 @@ impl ComponentInspectors {
             add: output.id("scene-component-add"),
             capability_version: None,
             capabilities: None,
+            audio_options: Vec::new(),
             management_actions: BTreeMap::new(),
             management_frame: BTreeMap::new(),
             management_signature: None,
             management_generation: 0,
         })
+    }
+    pub fn set_audio_options(&mut self, options: Vec<crate::inspector_audio::AudioClipOption>) {
+        self.audio_options = options;
     }
     fn sync_capabilities(&mut self, snapshot: Option<&SceneResourceSnapshot>) {
         let version = snapshot.map(|s| {
@@ -195,6 +201,24 @@ impl ComponentInspectors {
                             ));
                         }
                     }
+                    if allows("scene.audio_source_add") {
+                        add_label = "添加组件";
+                        choices.push((
+                            "audio-source",
+                            "声音源 AudioSource",
+                            "cell/resources/audio",
+                            ParameterIntent::AddAudioSource,
+                        ));
+                    }
+                    if allows("scene.audio_listener_add") {
+                        add_label = "添加组件";
+                        choices.push((
+                            "audio-listener",
+                            "声音监听器 AudioListener",
+                            "cell/resources/audio",
+                            ParameterIntent::AddAudioListener,
+                        ));
+                    }
                     for (key, label, icon, intent) in choices {
                         let key = format!("{}:{key}", self.management_generation);
                         let item = eui::NavigationMenuItem::new(&key, label)
@@ -276,7 +300,8 @@ impl ComponentInspectors {
                 .parameters
                 .control_id(name)
                 .or_else(|| view.parametric.control_id(name))
-                .or_else(|| view.controller.control_id(name)),
+                .or_else(|| view.controller.control_id(name))
+                .or_else(|| view.audio.control_id(name)),
         }
     }
     pub fn sync_parametric_preview(
@@ -418,6 +443,7 @@ impl ComponentInspectors {
                         collapse: output.id("scene-component-group").unwrap(),
                         remove: output.id("scene-component-remove").unwrap(),
                         controller: ControllerControls::new(output)?,
+                        audio: crate::inspector_audio::AudioControls::new(output)?,
                         can_remove: false,
                         frame_can_remove: false,
                         summary: output.id("scene-component-summary").unwrap(),
@@ -461,6 +487,10 @@ impl ComponentInspectors {
                         crate::inspector_parametric::component_icon(&component.kind)
                             .map(IconRef::from_static)
                             .or_else(|| match component.kind {
+                                SceneComponentKind::AudioSource(_)
+                                | SceneComponentKind::AudioListener(_) => {
+                                    Some(IconRef::from_static("cell/resources/audio"))
+                                }
                                 SceneComponentKind::PointLight(_) => {
                                     Some(IconRef::from_static("cell/resources/light-point"))
                                 }
@@ -517,7 +547,9 @@ impl ComponentInspectors {
                 || crate::inspector_parametric::is_parametric(&component.kind)
                 || matches!(
                     component.kind,
-                    SceneComponentKind::PointLight(_)
+                    SceneComponentKind::AudioSource(_)
+                        | SceneComponentKind::AudioListener(_)
+                        | SceneComponentKind::PointLight(_)
                         | SceneComponentKind::DirectionalLight(_)
                         | SceneComponentKind::SpotLight(_)
                         | SceneComponentKind::AreaLight(_)
@@ -591,6 +623,46 @@ impl ComponentInspectors {
                             .expect("one component removal command");
                     }
                 });
+            let audio_operation = if matches!(component.kind, SceneComponentKind::AudioListener(_))
+            {
+                "scene.audio_listener_set"
+            } else {
+                "scene.audio_source_set"
+            };
+            let can_main_listener = self.capabilities.as_ref().is_some_and(|caps| {
+                caps.nodes.iter().any(|node| {
+                    node.reference == scene_editor::scene_root_ref(snapshot.scene_asset)
+                        && node.affordances.iter().any(|action| {
+                            action.operation.as_str() == "scene.audio_listener_main_set"
+                        })
+                })
+            });
+            view.audio.sync(
+                ui,
+                &component.kind,
+                writable && allows(audio_operation),
+                pointer_down || status.author_pending,
+                &self.audio_options,
+                snapshot.scene.main_audio_listener == Some(component.id),
+                can_main_listener,
+                author_ready
+                    && !status.preview_blocked
+                    && !status.author_pending
+                    && match &component.kind {
+                        SceneComponentKind::AudioSource(source) => {
+                            source.clip.is_some_and(|clip| {
+                                clip.revision
+                                    .map(|revision| cell_3d::projection::ResourceVersion {
+                                        asset: clip.asset,
+                                        revision,
+                                    })
+                                    .or_else(|| snapshot.current_versions.get(&clip.asset).copied())
+                                    .is_some_and(|version| snapshot.audios.contains_key(&version))
+                            })
+                        }
+                        _ => true,
+                    },
+            );
             view.controller.sync(
                 ui,
                 &component.kind,
@@ -691,6 +763,7 @@ impl ComponentInspectors {
             if !view.parameters.owns_parameter_edit(source)
                 && !view.parametric.owns_parameter_edit(source)
                 && !view.controller.owns_parameter_edit(source)
+                && !view.audio.owns_parameter_edit(source)
             {
                 return None;
             }
@@ -727,6 +800,7 @@ impl ComponentInspectors {
                 && matches!(&action.value,eui::UiActionValue::Text(value) if value == "remove");
             let intent = removal
                 .then_some(ParameterIntent::RemoveComponent)
+                .or_else(|| view.audio.action(action))
                 .or_else(|| view.controller.action(action))
                 .or_else(|| view.parameters.action(action))
                 .or_else(|| {
@@ -769,6 +843,7 @@ impl ComponentInspectors {
         for view in self.views.values_mut() {
             view.frame_can_remove = view.can_remove;
             view.parametric.begin_frame();
+            view.audio.begin_frame();
             view.parameter_frame = view
                 .parameter_version
                 .map(|(revision, author)| (revision, author, view.parameter_kind.clone()));
@@ -790,6 +865,7 @@ impl ComponentInspectors {
         for view in self.views.values() {
             view.parameters.cancel_author_drafts(ui);
             view.controller.cancel_author_drafts(ui);
+            view.audio.cancel_author_drafts(ui);
             view.parametric.cancel_author_drafts(ui);
         }
     }
@@ -797,6 +873,7 @@ impl ComponentInspectors {
         self.views.values().any(|view| {
             view.parameters.has_unconfirmed_author_draft(scene)
                 || view.controller.has_unconfirmed_author_draft(scene)
+                || view.audio.has_unconfirmed_author_draft(scene)
                 || view.parametric.has_unconfirmed_author_draft(scene)
         })
     }

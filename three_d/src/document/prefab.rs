@@ -73,6 +73,9 @@ impl PrefabDocument {
         if self.scene.main_camera.is_some() {
             return Err(PrefabDocumentError::InvalidMainCamera);
         }
+        if self.scene.main_audio_listener.is_some() {
+            return Err(PrefabDocumentError::InvalidMainAudioListener);
+        }
         if self.scene.roots != [self.root] {
             return Err(PrefabDocumentError::InvalidRoot);
         }
@@ -99,6 +102,8 @@ pub enum PrefabDocumentError {
     InvalidRoot,
     #[error("Prefab cannot own the Scene main camera")]
     InvalidMainCamera,
+    #[error("Prefab cannot own the Scene main AudioListener")]
+    InvalidMainAudioListener,
     #[error("nested Prefab definitions and variants are unsupported")]
     NestedPrefabUnsupported,
     #[error(transparent)]

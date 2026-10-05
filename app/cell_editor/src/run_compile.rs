@@ -40,6 +40,7 @@ fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, String> {
         AssetKind::Material => ResourceKind::Material,
         AssetKind::Texture => ResourceKind::Texture,
         AssetKind::Animation => ResourceKind::Animation,
+        AssetKind::Audio => ResourceKind::Audio,
         AssetKind::Custom(name) if name == "ui" => ResourceKind::Ui,
         AssetKind::Custom(name) if name == "blueprint_library" => ResourceKind::BlueprintLibrary,
         AssetKind::Custom(name) if name == "cell.effect" => ResourceKind::Effect,
@@ -351,7 +352,19 @@ fn prepare_run_internal(
                                     component,
                                     ..
                                 } => {
-                                    let kind=if scene.components.get(&component).is_some_and(|c|matches!(c.kind,cell_3d::document::SceneComponentKind::Animator{..})){ObjectKind::Animator}else{ObjectKind::Component};
+                                    let kind = match scene
+                                        .components
+                                        .get(&component)
+                                        .map(|c| &c.kind)
+                                    {
+                                        Some(cell_3d::document::SceneComponentKind::Animator {
+                                            ..
+                                        }) => ObjectKind::Animator,
+                                        Some(
+                                            cell_3d::document::SceneComponentKind::AudioSource(_),
+                                        ) => ObjectKind::AudioSource,
+                                        _ => ObjectKind::Component,
+                                    };
                                     (kind, component.into_raw())
                                 }
                             })

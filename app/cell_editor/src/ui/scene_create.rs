@@ -183,7 +183,26 @@ pub(super) fn create_request(
     parent: Option<cell_3d::document::SceneEntityId>,
     transform: SceneTransform,
 ) -> (SceneEditRequest, &'static str) {
+    use cell_3d::audio::AudioPreset;
     use cell_3d::parametric::{CurvePreset, ParametricMeshKind};
+    let audio = match kind {
+        SceneCreateKind::SpatialAudio => Some((AudioPreset::SpatialEffect, "空间音效")),
+        SceneCreateKind::AmbientAudio => Some((AudioPreset::Ambient, "环境声音")),
+        SceneCreateKind::MusicAudio => Some((AudioPreset::Music, "背景音乐")),
+        SceneCreateKind::NarrationAudio => Some((AudioPreset::Narration, "解说声音")),
+        _ => None,
+    };
+    if let Some((preset, name)) = audio {
+        return (
+            SceneEditRequest::CreateAudioSource {
+                parent,
+                name: name.into(),
+                source: preset.source(),
+                transform,
+            },
+            "创建声音源",
+        );
+    }
     let mesh = match kind {
         SceneCreateKind::Plane => Some(ParametricMeshKind::Plane),
         SceneCreateKind::Cube => Some(ParametricMeshKind::Cube),
@@ -300,6 +319,10 @@ pub(super) fn create_request(
                 kind.command_label(),
             )
         }
+        SceneCreateKind::SpatialAudio
+        | SceneCreateKind::AmbientAudio
+        | SceneCreateKind::MusicAudio
+        | SceneCreateKind::NarrationAudio => unreachable!("audio presets handled above"),
         SceneCreateKind::Camera => (
             SceneEditRequest::CreateCamera {
                 parent,

@@ -23,6 +23,8 @@ use std::{
     fmt,
     sync::Arc,
 };
+#[path = "runtime_scene_host/audio.rs"]
+mod audio;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeSceneHostError {
@@ -50,6 +52,7 @@ fn preparation(error: impl fmt::Display) -> RuntimeSceneHostError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Entity(ProjectedEntityId),
+    AudioSource(ProjectedComponentId),
     Animator(ProjectedComponentId),
     Component(ProjectedComponentId),
 }
@@ -225,6 +228,7 @@ struct Pending {
     failed: Option<String>,
 }
 pub(crate) struct RuntimeSceneHost {
+    audio: audio::AudioState,
     input: Arc<PreparedRunInput>,
     prepared: BTreeMap<FrozenAssetKey, Arc<PreparedSceneRuntimeInput>>,
     owners: BTreeMap<OwnerHandle, OwnerMeta>,
@@ -247,6 +251,7 @@ pub(crate) struct RuntimeSceneHost {
 impl RuntimeSceneHost {
     pub(crate) fn new(input: Arc<PreparedRunInput>) -> Self {
         Self {
+            audio: Default::default(),
             input,
             prepared: BTreeMap::new(),
             owners: BTreeMap::new(),
@@ -861,7 +866,12 @@ impl RuntimeSceneHost {
             );
         }
         for node in document.components.values() {
-            let (kind, target) = if matches!(node.kind, SceneComponentKind::Animator { .. }) {
+            let (kind, target) = if matches!(node.kind, SceneComponentKind::AudioSource(_)) {
+                (
+                    ObjectKind::AudioSource,
+                    Target::AudioSource(component(node.id)),
+                )
+            } else if matches!(node.kind, SceneComponentKind::Animator { .. }) {
                 (ObjectKind::Animator, Target::Animator(component(node.id)))
             } else {
                 (ObjectKind::Component, Target::Component(component(node.id)))
@@ -1583,6 +1593,15 @@ impl HostDispatcher for RuntimeSceneHost {
                 | HostOperation::AnimatorSeek
                 | HostOperation::AnimatorSetSpeed
                 | HostOperation::AnimatorSetLoop
+                | HostOperation::AudioPlay
+                | HostOperation::AudioPlayOneShot
+                | HostOperation::AudioPause
+                | HostOperation::AudioResume
+                | HostOperation::AudioStop
+                | HostOperation::AudioSetVolume
+                | HostOperation::AudioSetPitch
+                | HostOperation::AudioFade
+                | HostOperation::AudioIsPlaying
                 | HostOperation::RuntimeLog
         )
         .then(|| {
@@ -1636,9 +1655,16 @@ impl HostDispatcher for RuntimeSceneHost {
         if render_root && !self.candidate {
             self.active = Some(owner)
         }
-        self.refresh_projection().map_err(|error| error.to_string())
+        self.refresh_projection()
+            .map_err(|error| error.to_string())?;
+        self.install_owner_audio(owner).map_err(|e| e.to_string())?;
+        if !self.candidate {
+            self.activate_owner_audio(owner);
+        }
+        Ok(())
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.retire_owner_audio(owner);
         if let Some(record) = self.records.get(&owner) {
             if record.state.is_none() {
                 if let Some(prefix) = record.prefix {
@@ -1686,6 +1712,9 @@ impl HostDispatcher for RuntimeSceneHost {
                 .operation_spec(operation)
                 .ok_or(RuntimeSceneHostError::Unsupported)?;
             check_args(&spec, &args)?;
+            if operation == HostOperation::AudioIsPlaying {
+                return self.audio_query(scope, &args);
+            }
             if operation == HostOperation::AnimatorGetPhase {
                 let (model, target) =
                     self.object_target(scope, &args["target"], ObjectKind::Animator)?;
@@ -1811,6 +1840,19 @@ impl HostDispatcher for RuntimeSceneHost {
                     });
                 }
                 return Ok(BTreeMap::new());
+            }
+            if matches!(
+                operation,
+                HostOperation::AudioPlay
+                    | HostOperation::AudioPlayOneShot
+                    | HostOperation::AudioPause
+                    | HostOperation::AudioResume
+                    | HostOperation::AudioStop
+                    | HostOperation::AudioSetVolume
+                    | HostOperation::AudioSetPitch
+                    | HostOperation::AudioFade
+            ) {
+                return self.audio_command(scope, operation, &args);
             }
             let kind = if matches!(
                 operation,
@@ -2060,6 +2102,7 @@ impl RuntimeSceneHost {
         match plan.kind {
             TaskKind::Load | TaskKind::Replace => {
                 self.active = Some(owner);
+                self.activate_audio_tree(owner);
                 Ok(BTreeMap::from([(
                     "scene".into(),
                     Value::Handle(RuntimeHandle::Owner(owner)),
@@ -2074,6 +2117,7 @@ impl RuntimeSceneHost {
                 {
                     return Err(RuntimeSceneHostError::InvalidHandle);
                 }
+                self.activate_audio_tree(owner);
                 Ok(BTreeMap::from([(
                     "instance".into(),
                     Value::Handle(RuntimeHandle::Owner(owner)),
@@ -2086,6 +2130,9 @@ impl RuntimeSceneHost {
     }
     pub(crate) fn synchronize_gate(&mut self, state: RunState) {
         self.paused = state != RunState::Running;
+        if let Some(engine) = self.audio.device.borrow_mut().existing() {
+            engine.set_run_paused(self.paused);
+        }
         for record in self.records.values_mut() {
             if let Some(model) = record.state.as_mut() {
                 if self.paused {

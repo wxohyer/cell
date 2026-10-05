@@ -95,7 +95,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "run.observe",
-            "Discover exact run state, typed owners/instances and the live registered UI regions, including empty and reserved regions before any UI mounts. Each region reports run, name, generation, size, available, occupant and reserved typed Owners. available means neither occupied nor reserved; it is an observation, not a mount lease. Reobserve after resize, mount or retirement. Null run discovers the current run or preparation state. Every request reauthorizes the full frozen resource closure. No private variables or payload logs.",
+            "Discover exact run state, typed owners/instances and the live registered UI regions, including empty and reserved regions before any UI mounts. Each region reports run, name, generation, size, available, occupant and reserved typed Owners. available means neither occupied nor reserved; it is an observation, not a mount lease. Reobserve after resize, mount or retirement. Native audio observation includes device status, listener availability and derived source world positions, playing flags and real device playback cursors. These values grant no playback authority. Null run discovers the current run or preparation state. Every request reauthorizes the full frozen resource closure. No private variables or payload logs.",
             object(json!({"run":{"oneOf":[run,{"type":"null"}]}}), &["run"]),
             true,
         ),

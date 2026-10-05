@@ -16,6 +16,7 @@
       "cell_permission"
     ],
     "math": [],
+    "cell_audio": [],
     "blueprint": ["cell_id", "blueprint_definition"],
     "cell_runtime": ["blueprint", "blueprint_definition", "cell_id"],
     "blueprint_definition": ["cell_id"],
@@ -204,6 +205,7 @@
     }
   ],
   "edge_reasons": {
+    "cell_editor -> cell_audio": "Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.",
     "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain."
   },
   "feature_edges": [

@@ -1,5 +1,5 @@
 //! Scene/Prefab author capabilities for one owner-level embedded definition.
-use blueprint_definition::EventParameterSpec;
+use blueprint_definition::{EventParameterSpec, PinType};
 use blueprint_editor::behavior::BehaviorHost;
 use cell_3d::document::{SceneBehaviorResource, SceneBehaviorTarget, SceneDocument};
 use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErrorCode};
@@ -20,36 +20,78 @@ impl SceneBehaviorHost<'_> {
         }
     }
     pub(crate) fn event_catalog(&self) -> SemanticValue {
-        SemanticValue::List(
-            self.owner_events()
-                .iter()
-                .map(|event| {
-                    SemanticValue::Object(std::collections::BTreeMap::from([
-                        (
-                            "behavior.event".parse().unwrap(),
-                            SemanticValue::Text((*event).into()),
-                        ),
-                        (
-                            "behavior.target_kind".parse().unwrap(),
-                            SemanticValue::Text("owner".into()),
-                        ),
-                        (
-                            "behavior.target_required".parse().unwrap(),
-                            SemanticValue::Bool(false),
-                        ),
-                        (
-                            "behavior.target_allowed".parse().unwrap(),
-                            SemanticValue::Bool(false),
-                        ),
-                        (
-                            "behavior.parameters".parse().unwrap(),
-                            SemanticValue::List(Vec::new()),
-                        ),
-                    ]))
-                })
-                .collect(),
-        )
+        let mut events = self
+            .owner_events()
+            .iter()
+            .map(|event| event_descriptor(event, "owner", false, Vec::new()))
+            .collect::<Vec<_>>();
+        events.push(event_descriptor(
+            "audio.ended",
+            "audio_source",
+            true,
+            audio_ended_schema(),
+        ));
+        SemanticValue::List(events)
     }
+}
+
+fn audio_ended_schema() -> Vec<EventParameterSpec> {
+    vec![
+        EventParameterSpec {
+            name: "serial".into(),
+            data_type: PinType::Integer,
+        },
+        EventParameterSpec {
+            name: "reason".into(),
+            data_type: PinType::Text,
+        },
+    ]
+}
+fn event_descriptor(
+    event: &str,
+    kind: &str,
+    local: bool,
+    parameters: Vec<EventParameterSpec>,
+) -> SemanticValue {
+    let parameters = parameters
+        .into_iter()
+        .map(|p| {
+            SemanticValue::Object(std::collections::BTreeMap::from([
+                (
+                    "behavior.name".parse().unwrap(),
+                    SemanticValue::Text(p.name),
+                ),
+                (
+                    "behavior.type".parse().unwrap(),
+                    SemanticValue::Text(
+                        blueprint_editor::behavior::data_type_name(p.data_type).into(),
+                    ),
+                ),
+            ]))
+        })
+        .collect();
+    SemanticValue::Object(std::collections::BTreeMap::from([
+        (
+            "behavior.event".parse().unwrap(),
+            SemanticValue::Text(event.into()),
+        ),
+        (
+            "behavior.target_kind".parse().unwrap(),
+            SemanticValue::Text(kind.into()),
+        ),
+        (
+            "behavior.target_required".parse().unwrap(),
+            SemanticValue::Bool(local),
+        ),
+        (
+            "behavior.target_allowed".parse().unwrap(),
+            SemanticValue::Bool(local),
+        ),
+        (
+            "behavior.parameters".parse().unwrap(),
+            SemanticValue::List(parameters),
+        ),
+    ]))
 }
 
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
@@ -96,14 +138,44 @@ impl BehaviorHost<SceneBehaviorResource, SceneBehaviorTarget> for SceneBehaviorH
         event: &str,
         target: Option<&SceneBehaviorTarget>,
     ) -> Result<Vec<EventParameterSpec>, ProjectCommandError> {
-        let supported = self.owner_events().contains(&event);
-        if !supported || target.is_some() {
+        if event == "audio.ended" {
+            let target = target.ok_or_else(|| {
+                invalid("audio.ended requires an explicit AudioSource component target")
+            })?;
+            if self.local_object_kind(target)? != blueprint_definition::ObjectKind::AudioSource {
+                return Err(invalid(
+                    "audio.ended target must be a current AudioSource component",
+                ));
+            }
+            return Ok(audio_ended_schema());
+        }
+        if !self.owner_events().contains(&event) || target.is_some() {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
-                "only declared owner lifecycle events are supported; entity/component event capabilities are not implemented",
+                "only declared owner lifecycle events and targeted audio.ended are supported",
             ));
         }
         Ok(Vec::new())
+    }
+    fn validate_unbound_event(
+        &self,
+        event: &str,
+        parameters: &[blueprint_definition::PortDeclaration],
+    ) -> Result<(), ProjectCommandError> {
+        // A removed source may retain the declared event for explicit rebinding.
+        // This validates the closed schema without fabricating a current target.
+        let expected = audio_ended_schema();
+        if event != "audio.ended"
+            || parameters.len() != expected.len()
+            || parameters.iter().zip(expected).any(|(actual, expected)| {
+                actual.name != expected.name || actual.data_type != expected.data_type
+            })
+        {
+            return Err(invalid(
+                "unbound Scene event has an unsupported name or parameter schema",
+            ));
+        }
+        Ok(())
     }
     fn resource_from_value(
         &self,

@@ -271,7 +271,22 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
         let cell_semantics::SemanticValue::List(values) = catalog else {
             panic!("catalog is not a list")
         };
-        assert_eq!(values.len(), 2);
+        assert_eq!(values.len(), 3);
+        let cell_semantics::SemanticValue::Object(audio) = &values[2] else {
+            panic!("audio event is not an object")
+        };
+        assert_eq!(
+            audio[&"behavior.event".parse().unwrap()],
+            cell_semantics::SemanticValue::Text("audio.ended".into())
+        );
+        assert_eq!(
+            audio[&"behavior.target_kind".parse().unwrap()],
+            cell_semantics::SemanticValue::Text("audio_source".into())
+        );
+        assert_eq!(
+            audio[&"behavior.target_required".parse().unwrap()],
+            cell_semantics::SemanticValue::Bool(true)
+        );
         let cell_semantics::SemanticValue::Object(first) = &values[0] else {
             panic!("event is not an object")
         };
@@ -502,4 +517,54 @@ fn package_document_retains_behavior_and_maps_declared_resource_and_local_bindin
             .is_err()
     );
     assert_eq!(adapter.encode(&scene).unwrap(), bytes);
+}
+
+#[test]
+fn audio_ended_requires_current_source_and_has_closed_typed_payload() {
+    use blueprint_editor::behavior::BehaviorHost;
+    let (asset, mut scene, entity, transform) = fixture();
+    let mut ids = SequenceIdGenerator::new(66_205_000);
+    let source = scene
+        .add_component(
+            &mut ids,
+            entity,
+            SceneComponentKind::AudioSource(cell_3d::audio::AudioSource::default()),
+        )
+        .unwrap();
+    for is_prefab in [false, true] {
+        let host = crate::behavior::SceneBehaviorHost {
+            asset: Some(asset),
+            scene: &scene,
+            is_prefab,
+        };
+        assert!(host.event_schema("audio.ended", None).is_err());
+        assert!(
+            host.event_schema("audio.ended", Some(&SceneBehaviorTarget::Entity { entity }))
+                .is_err()
+        );
+        assert!(
+            host.event_schema(
+                "audio.ended",
+                Some(&SceneBehaviorTarget::Component {
+                    entity,
+                    component: transform
+                })
+            )
+            .is_err()
+        );
+        let schema = host
+            .event_schema(
+                "audio.ended",
+                Some(&SceneBehaviorTarget::Component {
+                    entity,
+                    component: source,
+                }),
+            )
+            .unwrap();
+        assert_eq!(schema.len(), 2);
+        assert_eq!(schema[0].name, "serial");
+        assert_eq!(schema[0].data_type, PinType::Integer);
+        assert_eq!(schema[1].name, "reason");
+        assert_eq!(schema[1].data_type, PinType::Text);
+    }
 }

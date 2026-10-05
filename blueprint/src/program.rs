@@ -1266,6 +1266,7 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
     let widget = || param("target", ValueType::Handle, Some(ObjectKind::UiWidget));
     let entity = || param("target", ValueType::Handle, Some(ObjectKind::Entity));
     let animator = || param("target", ValueType::Handle, Some(ObjectKind::Animator));
+    let audio_source = || param("target", ValueType::Handle, Some(ObjectKind::AudioSource));
     let resource = || param("resource", ValueType::Resource, None);
     HostOperation::ALL
         .into_iter()
@@ -1371,6 +1372,27 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
                 AnimatorSetLoop => (
                     vec![animator(), param("value", ValueType::Bool, None)],
                     vec![],
+                ),
+                AudioPlay | AudioPlayOneShot => (
+                    vec![audio_source()],
+                    vec![param("serial", ValueType::Int, None)],
+                ),
+                AudioPause | AudioResume | AudioStop => (vec![audio_source()], vec![]),
+                AudioSetVolume | AudioSetPitch => (
+                    vec![audio_source(), param("value", ValueType::Float, None)],
+                    vec![],
+                ),
+                AudioFade => (
+                    vec![
+                        audio_source(),
+                        param("value", ValueType::Float, None),
+                        param("duration", ValueType::Float, None),
+                    ],
+                    vec![],
+                ),
+                AudioIsPlaying => (
+                    vec![audio_source()],
+                    vec![param("value", ValueType::Bool, None)],
                 ),
                 RuntimeLog => (vec![param("value", ValueType::Any, None)], vec![]),
             };

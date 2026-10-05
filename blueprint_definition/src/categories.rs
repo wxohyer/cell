@@ -11,6 +11,7 @@ pub enum ObjectKind {
     Entity,
     Component,
     Animator,
+    AudioSource,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
@@ -25,6 +26,7 @@ pub enum ResourceKind {
     Material,
     Texture,
     Animation,
+    Audio,
     Effect,
     Gaussian,
 }

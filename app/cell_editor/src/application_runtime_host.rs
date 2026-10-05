@@ -211,6 +211,9 @@ impl ApplicationRuntimeHost {
     pub(crate) fn pump(&mut self, session: &mut RunSession) -> Result<(), String> {
         self.synchronize_gate(session.observe().state)
             .map_err(|error| error.to_string())?;
+        self.scene_host
+            .pump_audio(session)
+            .map_err(|e| e.to_string())?;
         self.pump_selected(session, None)
     }
     fn pump_selected(

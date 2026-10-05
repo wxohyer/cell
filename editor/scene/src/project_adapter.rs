@@ -285,6 +285,7 @@ impl SceneProjectAdapter {
         }
         scene.components = components;
         scene.main_camera = scene.main_camera.map(component_id);
+        scene.main_audio_listener = scene.main_audio_listener.map(component_id);
         self.encode(&scene)
     }
 
@@ -567,6 +568,12 @@ impl SceneProjectAdapter {
                             }
                             "scene.camera_set" => node.kind.as_str() == "scene.component.camera",
                             "scene.camera_main_set" => !is_prefab,
+                            "scene.audio_listener_main_set" => !is_prefab,
+                            "scene.audio_source_create" | "scene.audio_source_add" => true,
+                            "scene.audio_source_set" => node.kind.as_str() == "scene.component.audio_source",
+                            "scene.audio_listener_set" => node.kind.as_str() == "scene.component.audio_listener",
+                            "scene.audio_listener_add" => target_entity(&node.reference).ok().and_then(|id| scene.entities.get(&id))
+                                .is_some_and(|entity| !entity.components.iter().any(|id| matches!(scene.components[id].kind, SceneComponentKind::AudioListener(_)))),
 
                             "scene.camera_add" => {
                                 target_entity(&node.reference).ok().and_then(|id| scene.entities.get(&id)).is_some_and(|entity| !entity.components.iter().any(|id| matches!(scene.components[id].kind, SceneComponentKind::Camera {..})))
@@ -1038,6 +1045,14 @@ fn apply_request(
         | "scene.curve_make_editable"
         | "scene.curve_closed_set" => {
             crate::parametric_editing::apply(scene, request, &mut ids)?;
+        }
+        "scene.audio_source_create"
+        | "scene.audio_source_add"
+        | "scene.audio_source_set"
+        | "scene.audio_listener_add"
+        | "scene.audio_listener_set"
+        | "scene.audio_listener_main_set" => {
+            crate::audio_editing::apply(scene, request, &mut ids)?;
         }
         "scene.camera_controller_add"
         | "scene.camera_controller_set"
@@ -1668,6 +1683,14 @@ fn scene_root_node(asset: AssetId, scene: &SceneDocument) -> SemanticNode {
                     SemanticValue::Text(component.to_string())
                 }),
             ),
+            property(
+                "scene.main_audio_listener",
+                scene
+                    .main_audio_listener
+                    .map_or(SemanticValue::Null, |component| {
+                        SemanticValue::Text(component.to_string())
+                    }),
+            ),
         ]),
         relations: Vec::new(),
         affordances: Vec::new(),
@@ -1781,6 +1804,9 @@ fn component_node(asset: AssetId, component: &SceneComponent) -> SemanticNode {
 fn component_properties(
     kind: &SceneComponentKind,
 ) -> (SemanticName, BTreeMap<SemanticName, SemanticProperty>) {
+    if let Some(value) = crate::audio_editing::properties(kind) {
+        return value;
+    }
     if let Some(value) = crate::camera_controller_editing::properties(kind) {
         return value;
     }
@@ -2211,6 +2237,11 @@ fn semantic_value(value: &SceneValue) -> SemanticValue {
 }
 
 fn component_label(kind: &SceneComponentKind) -> &'static str {
+    match kind {
+        SceneComponentKind::AudioSource(_) => return "AudioSource",
+        SceneComponentKind::AudioListener(_) => return "AudioListener",
+        _ => {}
+    }
     if let Some(label) = crate::camera_controller_editing::label(kind) {
         return label;
     }

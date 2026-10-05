@@ -463,7 +463,7 @@ impl CellEditor {
                 "reserved":region.reserved.map(RuntimeOwnerRef::from),
             })).collect::<Vec<_>>();
         Ok(
-            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
+            json!({"run":observation.run,"state":format!("{:?}",observation.state).to_lowercase(),"source_stale":observation.source_stale,"active_seconds":observation.active_time.as_secs_f64(),"owners":owners,"instances":instances,"ui":ui,"regions":regions,"audio":live.host.scene_host.observe_audio(),"tasks":observation.tasks,"waiting":observation.waiting,"service_waits":observation.service_waits,"queued_events":observation.queued_events,"faulted_instances":observation.faulted_instances,"diagnostics":observation.diagnostics.iter().map(|e|json!({"kind":format!("{:?}",e.kind).to_lowercase(),"message_redacted":true})).collect::<Vec<_>>(),"author_history_changed":false}),
         )
     }
     pub(super) fn automation_runtime_poll(&self, sequence: u64) -> Reply {

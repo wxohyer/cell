@@ -205,16 +205,16 @@ impl Widget for SceneCreateMenu {
 mod tests {
     use super::*;
     #[test]
-    fn all_twenty_presets_are_registered_once_with_their_actual_shared_identity() {
+    fn all_twenty_four_presets_are_registered_once_with_their_actual_shared_identity() {
         let menu = SceneCreateMenu::new();
         assert_eq!(menu.menu.items().len(), SceneCreateKind::GROUPS.len());
         assert_eq!(menu.items.len(), SceneCreateKind::ALL.len());
-        assert_eq!(SceneCreateKind::ALL.len(), 20);
+        assert_eq!(SceneCreateKind::ALL.len(), 24);
         let unique = menu
             .items
             .values()
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(unique.len(), 20);
+        assert_eq!(unique.len(), 24);
         for kind in SceneCreateKind::ALL {
             let action = UiAction::new(menu.menu_id(), UiActionKind::SelectionChanged).with_value(
                 UiActionValue::Selection {

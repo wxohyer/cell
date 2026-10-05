@@ -14,6 +14,8 @@ mod application_run_surface;
 mod application_runtime_host;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod application_runtime_rollback_tests;
+mod audio_device;
+mod audio_preview;
 pub mod automation;
 mod blueprint_navigation_view;
 mod command;
@@ -50,6 +52,8 @@ use asset_preview::image_preview;
 use asset_preview::image_view_state;
 #[cfg(test)]
 use asset_preview::model_preview;
+#[cfg(feature = "audio-demo")]
+pub mod audio_demo;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod model_preview_fixtures;
 mod preview_project_port;

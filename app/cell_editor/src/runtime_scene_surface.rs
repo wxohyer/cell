@@ -122,6 +122,15 @@ impl RuntimeScenePresentation {
     pub fn bounds(&self) -> Rect {
         self.bounds
     }
+    pub(crate) fn audio_listener_pose(&self) -> cell_audio::ListenerPose {
+        let basis = self.observer.basis();
+        cell_audio::ListenerPose {
+            position: std::array::from_fn(|i| {
+                self.observer.focus()[i] + basis.back[i] * self.observer.distance()
+            }),
+            right: basis.right,
+        }
+    }
     pub fn arrange(&mut self, bounds: Rect) -> Result<(), String> {
         if !bounds.min.x.is_finite()
             || !bounds.min.y.is_finite()

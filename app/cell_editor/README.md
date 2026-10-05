@@ -788,3 +788,23 @@ Screen 和 Log 分别按 PrintString 开关路由；来源使用冻结资源名�
 “视图 → 当前蓝图变量”或侧栏“当前变量”编辑实际资源的实例变量、图局部变量和函数参数。
 草稿与确认、兼容类型变更和引用保护见[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。
 本轮 A–G 修改、实际验证和限制见[复测实施记录](../../docs/development/ui-behavior-retest-implementation-2026-10-02.md)。
+
+## 音频第一、第二阶段
+
+文件菜单的“导入声音”验证 WAV/MP3/OGG 后一次导入；声音资源可拖入 Scene，
+创建带 clip 的 3D Source。Scene 创建菜单提供位置音效、环境声、背景音乐和解说预设。
+Inspector 可选择声音及固定版本、编辑完整参数、添加 Listener 和指定主监听器；
+数字拖动遵守 Draft/一次 Command，试听与项目运行互斥且不写作品历史。
+选择、作者版本、项目或文档变化会退役试听。选中 3D Source 可查看内外半径；2D 无距离圈。
+
+Run 使用授权冻结依赖，播放与实际 Owner 绑定；停止/替换/实例退役清理声音，
+全局暂停保留游标。主 Listener 无效/禁用时只静音 3D；未指定时使用运行主相机或
+已冻结后备视角。Web 音频需真实浏览器操作激活，锁定时不排队 one-shot，
+自动播放只保留首次启动意图。Blueprint 提供九项 `Audio*` typed Host operations，
+`audio.ended` 参数为 serial/reason；serial 不是资源或运行授权句柄。
+
+可选 `audio-demo` feature 的 `cell_audio_demo` 通过正式 Command 创建简单工程，
+生成两段本地 WAV，展示 2D 背景音乐、3D 音效、Listener、就绪播放及结束事件。
+内燃机时序/动画 marker 属于后续第三阶段，本轮未接入。
+
+Demo 用法、实际验收与尚未验证项见[音频第一、第二阶段验收](docs/audio-stage12-acceptance.md)。

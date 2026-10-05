@@ -28,6 +28,11 @@ pub(crate) fn scene_exact_resources(
         })?;
         use cell_3d::document::SceneComponentKind as C;
         match &mut component.kind {
+            C::AudioSource(source) => {
+                if let Some(clip) = &mut source.clip {
+                    remap(clip)?;
+                }
+            }
             C::MeshRenderer {
                 material_bindings, ..
             } => {

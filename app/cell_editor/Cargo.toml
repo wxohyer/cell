@@ -6,6 +6,7 @@ default-run = "cell_editor_desktop"
 
 [features]
 scene-demo = []
+audio-demo = []
 three-d-acceptance = []
 image-browser-acceptance = []
 memory-authoring-test = ["cell_project/memory-first-authoring"]
@@ -31,7 +32,13 @@ name = "cell_image_browser_acceptance"
 path = "src/bin/image_browser_acceptance.rs"
 required-features = ["image-browser-acceptance"]
 
+[[bin]]
+name = "cell_audio_demo"
+path = "src/bin/cell_audio_demo.rs"
+required-features = ["audio-demo"]
+
 [dependencies]
+cell_audio = { workspace = true }
 log = { workspace = true }
 blueprint = { path = "../../blueprint" }
 eui_project = { workspace = true }
@@ -84,8 +91,8 @@ pollster = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"
 wasm-bindgen = { workspace = true }
-wasm-bindgen-futures = "0.4"
-web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement", "HtmlDialogElement", "FileList"] }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement", "HtmlDialogElement", "FileList", "Event", "EventTarget", "Document", "Window"] }
 js-sys = { workspace = true }
 
 [dev-dependencies]

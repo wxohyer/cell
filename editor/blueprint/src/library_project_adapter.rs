@@ -90,11 +90,35 @@ impl BehaviorHost<cell_project::ProjectDomainAssetReference, BindingId> for Libr
                 "ui.value_changed",
                 "ui.submitted",
             ][..],
-            LibraryHostKind::Scene => &["scene.ready", "scene.closed"][..],
-            LibraryHostKind::Prefab => &["prefab.ready", "prefab.closed"][..],
+            LibraryHostKind::Scene => &["scene.ready", "scene.closed", "audio.ended"][..],
+            LibraryHostKind::Prefab => &["prefab.ready", "prefab.closed", "audio.ended"][..],
         };
         if !allowed.contains(&event) {
             return Err(error("unknown library host capability"));
+        }
+        if event == "audio.ended" {
+            let target = target
+                .ok_or_else(|| error("audio.ended requires an abstract AudioSource parameter"))?;
+            if !matches!(
+                self.library.requirements.bindings.get(target),
+                Some(BindingRequirement::Local {
+                    object_kind: blueprint_definition::ObjectKind::AudioSource
+                })
+            ) {
+                return Err(error(
+                    "audio.ended requires an AudioSource binding requirement",
+                ));
+            }
+            return Ok(vec![
+                EventParameterSpec {
+                    name: "serial".into(),
+                    data_type: PinType::Integer,
+                },
+                EventParameterSpec {
+                    name: "reason".into(),
+                    data_type: PinType::Text,
+                },
+            ]);
         }
         if !matches!(event, "ui.activate" | "ui.value_changed" | "ui.submitted") {
             if target.is_some() {

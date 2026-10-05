@@ -126,3 +126,11 @@ Mac Host 继承 workspace 的 `libc`，以目录 FD/no-follow 读取授权包；
 权限的子集；ProjectSession 仍在原 Principal 下重新校验实际权限、版本、事务和恢复。
 不在 UI / transport 中另建 PolicySet 或作者会话。应用组合根依赖正式模块的政策仍适用，
 生成图同步记录该边；permission 不反向依赖 app。
+
+## 音频设备边界
+
+`cell_audio` 不依赖其他 Cell crate：只接收有界字节、纯配置、位置与临时 Owner/Source key。
+Kira/CPAL/Symphonia 版本集中在 workspace.dependencies，Native/Web 设备差异留在窄后端。
+`cell_editor → cell_audio` 负责授权快照到设备的绑定、独立试听、运行 Owner 退休及结束事件；
+`cell_3d`/Scene Adapter 只拥有作者配置和作品 Command，Project、Storage、Blueprint VM
+不依赖音频设备。运行器消费已冻结来源，不读取 Inspector 状态。

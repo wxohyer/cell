@@ -237,6 +237,9 @@ pub struct CellEditor {
     effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
+    audio_picker: crate::image_file_picker::ImagePicker,
+    audio_device: crate::audio_device::SharedAudioDevice,
+    audio_preview: crate::audio_preview::AudioPreview,
     #[cfg(target_arch = "wasm32")]
     project_import_picker: crate::project_import_picker::ProjectImportPicker,
     #[cfg(target_arch = "wasm32")]
@@ -542,6 +545,9 @@ impl CellEditor {
             effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
+            audio_picker: crate::image_file_picker::ImagePicker::audio(),
+            audio_device: crate::audio_device::AudioDevice::shared(),
+            audio_preview: Default::default(),
             #[cfg(target_arch = "wasm32")]
             project_import_picker: Default::default(),
             #[cfg(target_arch = "wasm32")]
@@ -1759,7 +1765,7 @@ impl CellEditor {
                 .canvas_point_available(&self.declarative, position)
         {
             self.apply_project_outcome(crate::scene_ui::status(
-                "请将单个 Prefab、特效或高斯模型拖入当前可编辑的场景视口",
+                "请将单个 Prefab、特效、高斯模型或声音拖入当前可编辑的场景视口",
             ));
             return;
         }
@@ -2374,6 +2380,7 @@ impl CellEditor {
         if matches!(
             execution,
             CellEditorCommandExecution::NeedsImageSelection
+                | CellEditorCommandExecution::NeedsAudioSelection
                 | CellEditorCommandExecution::NeedsGaussianSelection
                 | CellEditorCommandExecution::NeedsGlbSelection
         ) {
@@ -2395,6 +2402,8 @@ impl CellEditor {
                         CellEditorCommandExecution::NeedsGaussianSelection
                     ) {
                         self.gaussian_picker.pick(project, destination);
+                    } else if matches!(execution, CellEditorCommandExecution::NeedsAudioSelection) {
+                        self.audio_picker.pick(project, destination);
                     } else {
                         self.image_picker.pick(project, destination);
                     }
@@ -2555,6 +2564,7 @@ impl CellEditor {
         self.commands
             .is_enabled(command, context, &self.project_controller)
             && !(command == CellEditorCommand::ImportImages && self.image_picker.is_pending())
+            && !(command == CellEditorCommand::ImportAudio && self.audio_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
             && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
             && !(self.text_editor_focused()
@@ -3106,7 +3116,8 @@ impl EuiApplication for CellEditor {
             return true;
         }
 
-        self.blueprint_navigation.tasks.is_pending()
+        self.audio_preview.needs_frame(&self.audio_device)
+            || self.blueprint_navigation.tasks.is_pending()
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
             || self.display_panel_preferences.tasks.is_pending()
@@ -3129,6 +3140,7 @@ impl EuiApplication for CellEditor {
             || self.scene_gltf_picker.is_pending()
             || self.effect_picker.is_pending()
             || self.image_picker.is_pending()
+            || self.audio_picker.is_pending()
             || self.gaussian_picker.is_pending()
     }
 
@@ -3214,6 +3226,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.tick_audio_preview();
+        self.publish_audio_device_warnings();
         self.poll_project_settings();
         self.poll_runtime_debugger();
         self.prepare_ui_test_geometry(size);
@@ -3431,6 +3445,14 @@ impl EuiApplication for CellEditor {
             let outcome = match result {
                 Ok(Some(selected)) => self.project_controller.import_selected_images(selected),
                 Ok(None) => crate::scene_ui::status("已取消导入图片"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.audio_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self.project_controller.import_selected_audio(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入声音"),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);

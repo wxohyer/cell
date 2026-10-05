@@ -780,7 +780,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec!["文件", "编辑", "运行", "视图", "帮助"]
     );
-    assert_eq!(groups[0].items.len(), 14);
+    assert_eq!(groups[0].items.len(), 15);
     assert!(
         groups[0]
             .items
@@ -792,6 +792,12 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .items
             .iter()
             .any(|item| item.command == "file.import-glb")
+    );
+    assert!(
+        groups[0]
+            .items
+            .iter()
+            .any(|item| item.command == "file.import-audio")
     );
     assert!(
         !groups[0]

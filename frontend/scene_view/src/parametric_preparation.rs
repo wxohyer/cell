@@ -306,6 +306,7 @@ pub(crate) mod tests {
                 textures: BTreeMap::new(),
                 animations: BTreeMap::new(),
                 gaussians: BTreeMap::new(),
+                audios: Default::default(),
                 blocks: BTreeMap::new(),
                 current_versions: BTreeMap::new(),
                 projection,

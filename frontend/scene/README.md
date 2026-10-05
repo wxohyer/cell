@@ -169,7 +169,7 @@ The current `cell-baseline-1` Inspector provides an entity-level **添加组件*
 one retained group per actual Orbit, PlanarMove or Fly controller. Its Add/Replace/Remove
 choices consume the Scene domain adapter's current authoring affordances; the menu never
 infers dependency or exclusivity rules from component names. Supported immediate Add choices
-are Camera and the three complete controller configurations. Components requiring an external
+are Camera, the three complete controller configurations, AudioSource and AudioListener. Components requiring an external
 resource still use their existing resource-authoring entry points, so the menu does not create
 incomplete renderers or behavior resources.
 
@@ -196,3 +196,20 @@ Scene 参数编辑消费通用控件的 `EditStarted/EditConfirmed/EditCancelled
 确认立即提交一次正式 Project Command，失效或无变化退役租约；无效确认保留冻结目标以便
 Escape 取消或继续修正。参数提交不读取整帧 pointer-down 或 cancel 聚合值，因此同一批
 输入的先确认、后取消不会丢掉之前已确认的作品事务。
+
+
+## Audio author controls
+
+`inspector_audio` mounts AudioSource and AudioListener parameters inside each actual component
+Collapse. Source controls include enable, the authorized named Audio resource selector, optional
+current-version pinning, autoplay/loop, volume/pitch, 2D/3D mode, distance radii/attenuation, mixer
+bus, voice limit/overflow and fades. Listener enable and explicit Scene main-listener selection
+use the same Project Command bridge; a Prefab definition cannot claim the Scene listener.
+The Host supplies `AudioClipOption` values through `SceneUi::set_audio_options`; the frontend
+never reads audio bytes or exposes raw author JSON/IDs as a product form. Resource-choice
+generations retire old popup keys, and component-frame leases preserve full author identity.
+Numeric updates only replace validated temporary candidates; confirmation, cancellation and
+read-only behavior reuse the existing parameter Draft flow. Preview/Stop buttons emit separate
+playback intents and never publish author state. Four shared creation presets are spatial
+effect, ambience, music and narration. Hierarchy and Inspector use the existing Audio icon;
+3D range overlays and native playback remain Host responsibilities.

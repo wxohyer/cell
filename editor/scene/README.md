@@ -37,7 +37,8 @@ Scene/Prefab 仅使用 `attachment`：Inline 持有定义，Shared 持有真实 
 `ApplySemanticAction` 提交完整作者候选与正反 Diff。局部目标校验实际 Entity/Component/Animator。
 `behavior.extract_shared` 经 Project 的原子提取入口建立 Library 与替换来源；其 owner 正文仍须明确保存。
 
-Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`，无局部事件目标。
+Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioSource 局部目标公开
+`audio.ended(serial: Integer, reason: Text)`。其他实体/组件没有通用局部事件。
 来源解析经 Project 授权描述符，固定版本不回退 current，浮动引用绑定同一冻结候选。
 绑定目标子树不能携带 Owner 行为复制；完整资源复制保留行为并重映射其所有稳定身份。
 
@@ -72,3 +73,11 @@ Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`，无局
 cargo test --locked -p scene_editor
 cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 ```
+
+## 声音作者入口
+
+`SceneEditRequest` 的 Source 创建/添加/替换、Listener 添加/替换/主引用设置，
+统一映射 `scene.audio_*` 语义 Command。数字交互先 Draft，确认一次事务；
+未绑定 clip 的 Source 可保存，绑定后依原始 Audio 资源路径授权读取，固定版本不回退。
+声音仍是 WAV/MP3/OGG 原始内容，无额外声音描述文件或 Audio Adapter。
+完整配置进入语义 Diff，Undo/Redo/保存沿用 ProjectSession；解码与设备在 App/音频模块。

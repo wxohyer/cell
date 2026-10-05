@@ -11,7 +11,7 @@ watch = [
     ".", "../../Cargo.toml", "../../Cargo.lock",
     "../../id", "../../permission", "../../semantics", "../../storage",
     "../../db", "../../project", "../../core", "../../math",
-    "../../graphics", "../../icons", "../../input", "../../animation",
+    "../../graphics", "../../icons", "../../input", "../../animation", "../../audio",
     "../../eui", "../../eui_components", "../../eui_project", "../../eui_control",
     "../../eui_winit", "../../render", "../../editor", "../../frontend",
     "../../three_d", "../../three_d_tools",

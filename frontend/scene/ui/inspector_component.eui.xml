@@ -86,6 +86,30 @@
 <Visibility id="scene-geometry-receive-shadows-row" state="collapsed" slot-cross-align="stretch"><Checkbox id="scene-geometry-receive-shadows" text="接收阴影"/></Visibility>
 <Label id="scene-geometry-statistics" class="ce-material-note"/>
 </VBox></Visibility>
+<Visibility id="scene-audio-parameters" state="collapsed" slot-cross-align="stretch"><VBox spacing="6" padding="0">
+<Checkbox id="scene-audio-enabled" text="启用声音组件"/>
+<Visibility id="scene-audio-listener" state="collapsed" slot-cross-align="stretch"><VBox spacing="6"><Label class="ce-material-note" text="监听位置与方向来自实体 Transform"/><Visibility id="scene-audio-main-row" state="collapsed" slot-cross-align="stretch"><Checkbox id="scene-audio-main" text="设为场景主监听器"/></Visibility></VBox></Visibility>
+<Visibility id="scene-audio-source" state="collapsed" slot-cross-align="stretch"><VBox spacing="6" padding="0">
+<VBox class="ce-material-row"><Label class="ce-material-label" text="声音资源"/><Select id="scene-audio-clip" placeholder="选择声音" show-search="true"><Option value="0:none" label="无声音"/></Select></VBox>
+<Checkbox id="scene-audio-pin" text="固定当前资源版本"/>
+<Label id="scene-audio-status" class="ce-material-note"/>
+<HBox spacing="6"><Button id="scene-audio-preview" text="试听"/><Button id="scene-audio-stop" text="停止"/></HBox>
+<Checkbox id="scene-audio-autoplay" text="运行时自动播放"/>
+<Checkbox id="scene-audio-looping" text="循环播放"/>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="音量（0–1）"/><InputNumber id="scene-audio-volume" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="0.1" format="#.###"/></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="音高 / 速度倍率"/><InputNumber id="scene-audio-pitch" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="0.1" format="#.###"/></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="空间模式"/><Select id="scene-audio-mode"><Option value="2d" label="2D 全场声音"/><Option value="3d" label="3D 位置声音"/></Select></VBox>
+<Visibility id="scene-audio-spatial" state="collapsed" slot-cross-align="stretch"><VBox spacing="6" padding="0">
+<VBox class="ce-material-row"><Label class="ce-material-label" text="内半径"/><InputNumber id="scene-audio-inner-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="0.1" format="#.###" suffix="m"/></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="外半径"/><InputNumber id="scene-audio-outer-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="0.1" format="#.###" suffix="m"/></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="距离衰减"/><Select id="scene-audio-attenuation"><Option value="linear" label="线性"/><Option value="smooth" label="平滑"/></Select></VBox>
+</VBox></Visibility>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="混音分组"/><Select id="scene-audio-bus"><Option value="effects" label="音效"/><Option value="ambience" label="环境"/><Option value="music" label="音乐"/><Option value="voice" label="解说"/></Select></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="最大同时播放数"/><InputNumber id="scene-audio-max-voices" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="1" format="#" drag-snap-to-step="true"/></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="超过播放数限制时"/><Select id="scene-audio-overflow"><Option value="oldest" label="停止最旧声音"/><Option value="prevent" label="拒绝新声音"/></Select></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="淡入时间"/><InputNumber id="scene-audio-fade-in" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="0.1" format="#.###" suffix="s"/></VBox>
+<VBox class="ce-material-row"><Label class="ce-material-label" text="淡出时间"/><InputNumber id="scene-audio-fade-out" width="220" slot-cross-align="stretch" height="30" spinner-width="0" value="1" step="0.1" format="#.###" suffix="s"/></VBox>
+</VBox></Visibility></VBox></Visibility>
       <Visibility id="scene-component-material" state="collapsed" slot-cross-align="stretch"><VBox padding="0" spacing="6">
                 <Label class="ce-material-heading" text="材质绑定"/>
                 <Label class="ce-material-state" id="scene-material-state"/>

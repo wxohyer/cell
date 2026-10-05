@@ -6,7 +6,7 @@
 
 `SceneDocument::new` / `PrefabDocument::new` 直接创建完整当前格式。Scene 包含稳定 Entity、
 Component 和 Prefab instance ID，唯一 Transform、层级、真实资源引用、稳定材质绑定、
-行为 attachment、四种独立灯光、Camera、参数化 Mesh/Curve 和三种独立控制器配置。
+行为 attachment、四种独立灯光、Camera、AudioSource/AudioListener、参数化 Mesh/Curve 和三种独立控制器配置。
 Prefab 保留基于所属 AssetId 的原始根派生规则，内嵌 Scene 与外层同属新基线。
 具体作者结构见[场景层级与组件](../docs/architecture/scene-hierarchy-and-components.md)。
 
@@ -82,3 +82,12 @@ cargo check --locked -p cell_3d -p cell_3d_tools -p scene_editor --target wasm32
 当前 fixture 检查新基线身份、严格拒旧、字节布局、稳定 ID、光学/控制器/几何与引用规则。
 项目权限、复制、Undo/Redo、事务恢复和保存重开由 scene_editor / Project 集成验证；编译和
 纯字段 roundtrip 不代表三维运行画面或 GUI 输入已验收。
+
+## 声音配置
+
+`audio` 保存纯作者参数：AudioSource 使用真实声音 AssetId 和可选精确 revision；
+2D/3D、自动播放、循环、音量、音高、内外半径、距离曲线、四个混音分组、
+voices 上限/溢出策略与淡入淡出均有有限值和范围校验。姿态只来自实体 Transform。
+同实体最多一个 AudioListener；Scene 的 `main_audio_listener` 只存 Listener Component ID，
+Prefab 不可拥有主监听器。删除组件/实体清除主引用，复制与资源包重映射完整身份。
+设备、解码 PCM、播放游标和句柄不写入文档。

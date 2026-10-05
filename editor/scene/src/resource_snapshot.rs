@@ -90,6 +90,8 @@ pub struct SceneResourceSnapshot {
     pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
     pub animations: BTreeMap<ResourceVersion, Arc<cell_3d::animation::AnimationAsset>>,
     pub gaussians: BTreeMap<ResourceVersion, Arc<cell_3d::gaussian::GaussianCloud>>,
+    /// Authorized raw audio, keyed by the exact frozen resource version.
+    pub audios: BTreeMap<ResourceVersion, Arc<[u8]>>,
     pub blocks: BTreeMap<BlobId, Arc<[u8]>>,
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub projection: SceneProjection,
@@ -325,6 +327,7 @@ impl SceneResourceSnapshot {
             textures: BTreeMap::new(),
             animations: BTreeMap::new(),
             gaussians: BTreeMap::new(),
+            audios: BTreeMap::new(),
             blocks: BTreeMap::new(),
             current_versions: BTreeMap::new(),
             projection: SceneProjection::default(),
@@ -337,6 +340,7 @@ impl SceneResourceSnapshot {
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.scene(&snapshot.scene)?;
         let mut payload_documents = Vec::new();
+        let mut audio_resources = Vec::new();
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
             let source = catalog
@@ -350,6 +354,12 @@ impl SceneResourceSnapshot {
                 .unwrap()
                 .resources
                 .insert(version, source);
+            if kind == AssetKind::Audio {
+                // Raw audio is a payload, not a descriptor. Freeze its exact identity here;
+                // bounded SceneLoadPlan steps authorize and read the content later.
+                audio_resources.push(version);
+                continue;
+            }
             if matches!(&kind, AssetKind::Custom(value) if value == "gaussian-splat") {
                 let (bytes, digest) = loader
                     .raw_content_payload_from_catalog(version, limits.max_resource_bytes, &catalog)
@@ -578,6 +588,7 @@ impl SceneResourceSnapshot {
         SceneLoadPlan::new(
             snapshot,
             payload_documents,
+            audio_resources,
             requested_textures,
             catalog,
             author_source,
@@ -719,6 +730,12 @@ impl<'a> Pending<'a> {
         }
 
         for component in scene.components.values() {
+            if let SceneComponentKind::AudioSource(source) = &component.kind {
+                if let Some(clip) = source.clip {
+                    self.push(clip, AssetKind::Audio)?;
+                }
+                continue;
+            }
             if let Some(surface) =
                 cell_3d::parametric::ParametricMesh::from_component(&component.kind)
                     .map(|m| m.surface().clone())
@@ -994,12 +1011,25 @@ impl<'a> Loader<'a> {
         if contents.next().is_some() || content.len > max_bytes {
             return Err(error(Code::BudgetExceeded, "raw resource content"));
         }
-        let bytes = self.read(version, "content", max_bytes).await?;
-        if content.len != bytes.len() as u64 {
-            return Err(invalid(
-                "raw resource content disagrees with frozen Catalog",
-            ));
+        let context = self.bounded(max_bytes)?;
+        let response = self
+            .read_response_in_context(version, "content", max_bytes, context)
+            .await?;
+        let audio = catalog
+            .assets
+            .get(&version.asset)
+            .is_some_and(|record| record.kind == AssetKind::Audio);
+        if content.len != response.bytes.len() as u64
+            || response.blob != content.blob
+            || BlobId::for_bytes(&response.bytes) != content.blob
+        {
+            return Err(if audio {
+                payload_invalid("audio content disagrees with frozen Catalog")
+            } else {
+                invalid("raw resource content disagrees with frozen Catalog")
+            });
         }
+        let bytes = response.bytes;
         self.stats.resource_bytes_read = checked_bytes(
             self.stats.resource_bytes_read,
             bytes.len() as u64,

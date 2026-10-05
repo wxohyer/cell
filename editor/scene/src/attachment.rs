@@ -36,13 +36,10 @@ pub(crate) fn local_kind(
     Ok(match target {
         SceneBehaviorTarget::Entity { .. } => ObjectKind::Entity,
         SceneBehaviorTarget::Component { component, .. } => {
-            if matches!(
-                scene.components[component].kind,
-                SceneComponentKind::Animator { .. }
-            ) {
-                ObjectKind::Animator
-            } else {
-                ObjectKind::Component
+            match scene.components[component].kind {
+                SceneComponentKind::Animator { .. } => ObjectKind::Animator,
+                SceneComponentKind::AudioSource(_) => ObjectKind::AudioSource,
+                _ => ObjectKind::Component,
             }
         }
     })
@@ -56,6 +53,7 @@ pub(crate) fn resource_kind(kind: &AssetKind) -> Result<ResourceKind, ProjectCom
         AssetKind::Material => ResourceKind::Material,
         AssetKind::Texture => ResourceKind::Texture,
         AssetKind::Animation => ResourceKind::Animation,
+        AssetKind::Audio => ResourceKind::Audio,
         AssetKind::Custom(name) if name == "ui" => ResourceKind::Ui,
         AssetKind::Custom(name) if name == "blueprint_library" => ResourceKind::BlueprintLibrary,
         AssetKind::Custom(name) if name == "cell.effect" => ResourceKind::Effect,

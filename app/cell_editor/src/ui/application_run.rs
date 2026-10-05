@@ -334,6 +334,11 @@ impl CellEditor {
         if self.application_run_ui.shared.borrow().is_some() {
             self.stop_application_run();
         }
+        self.audio_preview.retire(&self.audio_device);
+        // Also request activation before asynchronous frozen-resource reads.
+        if let Err(error) = self.audio_device.borrow_mut().unlock() {
+            log::warn!("声音输出设备暂不可用：{error}");
+        }
         let (session, revision, generation) = self.project_controller.application_run_source()?;
         let project = session.manifest().project_id;
         let author_cursor = session.author_cursor().map_err(|error| error.to_string())?;
@@ -938,6 +943,9 @@ impl CellEditor {
                 live.flush_input = false;
             }
             if live.authorized && live.run.observe().state == RunState::Running {
+                live.host
+                    .scene_host
+                    .set_audio_listener_fallback(live.scene_presentation.audio_listener_pose());
                 if let Err(error) = live.host.pump(live.run.session_mut()) {
                     retain_application_failure(
                         &mut self.run_output,
@@ -1169,6 +1177,9 @@ impl CellEditor {
         );
         let mut host =
             crate::application_runtime_host::ApplicationRuntimeHost::new(input.clone(), ui_host)?;
+        host.scene_host.set_audio_device(self.audio_device.clone());
+        host.scene_host
+            .set_audio_listener_fallback(scene_presentation.audio_listener_pose());
         let mut bounds = math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
         self.with_workbench_mut(|workbench| {
             let rect = workbench.bounds();

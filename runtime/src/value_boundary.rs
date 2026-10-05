@@ -57,6 +57,7 @@ impl RunSession {
                             | ObjectKind::Entity
                             | ObjectKind::Component
                             | ObjectKind::Animator
+                            | ObjectKind::AudioSource
                     )
                 {
                     return Err(

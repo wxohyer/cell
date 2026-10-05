@@ -49,6 +49,7 @@ struct ResidencyCandidate {
     project: ProjectId,
     project_revision: ProjectRevision,
     blocks: BTreeMap<BlobId, Arc<[u8]>>,
+    audios: BTreeMap<ResourceVersion, Arc<[u8]>>,
     prepared: crate::PreparedResources,
     readiness: BTreeMap<ResourceVersion, SceneResourceReadiness>,
     stats: SceneSnapshotStats,
@@ -60,13 +61,20 @@ struct PayloadTask {
     document: Arc<AssetDocument>,
     next_block: usize,
 }
-/// An owned plan returned only after the entire descriptor/reference graph is authorized and
-/// validated. Public snapshots are immutable borrows; callers cannot mutate the internal proof.
+#[derive(Clone)]
+struct AudioPayloadTask {
+    version: ResourceVersion,
+    content: db::BlobReference,
+}
+/// An owned plan returned after the descriptor/reference graph is frozen and validated.
+/// Raw audio remains Pending until a bounded step authorizes its exact content. Public snapshots
+/// are immutable borrows; callers cannot mutate the internal proof.
 #[derive(Clone)]
 pub struct SceneLoadPlan {
     snapshot: SceneResourceSnapshot,
     documents: BTreeMap<ResourceVersion, Arc<AssetDocument>>,
     tasks: VecDeque<PayloadTask>,
+    audio_tasks: VecDeque<AudioPayloadTask>,
     requested_textures: BTreeSet<ResourceVersion>,
     catalog: SceneProjectionCatalog,
     author: SceneAuthorInput,
@@ -80,7 +88,10 @@ impl std::fmt::Debug for SceneLoadPlan {
         f.debug_struct("SceneLoadPlan")
             .field("project", &self.snapshot.project)
             .field("scene", &self.snapshot.scene_asset)
-            .field("pending_resources", &self.tasks.len())
+            .field(
+                "pending_resources",
+                &(self.tasks.len() + self.audio_tasks.len()),
+            )
             .field("residency_generation", &self.snapshot.residency_generation)
             .field("fatal", &self.fatal)
             .finish()
@@ -135,6 +146,7 @@ impl SceneLoadPlan {
     pub(super) fn new(
         mut snapshot: SceneResourceSnapshot,
         documents: Vec<(ResourceVersion, AssetDocument)>,
+        audio_resources: Vec<ResourceVersion>,
         requested_textures: BTreeSet<ResourceVersion>,
         catalog: SceneProjectionCatalog,
         author: SceneAuthorInput,
@@ -147,6 +159,7 @@ impl SceneLoadPlan {
         let mut unique = BTreeMap::new();
         let mut unique_bytes = 0;
         let mut retained_documents = BTreeMap::new();
+        let mut audio_tasks = VecDeque::new();
 
         for (version, document) in documents {
             let document = Arc::new(document);
@@ -184,10 +197,44 @@ impl SceneLoadPlan {
             };
             snapshot.readiness.insert(version, readiness);
         }
+        for version in audio_resources {
+            let record = catalog
+                .revisions
+                .get(&version.revision)
+                .filter(|record| record.id == version.revision && record.asset_id == version.asset)
+                .ok_or_else(|| invalid("audio revision owner mismatch"))?;
+            let mut contents = record.blobs.iter().filter(|blob| blob.role == "content");
+            let content = contents
+                .next()
+                .ok_or_else(|| invalid("audio has no content role"))?;
+            if contents.next().is_some()
+                || content.len > limits.max_resource_bytes.min(64 * 1024 * 1024)
+            {
+                return Err(error(Code::BudgetExceeded, "audio content"));
+            }
+            if let Some(len) = unique.insert(content.blob, content.len) {
+                if len != content.len {
+                    return Err(invalid("same blob has inconsistent descriptor lengths"));
+                }
+            } else {
+                unique_bytes = checked_bytes(unique_bytes, content.len, limits.max_resource_bytes)?;
+                if unique.len() > limits.max_blocks {
+                    return Err(error(Code::BudgetExceeded, "resource blocks"));
+                }
+            }
+            audio_tasks.push_back(AudioPayloadTask {
+                version,
+                content: content.clone(),
+            });
+            snapshot
+                .readiness
+                .insert(version, SceneResourceReadiness::Pending);
+        }
         Ok(Self {
             snapshot,
             documents: retained_documents,
             tasks,
+            audio_tasks,
             requested_textures,
             catalog,
             author,
@@ -230,15 +277,19 @@ impl SceneLoadPlan {
                 .is_none_or(|record| {
                     self.catalog.assets.get(&self.snapshot.scene_asset) != Some(record)
                 })
-            || self.documents.keys().any(|version| {
-                catalog
-                    .revisions
-                    .get(&version.revision)
-                    .is_none_or(|record| {
-                        record.asset_id != version.asset
-                            || self.catalog.revisions.get(&version.revision) != Some(record)
-                    })
-            })
+            || self
+                .documents
+                .keys()
+                .chain(self.snapshot.audios.keys())
+                .any(|version| {
+                    catalog
+                        .revisions
+                        .get(&version.revision)
+                        .is_none_or(|record| {
+                            record.asset_id != version.asset
+                                || self.catalog.revisions.get(&version.revision) != Some(record)
+                        })
+                })
             || self
                 .snapshot
                 .current_versions
@@ -374,6 +425,9 @@ impl SceneLoadPlan {
         self.tasks
             .make_contiguous()
             .sort_by_key(|task| priorities.get(&task.version).copied().unwrap_or(usize::MAX));
+        self.audio_tasks
+            .make_contiguous()
+            .sort_by_key(|task| priorities.get(&task.version).copied().unwrap_or(usize::MAX));
         Ok(())
     }
     pub fn snapshot(&self) -> &SceneResourceSnapshot {
@@ -428,7 +482,7 @@ impl SceneLoadPlan {
         self.snapshot.residency_generation = previous.snapshot.residency_generation + 1;
     }
     pub fn is_complete(&self) -> bool {
-        self.tasks.is_empty() && self.fatal.is_none()
+        self.tasks.is_empty() && self.audio_tasks.is_empty() && self.fatal.is_none()
     }
     pub fn fatal_error(&self) -> Option<&Error> {
         self.fatal.as_ref()
@@ -438,7 +492,7 @@ impl SceneLoadPlan {
         if let Some(error) = self.fatal {
             return Err(error);
         }
-        if !self.tasks.is_empty() {
+        if !self.tasks.is_empty() || !self.audio_tasks.is_empty() {
             return Err(error(Code::Busy, "scene payload plan is incomplete"));
         }
         if let Some(error) = self
@@ -534,12 +588,14 @@ impl SceneLoadPlan {
             project: self.snapshot.project,
             project_revision: self.snapshot.project_revision,
             blocks: self.snapshot.blocks.clone(),
+            audios: self.snapshot.audios.clone(),
             prepared: self.snapshot.prepared.clone(),
             readiness: self.snapshot.readiness.clone(),
             stats: self.snapshot.stats,
             residency_generation: self.snapshot.residency_generation,
         };
         let mut tasks = self.tasks.clone();
+        let mut audio_tasks = self.audio_tasks.clone();
         // Stable immutable owners for this batch: popping/requeueing the candidate tasks cannot
         // invalidate these borrows. Do not validate untouched resources in a small batch.
         let document_borrows: BTreeMap<_, _> = self
@@ -654,6 +710,53 @@ impl SceneLoadPlan {
                 yield_to_host().await;
             }
         }
+        skipped = 0;
+        while progress.processed_objects < budget.max_objects && !audio_tasks.is_empty() {
+            let task = audio_tasks.pop_front().unwrap();
+            let cost = task.content.len;
+            if cost > budget.max_payload_bytes - progress.admitted_payload_bytes {
+                audio_tasks.push_back(task);
+                skipped += 1;
+                if skipped >= audio_tasks.len() {
+                    break;
+                }
+                continue;
+            }
+            skipped = 0;
+            yield_to_host().await;
+            loader.check()?;
+            progress.processed_objects += 1;
+            progress.admitted_payload_bytes += cost;
+            // No cached bytes bypass authorization: the port checks asset.view for the exact
+            // frozen revision, and Loader validates the response identity, role and digest.
+            let result = loader
+                .raw_content_payload_from_catalog(task.version, cost, &self.catalog)
+                .await;
+            match result {
+                Ok((bytes, digest)) => {
+                    if digest != task.content.blob {
+                        candidate.readiness.insert(
+                            task.version,
+                            SceneResourceReadiness::Failed(payload_invalid(
+                                "audio content disagrees with frozen Catalog",
+                            )),
+                        );
+                    } else {
+                        candidate.audios.insert(task.version, Arc::from(bytes));
+                        candidate
+                            .readiness
+                            .insert(task.version, SceneResourceReadiness::Ready);
+                    }
+                }
+                Err(error) if local_payload_failure(&error) => {
+                    candidate
+                        .readiness
+                        .insert(task.version, SceneResourceReadiness::Failed(error));
+                }
+                Err(error) => return Err(error),
+            }
+            yield_to_host().await;
+        }
         self.authorize(&mut loader).await?;
         candidate.stats = loader.stats;
         if progress.processed_objects > 0 {
@@ -663,28 +766,31 @@ impl SceneLoadPlan {
                 .ok_or_else(|| error(Code::BudgetExceeded, "residency generation exhausted"))?;
         }
         progress.payload_bytes_read = loader.stats.resource_bytes_read - before_read;
-        progress.pending_resources = tasks.len();
+        progress.pending_resources = tasks.len() + audio_tasks.len();
         progress.failed_resources = candidate
             .readiness
             .values()
             .filter(|r| matches!(r, SceneResourceReadiness::Failed(_)))
             .count();
-        progress.complete = tasks.is_empty();
+        progress.complete = tasks.is_empty() && audio_tasks.is_empty();
         progress.residency_generation = candidate.residency_generation;
-        if progress.processed_objects == 0 && !tasks.is_empty() {
+        if progress.processed_objects == 0 && !progress.complete {
             progress.minimum_required_payload_bytes = tasks
                 .iter()
                 .filter_map(|task| task.document.blobs().get(task.next_block).map(|b| b.len))
+                .chain(audio_tasks.iter().map(|task| task.content.len))
                 .min();
         }
         drop(validated_documents);
         drop(document_borrows);
         self.snapshot.blocks = candidate.blocks;
+        self.snapshot.audios = candidate.audios;
         self.snapshot.prepared = candidate.prepared;
         self.snapshot.readiness = candidate.readiness;
         self.snapshot.stats = candidate.stats;
         self.snapshot.residency_generation = candidate.residency_generation;
         self.tasks = tasks;
+        self.audio_tasks = audio_tasks;
         Ok(progress)
     }
     async fn prepare_resource(

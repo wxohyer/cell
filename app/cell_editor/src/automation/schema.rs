@@ -448,6 +448,7 @@ fn program_inventory() -> Value {
             K::Entity => "entity",
             K::Component => "component",
             K::Animator => "animator",
+            K::AudioSource => "audio_source",
         });
         let nominal = match p.ty {
             T::Typed(key) => Some(
@@ -463,7 +464,7 @@ fn program_inventory() -> Value {
         "author_templates":templates,
         "builtin_host_operation_specs":specs.iter().map(|s|json!({"operation":s.operation.identifier(),"version":s.version,"kind":s.kind,"inputs":s.inputs.iter().map(&parameter).collect::<Vec<_>>(),"outputs":s.outputs.iter().map(&parameter).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "host_author_inventory":blueprint_editor::behavior::host_operation_inventory(&specs).expect("formal built-in Host signatures"),
-        "host_support":{"catalog_is_runtime_availability":false,"status":"registered_host_required", "requirement":"M4-M6 UI/Scene/Animator Hosts are installed by the application; compiler/runtime still validate exact operation/version/kind/signature against the selected registered Host. Use current document behavior.host_operations; a static ABI alone does not guarantee availability."},
+        "host_support":{"catalog_is_runtime_availability":false,"status":"registered_host_required", "requirement":"M4-M6 UI/Scene/Animator/AudioSource Hosts are installed by the application; compiler/runtime still validate exact operation/version/kind/signature against the selected registered Host. Use current document behavior.host_operations; a static ABI alone does not guarantee availability."},
         "author_route":{"create":"ApplySemanticAction / blueprint.node_create using the discovered graph affordance and template kind", "configure":"ApplySemanticAction / blueprint.property_set with blueprint.property_name: Text and blueprint.property_value: SemanticValue on the complete node reference", "refresh":"After successful configuration, query new pins and complete identities before blueprint.connect; dynamic signatures are authoritative and incompatible existing edges cause NeedsRebind, never silently removed.", "receipt":"prepare, review, apply then operation.ack for each determinate terminal receipt"},
         "formats":crate::format_registry::current_inventory(),
         "execution_budget":{"steps_per_invocation":budget.steps,"call_depth":budget.depth,"retained_bytes_per_invocation":budget.retained_bytes,"single_value_bytes":budget.value_bytes,"scope":"Shared across Yield, suspension, resume and child calls; scheduler slices never reset these limits."},

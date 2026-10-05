@@ -40,6 +40,14 @@ const GAUSSIAN: SourcePolicy = SourcePolicy {
     max_file_bytes: 128 * 1024 * 1024,
     max_batch_bytes: 128 * 1024 * 1024,
 };
+const AUDIO: SourcePolicy = SourcePolicy {
+    title: "导入声音 · WAV / MP3 / OGG · 最多 8 个",
+    label: "声音来源",
+    extensions: &["wav", "mp3", "ogg"],
+    max_files: 8,
+    max_file_bytes: 64 * 1024 * 1024,
+    max_batch_bytes: 128 * 1024 * 1024,
+};
 
 #[derive(Debug)]
 pub struct SelectedImages {
@@ -71,6 +79,12 @@ impl Default for SourcePicker {
 }
 
 impl SourcePicker {
+    pub fn audio() -> Self {
+        Self {
+            state: Rc::default(),
+            policy: AUDIO,
+        }
+    }
     pub fn gaussian() -> Self {
         Self {
             state: Rc::default(),

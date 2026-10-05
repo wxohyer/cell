@@ -16,6 +16,8 @@ struct StoredScene {
     #[serde(default)]
     main_camera: Option<SceneComponentId>,
     #[serde(default)]
+    main_audio_listener: Option<SceneComponentId>,
+    #[serde(default)]
     attachment: Option<SceneBehaviorAttachment>,
 }
 impl<'de> Deserialize<'de> for SceneDocument {
@@ -38,6 +40,7 @@ impl<'de> Deserialize<'de> for SceneDocument {
             entities: stored.entities,
             components: stored.components,
             main_camera: stored.main_camera,
+            main_audio_listener: stored.main_audio_listener,
             attachment: stored.attachment,
         })
     }
@@ -54,7 +57,9 @@ impl Serialize for SceneDocument {
         }
         let mut output = serializer.serialize_struct(
             "SceneDocument",
-            7 + usize::from(self.attachment.is_some()) + usize::from(self.main_camera.is_some()),
+            7 + usize::from(self.attachment.is_some())
+                + usize::from(self.main_camera.is_some())
+                + usize::from(self.main_audio_listener.is_some()),
         )?;
         output.serialize_field("format_generation", &self.format_generation)?;
         output.serialize_field("schema_id", &self.schema_id)?;
@@ -65,6 +70,9 @@ impl Serialize for SceneDocument {
         output.serialize_field("components", &self.components)?;
         if let Some(main_camera) = self.main_camera {
             output.serialize_field("main_camera", &main_camera)?;
+        }
+        if let Some(listener) = self.main_audio_listener {
+            output.serialize_field("main_audio_listener", &listener)?;
         }
         if let Some(attachment) = &self.attachment {
             output.serialize_field("attachment", attachment)?;

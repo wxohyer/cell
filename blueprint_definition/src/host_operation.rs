@@ -34,6 +34,15 @@ pub enum HostOperation {
     AnimatorSeek,
     AnimatorSetSpeed,
     AnimatorSetLoop,
+    AudioPlay,
+    AudioPlayOneShot,
+    AudioPause,
+    AudioResume,
+    AudioStop,
+    AudioSetVolume,
+    AudioSetPitch,
+    AudioFade,
+    AudioIsPlaying,
     RuntimeLog,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -52,7 +61,8 @@ impl HostOperation {
             | Self::UiGetSlot
             | Self::SceneGetTransform
             | Self::SceneGetPrefabInstance
-            | Self::AnimatorGetPhase => HostOperationKind::Query,
+            | Self::AnimatorGetPhase
+            | Self::AudioIsPlaying => HostOperationKind::Query,
             Self::BlueprintCreate
             | Self::UiCreate
             | Self::SceneLoad
@@ -64,7 +74,7 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 41] = [
         Self::BlueprintCreate,
         Self::BlueprintStart,
         Self::BlueprintClose,
@@ -96,6 +106,15 @@ impl HostOperation {
         Self::AnimatorSeek,
         Self::AnimatorSetSpeed,
         Self::AnimatorSetLoop,
+        Self::AudioPlay,
+        Self::AudioPlayOneShot,
+        Self::AudioPause,
+        Self::AudioResume,
+        Self::AudioStop,
+        Self::AudioSetVolume,
+        Self::AudioSetPitch,
+        Self::AudioFade,
+        Self::AudioIsPlaying,
         Self::RuntimeLog,
     ];
     pub const fn identifier(self) -> &'static str {
@@ -131,6 +150,15 @@ impl HostOperation {
             Self::AnimatorSeek => "animator.seek",
             Self::AnimatorSetSpeed => "animator.set_speed",
             Self::AnimatorSetLoop => "animator.set_loop",
+            Self::AudioPlay => "audio.play",
+            Self::AudioPlayOneShot => "audio.play_one_shot",
+            Self::AudioPause => "audio.pause",
+            Self::AudioResume => "audio.resume",
+            Self::AudioStop => "audio.stop",
+            Self::AudioSetVolume => "audio.set_volume",
+            Self::AudioSetPitch => "audio.set_pitch",
+            Self::AudioFade => "audio.fade",
+            Self::AudioIsPlaying => "audio.is_playing",
             Self::RuntimeLog => "runtime.log",
         }
     }

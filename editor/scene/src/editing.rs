@@ -45,6 +45,31 @@ pub struct SceneEditTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneEditRequest {
+    CreateAudioSource {
+        parent: Option<SceneEntityId>,
+        name: String,
+        source: cell_3d::audio::AudioSource,
+        transform: SceneTransform,
+    },
+    AddAudioSource {
+        entity: SceneEntityId,
+        source: cell_3d::audio::AudioSource,
+    },
+    SetAudioSource {
+        component: SceneComponentId,
+        source: cell_3d::audio::AudioSource,
+    },
+    AddAudioListener {
+        entity: SceneEntityId,
+        listener: cell_3d::audio::AudioListener,
+    },
+    SetAudioListener {
+        component: SceneComponentId,
+        listener: cell_3d::audio::AudioListener,
+    },
+    SetMainAudioListener {
+        listener: Option<SceneComponentId>,
+    },
     InstantiateEffect {
         parent: Option<SceneEntityId>,
         effect: AssetId,
@@ -392,7 +417,12 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             ));
         }
     };
-    if is_prefab && matches!(&request, SceneEditRequest::SetMainCamera { .. }) {
+    if is_prefab
+        && matches!(
+            &request,
+            SceneEditRequest::SetMainCamera { .. } | SceneEditRequest::SetMainAudioListener { .. }
+        )
+    {
         return Err(error(
             Code::InvalidRequest,
             "Prefab definitions do not own a Scene main Camera",
@@ -460,6 +490,114 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
     let clone_entities = matches!(&request, SceneEditRequest::CloneEntities { .. });
     let replacing_controller = matches!(&request, SceneEditRequest::ReplaceCameraController { .. });
     let (reference, operation, arguments) = match request {
+        SceneEditRequest::CreateAudioSource {
+            parent,
+            name,
+            source,
+            transform,
+        } => {
+            source
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            transform
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let reference = match parent {
+                Some(parent) => {
+                    require_entity(&scene, parent)?;
+                    entity_ref(target.scene, parent)
+                }
+                None => scene_root_ref(target.scene),
+            };
+            let mut args = crate::audio_editing::arguments("scene.audio_source", &source)
+                .map_err(adapter_error)?;
+            args.insert(semantic_name("scene.name"), SemanticValue::Text(name));
+            args.extend(
+                crate::audio_editing::arguments("scene.initial_transform", &transform)
+                    .map_err(adapter_error)?,
+            );
+            (reference, "scene.audio_source_create", args)
+        }
+        SceneEditRequest::AddAudioSource { entity, source } => {
+            require_entity(&scene, entity)?;
+            source
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.audio_source_add",
+                crate::audio_editing::arguments("scene.audio_source", &source)
+                    .map_err(adapter_error)?,
+            )
+        }
+        SceneEditRequest::SetAudioSource { component, source } => {
+            source
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing AudioSource"))?;
+            if !matches!(stored.kind, SceneComponentKind::AudioSource(_)) {
+                return Err(error(Code::InvalidTarget, "target is not an AudioSource"));
+            }
+            if stored.kind == SceneComponentKind::AudioSource(source.clone()) {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.audio_source_set",
+                crate::audio_editing::arguments("scene.audio_source", &source)
+                    .map_err(adapter_error)?,
+            )
+        }
+        SceneEditRequest::AddAudioListener { entity, listener } => {
+            require_entity(&scene, entity)?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.audio_listener_add",
+                crate::audio_editing::arguments("scene.audio_listener", &listener)
+                    .map_err(adapter_error)?,
+            )
+        }
+        SceneEditRequest::SetAudioListener {
+            component,
+            listener,
+        } => {
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing AudioListener"))?;
+            if !matches!(stored.kind, SceneComponentKind::AudioListener(_)) {
+                return Err(error(Code::InvalidTarget, "target is not an AudioListener"));
+            }
+            if stored.kind == SceneComponentKind::AudioListener(listener) {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.audio_listener_set",
+                crate::audio_editing::arguments("scene.audio_listener", &listener)
+                    .map_err(adapter_error)?,
+            )
+        }
+        SceneEditRequest::SetMainAudioListener { listener } => {
+            if scene.main_audio_listener == listener {
+                return Ok(None);
+            }
+            let mut candidate = scene.clone();
+            candidate
+                .set_main_audio_listener(listener)
+                .map_err(|e| error(Code::InvalidTarget, e.to_string()))?;
+            (
+                scene_root_ref(target.scene),
+                "scene.audio_listener_main_set",
+                BTreeMap::from([(
+                    semantic_name("scene.main_audio_listener"),
+                    listener.map_or(SemanticValue::Null, |id| {
+                        SemanticValue::Text(id.to_string())
+                    }),
+                )]),
+            )
+        }
         SceneEditRequest::InstantiateEffect {
             parent,
             effect,

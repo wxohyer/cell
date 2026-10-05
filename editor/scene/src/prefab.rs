@@ -93,6 +93,8 @@ impl PrefabProjectAdapter {
                                 | "scene.parametric_mesh_create"
                                 | "scene.curve_create"
                                 | "scene.camera_main_set"
+                                | "scene.audio_source_create"
+                                | "scene.audio_listener_main_set"
                                 | "scene.entities_delete"
                                 | "scene.entities_clone"
                                 | "scene.fragment_paste"
@@ -195,7 +197,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         schema.operations.retain(|op| {
             !matches!(
                 op.action.operation.as_str(),
-                "scene.prefab_instantiate" | "scene.camera_main_set"
+                "scene.prefab_instantiate"
+                    | "scene.camera_main_set"
+                    | "scene.audio_listener_main_set"
             )
         });
         for op in &mut schema.operations {
@@ -611,6 +615,7 @@ fn prefab_error(error_value: PrefabDocumentError) -> ProjectCommandError {
         }
         PrefabDocumentError::InvalidRoot
         | PrefabDocumentError::InvalidMainCamera
+        | PrefabDocumentError::InvalidMainAudioListener
         | PrefabDocumentError::Scene(_) => ProjectErrorCode::InvalidRequest,
     };
     error(code, &error_value.to_string())

@@ -1456,6 +1456,7 @@ mod tests {
                 textures: Default::default(),
                 animations: Default::default(),
                 gaussians: Default::default(),
+                audios: Default::default(),
                 blocks: Default::default(),
                 current_versions: Default::default(),
                 projection,

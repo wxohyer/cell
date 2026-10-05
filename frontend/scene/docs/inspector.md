@@ -8,7 +8,7 @@
    SkinnedMeshRenderer、GaussianRenderer、Animator、Camera、PointLight、DirectionalLight、
    SpotLight、AreaLight、PunctualLight、Light、
    PlaneMesh、CubeMesh、CircleMesh、UvSphereMesh、CylinderMesh、ConeMesh、TorusMesh、GridMesh、
-   BezierCurve、NurbsCurve、Effect、PrefabInstance；Custom 使用其声明的类型名。
+   BezierCurve、NurbsCurve、Effect、AudioSource、AudioListener、PrefabInstance；Custom 使用其声明的类型名。
 2. 同类型的多个组件分别成组，不按名称合并。组件不存在时不显示空组；未选中对象时
    只显示选择提示。对象名称属于实体信息，放在组件组之前。
 3. 组件自身的字段、提示、校验状态、局部菜单均放在该组内。位置、旋转、缩放及其
@@ -76,7 +76,8 @@ Project Command 分配点身份，不在 Widget 内生成作者 ID。
 ## 当前相机组件管理
 
 实体级“添加组件”菜单读取领域 Adapter 的动态 affordance；只有完整默认配置可立即创建的
-Camera、Orbit、PlanarMove、Fly 出现在这个入口。资源依赖组件沿已有资源关联入口创建。
+Camera、Orbit、PlanarMove、Fly、AudioSource 和 AudioListener 出现在这个入口。
+AudioSource 可先使用空资源，绑定后才能试听；其他资源依赖组件沿已有资源关联入口创建。
 控制器依赖同实体 Camera，三种类型互斥；这些约束由领域目录和正式 Command 共同判断。
 每个可移除组件的标题菜单消费其 `component_remove` 能力；带控制器的 Camera 显示
 “移除相机及控制器”。唯一 Transform 保持固定且不可移除。
@@ -100,3 +101,21 @@ Camera、Orbit、PlanarMove、Fly 出现在这个入口。资源依赖组件沿�
 硬件滚轮方向。无焦点的数值字段不把滚动变成参数修改。ScrollView 通过子树平移绘制和命中；
 `Widget::bounds` 保留原布局坐标，验收实际屏幕位置应读取 `UiScene::semantics_tree` 中该节点
 的已平移 bounds，再使用同一命中路径验证，不能以原布局 Rect 判断字段不可达。
+
+
+## 声音组件
+
+每个 AudioSource 单独展示启用、声音资源、固定当前版本、自动播放、循环、音量、
+音高/速度倍率、空间模式、内外半径、距离衰减、混音分组、最大同时播放数、超限规则、
+淡入和淡出。2D 模式隐藏距离字段并保留作者配置。资源列表仅来自 Host 授权目录，
+用资源名称选择；缺少或失去授权时显示不可用状态，不用 UUID 或 JSON 表单代替。
+固定版本选择精确当前 AssetRevisionId；已经固定的旧版本保持原引用，不自动更新到新版本。
+改变目录或可用版本会更换选择键代号，旧 popup 不能取得新资源的写入资格。
+
+AudioListener 展示启用与场景主监听器选择，位置和方向始终来自所属 Transform。
+Prefab 不展示抢占主监听器的操作。结构能力由 Adapter affordance 提供；只读状态
+可以查看与试听声音，不能增加、移除或修改组件。数值沿现有 Begin/Update/Commit/Cancel
+租约进入纯配置 Draft，整数并发数不能舍入；非法候选不替换上一份合法 Draft。
+
+试听与停止是独立运行意图，交给 Host 的预览会话，不写作品 Revision、dirty 或 Undo。
+标题、组件组和层级使用声音图标；声音范围可视化与实际播放由运行/视口 Host 接入。

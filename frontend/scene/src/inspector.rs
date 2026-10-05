@@ -10,6 +10,8 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
     match kind {
         SceneComponentKind::Transform(_) => "Transform",
         SceneComponentKind::Effect(_) => "Effect",
+        SceneComponentKind::AudioSource(_) => "声音源（AudioSource）",
+        SceneComponentKind::AudioListener(_) => "声音监听器（AudioListener）",
         SceneComponentKind::MeshRenderer { .. } => "MeshRenderer",
         SceneComponentKind::SkinnedMeshRenderer { .. } => "SkinnedMeshRenderer",
         SceneComponentKind::GaussianRenderer { .. } => "GaussianRenderer",
@@ -261,6 +263,7 @@ mod tests {
             textures: Default::default(),
             animations: Default::default(),
             gaussians: Default::default(),
+            audios: Default::default(),
             blocks: Default::default(),
             current_versions: Default::default(),
             projection: Default::default(),

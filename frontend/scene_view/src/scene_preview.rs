@@ -1199,6 +1199,13 @@ impl ScenePreview {
                     size,
                     self.selected,
                 );
+                helpers.add_selected_audio_ranges(
+                    &source.scene,
+                    &display_projection,
+                    camera,
+                    size,
+                    self.selected,
+                );
                 helpers.mesh
             },
         );

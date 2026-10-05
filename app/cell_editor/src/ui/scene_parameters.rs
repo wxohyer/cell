@@ -58,6 +58,100 @@ impl Draft {
 }
 
 impl CellEditor {
+    pub(super) fn publish_audio_device_warnings(&mut self) {
+        let warnings = self
+            .audio_device
+            .borrow_mut()
+            .existing()
+            .map(|engine| engine.take_warnings())
+            .unwrap_or_default();
+        if warnings.is_empty() {
+            return;
+        }
+        let run = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .map(|live| live.run.observe().run);
+        let source = crate::output_service::OutputSource {
+            origin: crate::output_service::OutputOrigin::Application,
+            asset: None,
+            display_name: "声音输出设备".into(),
+        };
+        for warning in warnings.iter().take(8) {
+            self.run_output.publish_console(
+                source.clone(),
+                run,
+                None,
+                None,
+                &format!("声音输出警告：{warning}"),
+            );
+        }
+        if warnings.len() > 8 {
+            self.run_output.publish_console(
+                source,
+                run,
+                None,
+                None,
+                &format!(
+                    "声音输出警告：本批另外 {} 条通知已合并，播放继续。",
+                    warnings.len() - 8
+                ),
+            );
+        }
+    }
+    pub(super) fn tick_audio_preview(&mut self) {
+        let current = self.audio_preview.component().and_then(|component| {
+            let snapshot = self.project_controller.scene_snapshot()?;
+            if self.application_run_ui.running()
+                || self.project_controller.has_pending_author_operation()
+                || self.project_controller.scene_error().is_some()
+                || !self
+                    .project_controller
+                    .active_document()
+                    .is_some_and(|(asset, kind)| {
+                        asset == snapshot.scene_asset
+                            && matches!(kind, EditorKind::Scene | EditorKind::Prefab)
+                    })
+                || !snapshot.scene.components.get(&component).is_some_and(|c| {
+                    Some(c.entity) == self.project_controller.scene_selected_entity()
+                })
+            {
+                return None;
+            }
+            Some((
+                snapshot.project,
+                snapshot.scene_asset,
+                snapshot.project_revision,
+                snapshot.author_revision,
+                component,
+            ))
+        });
+        let listener = self
+            .project_controller
+            .scene_snapshot()
+            .and_then(|snapshot| {
+                self.editor_documents
+                    .active_scene_view_snapshot(snapshot)
+                    .ok()
+            })
+            .and_then(|seed| {
+                seed.observer()
+                    .camera(seed.logical_size)
+                    .ok()
+                    .map(|camera| cell_audio::ListenerPose {
+                        position: camera.origin,
+                        right: seed.observer().basis().right,
+                    })
+            });
+        if self
+            .audio_preview
+            .tick(&self.audio_device, current, listener)
+        {
+            self.apply_project_outcome(crate::scene_ui::status("声音试听已结束"));
+        }
+    }
     pub(super) fn retire_scene_parameter_if_stale(&mut self) {
         let Some(draft) = &self.scene_parameter_draft else {
             return;
@@ -81,6 +175,60 @@ impl CellEditor {
         let Some(action) = self.scene_ui.parameter_action(ui_action) else {
             return false;
         };
+        if let ParameterIntent::AudioPreview(play) = action.intent {
+            if !play {
+                self.audio_preview.stop(&self.audio_device);
+                self.apply_project_outcome(crate::scene_ui::status("声音试听已停止"));
+                return true;
+            }
+            if self.application_run_ui.running() {
+                self.apply_project_outcome(crate::scene_ui::status("请先停止运行，再试听作者声源"));
+                return true;
+            }
+            let result = (|| -> Result<(), String> {
+                self.project_controller
+                    .authorize_audio_preview(action.component)?;
+                let snapshot = self
+                    .project_controller
+                    .scene_snapshot()
+                    .ok_or("场景尚未就绪")?;
+                if (
+                    snapshot.project,
+                    snapshot.scene_asset,
+                    snapshot.project_revision,
+                    snapshot.author_revision,
+                ) != action.version
+                    || self.project_controller.scene_selected_entity() != Some(action.entity)
+                    || !snapshot
+                        .scene
+                        .components
+                        .get(&action.component)
+                        .is_some_and(|c| c.entity == action.entity && c.kind == action.kind)
+                {
+                    return Err("声音试听目标已变化".into());
+                }
+                let seed = self.editor_documents.active_scene_view_snapshot(snapshot)?;
+                let camera = seed
+                    .observer()
+                    .camera(seed.logical_size)
+                    .map_err(|e| e.to_string())?;
+                self.audio_preview.start(
+                    &self.audio_device,
+                    snapshot,
+                    action.component,
+                    cell_audio::ListenerPose {
+                        position: camera.origin,
+                        right: seed.observer().basis().right,
+                    },
+                )
+            })();
+            self.apply_project_outcome(crate::scene_ui::status(
+                result
+                    .err()
+                    .unwrap_or_else(|| "声音试听中；停止按钮可结束试听".into()),
+            ));
+            return true;
+        }
         match action.intent {
             ParameterIntent::BeginEdit => {
                 self.scene_parameter_blocked = false;
@@ -252,6 +400,26 @@ impl CellEditor {
             return true;
         }
         let discrete = match action.intent {
+            ParameterIntent::AddAudioSource => Some((
+                SceneEditRequest::AddAudioSource {
+                    entity: action.entity,
+                    source: Default::default(),
+                },
+                "添加声音源",
+            )),
+            ParameterIntent::AddAudioListener => Some((
+                SceneEditRequest::AddAudioListener {
+                    entity: action.entity,
+                    listener: Default::default(),
+                },
+                "添加声音监听器",
+            )),
+            ParameterIntent::SetMainAudioListener(enabled) => Some((
+                SceneEditRequest::SetMainAudioListener {
+                    listener: enabled.then_some(action.component),
+                },
+                "设置主声音监听器",
+            )),
             ParameterIntent::AddCamera => Some((
                 SceneEditRequest::AddCamera {
                     entity: action.entity,
@@ -459,6 +627,13 @@ fn apply_intent(kind: &mut SceneComponentKind, intent: ParameterIntent) -> Resul
         ParameterIntent::Controller(intent) => {
             return scene_editor_frontend::inspector_camera_controller::apply_intent(kind, intent);
         }
+        ParameterIntent::Audio(intent) => {
+            return scene_editor_frontend::inspector_audio::apply_intent(kind, intent);
+        }
+        ParameterIntent::AddAudioSource
+        | ParameterIntent::AddAudioListener
+        | ParameterIntent::SetMainAudioListener(_)
+        | ParameterIntent::AudioPreview(_) => return Err("声音管理不属于参数草稿".into()),
         ParameterIntent::AddCamera
         | ParameterIntent::AddCameraController(_)
         | ParameterIntent::ReplaceCameraController(_)
@@ -637,6 +812,17 @@ fn request_for(
                 light: PunctualLight::from(&light),
             },
             "修改聚光灯",
+        )),
+        SceneComponentKind::AudioSource(source) => Some((
+            SceneEditRequest::SetAudioSource { component, source },
+            "修改声音源",
+        )),
+        SceneComponentKind::AudioListener(listener) => Some((
+            SceneEditRequest::SetAudioListener {
+                component,
+                listener,
+            },
+            "修改声音监听器",
         )),
         SceneComponentKind::AreaLight(light) => Some((
             SceneEditRequest::SetAreaLight { component, light },

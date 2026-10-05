@@ -277,12 +277,14 @@ pub(super) fn spatial_local_choices(
             .iter()
             .filter_map(|id| scene.components.get(id))
         {
-            if matches!(
-                component.kind,
-                cell_3d::document::SceneComponentKind::Animator { .. }
-            ) {
+            let label = match component.kind {
+                cell_3d::document::SceneComponentKind::Animator { .. } => Some("Animator"),
+                cell_3d::document::SceneComponentKind::AudioSource(_) => Some("声音源"),
+                _ => None,
+            };
+            if let Some(label) = label {
                 choices.push(SpatialLocalChoice {
-                    label: format!("Animator · {}", entity.name),
+                    label: format!("{label} · {}", entity.name),
                     reference: if domain == "cell.prefab" {
                         scene_editor::prefab_component_ref(asset, entity.id, component.id)
                     } else {

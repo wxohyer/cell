@@ -91,3 +91,22 @@ Native all-targets及wasm lib；wasm有11项既有dead-code警告，没有运行
 输入copy包括全部属性及元数据，实际capacity与forecast相等；跳过HDR保留一个默认
 像素，不修改原数据，attribute chunk可取消。目前API未进入生产loader，没有GPU／
 GUI新证据，也没有RSS或整作业内存受限的结论。新代码无第三方依赖或作者格式变化。
+
+## 生产派生输入与准备准入
+
+基线`0742cd35`。[原始结果](loading-results.json)包含18项stage／CPU、3项loader CPU、
+1项显式Metal冷资源回归以及Native／wasm／文档／格式命令；
+[固定seed对照](loading-equivalence.json)的12/12 PNG／线性NPY与上一版逐字节相同。
+单次warm耗时不是benchmark，未在本段运行Native GUI或浏览器。
+
+舞台forecast覆盖全部132种选择组合，取消后退款、旧输入仍保持收费、新候选
+超限保留旧结果。预留顶层追加容量避免copy后增长的旧／新buffer共存；clear灯组
+仍计capacity。准备Arc交给真实consumer后仍由账本keeper追踪，不随消息／job外层提前退款。
+
+初次stage回归将默认环境像素误断言为黑色，取消触发次数也未达到；修正断言和
+按实际已准入状态触发取消后通过。新增loader回归误写Cornell为36面，改为正式
+filtered forecast数量后通过。这些失败原文均保留在结果中。
+
+当前接线仅包括派生输入、准备typed／packed输出，以及HDR的Host数组阶段。
+原始模型／规范资源／来源元数据、图像副本尚未接线；解码器内部工作集、
+allocator／stack、GPU与RSS均不属于managed layout计数。

@@ -2,8 +2,9 @@
 //! files and the frozen base model never acquire stage/environment modifications.
 use crate::{
     adapters, asset_prep,
-    input::{TraceEnvironment, TraceScene},
-    prepare::{self, PreparedScene},
+    cpu_budget::{CpuOwned, host_cpu_budget},
+    input::TraceScene,
+    prepare::PreparedScene,
     stage::{self, StageOptions},
 };
 use std::{
@@ -49,7 +50,7 @@ pub struct LoadRequest {
 pub struct LoadedScene {
     /// Original model, before any temporary environment or stage choices.
     pub base: Arc<TraceScene>,
-    pub scene: TraceScene,
+    pub scene: CpuOwned<TraceScene>,
     pub prepared: Arc<PreparedScene>,
     /// Present for File/Dialog; Existing leaves the app's previous path in place.
     pub model_path: Option<PathBuf>,
@@ -112,36 +113,93 @@ pub fn load_with_scene_choices(
         }
     };
     check_cancel(cancelled)?;
-    // Compose clones the base once. Environment replacement then moves its data
-    // into that derived scene, avoiding a second clone of mesh/texture arrays.
-    let mut scene = stage::compose_with_cancel(&base, request.stage, cancelled)?;
-    let environment_path = match request.environment {
-        EnvironmentSource::Original => None,
-        EnvironmentSource::None => {
-            scene.environment = TraceEnvironment {
-                width: 1,
-                height: 1,
-                pixels: vec![[0.; 3]],
-                intensity: 0.,
-                rotation: 0.,
-            };
-            scene
-                .diagnostics
-                .push("临时关闭环境照明；模型原始环境未改变。".into());
-            None
-        }
-        EnvironmentSource::File(path) => Some(load_environment(&mut scene, path, cancelled)?),
+    let environment = match request.environment {
         EnvironmentSource::Dialog => {
             let path = rfd::FileDialog::new()
                 .add_filter("HDR / OpenEXR", &["hdr", "exr"])
                 .pick_file()
                 .ok_or("已取消环境文件选择")?;
             check_cancel(cancelled)?;
-            Some(load_environment(&mut scene, path, cancelled)?)
+            EnvironmentSource::File(
+                path.canonicalize()
+                    .map_err(|error| format!("环境 {}: {error}", path.display()))?,
+            )
         }
+        EnvironmentSource::File(path) => EnvironmentSource::File(
+            path.canonicalize()
+                .map_err(|error| format!("环境 {}: {error}", path.display()))?,
+        ),
+        other => other,
+    };
+    let keep_environment = matches!(environment, EnvironmentSource::Original);
+    let note_bytes = match &environment {
+        EnvironmentSource::Original => 0,
+        EnvironmentSource::File(path) => path
+            .as_os_str()
+            .as_encoded_bytes()
+            .len()
+            .checked_mul(6)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or("environment path size overflow")?,
+        _ => 512,
+    };
+    let plan = stage::CompositionPlan::new(
+        &base,
+        request.stage,
+        keep_environment,
+        note_bytes,
+        cancelled,
+    )?;
+    let composition_upper = plan.estimate.retained_bytes_upper;
+    let budget = host_cpu_budget();
+    let mut reservation = budget
+        .reserve(plan.estimate.managed_peak_bytes_upper)
+        .map_err(|e| e.to_string())?;
+    let mut scene = plan.compose(&base, cancelled)?;
+    let environment_path = match environment {
+        EnvironmentSource::Original => None,
+        EnvironmentSource::None => {
+            // The copy omitted the original HDR; the default pixel has zero intensity.
+            scene.environment.pixels[0] = [0.; 3];
+            scene.environment.intensity = 0.;
+            scene
+                .diagnostics
+                .push("临时关闭环境照明；模型原始环境未改变。".into());
+            None
+        }
+        EnvironmentSource::File(path) => {
+            // Admits our compressed file buffer and RGB/rgba conversion/output
+            // arrays. EXR decoder internals/metadata and allocator overhead remain
+            // outside this managed-layout budget; this is not a process RSS cap.
+            let environment_phase = budget
+                .reserve(224 * 1024 * 1024)
+                .map_err(|e| e.to_string())?;
+            let path = load_environment(&mut scene, path, cancelled)?;
+            reservation
+                .merge(environment_phase)
+                .map_err(|e| e.to_string())?;
+            Some(path)
+        }
+        EnvironmentSource::Dialog => unreachable!(),
     };
     check_cancel(cancelled)?;
-    let prepared = Arc::new(prepare::prepare_with_cancel(&scene, cancelled)?);
+    let retained = crate::cpu_scene::retained_scene_bytes(&scene)?;
+    let upper = composition_upper
+        .checked_add(if environment_path.is_some() {
+            4_194_304 * std::mem::size_of::<[f32; 3]>()
+        } else {
+            0
+        })
+        .ok_or("derived scene size overflow")?;
+    if retained > upper {
+        return Err("derived scene exceeded admitted layout".into());
+    }
+    let scene = reservation
+        .own(scene, retained)
+        .map_err(|e| e.to_string())?;
+    // Release the transient slots before starting the next preparation phase.
+    drop(reservation);
+    let prepared = crate::cpu_prepare::prepare_with_budget(&scene, budget, cancelled)?;
     check_cancel(cancelled)?;
     Ok(LoadedScene {
         base,
@@ -340,7 +398,7 @@ fn read_hdr_bytes(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, 
     if !metadata.is_file() || metadata.len() > LIMIT {
         return Err("HDR source must be a regular file within 64 MiB".into());
     }
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut bytes = crate::cpu_scene::reserve(metadata.len() as usize)?;
     let mut chunk = [0u8; 65536];
     loop {
         check_cancel(cancelled)?;
@@ -348,8 +406,8 @@ fn read_hdr_bytes(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, 
         if count == 0 {
             break;
         }
-        if bytes.len() as u64 + count as u64 > LIMIT {
-            return Err("HDR source grew beyond 64 MiB".into());
+        if bytes.len() as u64 + count as u64 > metadata.len() {
+            return Err("HDR source grew while freezing its declared file size".into());
         }
         bytes.extend_from_slice(&chunk[..count]);
     }
@@ -359,6 +417,47 @@ fn read_hdr_bytes(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loader_none_omits_original_hdr_and_retains_derived_charge() {
+        let mut base = crate::samples::cornell_box();
+        base.environment = crate::input::TraceEnvironment {
+            width: 64,
+            height: 32,
+            pixels: vec![[2.; 3]; 64 * 32],
+            intensity: 2.,
+            rotation: 1.,
+        };
+        let original = Arc::new(base);
+        let expected_triangles = crate::prepare::estimate_preparation(&original)
+            .unwrap()
+            .triangles;
+        let loaded = load(
+            LoadRequest {
+                model: ModelSource::Existing(original.clone()),
+                environment: EnvironmentSource::None,
+                stage: StageOptions::default(),
+                selected_scene: None,
+                source_views: None,
+                frozen_model: None,
+                canonical: None,
+            },
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(loaded.scene.environment.pixels, vec![[0.; 3]]);
+        assert_eq!(loaded.scene.environment.intensity, 0.);
+        assert_eq!(loaded.scene.environment.rotation, 0.);
+        assert_eq!(original.environment.pixels.len(), 64 * 32);
+        assert_eq!(original.environment.rotation, 1.);
+        let derived_bytes = crate::cpu_scene::retained_scene_bytes(&loaded.scene).unwrap();
+        assert_eq!(loaded.scene.lease().bytes(), derived_bytes);
+        let prepared = loaded.prepared.clone();
+        drop(loaded);
+        assert_eq!(prepared.triangle_count(), expected_triangles);
+        assert!(host_cpu_budget().stats().unwrap().tracked_allocations > 0);
+        drop(prepared);
+        host_cpu_budget().collect().unwrap();
+    }
     fn candidate() -> Arc<FrozenModel> {
         candidate_with_texture(false)
     }

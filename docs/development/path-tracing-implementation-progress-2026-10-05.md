@@ -229,3 +229,25 @@ dead-code警告。回归包含未消费消息、旧job别名、超限／取消�
 只读审查确认Weak强计数0可早于析构完成，撤掉该方案；keeper实现的panic批次提前
 return风险已修正为逐个catch后统一失败。生产加载、解码、图像与输出路径尚未接线，
 未宣称整作业峰值，未重复GPU或GUI验收。接下来连接真实所有者和阶段预留。
+
+## RT2c 第七段：生产派生场景与准备准入
+
+基线`0742cd35`。GUI和headless的同一loader现接入进程内2GiB账本。
+CompositionPlan消费解析后的临时配方，预测复制／生成／bounds的逻辑峰值；
+初始复制直接预留全部mesh／instance／material／light／diagnostic追加槽，
+灯组clear不会按最终len退款。更换／关闭HDR时省略原环境复制。
+
+派生输入以CpuOwned保持实际capacity收费；准备阶段先预留有界counting pass，
+再按正式forecast准入，PreparedScene Arc的所有consumer均释放后才退款。
+HDR读取固定metadata声明容量，增长即失败；224MiB阶段额度覆盖Host直接持有的
+压缩／RGBA／RGB／输出数组，解码库内部工作集仍不属于此计数。
+
+18项stage／CPU回归、3项loader CPU与1项显式Metal冷资源光栅回归通过；
+132种stage／lighting组合的实际容量均落在forecast内。Native两bin构建、
+wasm lib、格式与文档检查通过；wasm保留11项既有样例dead-code警告。
+固定seed三例PNG／NPY共12文件与上一版逐字节相同。见[原始结果](evidence/pathtrace-rt2c-2026-10-05/loading-results.json)
+和[输出对照](evidence/pathtrace-rt2c-2026-10-05/loading-equivalence.json)。
+
+本段不包含新的GUI／视觉验收。原始模型、规范资源与来源元数据、图像回读／降噪／
+导出／上传副本尚未记入，不能据此声明整个Host或RSS在2GiB以内。
+Native三模式／分屏、舞台规范共同派生及上述所有者记账继续实施。

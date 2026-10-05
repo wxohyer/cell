@@ -5,8 +5,15 @@ use std::{
     collections::BTreeMap,
     fmt,
     ops::{Deref, DerefMut},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
+
+/// One ledger for the process, shared by GUI, workers and headless loading. This
+/// currently admits derived scenes and tracing preparation; it is not an RSS cap.
+pub fn host_cpu_budget() -> &'static CpuBudget {
+    static BUDGET: OnceLock<CpuBudget> = OnceLock::new();
+    BUDGET.get_or_init(|| CpuBudget::new(2 * 1024 * 1024 * 1024))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CpuBudgetStats {
@@ -199,6 +206,19 @@ pub struct CpuReservation {
     remaining: usize,
 }
 impl CpuReservation {
+    /// Join two already admitted phases without releasing either charge. Only
+    /// reservations from the same ledger may be joined.
+    pub fn merge(&mut self, mut other: Self) -> Result<(), CpuBudgetError> {
+        if !Arc::ptr_eq(&self.budget.0, &other.budget.0) {
+            return Err(CpuBudgetError::AllocationChanged);
+        }
+        self.remaining = self
+            .remaining
+            .checked_add(other.remaining)
+            .ok_or(CpuBudgetError::Overflow)?;
+        other.remaining = 0;
+        Ok(())
+    }
     pub fn remaining(&self) -> usize {
         self.remaining
     }
@@ -314,6 +334,24 @@ impl<T> DerefMut for CpuOwned<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn merging_admitted_phases_keeps_charge_and_rejects_another_ledger() {
+        let budget = CpuBudget::new(100);
+        let mut output = budget.reserve(40).unwrap();
+        let phase = budget.reserve(60).unwrap();
+        output.merge(phase).unwrap();
+        assert_eq!(output.remaining(), 100);
+        assert_eq!(budget.stats().unwrap().used, 100);
+        let other = CpuBudget::new(100);
+        assert!(output.merge(other.reserve(25).unwrap()).is_err());
+        assert_eq!(other.stats().unwrap().used, 0);
+        assert_eq!(budget.stats().unwrap().used, 100);
+        let owned = output.own(vec![1u8; 100], 100).unwrap();
+        drop(output);
+        assert_eq!(budget.stats().unwrap().used, 100);
+        drop(owned);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
     #[test]
     fn tracked_arc_aliases_and_queued_results_charge_once_without_lease_changes() {
         let budget = CpuBudget::new(64);

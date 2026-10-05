@@ -90,7 +90,7 @@ pub struct RaytraceApp {
     applied_choices: Option<AppliedChoices>,
     material_controls_dirty: bool,
     base: Option<Arc<TraceScene>>,
-    source: Option<TraceScene>,
+    source: Option<crate::cpu_budget::CpuOwned<TraceScene>>,
     prepared: Option<Arc<PreparedScene>>,
     selected_model: String,
     loaded_model: String,

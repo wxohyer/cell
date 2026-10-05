@@ -110,12 +110,22 @@ MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不�
 | --- | --- |
 | [正式 input](../../render/src/pathtrace/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
 | [catalog.rs](src/catalog.rs)、[asset_prep.rs](src/asset_prep.rs)、[loader.rs](src/loader.rs) | 只读目录、缓存转换、可取消CPU加载 |
+| [cpu_budget.rs](src/cpu_budget.rs)、[cpu_scene.rs](src/cpu_scene.rs)、[cpu_prepare.rs](src/cpu_prepare.rs) | Host派生输入／准备结果的分配前准入与所有权记账 |
 | [stage.rs](src/stage.rs)、[正式 prepare](../../render/src/pathtrace/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
 | [正式 tracer](../../render/src/pathtrace/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
 | [denoise.rs](src/denoise.rs)、[app.rs](src/app.rs) | Native降噪worker、EUI组合与临时参数 |
 
 GPU资源使用 `DeviceResources`、consumer lease和FramePins记账；提交完成前保留租约。
 每作业上传有界，尚未做所有UI/后台生产者的统一帧配额仲裁。CPU准备、图像转换与编码在worker上执行。
+
+GUI与headless加载共用进程内2GiB CPU账本：派生场景先按最终顶层容量预留，
+更换／关闭环境时跳过原HDR复制；准备结果保留typed与packed两份，按实际Arc所有者
+释放。取消／失败只退本次临时额度，旧结果仍占用。HDR文件冻结后若增长则拒绝，
+避免Vec隐式扩容。见[本段验证](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/loading-results.json)。
+
+这是已接线阶段的managed layout限额，尚未覆盖原始模型／规范资源／来源元数据、
+图像回读／降噪／导出／上传副本。解码库工作集、allocator、stack、GPU与进程RSS
+也不在该计数中；整体Host峰值准入继续实施。
 
 无窗口 QA 可加 `--capture-npy DIR`，输出降噪前的线性 RGBA 与 albedo/normal 引导。
 这是标准 NumPy NPY 交换数据，用于固定 seed 的逐元素对照，不是 Cell 作者资源或项目协议。

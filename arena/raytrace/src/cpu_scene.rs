@@ -33,7 +33,7 @@ fn check(cancelled: &dyn Fn() -> bool) -> TraceResult<()> {
 fn optional<T>(value: &Option<Vec<T>>, retained: bool) -> TraceResult<usize> {
     value.as_ref().map_or(Ok(0), |v| vector(v, retained))
 }
-fn geometry_bytes(
+pub(crate) fn geometry_bytes(
     g: &DecodedPrimitive,
     retained: bool,
     cancelled: &dyn Fn() -> bool,
@@ -113,7 +113,7 @@ pub fn estimate_scene_copy(
 ) -> TraceResult<usize> {
     layout(scene, false, environment, cancelled)
 }
-fn reserve<T>(count: usize) -> TraceResult<Vec<T>> {
+pub(crate) fn reserve<T>(count: usize) -> TraceResult<Vec<T>> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(count)
@@ -166,20 +166,49 @@ pub fn copy_scene(
     environment: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceScene> {
+    copy_scene_with_capacity(source, environment, Default::default(), cancelled)
+}
+/// Additional slots allocated with the initial copy, before appending composition data.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AdditionalCapacity {
+    pub meshes: usize,
+    pub materials: usize,
+    pub lights: usize,
+    pub diagnostics: usize,
+}
+impl AdditionalCapacity {
+    pub fn bytes(self) -> TraceResult<usize> {
+        [
+            self.meshes
+                .checked_mul(size_of::<TraceMesh>() + size_of::<TraceInstance>()),
+            self.materials.checked_mul(size_of::<TraceMaterial>()),
+            self.lights.checked_mul(size_of::<TraceLight>()),
+            self.diagnostics.checked_mul(size_of::<String>()),
+        ]
+        .into_iter()
+        .try_fold(0, |a, b| add(a, b.ok_or("CPU scene layout overflow")?))
+    }
+}
+pub(crate) fn copy_scene_with_capacity(
+    source: &TraceScene,
+    environment: bool,
+    extra: AdditionalCapacity,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<TraceScene> {
     check(cancelled)?;
-    let mut meshes = reserve(source.meshes.len())?;
+    let mut meshes = reserve(add(source.meshes.len(), extra.meshes)?)?;
     for mesh in &source.meshes {
         meshes.push(TraceMesh {
             name: copy_string(&mesh.name, cancelled)?,
             geometry: copy_geometry(&mesh.geometry, cancelled)?,
         });
     }
-    let mut instances = reserve(source.instances.len())?;
+    let mut instances = reserve(add(source.instances.len(), extra.meshes)?)?;
     for instance in &source.instances {
         check(cancelled)?;
         instances.push(instance.clone());
     }
-    let mut materials = reserve(source.materials.len())?;
+    let mut materials = reserve(add(source.materials.len(), extra.materials)?)?;
     for material in &source.materials {
         check(cancelled)?;
         materials.push(TraceMaterial {
@@ -204,12 +233,12 @@ pub fn copy_scene(
             rgba8: copy(&texture.rgba8, cancelled)?,
         });
     }
-    let mut lights = reserve(source.lights.len())?;
+    let mut lights = reserve(add(source.lights.len(), extra.lights)?)?;
     for light in &source.lights {
         check(cancelled)?;
         lights.push(light.clone());
     }
-    let mut diagnostics = reserve(source.diagnostics.len())?;
+    let mut diagnostics = reserve(add(source.diagnostics.len(), extra.diagnostics)?)?;
     for diagnostic in &source.diagnostics {
         diagnostics.push(copy_string(diagnostic, cancelled)?);
     }

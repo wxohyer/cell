@@ -1,12 +1,18 @@
 //! Temporary stage and light presets derived from a frozen base scene.
 //! Repeated choices always start from the base, so stages and lights never accumulate.
-use crate::input::*;
+use crate::{
+    cpu_budget::{CpuBudget, CpuOwned},
+    cpu_scene::{self, AdditionalCapacity},
+    input::*,
+};
 use cell_3d::{
     asset::DecodedPrimitive,
     render_recipe::{
-        StagePreset, StageRecipe, StudioLight, StudioPreset, StudioRecipe, generate_stage_geometry,
+        StagePreset, StageRecipe, StudioLight, StudioPreset, StudioRecipe, estimate_stage_geometry,
+        generate_stage_geometry,
     },
 };
+use std::mem::size_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StageKind {
@@ -114,28 +120,237 @@ pub fn compose_with_cancel(
     options: StageOptions,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceScene> {
-    if cancelled() {
-        return Err("stage preparation cancelled".into());
+    let options = resolve_options(options);
+    let estimate = estimate_resolved(base, &options, true, cancelled)?;
+    compose_resolved(base, options, true, estimate.extra, cancelled)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CompositionEstimate {
+    /// Includes the derived input and reserved spare append slots; excludes the borrowed base.
+    pub retained_bytes_upper: usize,
+    pub scratch_bytes_upper: usize,
+    pub managed_peak_bytes_upper: usize,
+    extra: AdditionalCapacity,
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct CompositionPlan {
+    options: StageOptions,
+    keep_environment: bool,
+    pub estimate: CompositionEstimate,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl CompositionPlan {
+    pub fn new(
+        base: &TraceScene,
+        options: StageOptions,
+        keep_environment: bool,
+        environment_note_bytes: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> TraceResult<Self> {
+        let options = resolve_options(options);
+        let mut estimate = estimate_resolved(base, &options, keep_environment, cancelled)?;
+        if environment_note_bytes != 0 {
+            estimate.extra.diagnostics += 1;
+            let bytes = checked_add(size_of::<String>(), environment_note_bytes)?;
+            estimate.retained_bytes_upper = checked_add(estimate.retained_bytes_upper, bytes)?;
+            estimate.managed_peak_bytes_upper =
+                checked_add(estimate.managed_peak_bytes_upper, bytes)?;
+        }
+        Ok(Self {
+            options,
+            keep_environment,
+            estimate,
+        })
     }
-    if options.stage == StageKind::None
+    /// Caller holds the reservation for estimate.managed_peak_bytes_upper.
+    pub fn compose(
+        self,
+        base: &TraceScene,
+        cancelled: &dyn Fn() -> bool,
+    ) -> TraceResult<TraceScene> {
+        compose_resolved(
+            base,
+            self.options,
+            self.keep_environment,
+            self.estimate.extra,
+            cancelled,
+        )
+    }
+}
+fn checked_add(a: usize, b: usize) -> TraceResult<usize> {
+    a.checked_add(b)
+        .ok_or("stage composition layout overflow".into())
+}
+fn resolve_options(mut options: StageOptions) -> StageOptions {
+    if options.stage_recipe.is_none() {
+        if let StageKind::Preset(p) = options.stage {
+            options.stage_recipe = Some(StageRecipe::from_preset(p));
+        }
+    }
+    if options.studio_recipe.is_none() {
+        if let LightingPreset::Preset(p) = options.lighting {
+            options.studio_recipe = Some(StudioRecipe::from_preset(p));
+        }
+    }
+    options
+}
+fn unchanged(options: &StageOptions) -> bool {
+    options.stage == StageKind::None
         && options.lighting == LightingPreset::Model
         && options.stage_recipe.is_none()
         && options.studio_recipe.is_none()
-    {
-        return Ok(base.clone());
+}
+/// Forecast bounded generators and the initial fallible scene copy. Recipe metadata
+/// and caller-owned inputs are outside this phase; all arithmetic is checked.
+pub fn estimate_composition(
+    base: &TraceScene,
+    options: &StageOptions,
+    keep_environment: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<CompositionEstimate> {
+    // Validate list bounds before the forecast's small recipe metadata copy.
+    if let Some(recipe) = &options.stage_recipe {
+        recipe.validate().map_err(str::to_owned)?;
+    }
+    if let Some(recipe) = &options.studio_recipe {
+        recipe.validate().map_err(str::to_owned)?;
+    }
+    estimate_resolved(
+        base,
+        &resolve_options(options.clone()),
+        keep_environment,
+        cancelled,
+    )
+}
+fn estimate_resolved(
+    base: &TraceScene,
+    options: &StageOptions,
+    keep_environment: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<CompositionEstimate> {
+    if cancelled() {
+        return Err("stage preparation cancelled".into());
+    }
+    if base.meshes.len() > 16_384 || base.instances.len() > 65_536 {
+        return Err("stage source exceeds object budget".into());
+    }
+    let mut extra = AdditionalCapacity::default();
+    let mut geometry = 0;
+    let mut generator_scratch = 0;
+    if let Some(recipe) = &options.stage_recipe {
+        recipe.validate().map_err(str::to_owned)?;
+        if recipe.enabled {
+            for part in recipe.parts.iter().filter(|p| p.visible) {
+                if cancelled() {
+                    return Err("stage preparation cancelled".into());
+                }
+                let forecast = estimate_stage_geometry(part).map_err(|e| e.to_string())?;
+                geometry = checked_add(
+                    geometry,
+                    usize::try_from(forecast.retained_bytes)
+                        .map_err(|_| "stage geometry size overflow")?,
+                )?;
+                generator_scratch = generator_scratch.max(
+                    usize::try_from(forecast.scratch_bytes)
+                        .map_err(|_| "stage geometry scratch overflow")?,
+                );
+                extra.meshes += 1;
+                extra.materials += 1;
+            }
+        }
+    } else if options.stage != StageKind::None {
+        extra.materials = 1;
+        extra.meshes = if options.stage == StageKind::Floor {
+            1
+        } else {
+            2
+        };
+        // Floor: position/normal/tangent/UV, 6 indices and one UV Vec.
+        geometry = 4 * 48 + 6 * 4 + size_of::<Vec<[f32; 2]>>();
+        if extra.meshes == 2 {
+            geometry = checked_add(geometry, 24 * 24 + 36 * 4)?;
+        }
+    }
+    if let Some(recipe) = &options.studio_recipe {
+        recipe.validate().map_err(str::to_owned)?;
+        extra.lights = if recipe.enabled {
+            recipe.lights.len()
+        } else {
+            0
+        };
+    } else {
+        extra.lights = match options.lighting {
+            LightingPreset::Studio => 3,
+            LightingPreset::LightBox => 5,
+            _ => 0,
+        };
+    }
+    extra.diagnostics = usize::from(!unchanged(options));
+    let copy = cpu_scene::estimate_scene_copy(base, keep_environment, cancelled)?;
+    let names = (extra.meshes + extra.materials)
+        .checked_mul(64)
+        .ok_or("stage name layout overflow")?;
+    let retained = checked_add(
+        checked_add(checked_add(copy, extra.bytes()?)?, geometry)?,
+        checked_add(names, extra.diagnostics * 512)?,
+    )?;
+    let bounds = if unchanged(options) {
+        0
+    } else {
+        base.meshes
+            .len()
+            .checked_mul(size_of::<([f64; 3], [f64; 3])>())
+            .ok_or("stage bounds layout overflow")?
+    };
+    let scratch = bounds.max(generator_scratch);
+    Ok(CompositionEstimate {
+        retained_bytes_upper: retained,
+        scratch_bytes_upper: scratch,
+        managed_peak_bytes_upper: checked_add(retained, scratch)?,
+        extra,
+    })
+}
+/// Reservations precede the copy/generators and remain live through all retained
+/// derived data. Replacement HDR decoding is a separate phase in the loader.
+pub fn compose_with_budget(
+    base: &TraceScene,
+    options: StageOptions,
+    keep_environment: bool,
+    budget: &CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<CpuOwned<TraceScene>> {
+    let options = resolve_options(options);
+    let forecast = estimate_resolved(base, &options, keep_environment, cancelled)?;
+    let mut reservation = budget
+        .reserve(forecast.managed_peak_bytes_upper)
+        .map_err(|e| e.to_string())?;
+    let scene = compose_resolved(base, options, keep_environment, forecast.extra, cancelled)?;
+    let retained = cpu_scene::retained_scene_bytes(&scene)?;
+    if retained > forecast.retained_bytes_upper {
+        return Err("stage output exceeded admitted layout".into());
+    }
+    reservation.own(scene, retained).map_err(|e| e.to_string())
+}
+fn compose_resolved(
+    base: &TraceScene,
+    options: StageOptions,
+    keep_environment: bool,
+    extra: AdditionalCapacity,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<TraceScene> {
+    if cancelled() {
+        return Err("stage preparation cancelled".into());
+    }
+    if unchanged(&options) {
+        return cpu_scene::copy_scene_with_capacity(base, keep_environment, extra, cancelled);
     }
     let (min, max) = world_bounds(base, cancelled)?;
     let center: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
     let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
     let scale = size.into_iter().fold(0.01f64, f64::max);
-    let mut result = base.clone();
-    let stage_recipe = options
-        .stage_recipe
-        .clone()
-        .or_else(|| match options.stage {
-            StageKind::Preset(p) => Some(StageRecipe::from_preset(p)),
-            _ => None,
-        });
+    let mut result = cpu_scene::copy_scene_with_capacity(base, keep_environment, extra, cancelled)?;
+    let stage_recipe = options.stage_recipe;
     if let Some(recipe) = &stage_recipe {
         append_recipe(
             &mut result,
@@ -169,7 +384,7 @@ pub fn compose_with_cancel(
                 material,
                 [center[0], top - height * 0.5, center[2]],
                 [width, height, depth],
-            );
+            )?;
             append_plane(
                 &mut result,
                 material,
@@ -178,13 +393,7 @@ pub fn compose_with_cancel(
             );
         }
     }
-    let studio_recipe = options
-        .studio_recipe
-        .clone()
-        .or_else(|| match options.lighting {
-            LightingPreset::Preset(p) => Some(StudioRecipe::from_preset(p)),
-            _ => None,
-        });
+    let studio_recipe = options.studio_recipe;
     if let Some(recipe) = &studio_recipe {
         append_studio(&mut result, recipe, center, scale)?;
     } else {
@@ -340,7 +549,7 @@ fn world_bounds(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<([f64; 3], [f64; 3])> {
-    let mut mesh_bounds = Vec::with_capacity(scene.meshes.len());
+    let mut mesh_bounds = cpu_scene::reserve(scene.meshes.len())?;
     let mut scanned = 0usize;
     for mesh in &scene.meshes {
         let mut min = [f64::INFINITY; 3];
@@ -424,7 +633,12 @@ fn append_plane(s: &mut TraceScene, material: usize, center: [f64; 3], size: f64
         [size, 1., size],
     );
 }
-fn append_box(s: &mut TraceScene, material: usize, center: [f64; 3], size: [f64; 3]) {
+fn append_box(
+    s: &mut TraceScene,
+    material: usize,
+    center: [f64; 3],
+    size: [f64; 3],
+) -> TraceResult<()> {
     let faces = [
         (
             [0., 1., 0.],
@@ -482,14 +696,14 @@ fn append_box(s: &mut TraceScene, material: usize, center: [f64; 3], size: [f64;
         ),
     ];
     let mut g = DecodedPrimitive {
-        positions: vec![],
-        normals: Some(vec![]),
+        positions: cpu_scene::reserve(24)?,
+        normals: Some(cpu_scene::reserve(24)?),
         tangents: None,
         texcoords: vec![],
         colors: None,
         joints: None,
         weights: None,
-        indices: vec![],
+        indices: cpu_scene::reserve(36)?,
     };
     for (normal, positions) in faces {
         let n = g.positions.len() as u32;
@@ -498,6 +712,7 @@ fn append_box(s: &mut TraceScene, material: usize, center: [f64; 3], size: [f64;
         g.indices.extend([n, n + 1, n + 2, n, n + 2, n + 3]);
     }
     append(s, material, "Preview pedestal", g, center, size);
+    Ok(())
 }
 fn append(
     s: &mut TraceScene,
@@ -563,6 +778,98 @@ fn rectangle_facing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn composition_forecasts_cover_presets_and_legacy_capacity() {
+        let base = crate::samples::material_spheres();
+        for stage in StageKind::ALL {
+            for lighting in LightingPreset::ALL {
+                let options = StageOptions {
+                    stage,
+                    lighting,
+                    ..Default::default()
+                };
+                let estimate = estimate_composition(&base, &options, true, &|| false).unwrap();
+                let budget = CpuBudget::new(estimate.managed_peak_bytes_upper);
+                let result = compose_with_budget(&base, options, true, &budget, &|| false).unwrap();
+                let actual = cpu_scene::retained_scene_bytes(&result).unwrap();
+                assert!(
+                    actual <= estimate.retained_bytes_upper,
+                    "{stage:?}/{lighting:?}"
+                );
+                assert_eq!(budget.stats().unwrap().used, actual);
+                assert_eq!(
+                    result.meshes.capacity(),
+                    base.meshes.len() + estimate.extra.meshes
+                );
+                assert_eq!(
+                    result.instances.capacity(),
+                    base.instances.len() + estimate.extra.meshes
+                );
+                assert_eq!(
+                    result.materials.capacity(),
+                    base.materials.len() + estimate.extra.materials
+                );
+                assert_eq!(
+                    result.lights.capacity(),
+                    base.lights.len() + estimate.extra.lights
+                );
+                drop(result);
+                assert_eq!(budget.stats().unwrap().used, 0);
+            }
+        }
+    }
+    #[test]
+    fn omitted_hdr_and_failed_composition_keep_old_source_and_charge() {
+        let mut base = crate::samples::material_spheres();
+        base.environment = TraceEnvironment {
+            width: 64,
+            height: 32,
+            pixels: vec![[2.; 3]; 64 * 32],
+            intensity: 1.,
+            rotation: 0.,
+        };
+        let options = StageOptions {
+            stage: StageKind::Pedestal,
+            lighting: LightingPreset::None,
+            ..Default::default()
+        };
+        let estimate = estimate_composition(&base, &options, false, &|| false).unwrap();
+        let full = estimate_composition(&base, &options, true, &|| false).unwrap();
+        assert_eq!(
+            full.retained_bytes_upper - estimate.retained_bytes_upper,
+            (64 * 32 - 1) * size_of::<[f32; 3]>()
+        );
+        let budget = CpuBudget::new(estimate.managed_peak_bytes_upper);
+        let old = compose_with_budget(&base, options.clone(), false, &budget, &|| false).unwrap();
+        assert_eq!(old.environment.pixels, TraceEnvironment::default().pixels);
+        assert!(old.lights.is_empty());
+        assert_eq!(old.lights.capacity(), base.lights.len());
+        let used = budget.stats().unwrap().used;
+        assert!(compose_with_budget(&base, options.clone(), false, &budget, &|| false).is_err());
+        assert_eq!(budget.stats().unwrap().used, used);
+        assert_eq!(base.environment.pixels.len(), 64 * 32);
+        assert!(compose_with_budget(&base, options, false, &budget, &|| true).is_err());
+        assert_eq!(budget.stats().unwrap().used, used);
+        drop(old);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn cancellation_after_admission_releases_all_composition_bytes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let base = crate::samples::material_spheres();
+        let options = StageOptions {
+            stage: StageKind::Floor,
+            ..Default::default()
+        };
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let checks = AtomicUsize::new(0);
+        let result = compose_with_budget(&base, options, true, &budget, &|| {
+            budget.stats().unwrap().used > 0 && checks.fetch_add(1, Ordering::Relaxed) > 10
+        });
+        assert!(result.is_err());
+        assert!(budget.stats().unwrap().peak > 0, "cancel after admission");
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
     #[test]
     fn every_recipe_prepares_without_mutating_frozen_source() {
         let base = crate::samples::material_spheres();

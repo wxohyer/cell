@@ -52,6 +52,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+libloading = "=0.8.9"
 blueprint = { path = "blueprint" }
 cell_runtime = { path = "runtime" }
 blueprint_definition = { path = "blueprint_definition" }

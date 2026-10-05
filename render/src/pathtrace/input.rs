@@ -145,13 +145,3 @@ pub struct TraceScene {
     pub default_camera: TraceCamera,
     pub diagnostics: Vec<String>,
 }
-impl TraceScene {
-    pub fn cornell_box() -> Self {
-        samples::cornell_box()
-    }
-    pub fn material_spheres() -> Self {
-        samples::material_spheres()
-    }
-}
-#[path = "samples.rs"]
-mod samples;

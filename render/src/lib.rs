@@ -6,6 +6,8 @@ pub mod effects;
 pub mod frame_scheduler;
 pub mod gaussian;
 pub mod graph;
+#[cfg(feature = "pathtrace")]
+pub mod pathtrace;
 pub mod surface_error;
 pub mod three_d;
 pub mod transform;

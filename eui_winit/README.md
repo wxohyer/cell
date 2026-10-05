@@ -210,3 +210,12 @@ EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标
 `can_close_host_window` 默认允许退出。应用可在已接受作者任务尚未完成时拒绝关闭并显示原因；
 Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁。
 该机制不承诺拦截系统强制结束进程，作者持久性继续由 ProjectSession 发布 / 恢复合同保证。
+
+## 可选计算档案与离屏任务
+
+`EuiApplication::gpu_requirements` 在请求设备前汇总必需和偏好的 compute storage binding 额度；
+默认不改变普通光栅启动。Host 单窗、多窗与 Web 走相同协商，运行中切换预览不另建 Device。
+
+`gpu_surface_unavailable` 在窗口遮挡／挂起、零尺寸或 surface 获取失败时通知上层撤回只依赖
+surface 的等待准入。已提交任务仍退休；无窗口依赖的 job 使用 service_host_work 与 HostWaker
+继续编码有限批次。实际光追迁移与验收见[实施记录](../docs/development/path-tracing-implementation-progress-2026-10-05.md)。

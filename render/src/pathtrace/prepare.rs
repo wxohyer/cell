@@ -1,10 +1,10 @@
 //! Bounded CPU validation, BLAS/TLAS construction and explicit GPU wire layouts.
-use crate::input::*;
+use super::input::*;
 use bytemuck::{Pod, Zeroable};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct GpuTriangle {
+pub(super) struct GpuTriangle {
     pub positions: [[f32; 4]; 3],
     pub normals: [[f32; 4]; 3],
     pub tangents: [[f32; 4]; 3],
@@ -14,7 +14,7 @@ pub struct GpuTriangle {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct GpuBvhNode {
+pub(super) struct GpuBvhNode {
     pub min: [f32; 4],
     pub max: [f32; 4],
     /// Internal: left,right,0,0. Leaf: 0,0,first,count. TLAS indexes instances; BLAS triangles.
@@ -22,7 +22,7 @@ pub struct GpuBvhNode {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct GpuInstance {
+pub(super) struct GpuInstance {
     /// Three ROWS of local-to-world, world-to-local, inverse-transpose normal matrices.
     pub world: [[f32; 4]; 3],
     pub inverse: [[f32; 4]; 3],
@@ -32,7 +32,7 @@ pub struct GpuInstance {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct GpuTextureBinding {
+pub(super) struct GpuTextureBinding {
     /// offset in texels, width, height, UV set. Width zero means absent.
     pub image: [u32; 4],
     /// offset.xy, scale.xy
@@ -44,7 +44,7 @@ pub struct GpuTextureBinding {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct GpuMaterial {
+pub(super) struct GpuMaterial {
     pub base_color: [f32; 4],
     pub emission: [f32; 4],
     /// metallic, perceptual roughness, normal scale, cutoff (-1 opaque, -2 stochastic Blend)
@@ -55,7 +55,7 @@ pub struct GpuMaterial {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub struct GpuLight {
+pub(super) struct GpuLight {
     /// 0 point,1 directional,2 spot,3 rectangle,4 emissive triangle. Instance,triangle,CDF f32 bits.
     pub meta: [u32; 4],
     /// Position/corner/p0; w = optional range (0 unlimited).
@@ -69,31 +69,64 @@ pub struct GpuLight {
 }
 #[derive(Clone, Debug)]
 pub struct PreparedScene {
-    pub name: String,
-    pub triangles: Vec<GpuTriangle>,
-    pub nodes: Vec<GpuBvhNode>,
-    pub instances: Vec<GpuInstance>,
-    pub materials: Vec<GpuMaterial>,
-    pub lights: Vec<GpuLight>,
+    pub(super) name: String,
+    pub(super) triangles: Vec<GpuTriangle>,
+    pub(super) nodes: Vec<GpuBvhNode>,
+    pub(super) instances: Vec<GpuInstance>,
+    pub(super) materials: Vec<GpuMaterial>,
+    pub(super) lights: Vec<GpuLight>,
     /// Packed nodes, instances, materials and lights: one read-only storage binding.
     /// Retained typed arrays support CPU inspection; both copies count toward the budget.
-    pub records: Vec<[u32; 4]>,
+    pub(super) records: Vec<[u32; 4]>,
     /// Node / instance / material / light starts, measured in 16-byte vec4 records.
-    pub record_offsets: [u32; 4],
+    pub(super) record_offsets: [u32; 4],
     /// All texture pixels decoded to linear per binding usage. Environment stored at env_offset;
     /// its alpha holds normalized inclusive CDF with solid-angle luminance weights.
-    pub texels: Vec<[f32; 4]>,
-    pub tlas_root: u32,
-    pub env_offset: u32,
-    pub env_width: u32,
-    pub env_height: u32,
-    pub env_intensity: f32,
-    pub env_rotation: f32,
-    pub origin: [f64; 3],
-    pub default_camera: TraceCamera,
-    pub bounds_min: [f32; 3],
-    pub bounds_max: [f32; 3],
-    pub diagnostics: Vec<String>,
+    pub(super) texels: Vec<[f32; 4]>,
+    pub(super) tlas_root: u32,
+    pub(super) env_offset: u32,
+    pub(super) env_width: u32,
+    pub(super) env_height: u32,
+    pub(super) env_intensity: f32,
+    pub(super) env_rotation: f32,
+    pub(super) origin: [f64; 3],
+    pub(super) default_camera: TraceCamera,
+    pub(super) bounds_min: [f32; 3],
+    pub(super) bounds_max: [f32; 3],
+    pub(super) diagnostics: Vec<String>,
+}
+
+impl PreparedScene {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
+    }
+    pub fn default_camera(&self) -> TraceCamera {
+        self.default_camera
+    }
+    pub fn origin(&self) -> [f64; 3] {
+        self.origin
+    }
+    pub fn triangle_count(&self) -> usize {
+        self.triangles.len()
+    }
+    pub fn instance_count(&self) -> usize {
+        self.instances.len()
+    }
+    /// Number of distinct geometry acceleration structures referenced by instances.
+    pub fn blas_count(&self) -> usize {
+        self.instances
+            .iter()
+            .map(|i| i.meta[0])
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
+    /// Read-only local-to-world rows in the prepared scene's rebased coordinate space.
+    pub fn instance_transform_relative_to_origin(&self, index: usize) -> Option<[[f32; 4]; 3]> {
+        self.instances.get(index).map(|instance| instance.world)
+    }
 }
 
 const MAX_TRIANGLES: usize = 200_000;

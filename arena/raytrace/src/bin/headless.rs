@@ -25,6 +25,9 @@ async fn run() -> anyhow::Result<()> {
         println!(
             "raytrace headless\n  --scene cornell|materials  --glb FILE  --hdr FILE\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
         );
+        println!(
+            "  --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise"
+        );
         return Ok(());
     }
     let mut options = std::collections::BTreeMap::new();
@@ -47,6 +50,7 @@ async fn run() -> anyhow::Result<()> {
                 "--lighting",
                 "--background",
                 "--denoise",
+                "--capture-npy",
             ]
             .contains(&pair[0].as_str())
         {
@@ -108,7 +112,7 @@ async fn run() -> anyhow::Result<()> {
     .map_err(anyhow::Error::msg)?;
     let scene = loaded.scene;
     let prepared = loaded.prepared;
-    for diagnostic in &prepared.diagnostics {
+    for diagnostic in prepared.diagnostics() {
         eprintln!("Scene: {diagnostic}");
     }
     let instance = Arc::new(wgpu::Instance::new(
@@ -122,10 +126,18 @@ async fn run() -> anyhow::Result<()> {
         })
         .await?;
     let info = adapter.get_info();
+    let profile = render::core::device_profile::for_adapter(
+        &adapter,
+        render::pathtrace::gpu_requirements(true),
+    )
+    .map_err(anyhow::Error::msg)?;
+    if let Some(reason) = &profile.fallback_reason {
+        eprintln!("GPU: {reason}");
+    }
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("Raytrace headless"),
-            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            required_limits: profile.limits,
             ..Default::default()
         })
         .await?;
@@ -133,9 +145,17 @@ async fn run() -> anyhow::Result<()> {
     let scope = domain
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
-    let camera = prepared.default_camera;
-    let mut job = RenderJob::new(domain.clone(), prepared, camera, size, size, spp)
-        .map_err(anyhow::Error::msg)?;
+    let camera = prepared.default_camera();
+    let mut job = RenderJob::new_with_priority(
+        domain.clone(),
+        prepared,
+        camera,
+        size,
+        size,
+        spp,
+        render::core::gpu_work::GpuWorkPriority::Background,
+    )
+    .map_err(anyhow::Error::msg)?;
     if let Some(error) = scope.pop().await {
         bail!("GPU pipeline validation: {error}");
     }
@@ -190,6 +210,9 @@ async fn run() -> anyhow::Result<()> {
         bail!("GPU validation: {error}");
     }
     let image = job.image.as_ref().context("missing completed output")?;
+    if let Some(directory) = options.get("--capture-npy") {
+        raytrace::capture::capture_snapshot(PathBuf::from(directory).as_path(), image)?;
+    }
     let denoised = match get("--denoise", "false") {
         "false" => None,
         "true" => Some(

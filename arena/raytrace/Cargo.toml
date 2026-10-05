@@ -17,13 +17,12 @@ pollster = "=0.4.0"
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 env_logger = "=0.11.11"
 serde_json = "=1.0.151"
-libloading = "=0.8.9"
 cell_3d = { path = "../../three_d" }
 cell_3d_tools = { path = "../../three_d_tools" }
 cell_id = { path = "../../id" }
 db = { path = "../../db" }
 math = { path = "../../math" }
-render = { path = "../../render" }
+render = { path = "../../render", features = ["pathtrace", "pathtrace-denoise-oidn"] }
 cell_graphics = { path = "../../graphics" }
 eui = { path = "../../eui" }
 eui_components = { path = "../../eui_components" }
@@ -50,7 +49,6 @@ eui_winit.workspace = true
 pollster.workspace = true
 rfd.workspace = true
 env_logger.workspace = true
-libloading.workspace = true
 
 [profile.dev]
 opt-level = 1

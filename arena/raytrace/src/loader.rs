@@ -54,8 +54,8 @@ pub fn load(request: LoadRequest, cancelled: &dyn Fn() -> bool) -> Result<Loaded
     check_cancel(cancelled)?;
     let keep_camera = matches!(&request.model, ModelSource::Existing(_));
     let (base, model_path) = match request.model {
-        ModelSource::Cornell => (Arc::new(TraceScene::cornell_box()), None),
-        ModelSource::Materials => (Arc::new(TraceScene::material_spheres()), None),
+        ModelSource::Cornell => (Arc::new(crate::samples::cornell_box()), None),
+        ModelSource::Materials => (Arc::new(crate::samples::material_spheres()), None),
         ModelSource::Existing(scene) => (scene, None),
         ModelSource::File(path) => load_model(path, cancelled)?,
         ModelSource::Dialog => {

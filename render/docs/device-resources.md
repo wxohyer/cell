@@ -36,3 +36,17 @@ R09证明账本、域身份与真实GPU完成回调桥梁，尚未把原有所�
 
 R13的队列上传、CPU准备许可、每帧额度与Host完成通知见[分帧资源上传](frame-resource-uploads.md)。
 分帧速率与设备/消费者驻留预算是两层约束；只有已迁入服务的路径包含在对应计数中。
+
+## 合作式离屏工作准入
+
+Host 通过 `domain.shared(GpuWorkScheduler::default)` 使用每设备一份调度器。Interactive、Thumbnail、
+Background 的持续等待按 4:1:1 轮转，同类 FIFO；当前只允许一个合作式离屏批次在途，UI 提交独立。
+不同类的像素 quantum 有界，但材质、场景与反弹成本仍影响真实 GPU 时间。这不是 preemption。
+
+`GpuWorkClient::try_acquire` 不阻塞。Host 把 permit 移入成功提交的 completion 或 map callback，
+回执结束才 Drop；取消／暂停只 withdraw 尚未准入的请求。等待者必须设置 waker，surface-only
+生产者在 Host 的 `gpu_surface_unavailable` 回调中撤回请求，以免隐藏窗口挡住离屏任务。
+callback 和闭包析构均在调度锁外，避免取消／释放资源时重入死锁。
+
+`has_submission_capacity` 表示有可用 tracked slot。缩略图不能要求整设备完全 idle；不满足 CPU、
+上传、驻留或在途额度仍须返回推迟／明确错误。原有 GPU、UI、上传路径不被该准入全局串行化。

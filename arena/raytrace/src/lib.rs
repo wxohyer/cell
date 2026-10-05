@@ -5,16 +5,19 @@ pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asset_prep;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod capture;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod denoise;
-pub mod input;
 pub mod job;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
-pub mod prepare;
+pub mod samples;
 pub mod stage;
-pub mod tracer;
+
+// Transitional module names re-export the sole implementation owned by render.
+pub use render::pathtrace::{input, prepare, tracer};
 
 pub fn run() -> anyhow::Result<()> {
     #[cfg(not(target_arch = "wasm32"))]

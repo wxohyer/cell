@@ -1,9 +1,11 @@
 # Raytrace · 独立路径追踪实验
 
 Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独立 Cargo workspace，
-通过 path 复用正式模块；不修改正式 Cell 模块或源资产，所有控制项都是临时预览状态。
+通过 `render/pathtrace` 使用正式可选核心；来源读取、样例、界面与作业 Host 留在实验中。
+所有控制项仍是临时预览状态，源资产只读。
 
 - [设计](design.md) · [上游源码参考](source-analysis.md)
+- [工作台交互原型](../../design/products/raytrace-workbench/README.md) · [升级实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
 - [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)
 
 ## 运行
@@ -99,14 +101,17 @@ MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不�
 
 | 文件 | 职责 |
 | --- | --- |
-| [input.rs](src/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
+| [正式 input](../../render/src/pathtrace/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
 | [catalog.rs](src/catalog.rs)、[asset_prep.rs](src/asset_prep.rs)、[loader.rs](src/loader.rs) | 只读目录、缓存转换、可取消CPU加载 |
-| [stage.rs](src/stage.rs)、[prepare.rs](src/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
-| [tracer.rs](src/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
+| [stage.rs](src/stage.rs)、[正式 prepare](../../render/src/pathtrace/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
+| [正式 tracer](../../render/src/pathtrace/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
 | [denoise.rs](src/denoise.rs)、[app.rs](src/app.rs) | Native降噪worker、EUI组合与临时参数 |
 
 GPU资源使用 `DeviceResources`、consumer lease和FramePins记账；提交完成前保留租约。
 每作业上传有界，尚未做所有UI/后台生产者的统一帧配额仲裁。CPU准备、图像转换与编码在worker上执行。
+
+无窗口 QA 可加 `--capture-npy DIR`，输出降噪前的线性 RGBA 与 albedo/normal 引导。
+这是标准 NumPy NPY 交换数据，用于固定 seed 的逐元素对照，不是 Cell 作者资源或项目协议。
 
 ## 验证与限制
 

@@ -28,7 +28,7 @@ pub use render::core::frame_resources::{
 use render::core::upload_scheduler::UploadScheduler;
 use render::{
     ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, UiRenderStats,
-    core::bootstrap::{RenderBootstrap, initialize, resize_surface},
+    core::bootstrap::{RenderBootstrap, initialize_with_requirements, resize_surface},
     frame_time_seconds, surface_error_action,
 };
 pub use render::{FramePolicy, UiDebugMode};
@@ -302,6 +302,11 @@ pub trait EuiApplication: 'static {
 
     fn runtime_mut(&mut self) -> &mut UiRuntime;
 
+    /// Aggregate registered renderer preferences before requesting the window device.
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        Default::default()
+    }
+
     fn input_config() -> InputConfig {
         InputConfig::default()
     }
@@ -326,6 +331,10 @@ pub trait EuiApplication: 'static {
     fn service_host_work(&mut self) -> bool {
         false
     }
+
+    /// Release queued surface-only GPU admission while drawing is unavailable.
+    /// Submitted work and window-independent jobs continue to retire/advance normally.
+    fn gpu_surface_unavailable(&mut self) {}
 
     /// Encodes application-owned GPU images before the UI pass. Called only
     /// after successfully acquiring a drawable surface texture.
@@ -575,7 +584,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     #[allow(deprecated)]
     event_loop.run(move |event, target| match event {
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
-            if request_redraw_on_resume(scheduler.handle_window_event(&event), || {
+            let activity = scheduler.handle_window_event(&event);
+            if activity == ActivityTransition::Paused { state.app.gpu_surface_unavailable(); }
+            if request_redraw_on_resume(activity, || {
                 window.request_redraw()
             }) {
                 state.reset_frame_clock();
@@ -622,6 +633,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
         }
         Event::Suspended => {
+            state.app.gpu_surface_unavailable();
             scheduler.set_suspended(true);
         }
         Event::Resumed => {
@@ -771,7 +783,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             let mut requests = Vec::new();
             let mut close_auxiliary = false;
             if let Some(host) = windows.get_mut(&window_id) {
-                if request_redraw_on_resume(host.scheduler.handle_window_event(&event), || {
+                let activity = host.scheduler.handle_window_event(&event);
+                if activity == ActivityTransition::Paused { host.state.app.gpu_surface_unavailable(); }
+                if request_redraw_on_resume(activity, || {
                     host.state.window.request_redraw()
                 }) {
                     host.state.reset_frame_clock();
@@ -887,6 +901,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         Event::Suspended => {
             for host in windows.values_mut() {
+                host.state.app.gpu_surface_unavailable();
                 host.scheduler.set_suspended(true);
             }
         }
@@ -1055,6 +1070,9 @@ struct WebMultiWindowApplication<U: MultiWindowEuiApplication> {
 
 #[cfg(target_arch = "wasm32")]
 impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<U> {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        U::gpu_requirements()
+    }
     fn init() -> Self {
         Self { app: U::init() }
     }
@@ -1089,6 +1107,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn service_host_work(&mut self) -> bool {
         self.app.service_host_work()
+    }
+
+    fn gpu_surface_unavailable(&mut self) {
+        self.app.gpu_surface_unavailable();
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
@@ -1397,6 +1419,9 @@ mod web {
         }
 
         fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+            if let Some(state) = self.state.borrow_mut().as_mut() {
+                state.app.gpu_surface_unavailable();
+            }
             self.scheduler.set_suspended(true);
         }
 
@@ -1414,9 +1439,11 @@ mod web {
                 return;
             }
 
-            if request_redraw_on_resume(self.scheduler.handle_window_event(&event), || {
-                state.window.request_redraw()
-            }) {
+            let activity = self.scheduler.handle_window_event(&event);
+            if activity == ActivityTransition::Paused {
+                state.app.gpu_surface_unavailable();
+            }
+            if request_redraw_on_resume(activity, || state.window.request_redraw()) {
                 state.reset_frame_clock();
             }
             trace_window_event(&state.window, &event, &self.scheduler);
@@ -1931,10 +1958,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         } else {
             None
         };
-        let bootstrap = match initialize(Arc::clone(&window)).await {
-            Ok(bootstrap) => bootstrap,
-            Err(error) => return Err((error.into(), app)),
-        };
+        let bootstrap =
+            match initialize_with_requirements(Arc::clone(&window), U::gpu_requirements()).await {
+                Ok(bootstrap) => bootstrap,
+                Err(error) => return Err((error.into(), app)),
+            };
         if bootstrap
             .context
             .device_resources()
@@ -2277,6 +2305,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            self.app.gpu_surface_unavailable();
+        }
         if let Some(config) = resize_surface(&mut self.bootstrap, size) {
             self.physical_size = size;
             let scale = self.window.scale_factor() as f32;
@@ -2444,6 +2475,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             | CurrentSurfaceTexture::Suboptimal(texture) => texture,
             error => {
                 log::debug!(target: "cell_host_trace", "window={:?} acquire result={:?}", self.window.id(), error);
+                self.app.gpu_surface_unavailable();
                 return Err(HostRenderError::Surface(error));
             }
         };

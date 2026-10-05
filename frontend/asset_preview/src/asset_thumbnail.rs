@@ -14,6 +14,7 @@ use render::{
     core::{
         device_resources::DeviceResources,
         frame_resources::{FrameDemand, FrameResourceError, GpuReadbackSignal},
+        gpu_work::{GpuWorkClient, GpuWorkPermit, GpuWorkPriority, GpuWorkScheduler},
         resource_budget::{PhysicalKey, ResourceClass, ResourceInfo, ResourceLease},
     },
     three_d::*,
@@ -58,8 +59,23 @@ pub struct AssetThumbnailHost {
     pending: Option<PendingThumbnail>,
     resources: Option<Arc<DeviceResources>>,
     demand: FrameDemand,
+    admission: Option<GpuWorkClient>,
+    wake: Option<eui_winit::HostWaker>,
 }
 impl AssetThumbnailHost {
+    pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.wake = Some(wake.clone());
+        if let Some(admission) = &self.admission {
+            admission.set_waker(Some(wake));
+        }
+    }
+    /// Keep the queued thumbnail, but relinquish an admission turn while UI policy suspends it.
+    pub fn suspend_background_work(&mut self) {
+        if let Some(admission) = &self.admission {
+            admission.withdraw();
+        }
+        self.demand.budget_deferred = false;
+    }
     pub fn set_device_resources(&mut self, resources: Arc<DeviceResources>) {
         if self
             .resources
@@ -71,6 +87,14 @@ impl AssetThumbnailHost {
             if self.pending.as_ref().is_none_or(|p| p.mapping.is_none()) {
                 self.state = None;
             }
+            self.admission = Some(
+                resources
+                    .shared(GpuWorkScheduler::default)
+                    .register(GpuWorkPriority::Thumbnail),
+            );
+            if let Some(admission) = &self.admission {
+                admission.set_waker(self.wake.clone());
+            }
             self.resources = Some(resources);
         }
     }
@@ -79,7 +103,7 @@ impl AssetThumbnailHost {
             && self
                 .resources
                 .as_ref()
-                .is_some_and(|r| r.budget().is_valid() && !r.has_pending_frames())
+                .is_some_and(|r| r.has_submission_capacity())
     }
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
@@ -140,6 +164,9 @@ impl AssetThumbnailHost {
         };
         if let Some(state) = self.state.as_mut() {
             state.renderer.cancel_streamed_update();
+        }
+        if let Some(admission) = &self.admission {
+            admission.withdraw();
         }
         pending.cancelled = Some(reason.clone());
         if pending.mapping.is_none() {
@@ -241,6 +268,10 @@ impl AssetThumbnailHost {
             self.demand.budget_deferred = true;
             return Ok(());
         }
+        let Some(permit) = self.admission.as_ref().and_then(GpuWorkClient::try_acquire) else {
+            self.demand.budget_deferred = true;
+            return Ok(());
+        };
         frame
             .resources
             .reserve_dynamic_upload(upload)
@@ -250,7 +281,10 @@ impl AssetThumbnailHost {
             .resources
             .register_readback(signal.2.clone())
             .map_err(|e| e.to_string())?;
-        let token = MapCallback(signal.clone());
+        let token = MapCallback {
+            signal: signal.clone(),
+            _admission: permit,
+        };
         state
             .target
             .pin_frame(frame.pins)
@@ -613,22 +647,26 @@ enum MapOutcome {
     Finished(Result<(), String>),
     Abandoned,
 }
-struct MapCallback(MapSignal);
+struct MapCallback {
+    signal: MapSignal,
+    _admission: GpuWorkPermit,
+}
 impl MapCallback {
     fn complete(self, result: Result<(), String>) {
-        *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(MapOutcome::Finished(result));
-        self.0.2.complete();
+        *self.signal.0.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(MapOutcome::Finished(result));
+        self.signal.2.complete();
     }
 }
 impl Drop for MapCallback {
     fn drop(&mut self) {
         {
-            let mut state = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self.signal.0.lock().unwrap_or_else(|e| e.into_inner());
             if state.is_none() {
                 *state = Some(MapOutcome::Abandoned);
             }
         }
-        self.0.2.complete();
+        self.signal.2.complete();
     }
 }
 

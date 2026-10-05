@@ -20,11 +20,15 @@ async fn validate_shaders() {
         .expect("GPU device");
     let scene = render::three_d::static_preview_shader_source(false);
     let shadow_scene = render::three_d::static_preview_shader_source(true);
-    for (label, code) in [
+    let sources = [
         ("render.ui.shader", include_str!("../src/shaders/ui.wgsl")),
         ("render.scene.shader", scene.as_str()),
         ("render.scene.shadow.shader", shadow_scene.as_str()),
-    ] {
+    ];
+    let sources = sources.into_iter();
+    #[cfg(feature = "pathtrace")]
+    let sources = sources.chain(render::pathtrace::shader_sources());
+    for (label, code) in sources {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(label),

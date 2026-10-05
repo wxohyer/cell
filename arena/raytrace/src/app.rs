@@ -415,7 +415,7 @@ impl RaytraceApp {
                         if loaded.keep_camera {
                             if let Some(old) = &self.prepared {
                                 for i in 0..3 {
-                                    let delta = old.origin[i] - loaded.prepared.origin[i];
+                                    let delta = old.origin()[i] - loaded.prepared.origin()[i];
                                     self.camera.position[i] =
                                         (self.camera.position[i] as f64 + delta) as f32;
                                     self.camera.target[i] =
@@ -423,7 +423,7 @@ impl RaytraceApp {
                                 }
                             }
                         } else {
-                            self.camera = loaded.prepared.default_camera;
+                            self.camera = loaded.prepared.default_camera();
                         }
                         if let Some(path) = loaded.model_path {
                             self.custom_model = Some(path);
@@ -447,10 +447,10 @@ impl RaytraceApp {
                             format!(
                                 "{} 网格 · {} 三角形",
                                 loaded.scene.meshes.len(),
-                                loaded.prepared.triangles.len()
+                                loaded.prepared.triangle_count()
                             ),
                         );
-                        for note in &loaded.prepared.diagnostics {
+                        for note in loaded.prepared.diagnostics() {
                             eprintln!("Raytrace: {note}");
                         }
                         self.base = Some(loaded.base);
@@ -835,7 +835,7 @@ impl RaytraceApp {
             }
             "reset" | "fit-view" => {
                 if let Some(p) = &self.prepared {
-                    self.camera = p.default_camera;
+                    self.camera = p.default_camera();
                 }
                 self.last_navigation = None;
                 self.paused = false;
@@ -1110,6 +1110,9 @@ impl RaytraceApp {
     }
 }
 impl EuiApplication for RaytraceApp {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        render::pathtrace::gpu_requirements(true)
+    }
     fn init() -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories).expect("EUI factories");

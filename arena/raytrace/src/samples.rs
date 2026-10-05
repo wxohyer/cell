@@ -1,6 +1,6 @@
 //! Procedural frozen fixtures; their material and light values are experiment inputs.
-use super::*;
-use crate::prepare::{cross, sub, unit};
+use crate::input::*;
+use cell_3d::asset::DecodedPrimitive;
 
 fn geometry() -> DecodedPrimitive {
     DecodedPrimitive {
@@ -271,4 +271,23 @@ fn studio_environment() -> TraceEnvironment {
         intensity: 1.,
         rotation: 0.,
     }
+}
+
+// Fixture-local vector arithmetic preserves the reviewed sample geometry.
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn len(v: [f32; 3]) -> f32 {
+    v.iter().map(|x| x * x).sum::<f32>().sqrt()
+}
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let n = len(v);
+    v.map(|x| x / n)
 }

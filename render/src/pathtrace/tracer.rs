@@ -1,7 +1,6 @@
 //! Window-independent, bounded GPU path tracing. Hosts own encoders, submission and polling.
-use crate::{input::TraceCamera, prepare::PreparedScene};
-use bytemuck::{Pod, Zeroable};
-use render::core::{
+use super::{input::TraceCamera, prepare::PreparedScene};
+use crate::core::{
     device_resources::DeviceResources,
     frame_resources::{FrameResourceBudget, GpuReadbackSignal},
     resource_budget::{
@@ -9,6 +8,7 @@ use render::core::{
         ResourceInfo, ResourceLease,
     },
 };
+use bytemuck::{Pod, Zeroable};
 use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex,
@@ -410,13 +410,9 @@ impl PathTracer {
         if width == 0 || height == 0 || width > 8192 || height > 8192 {
             return Err("Tracing dimensions must be 1–8192".into());
         }
-        if limits.max_storage_buffers_per_shader_stage < 4
-            || limits.max_compute_invocations_per_workgroup < 64
-            || limits.max_compute_workgroup_size_x < 64
-        {
-            return Err(
-                "Device does not support the baseline compute tracing bindings/workgroup".into(),
-            );
+        let capabilities = super::TraceCapabilities::from_device(domain.device());
+        if !capabilities.supported {
+            return Err(capabilities.reason.expect("unsupported reason"));
         }
         let pixel_bytes = (width as u64)
             .checked_mul(height as u64)
@@ -506,7 +502,7 @@ impl PathTracer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace integrator"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/trace.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/trace.wgsl").into()),
         });
         let trace_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("raytrace trace"),
@@ -518,7 +514,7 @@ impl PathTracer {
         });
         let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace display"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/resolve.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/resolve.wgsl").into()),
         });
         let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("raytrace display layout"),

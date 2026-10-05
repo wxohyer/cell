@@ -19,6 +19,8 @@ pub struct RenderBootstrap<'a> {
 pub enum BootstrapError {
     #[error("无法为当前窗口创建渲染表面: {0}")]
     CreateSurface(wgpu::CreateSurfaceError),
+    #[error("GPU capability requirements are unavailable: {0}")]
+    Requirements(String),
     #[error("未找到兼容的图形适配器")]
     RequestAdapter,
     #[error("创建图形设备失败: {0}")]
@@ -33,6 +35,14 @@ pub enum BootstrapError {
 
 /// Initialize the render context and configure the surface for the given window.
 pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, BootstrapError> {
+    initialize_with_requirements(window, Default::default()).await
+}
+
+/// Request the negotiated profile once; existing initialize callers retain the raster baseline.
+pub async fn initialize_with_requirements<'a>(
+    window: Arc<Window>,
+    requirements: super::device_profile::GpuRequirements,
+) -> Result<RenderBootstrap<'a>, BootstrapError> {
     #[cfg(not(target_arch = "wasm32"))]
     let instance_descriptor = InstanceDescriptor::new_without_display_handle();
     #[cfg(target_arch = "wasm32")]
@@ -75,11 +85,12 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         required_features |= wgpu::Features::POLYGON_MODE_LINE;
     }
 
-    let required_limits = if adapter_info.backend == wgpu::Backend::Gl {
-        wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
-    } else {
-        wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits())
-    };
+    let profile = super::device_profile::for_adapter(&adapter, requirements)
+        .map_err(BootstrapError::Requirements)?;
+    if let Some(reason) = &profile.fallback_reason {
+        log::info!("{reason}");
+    }
+    let required_limits = profile.limits;
 
     let device_descriptor = DeviceDescriptor {
         label: Some("render.bootstrap.device"),

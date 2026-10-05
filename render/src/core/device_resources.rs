@@ -45,7 +45,7 @@ impl DeviceResources {
     ) -> Arc<Self> {
         static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
         let generation = NEXT_GENERATION
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .expect("device generation exhausted");
         let budget = Arc::new(DeviceBudget::new(generation, limits));
         let lost_budget = budget.clone();

@@ -30,7 +30,7 @@ jobs:
           python3 .github/three-editor-audit.py
           python3 .github/three-editor-audit-followup.py
           python3 .github/three-editor-audit-ready.py
-          rustup toolchain install 1.90.0 --profile minimal
+          rustup show active-toolchain
           rustc --version >> /tmp/three-editor-audit/environment.txt
           cp editor/blueprint/examples/transaction_audit.rs /tmp/three-editor-audit/blueprint-fixture.rs
           cp editor/ui/examples/transaction_audit.rs /tmp/three-editor-audit/ui-fixture.rs

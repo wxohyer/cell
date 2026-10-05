@@ -122,7 +122,7 @@ impl ControlHandle {
             return Err(ControlError::RequestTooLarge);
         }
         self.queued_bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_add(size)
                     .filter(|total| *total <= self.max_queued_bytes)
             })

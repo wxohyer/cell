@@ -1,0 +1,56 @@
+    Blocking waiting for file lock on build directory
+warning: function `discard_published_segments` is never used
+  --> project/src/session_recovery.rs:17:21
+   |
+17 | pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `RecoveryBatchSnapshot` is never constructed
+   --> project/src/session_recovery.rs:204:19
+    |
+204 | pub(crate) struct RecoveryBatchSnapshot {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: struct `PreparedRecoveryBatch` is never constructed
+   --> project/src/session_recovery.rs:210:19
+    |
+210 | pub(crate) struct PreparedRecoveryBatch {
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `prepare` is never used
+   --> project/src/session_recovery.rs:220:19
+    |
+219 | impl RecoveryBatchSnapshot {
+    | -------------------------- method in this implementation
+220 |     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+    |                   ^^^^^^^
+
+warning: method `persist` is never used
+   --> project/src/session_recovery.rs:241:25
+    |
+240 | impl PreparedRecoveryBatch {
+    | -------------------------- method in this implementation
+241 |     pub(crate) async fn persist<S: AsyncStorage>(
+    |                         ^^^^^^^
+
+warning: method `seq` is never used
+   --> project/src/session_recovery.rs:313:19
+    |
+253 | impl PendingRecoveryFrame {
+    | ------------------------- method in this implementation
+...
+313 |     pub(crate) fn seq(&self) -> u64 {
+    |                   ^^^
+
+warning: `cell_project` (lib) generated 6 warnings
+    Finished `test` profile [unoptimized] target(s) in 1m 19s
+     Running unittests src/lib.rs (/Users/wcr/.cache/cell-rust-1.99-validation/debug/deps/scene_editor_frontend-58d48084d8f30e46)
+
+running 2 tests
+test scene_execution_view::tests::parametric_runtime_main_camera_produces_visible_pixels_without_author_changes ... ok
+test scene_execution_view::tests::runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 0.72s
+

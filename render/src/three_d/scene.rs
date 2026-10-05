@@ -90,7 +90,7 @@ fn palette_allocation_key() -> PhysicalKey {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
         .expect("palette identity exhausted");
     let mut digest = [0; 32];
     digest[..8].copy_from_slice(&id.to_le_bytes());

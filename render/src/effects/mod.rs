@@ -902,7 +902,7 @@ fn physical_key(tag: &[u8], digest: [u8; 32]) -> PhysicalKey {
 fn private_frame_key(tag: &[u8]) -> Result<PhysicalKey, EffectRenderError> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let serial = NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
         .map_err(|_| EffectRenderError::Budget("frame identity"))?;
     let mut digest = [0; 32];
     digest[..8].copy_from_slice(&serial.to_le_bytes());

@@ -562,7 +562,7 @@ fn view_key() -> PhysicalKey {
     let mut digest = [0; 32];
     digest[..8].copy_from_slice(
         &NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .expect("Gaussian view identity exhausted")
             .to_le_bytes(),
     );

@@ -479,7 +479,7 @@ impl GpuState {
         let target = make_target(&context, renderer.consumer().clone())?;
         static NEXT_READBACK: AtomicU64 = AtomicU64::new(1);
         let serial = NEXT_READBACK
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .expect("thumbnail readback identity exhausted");
         let mut digest = [0; 32];
         digest[..8].copy_from_slice(&serial.to_le_bytes());
@@ -604,7 +604,7 @@ impl Default for MapSignal {
     fn default() -> Self {
         static NEXT_MAPPING: AtomicU64 = AtomicU64::new(1);
         let id = NEXT_MAPPING
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .expect("thumbnail mapping identity exhausted");
         Self(Arc::new(Mutex::new(None)), id, GpuReadbackSignal::new())
     }

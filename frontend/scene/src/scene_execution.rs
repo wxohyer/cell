@@ -17,7 +17,7 @@ impl SceneRunId {
     /// Unique transient renderer identity, associated with the real Run/Owner by the Host.
     pub fn new() -> Result<Self, String> {
         NEXT_RUN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map(Self)
             .map_err(|_| "场景运行身份已耗尽".into())
     }

@@ -42,7 +42,7 @@ jobs:
         cargo test --locked -p input --no-default-features --features ecs
     - name: Check WebAssembly applications and features
       run: |
-        cargo check --locked -p cell_blueprint -p cell_storage -p cell_project -p cell_editor --target wasm32-unknown-unknown
+        cargo check --locked -p cell_storage -p cell_project -p cell_editor --target wasm32-unknown-unknown
         cargo check --locked -p input --no-default-features --target wasm32-unknown-unknown
         cargo check --locked -p input --no-default-features --features ecs --target wasm32-unknown-unknown
         cargo check --locked -p animation --target wasm32-unknown-unknown

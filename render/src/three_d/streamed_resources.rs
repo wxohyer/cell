@@ -108,7 +108,7 @@ impl PackPool {
             .transpose()?;
         self.budget
             .bytes
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                 current.checked_add(bytes).filter(|v| *v <= self.budget.max)
             })
             .map_err(|_| StreamedResourceError::CpuSourceBudget)?;

@@ -88,13 +88,13 @@ impl RunBudget {
             return Err("execution cancelled".into());
         }
         self.steps
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .map(|_| ())
             .map_err(|_| "execution step budget exhausted".into())
     }
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), String> {
         self.bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_sub(bytes)
             })
             .map(|_| ())

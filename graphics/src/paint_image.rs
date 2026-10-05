@@ -24,7 +24,7 @@ impl ExternalImageId {
     }
 
     fn allocate(next: &AtomicU64) -> Option<Self> {
-        next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        next.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .ok()

@@ -1,0 +1,12 @@
+    Checking once_cell v1.21.4
+   Compiling syn v2.0.119
+    Checking wasm-bindgen v0.2.128
+    Checking js-sys v0.3.105
+   Compiling pin-project-internal v1.1.13
+    Checking pin-project v1.1.13
+    Checking web-time v1.1.0
+    Checking web-sys v0.3.105
+    Checking wasm-bindgen-futures v0.4.78
+    Checking winit v0.30.13
+    Checking input v0.1.0 (/Volumes/App/Cell/input)
+    Finished `dev` profile [unoptimized] target(s) in 10.11s

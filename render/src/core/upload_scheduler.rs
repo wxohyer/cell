@@ -114,7 +114,7 @@ impl Drop for CpuSourceLease {
 impl CpuSourceBudget {
     fn reserve(self: &Arc<Self>, bytes: u64) -> Result<Arc<CpuSourceLease>, UploadError> {
         self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 used.checked_add(bytes).filter(|next| *next <= self.limit)
             })
             .map_err(|_| UploadError::CpuSourceBudget)?;
@@ -968,7 +968,7 @@ impl UploadScheduler {
         let count = retired.len();
         drop(retired);
         if count > 0 {
-            let _ = self.completion_generation.fetch_update(
+            let _ = self.completion_generation.try_update(
                 Ordering::AcqRel,
                 Ordering::Acquire,
                 |generation| Some(generation.saturating_add(count as u64)),
@@ -1289,7 +1289,7 @@ impl UploadScheduler {
     fn allocate_staging(&self, bytes: u64) -> Result<ResourceLease, UploadError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| UploadError::Invalid("staging id exhausted"))?;
         let mut digest = [0; 32];
         digest[..8].copy_from_slice(&id.to_le_bytes());

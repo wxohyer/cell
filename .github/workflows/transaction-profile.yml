@@ -26,7 +26,7 @@ jobs:
           df -T /tmp >> /tmp/tx-profile/environment.txt
           python3 .github/transaction-profile.py
           sed -i 's/\.pins\.iter()/\.pins().iter()/g; s/cell-tx-profile-{}-{label}/cell-tx-profile-{}-{label}.cell/g; s/,(100,false,2000)//g' editor/blueprint/examples/transaction_profile.rs
-          rustup toolchain install 1.90.0 --profile minimal
+          rustup show active-toolchain
       - name: Debug backend repeated measurements
         run: |
           set -o pipefail

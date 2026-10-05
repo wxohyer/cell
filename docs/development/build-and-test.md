@@ -6,7 +6,8 @@
 
 ## 工具链与资源预检
 
-仓库使用 minimal Rust profile。不要假设 rustfmt/clippy 已随 rust-analyzer 或 runner 镜像安装。
+仓库固定 Rust 1.99.0 stable，使用 minimal profile，并在 `rust-toolchain.toml` 中声明
+rust-analyzer、rustfmt、clippy 与 wasm32-unknown-unknown。CI 从同一文件激活工具链。
 在仓库根目录确认实际生效的工具链，再安装该工具链的检查组件；不要为修复环境而升级依赖或改锁文件。
 
 ```bash

@@ -19,8 +19,9 @@ pub fn cubic_bezier_f64(control: [[f64; 3]; 4], t: f64) -> Result<[f64; 3], Curv
     let mut p = control;
     for n in (1..4).rev() {
         for i in 0..n {
-            for k in 0..3 {
-                p[i][k] = (1. - t) * p[i][k] + t * p[i + 1][k]
+            let next = p[i + 1];
+            for (value, next) in p[i].iter_mut().zip(next) {
+                *value = (1. - t) * *value + t * next;
             }
         }
     }
@@ -128,8 +129,9 @@ pub fn rational_bspline_f64_validated(
             let i = span - degree + j;
             let den = knots[i + degree + 1 - r] - knots[i];
             let alpha = if den > 0. { (t - knots[i]) / den } else { 0. };
-            for k in 0..4 {
-                d[j][k] = (1. - alpha) * d[j - 1][k] + alpha * d[j][k]
+            let previous = d[j - 1];
+            for (value, previous) in d[j].iter_mut().zip(previous) {
+                *value = (1. - alpha) * previous + alpha * *value;
             }
         }
     }

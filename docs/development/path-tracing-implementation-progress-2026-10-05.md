@@ -372,3 +372,22 @@ Rover固定seed实际Metal四份PNG／NPY与上一段逐字节相同；没有新
 上述布局依赖Rust1.99与serde_json1.0.151的当前features，升级须复核；UI Widget
 自身展示字符串、allocator／stack／ledger、第三方库内部与RSS排除。ImportDraft、
 typed JSON、序列化／验证／遍历／指纹scratch及外部输入准入继续实施。
+
+## RT2c 第十三段：临时几何规范包装入口
+
+基线`9871f6c4`。cell_3d_tools新增estimate／encode入口，将Host临时DecodedPrimitive
+包装为单Model／单Blob，再由正式decode_verified生成证明。原样保留全部静态属性与
+四UV，不创造Catalog／Scene身份；版本、projection及所有权仍由Host负责。
+
+默认65536顶点／196608索引，提前遵守正式4MiB单块上限。布局包括encoded、decoded、
+Model／UV／chunk元数据和固定64KiB校验／fingerprint scratch；Source／Host容器、
+allocator／stack排除。正式同步decode前后检查取消，尚无内部逐元素取消API。
+
+4项新增CPU回归通过，包括8种共享舞台方案的全部构件；cell_3d_tools全量61项通过，
+1项原有压力测试ignored。wasm与Arena Native all-targets编译通过。
+初次测试Arc双Deref写错导致编译失败，已修；独立审查发现默认8MiB与正式4MiB冲突，
+改为estimate提前拒绝并增加超限回归，复核P2关闭。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/preview-geometry-results.json)。
+
+没有GPU／GUI新结论，也没有宣称Native模式已经接线；后续Host将组合原CanonicalPreview
+与临时舞台Model，复用正式renderer及相机／灯组／IBL。

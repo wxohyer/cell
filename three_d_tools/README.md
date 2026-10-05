@@ -4,6 +4,10 @@
 导入候选描述，并通过调用方提供的 Sink 逐块输出数据。本库不读取原生文件路径、不写
 ProjectSession/Catalog/Head，不拥有 GPU 或编辑器状态。
 
+临时展示几何可使用[有界规范封装](docs/preview-geometry.md)：先估算，再将一个静态
+DecodedPrimitive编码为Model／Blob，通过正式解码取得VerifiedPrimitive。它不分配
+Catalog身份，Host仍负责预览版本、整体内存准入与后续所有权。
+
 `gaussian` 解析有界 `.splat`、Graphdeco Gaussian PLY 和 `.ksplat` 来源，输出 `cell_3d::gaussian::GaussianCloud`；
 KSplat 支持 0.0 压缩 0/1、0.1 压缩 0/1/2 与 0–2 阶球谐，完整分节文件共用点数/字节预算。
 `gaussian_splat_capacity` 复用有界来源头解析，在解码前提供点数容量供共享缓存

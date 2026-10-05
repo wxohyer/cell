@@ -149,3 +149,20 @@ half 转换会归零外部低亮度输入，已单独修正外部路径并加入
 材质回归通过，其中 1 项覆盖外部 HDR、共享／预算／原子替换；render wasm check 通过。
 没有新增依赖或修改作者格式。本段是正式渲染能力入口；尚未完成 Arena 光栅／分屏、
 共享规范导入资源保留、接地背景、shadow catcher 或完整 RenderRecipe 作业快照。
+
+### 同一规范导入快照的保留
+
+基线 `6230ce09`。Host 冻结 Model／Material／Texture／blocks，Model borrow 与 Arc owner
+指针一致。唯一 primitive 和材质全部贴图（包括 Trace 不使用的 AO）在 CPU worker 中以
+正式 decoder 产生 proof；单次 projection 同时提供 Trace 适配和后续 Raster 消费。
+Existing 重组复用 canonical Arc，新的文件／scene 和过期结果仍遵守原 generation 边界。
+
+22 项 Arena CPU 与 1 项显式 Metal 冷 streamed 光栅上传／像素读回通过；纹理 fixture
+中心像素为128/64/32/255，外部透明区为0。两个 Native bin、Arena wasm check 通过。
+Cornell／材质球／Rover 的 PNG 和三份 NPY 共12个文件与 RT2b 当前输出逐字节相同，
+见[同版对照](evidence/pathtrace-rt2c-2026-10-05/canonical-equivalence.json)。没有据此
+撤销 RT2b 到 RT0 的差值或替代 RT3 画质验收。
+
+canonical payload只计唯一 blocks 与 verified allocations；Trace 深拷贝、来源 bytes、
+规范元数据、PreparedScene及旧／新快照仍分别受阶段上限约束，整体峰值准入尚待补齐。
+本段没有把内置样例或舞台从 PreparedScene 反推成作者资源，也尚未接入 Native 分屏。

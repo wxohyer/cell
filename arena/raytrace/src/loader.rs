@@ -44,6 +44,7 @@ pub struct LoadRequest {
     /// Retained only when recomposing the same frozen model.
     pub source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
     pub frozen_model: Option<Arc<FrozenModel>>,
+    pub canonical: Option<Arc<adapters::CanonicalPreview>>,
 }
 pub struct LoadedScene {
     /// Original model, before any temporary environment or stage choices.
@@ -57,6 +58,7 @@ pub struct LoadedScene {
     pub keep_camera: bool,
     pub source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
     pub frozen_model: Option<Arc<FrozenModel>>,
+    pub canonical: Option<Arc<adapters::CanonicalPreview>>,
 }
 
 /// Run on a CPU worker, never synchronously from a UI callback. The caller must
@@ -74,15 +76,28 @@ pub fn load_with_scene_choices(
 ) -> Result<LoadedScene, String> {
     check_cancel(cancelled)?;
     let keep_camera = matches!(&request.model, ModelSource::Existing(_));
-    let (base, model_path, source_views, frozen_model) = match request.model {
-        ModelSource::Cornell => (Arc::new(crate::samples::cornell_box()), None, None, None),
+    let (base, model_path, source_views, frozen_model, canonical) = match request.model {
+        ModelSource::Cornell => (
+            Arc::new(crate::samples::cornell_box()),
+            None,
+            None,
+            None,
+            None,
+        ),
         ModelSource::Materials => (
             Arc::new(crate::samples::material_spheres()),
             None,
             None,
             None,
+            None,
         ),
-        ModelSource::Existing(scene) => (scene, None, request.source_views, request.frozen_model),
+        ModelSource::Existing(scene) => (
+            scene,
+            None,
+            request.source_views,
+            request.frozen_model,
+            request.canonical,
+        ),
         ModelSource::Frozen(model) => {
             load_frozen_model(model, request.selected_scene, cancelled, choices)?
         }
@@ -137,6 +152,7 @@ pub fn load_with_scene_choices(
         keep_camera,
         source_views,
         frozen_model,
+        canonical,
     })
 }
 
@@ -151,6 +167,7 @@ fn load_model(
         Option<PathBuf>,
         Option<Arc<crate::source_camera::SourceViewMetadata>>,
         Option<Arc<FrozenModel>>,
+        Option<Arc<adapters::CanonicalPreview>>,
     ),
     String,
 > {
@@ -181,6 +198,7 @@ fn load_frozen_model(
         Option<PathBuf>,
         Option<Arc<crate::source_camera::SourceViewMetadata>>,
         Option<Arc<FrozenModel>>,
+        Option<Arc<adapters::CanonicalPreview>>,
     ),
     String,
 > {
@@ -201,6 +219,7 @@ fn load_frozen_model(
         Some(model.path.clone()),
         Some(Arc::new(imported.source)),
         Some(model),
+        Some(imported.canonical),
     ))
 }
 
@@ -341,33 +360,100 @@ fn read_hdr_bytes(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, 
 mod tests {
     use super::*;
     fn candidate() -> Arc<FrozenModel> {
-        let raw: serde_json::Value = serde_json::from_str(include_str!(
+        candidate_with_texture(false)
+    }
+    fn candidate_with_texture(textured: bool) -> Arc<FrozenModel> {
+        let mut raw: serde_json::Value = serde_json::from_str(include_str!(
             "../../../docs/development/evidence/pathtrace-rt2b-2026-10-05/camera-fixture.json"
         ))
         .unwrap();
+        let positions = [-1f32, -1., 0., 1., -1., 0., 0., 1., 0.];
+        let mut binary = positions
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        if textured {
+            use image::ImageEncoder;
+            let uv = [0f32, 0., 1., 0., 0.5, 1.];
+            binary.extend(uv.into_iter().flat_map(f32::to_le_bytes));
+            let mut png = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut png)
+                .write_image(&[128, 64, 32, 255], 1, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            raw["bufferViews"].as_array_mut().unwrap().extend([
+                serde_json::json!({"buffer":0,"byteOffset":36,"byteLength":24}),
+                serde_json::json!({"buffer":0,"byteOffset":60,"byteLength":png.len()}),
+            ]);
+            raw["accessors"].as_array_mut().unwrap().push(
+                serde_json::json!({"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}),
+            );
+            raw["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = 1.into();
+            raw["meshes"][0]["primitives"][0]["material"] = 0.into();
+            raw["images"] = serde_json::json!([{"bufferView":2,"mimeType":"image/png"}]);
+            raw["textures"] = serde_json::json!([{"source":0}]);
+            raw["materials"] = serde_json::json!([{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"occlusionTexture":{"index":0}}]);
+            binary.extend(png);
+            binary.resize(binary.len().next_multiple_of(4), 0);
+            raw["buffers"][0]["byteLength"] = binary.len().into();
+        }
         let mut json = serde_json::to_vec(&raw).unwrap();
         json.resize(json.len().next_multiple_of(4), b' ');
-        let positions = [-1f32, -1., 0., 1., -1., 0., 0., 1., 0.];
         let mut bytes = b"glTF".to_vec();
         for word in [
             2,
-            (12 + 8 + json.len() + 8 + 36) as u32,
+            (12 + 8 + json.len() + 8 + binary.len()) as u32,
             json.len() as u32,
             0x4e4f534a,
         ] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }
         bytes.extend(json);
-        bytes.extend_from_slice(&36u32.to_le_bytes());
+        bytes.extend_from_slice(&(binary.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&0x004e4942u32.to_le_bytes());
-        for value in positions {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        bytes.extend(binary);
         Arc::new(FrozenModel {
             path: PathBuf::from("/unreadable-source-is-a-locator-only/ambiguous.glb"),
             bytes: bytes.into(),
             diagnostics: vec![],
         })
+    }
+    #[test]
+    fn canonical_proofs_include_all_material_textures_and_preserve_base_mip() {
+        use render::three_d::SceneRenderSource;
+        let imported = pollster::block_on(adapters::import_preview(
+            &candidate_with_texture(true).bytes,
+            Some(0),
+            &|| false,
+        ))
+        .unwrap();
+        let canonical = imported.canonical;
+        let source = canonical.resources();
+        let draw = &canonical.projection().draws[0];
+        let material = source
+            .material(source.resolve(&draw.material.unwrap()).unwrap())
+            .unwrap();
+        assert!(
+            material
+                .textures
+                .iter()
+                .any(|t| t.usage == cell_3d::asset::TextureUsage::Occlusion)
+        );
+        for binding in &material.textures {
+            let version = source.resolve(&binding.texture).unwrap();
+            let proof = source.decoded_mips(version).unwrap();
+            assert_eq!(proof[0].rgba8, [128, 64, 32, 255]);
+        }
+        assert_eq!(imported.scene.textures.len(), 1);
+        assert_eq!(imported.scene.textures[0].rgba8, [128, 64, 32, 255]);
+        let proof = source.decoded_primitive(&draw.geometry).unwrap();
+        assert_eq!(proof.texcoords, imported.scene.meshes[0].geometry.texcoords);
+        assert!(
+            imported
+                .scene
+                .diagnostics
+                .iter()
+                .any(|d| d.starts_with("Occlusion texture intentionally omitted"))
+        );
     }
     #[test]
     fn ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path() {
@@ -381,6 +467,7 @@ mod tests {
                 selected_scene: None,
                 source_views: None,
                 frozen_model: None,
+                canonical: None,
             },
             &|| false,
             &|model, choices| {
@@ -401,11 +488,31 @@ mod tests {
                 selected_scene: Some(0),
                 source_views: None,
                 frozen_model: None,
+                canonical: None,
             },
             &|| false,
         )
         .unwrap();
         let views = loaded.source_views.as_ref().unwrap().clone();
+        use render::three_d::SceneRenderSource;
+        let canonical = loaded.canonical.as_ref().unwrap().clone();
+        let owner = canonical
+            .resources()
+            .model_owner(canonical.model().version)
+            .unwrap();
+        assert!(std::ptr::eq(
+            owner.model(),
+            canonical
+                .resources()
+                .model(canonical.model().version)
+                .unwrap()
+        ));
+        assert!(std::ptr::eq(owner.model(), &canonical.model().document));
+        let key = &canonical.projection().draws[0].geometry;
+        let proof = canonical.resources().decoded_primitive(key).unwrap();
+        assert_eq!(proof.positions, loaded.base.meshes[0].geometry.positions);
+        assert_eq!(proof.indices, loaded.base.meshes[0].geometry.indices);
+        assert!(canonical.resources().payload_bytes() > 36);
         assert_eq!(views.selected_scene, 0);
         assert_eq!(views.cameras.len(), 2);
         let orthographic =
@@ -423,6 +530,7 @@ mod tests {
                 selected_scene: Some(0),
                 source_views: loaded.source_views,
                 frozen_model: loaded.frozen_model,
+                canonical: loaded.canonical,
             },
             &|| false,
         )
@@ -431,9 +539,168 @@ mod tests {
             recomposed.frozen_model.as_ref().unwrap(),
             &model
         ));
+        assert!(Arc::ptr_eq(
+            recomposed.canonical.as_ref().unwrap(),
+            &canonical
+        ));
         assert_eq!(
             recomposed.source_views.unwrap().cameras[1].key,
             views.cameras[1].key
         );
+    }
+    #[test]
+    #[ignore = "requires a real native GPU"]
+    fn frozen_canonical_cold_streamed_raster_upload_uses_verified_data() {
+        use render::{
+            core::{frame_resources::FrameResourceBudget, upload_scheduler::UploadScheduler},
+            three_d::*,
+        };
+        pollster::block_on(async {
+            let loaded = load(
+                LoadRequest {
+                    model: ModelSource::Frozen(candidate_with_texture(true)),
+                    environment: EnvironmentSource::None,
+                    stage: Default::default(),
+                    selected_scene: Some(0),
+                    source_views: None,
+                    frozen_model: None,
+                    canonical: None,
+                },
+                &|| false,
+            )
+            .unwrap();
+            let canonical = loaded.canonical.unwrap();
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            eprintln!("cold canonical raster GPU: {:?}", adapter.get_info());
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let ctx = render::RenderContext::new(instance, device, queue, None, None);
+            let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+            let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+            renderer
+                .begin_streamed_models(
+                    std::slice::from_ref(canonical.projection()),
+                    canonical.resources(),
+                )
+                .unwrap();
+            let scheduler = UploadScheduler::shared(ctx.device_resources()).unwrap();
+            for _ in 0..100 {
+                let mut budget = FrameResourceBudget::default();
+                let packed = renderer
+                    .prepare_streamed_uploads(budget.cpu_prepare_remaining())
+                    .unwrap();
+                budget.report_cpu_prepared(packed.cpu_packed_bytes).unwrap();
+                let finished = renderer
+                    .finish_streamed_uploads_with_budget(&mut budget)
+                    .unwrap();
+                let report = scheduler.pump(budget.begin_upload_pump().unwrap()).unwrap();
+                budget
+                    .finish_upload_pump(
+                        report.staging_bytes,
+                        report.payload_bytes,
+                        report.blocked.is_some(),
+                    )
+                    .unwrap();
+                ctx.device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(10)),
+                    })
+                    .unwrap();
+                if finished {
+                    break;
+                }
+            }
+            assert!(!renderer.streamed_status().pending);
+            assert_eq!(renderer.stats().draws, 1);
+            let mut view = StaticSceneView::new(&renderer, Default::default());
+            let mut ui =
+                render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+            let target = ui
+                .external_images_mut()
+                .create_target(
+                    cell_graphics::paint_image::ExternalImageId::new(),
+                    64,
+                    64,
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                )
+                .unwrap();
+            let camera = StaticCamera {
+                view_projection: [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 0., 0., 1.],
+                ],
+                origin: [0.; 3],
+                forward: [0., 0., -1.],
+            };
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            renderer
+                .encode(&mut view, &mut encoder, &target, camera, [0.; 4])
+                .unwrap();
+            let readback = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("canonical raster QA"),
+                size: 64 * 64 * 4,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: target.texture(),
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: Some(64),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let mut pins = ctx.device_resources().new_frame().unwrap();
+            renderer.pin_frame(&mut pins).unwrap();
+            view.pin_frame(&mut pins).unwrap();
+            ctx.device_resources()
+                .submit_tracked(encoder.finish(), pins)
+                .unwrap();
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                tx.send(r).unwrap();
+            });
+            ctx.device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(10)),
+                })
+                .unwrap();
+            rx.recv().unwrap().unwrap();
+            let pixels = readback.slice(..).get_mapped_range().unwrap();
+            assert_eq!(
+                &pixels[(32 * 64 + 32) * 4..(32 * 64 + 32) * 4 + 4],
+                &[128, 64, 32, 255]
+            );
+            assert_eq!(&pixels[..4], &[0; 4]);
+            drop(pixels);
+            readback.unmap();
+            assert!(scope.pop().await.is_none());
+        });
     }
 }

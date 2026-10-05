@@ -18,3 +18,19 @@ renderer/view FramePins 路径提交后通过。没有删除这两条被验证�
 render Native check、wasm check 通过。wasm 是编译证据；没有浏览器运行，尚无 Native
 分屏交互或实际 EXR 在光栅模式的验收。RT2b 的 EXR 证据属于路径追踪。固定 cube、有限
 采样和 split-sum 用于实时近似，不宣称与路径追踪同像素。作者资源和来源文件均未修改。
+
+## 保留规范导入与正式冷上传
+
+基线 `6230ce09`。[命令／结果](canonical-results.json) 保存22项 Arena CPU、1项显式
+Metal冷上传及Native／wasm编译。CPU断言Model借用／owner指针一致、geometry／UV／纹理
+RGBA保真、材质所有binding均有mip proof（包括AO）和Existing重组Arc复用。GPU使用
+带1像素PNG的自有GLB，通过正式begin_streamed_models、CPU预算、共享upload pump和
+renderer/view FramePins提交，验证中心128/64/32/255、透明角0；未只检查管线创建。
+
+[同版对照](canonical-equivalence.json) 记录三例同seed的完整命令、stdout/stderr和SHA。
+12/12文件与RT2b当前输出逐字节相同；这是CPU数据接入等价，不是性能或画质结论。
+原PNG／NPY仍在ignored captures，来源模型／HDR不分发。
+
+payload_bytes只包含唯一canonical blocks＋verified allocations，上限384 MiB，解码
+另限128 MiB。Trace Vec复制、PreparedScene、冻结输入、规范元数据和旧快照不在其中，
+尚不能宣称统一峰值内存准入。舞台共同派生、灯光／相机一致及Native模式接线仍未验收。

@@ -112,6 +112,7 @@ async fn run() -> anyhow::Result<()> {
                 .context("Invalid source scene index")?,
             source_views: None,
             frozen_model: None,
+            canonical: None,
             model,
             environment,
             stage: StageOptions {

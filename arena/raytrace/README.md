@@ -81,6 +81,13 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
 
 ## 核心能力与资源适配
 
+导入同时保留不可变规范资源、Model owner、一次生成的 ModelProjection 和已验证的
+primitive／完整 mip 缓存，供正式光栅接入；Trace 适配核对指纹并复用这些解码结果。
+Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分开。当前 Native 光栅／
+分屏模式尚未接线。canonical payload 默认最多384 MiB（blocks＋verified allocations），
+另有128 MiB解码上限；该统计不包含 Trace 深拷贝、规范元数据、冻结输入及旧／新快照，
+不是整个作业峰值内存预算。
+
 - 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
 - Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、LOD0最近/双线性过滤。
 - Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。

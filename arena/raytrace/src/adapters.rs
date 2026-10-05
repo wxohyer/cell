@@ -47,12 +47,37 @@ impl BlobSink for MemorySink {
         })
     }
 }
-struct MemorySource {
+#[derive(Debug)]
+pub struct FrozenResources {
     assets: BTreeMap<AssetId, (AssetRevisionId, AssetData)>,
+    models: BTreeMap<AssetId, Arc<Versioned<ModelAsset>>>,
     blocks: BTreeMap<BlobId, Arc<[u8]>>,
+    primitives: BTreeMap<PrimitiveKey, Arc<VerifiedPrimitive>>,
+    mips: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
+    /// Unique blob and verified decoded allocations; excludes canonical metadata/Arc headers.
+    payload_bytes: u64,
 }
-impl SceneRenderSource for MemorySource {
+impl FrozenResources {
+    pub fn payload_bytes(&self) -> u64 {
+        self.payload_bytes
+    }
+}
+impl SceneRenderSource for FrozenResources {
+    fn model_owner(&self, v: ResourceVersion) -> Option<render::three_d::SourceModelOwner> {
+        let model = self.models.get(&v.asset)?;
+        (model.version == v).then(|| render::three_d::SourceModelOwner::Versioned(model.clone()))
+    }
+    fn decoded_primitive(&self, key: &PrimitiveKey) -> Option<Arc<VerifiedPrimitive>> {
+        self.primitives.get(key).cloned()
+    }
+    fn decoded_mips(&self, v: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        self.mips.get(&v).cloned()
+    }
     fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
+        if let Some(model) = self.models.get(&r.asset) {
+            return (r.revision.is_none() || r.revision == Some(model.version.revision))
+                .then_some(model.version);
+        }
         let (revision, _) = self.assets.get(&r.asset)?;
         (r.revision.is_none() || r.revision == Some(*revision)).then_some(ResourceVersion {
             asset: r.asset,
@@ -60,10 +85,8 @@ impl SceneRenderSource for MemorySource {
         })
     }
     fn model(&self, v: ResourceVersion) -> Option<&ModelAsset> {
-        match self.assets.get(&v.asset)? {
-            (r, AssetData::Model(m)) if *r == v.revision => Some(m),
-            _ => None,
-        }
+        let model = self.models.get(&v.asset)?;
+        (model.version == v).then_some(&model.document)
     }
     fn material(&self, v: ResourceVersion) -> Option<&MaterialAsset> {
         match self.assets.get(&v.asset)? {
@@ -81,6 +104,99 @@ impl SceneRenderSource for MemorySource {
         self.blocks.get(&b.blob).map(AsRef::as_ref)
     }
 }
+fn prepare_verified_resources(
+    source: &mut FrozenResources,
+    model: &Versioned<ModelAsset>,
+    projection: &ModelProjection,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<()> {
+    let mut decoded_bytes = 0u64;
+    let mut texture_versions = std::collections::BTreeSet::new();
+    let admit = |decoded: u64, requested: u64| {
+        decoded
+            .checked_add(requested)
+            .filter(|v| *v <= MAX_DECODED_BYTES)
+            .ok_or("canonical decoded preview budget exceeded")
+    };
+    for draw in &projection.draws {
+        if cancelled() {
+            return Err("canonical preview preparation cancelled".into());
+        }
+        if !source.primitives.contains_key(&draw.geometry) {
+            let bytes = model
+                .document
+                .primitive_output_bytes(&draw.geometry.primitive)
+                .map_err(|e| e.to_string())?;
+            admit(decoded_bytes, bytes)?;
+            let proof = Arc::new(
+                model
+                    .document
+                    .decode_verified_primitive(&draw.geometry.primitive, bytes, |b| source.block(b))
+                    .map_err(|e| e.to_string())?,
+            );
+            decoded_bytes = admit(decoded_bytes, proof.retained_bytes())?;
+            source.primitives.insert(draw.geometry.clone(), proof);
+        }
+        if let Some(reference) = draw.material {
+            let version = resolve(source, reference)?;
+            for binding in &source
+                .material(version)
+                .ok_or("missing frozen Material")?
+                .textures
+            {
+                texture_versions.insert(resolve(source, binding.texture)?);
+            }
+        }
+    }
+    for version in texture_versions {
+        if cancelled() {
+            return Err("canonical texture preparation cancelled".into());
+        }
+        let texture = source.texture(version).ok_or("missing frozen Texture")?;
+        let bytes = texture.mip_output_bytes().map_err(|e| e.to_string())?;
+        admit(decoded_bytes, bytes)?;
+        let proof = Arc::new(
+            texture
+                .decode_verified_mips(bytes, |b| source.block(b))
+                .map_err(|e| e.to_string())?,
+        );
+        decoded_bytes = admit(decoded_bytes, proof.retained_bytes())?;
+        source.mips.insert(version, proof);
+    }
+    if cancelled() {
+        return Err("canonical preview preparation cancelled".into());
+    }
+    let blob_bytes = source
+        .blocks
+        .values()
+        .try_fold(0u64, |sum, b| sum.checked_add(b.len() as u64))
+        .ok_or("canonical blob byte overflow")?;
+    source.payload_bytes = blob_bytes
+        .checked_add(decoded_bytes)
+        .filter(|v| *v <= 384 * 1024 * 1024)
+        .ok_or("canonical preview payload budget exceeded")?;
+    Ok(())
+}
+
+/// Both renderers consume this same immutable canonical import/projection. No author Scene is
+/// synthesized and the original prepared GLB remains a separate Host-owned source snapshot.
+#[derive(Clone, Debug)]
+pub struct CanonicalPreview {
+    resources: Arc<FrozenResources>,
+    model: Arc<Versioned<ModelAsset>>,
+    projection: Arc<ModelProjection>,
+}
+impl CanonicalPreview {
+    pub fn resources(&self) -> &FrozenResources {
+        &self.resources
+    }
+    pub fn model(&self) -> &Versioned<ModelAsset> {
+        &self.model
+    }
+    pub fn projection(&self) -> &ModelProjection {
+        &self.projection
+    }
+}
 
 pub async fn import_glb(bytes: &[u8]) -> TraceResult<TraceScene> {
     import_glb_with_cancel(bytes, &|| false).await
@@ -96,6 +212,7 @@ pub async fn import_glb_with_cancel(
 pub struct ImportedPreview {
     pub scene: TraceScene,
     pub source: crate::source_camera::SourceViewMetadata,
+    pub canonical: Arc<CanonicalPreview>,
 }
 
 /// Imports geometry and source camera metadata from exactly the same byte snapshot.
@@ -159,9 +276,13 @@ pub async fn import_preview(
             )
         })
         .collect();
-    let mut source = MemorySource {
+    let mut source = FrozenResources {
         assets: BTreeMap::new(),
+        models: BTreeMap::new(),
         blocks: sink.blocks,
+        primitives: BTreeMap::new(),
+        mips: BTreeMap::new(),
+        payload_bytes: 0,
     };
     let mut model_id = None;
     for asset in &draft.assets {
@@ -200,19 +321,39 @@ pub async fn import_preview(
                 revision,
             });
         }
-        source.assets.insert(id, (revision, doc.data));
+        if let AssetData::Model(model) = doc.data {
+            source.models.insert(
+                id,
+                Arc::new(Versioned {
+                    version: ResourceVersion {
+                        asset: id,
+                        revision,
+                    },
+                    document: model,
+                }),
+            );
+        } else {
+            source.assets.insert(id, (revision, doc.data));
+        }
     }
     let version = model_id.ok_or("GLB produced no Model")?;
-    let model = source.model(version).ok_or("missing imported Model")?;
-    let metadata = crate::source_camera::from_import(bytes, &draft, model, cancelled)?;
-    let mut result = from_model_with_cancel(
-        &Versioned {
-            version,
-            document: model.clone(),
-        },
-        &source,
-        cancelled,
-    )?;
+    let model = source
+        .models
+        .get(&version.asset)
+        .ok_or("missing imported Model")?
+        .clone();
+    let metadata = crate::source_camera::from_import(bytes, &draft, &model.document, cancelled)?;
+    if model.document.skinning.is_some() {
+        return Err(
+            "skinned models require explicit frozen-pose geometry; first version is static".into(),
+        );
+    }
+    let projection = Arc::new(
+        project_static_model(&model, ProjectionLimits::default(), cancelled)
+            .map_err(|e| e.to_string())?,
+    );
+    prepare_verified_resources(&mut source, &model, &projection, cancelled)?;
+    let mut result = trace_from_projection(&model, &projection, &source, cancelled)?;
     result.name = draft.prefab.name;
     for warning in draft.warnings {
         result
@@ -227,6 +368,11 @@ pub async fn import_preview(
     Ok(ImportedPreview {
         scene: result,
         source: metadata,
+        canonical: Arc::new(CanonicalPreview {
+            resources: Arc::new(source),
+            model,
+            projection,
+        }),
     })
 }
 
@@ -249,6 +395,14 @@ pub fn from_model_with_cancel(
     }
     let projection = project_static_model(model, ProjectionLimits::default(), cancelled)
         .map_err(|e| e.to_string())?;
+    trace_from_projection(model, &projection, source, cancelled)
+}
+fn trace_from_projection(
+    model: &Versioned<ModelAsset>,
+    projection: &ModelProjection,
+    source: &dyn SceneRenderSource,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<TraceScene> {
     let mut result = TraceScene {
         name: "Imported model".into(),
         ..Default::default()
@@ -284,10 +438,22 @@ pub fn from_model_with_cancel(
             if decoded > MAX_DECODED_BYTES {
                 return Err("decoded model budget exceeded".into());
             }
-            let geometry = model
-                .document
-                .decode_primitive(&draw.geometry.primitive, budget, |b| source.block(b))
-                .map_err(|e| e.to_string())?;
+            let geometry = if let Some(verified) = source.decoded_primitive(&draw.geometry) {
+                if verified.fingerprint()
+                    != model
+                        .document
+                        .primitive_fingerprint(&draw.geometry.primitive)
+                        .map_err(|e| e.to_string())?
+                {
+                    return Err("frozen primitive proof does not match Model".into());
+                }
+                (*verified).clone()
+            } else {
+                model
+                    .document
+                    .decode_primitive(&draw.geometry.primitive, budget, |b| source.block(b))
+                    .map_err(|e| e.to_string())?
+            };
             let i = result.meshes.len();
             result.meshes.push(TraceMesh {
                 name: draw.geometry.primitive.as_str().into(),
@@ -469,9 +635,19 @@ fn adapt_material(
             if *decoded > MAX_DECODED_BYTES || bytes > 16 * 1024 * 1024 {
                 return Err("texture decode budget exceeded".into());
             }
-            let image = t
-                .decode_mip(0, bytes, |b| source.block(b))
-                .map_err(|e| e.to_string())?;
+            let image = if let Some(verified) = source.decoded_mips(version) {
+                if verified.fingerprint() != t.mip_fingerprint().map_err(|e| e.to_string())? {
+                    return Err("frozen mip proof does not match Texture".into());
+                }
+                verified
+                    .first()
+                    .ok_or("frozen texture proof has no base mip")?
+                    .as_ref()
+                    .clone()
+            } else {
+                t.decode_mip(0, bytes, |b| source.block(b))
+                    .map_err(|e| e.to_string())?
+            };
             let i = scene.textures.len();
             scene.textures.push(TraceTexture {
                 width: image.width,

@@ -105,6 +105,7 @@ pub struct RaytraceApp {
     source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
     selected_camera: String,
     frozen_model: Option<Arc<crate::loader::FrozenModel>>,
+    canonical: Option<Arc<crate::adapters::CanonicalPreview>>,
     pending_model: Option<Arc<crate::loader::FrozenModel>>,
     requested_model: Option<ModelSource>,
     next_source: Option<LoadRequest>,
@@ -397,6 +398,7 @@ impl RaytraceApp {
                 selected_scene: self.selected_scene,
                 source_views: self.source_views.clone(),
                 frozen_model: self.frozen_model.clone(),
+                canonical: self.canonical.clone(),
             }),
             (Err(e), _) | (_, Err(e)) => self.status(e),
         }
@@ -509,6 +511,7 @@ impl RaytraceApp {
                         }
                         self.source_views = loaded.source_views;
                         self.frozen_model = loaded.frozen_model;
+                        self.canonical = loaded.canonical;
                         self.pending_model = None;
                         self.requested_model = None;
                         if let Some(views) = &self.source_views {
@@ -894,6 +897,7 @@ impl RaytraceApp {
                     selected_scene: self.selected_scene,
                     source_views: self.source_views.clone(),
                     frozen_model: self.frozen_model.clone(),
+                    canonical: self.canonical.clone(),
                 });
             }
             "hdr" => {
@@ -910,6 +914,7 @@ impl RaytraceApp {
                         selected_scene: self.selected_scene,
                         source_views: self.source_views.clone(),
                         frozen_model: self.frozen_model.clone(),
+                        canonical: self.canonical.clone(),
                     });
                 }
             }
@@ -1118,6 +1123,7 @@ impl RaytraceApp {
                                 selected_scene: self.selected_scene,
                                 source_views: None,
                                 frozen_model: None,
+                                canonical: None,
                             });
                         }
                     }
@@ -1381,6 +1387,7 @@ impl RaytraceApp {
             source_views: None,
             selected_camera: "fit".into(),
             frozen_model: None,
+            canonical: None,
             pending_model: None,
             requested_model: None,
             next_source: None,

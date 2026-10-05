@@ -297,3 +297,28 @@ Native all-targets／两bin及wasm lib编译通过；wasm保留11条既有dead-c
 scratch、SourceViewMetadata、原始TraceScene副本、图像回读／降噪／导出／上传继续实施；
 allocator、stack、Node／解码库工作集、GPU及RSS未计数。没有新增GUI／浏览器视觉验收，
 也没有宣称整个Host峰值完成。
+
+
+## RT2c 第十段：原始TraceScene与来源元数据
+
+基线`49d7ab27`。ImportedPreview直接返回不可变Scene／SourceViewMetadata Arc；
+生产loader复用它们，notes在Scene冻结前复制，不再额外clone整份诊断Vec。
+TraceAllocation按实际proof capacity、材料Alpha／AO诊断、warnings／losses／notes、
+实例数与所有Vec槽预测输出，在几何／纹理深复制之前预留。描述／指纹核对仍走正式入口。
+Source metadata标签按最多256字符／1024字节精确分配，场景Vec与64相机槽提前预留；
+实际layout包含每个名字、key、LocalId与不可用原因。独立consumer继续保有费用。
+
+内置工厂固定球体1225顶点／6624索引、容器和环境容量；公式双倍上界覆盖当前工厂
+替换默认字段及短临时文本，loader在生成前准入，最终Arc按实际容量登记。
+几何数值／顺序不变；没有新作者文档或作品写入路径。
+
+10项loader CPU回归、8项来源相机回归、5项舞台回归通过，实际Metal冷规范光栅上传
+另行通过。Native all-targets／两bin与wasm lib编译通过；Native样例入口仅保留在
+Native Host或纯测试，wasm库检查没有warning。固定seed Cornell／材质球／Rover的
+PNG与三份NPY共12个文件和原loading基线逐字节相同，非性能基准。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/base-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/base-equivalence.json)。
+
+仍未覆盖JSON／ImportDraft、validation／traversal／fingerprint scratch、choices消息、
+外部调用方已创建输入的准入、图像等；allocator／Node／解码库工作集／GPU／RSS也未统计。
+没有新增GUI／浏览器视觉验收。整体Host峰值与后续Native模式继续实施。

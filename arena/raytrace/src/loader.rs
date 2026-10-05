@@ -79,14 +79,14 @@ pub fn load_with_scene_choices(
     let keep_camera = matches!(&request.model, ModelSource::Existing(_));
     let (base, model_path, source_views, frozen_model, canonical) = match request.model {
         ModelSource::Cornell => (
-            Arc::new(crate::samples::cornell_box()),
+            load_builtin(false, host_cpu_budget(), cancelled)?,
             None,
             None,
             None,
             None,
         ),
         ModelSource::Materials => (
-            Arc::new(crate::samples::material_spheres()),
+            load_builtin(true, host_cpu_budget(), cancelled)?,
             None,
             None,
             None,
@@ -235,6 +235,28 @@ fn load_model(
     let model = freeze_model(path, host_cpu_budget(), cancelled)?;
     load_frozen_model(model, selected_scene, cancelled, choices)
 }
+fn load_builtin(
+    materials: bool,
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Arc<TraceScene>, String> {
+    let mut phase = budget
+        .reserve(crate::samples::managed_peak_upper()?)
+        .map_err(|e| e.to_string())?;
+    check_cancel(cancelled)?;
+    let scene = Arc::new(if materials {
+        crate::samples::material_spheres()
+    } else {
+        crate::samples::cornell_box()
+    });
+    check_cancel(cancelled)?;
+    let bytes = crate::cpu_resources::add(
+        crate::cpu_scene::retained_scene_bytes(&scene)?,
+        crate::cpu_resources::ARC_HEADER,
+    )?;
+    phase.bind_arc(&scene, bytes).map_err(|e| e.to_string())?;
+    Ok(scene)
+}
 /// Both Arcs are registered separately, so even a consumer retaining only the
 /// byte snapshot keeps that buffer charged. Vec -> Arc<Vec> moves its buffer.
 fn freeze_model(
@@ -306,19 +328,18 @@ fn load_frozen_model(
         model.clone(),
         crate::source_camera::scene_choices(&model.bytes, cancelled)?,
     );
-    let imported = pollster::block_on(adapters::import_preview_with_budget(
+    let imported = pollster::block_on(adapters::import_preview_with_budget_and_notes(
         &model.bytes,
         selected_scene,
         cancelled,
         host_cpu_budget(),
+        &model.diagnostics,
     ))?;
     check_cancel(cancelled)?;
-    let mut scene = imported.scene;
-    scene.diagnostics.extend(model.diagnostics.clone());
     Ok((
-        Arc::new(scene),
+        imported.scene,
         Some(model.path.clone()),
-        Some(Arc::new(imported.source)),
+        Some(imported.source),
         Some(model),
         Some(imported.canonical),
     ))
@@ -823,6 +844,66 @@ mod tests {
                     + 128 * std::mem::size_of::<ModelLightBinding>()
                     + 512
         );
+    }
+    #[test]
+    fn base_and_source_metadata_arcs_keep_exact_charges_and_copy_notes_once() {
+        use crate::{cpu_budget::CpuBudget, cpu_resources as layout};
+        let budget = CpuBudget::new(32 * 1024 * 1024);
+        let mut note = String::with_capacity(4096);
+        note.push_str("来源诊断🛰️");
+        let notes = vec![note];
+        let imported = pollster::block_on(adapters::import_preview_with_budget_and_notes(
+            &candidate_with_texture(true).bytes,
+            Some(0),
+            &|| false,
+            &budget,
+            &notes,
+        ))
+        .unwrap();
+        let base = imported.scene.clone();
+        let metadata = imported.source.clone();
+        let base_bytes =
+            crate::cpu_scene::retained_scene_bytes(&base).unwrap() + layout::ARC_HEADER;
+        let metadata_bytes = crate::source_camera::metadata_layout(&metadata).unwrap();
+        assert_eq!(base.diagnostics.last().unwrap(), &notes[0]);
+        assert_eq!(base.diagnostics.last().unwrap().capacity(), notes[0].len());
+        assert_eq!(metadata.cameras.len(), 2);
+        drop(imported);
+        assert_eq!(budget.stats().unwrap().used, base_bytes + metadata_bytes);
+        assert_eq!(budget.stats().unwrap().tracked_allocations, 2);
+        drop(base);
+        assert_eq!(budget.stats().unwrap().used, metadata_bytes);
+        assert_eq!(metadata.cameras[1].source_node, 2);
+        drop(metadata);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn builtin_admission_precedes_generation_and_aliases_refund_after_last_owner() {
+        use crate::cpu_budget::CpuBudget;
+        let upper = crate::samples::managed_peak_upper().unwrap();
+        let small = CpuBudget::new(upper - 1);
+        assert!(load_builtin(true, &small, &|| false).is_err());
+        assert_eq!(small.stats().unwrap().peak, 0);
+        let budget = CpuBudget::new(upper);
+        assert!(load_builtin(true, &budget, &|| true).is_err());
+        assert_eq!(budget.stats().unwrap().used, 0);
+        for materials in [false, true] {
+            let base = load_builtin(materials, &budget, &|| false).unwrap();
+            let used = budget.stats().unwrap().used;
+            assert!(used > 0 && used < upper);
+            let alias = base.clone();
+            drop(base);
+            assert_eq!(budget.stats().unwrap().used, used);
+            assert!(load_builtin(materials, &budget, &|| false).is_err());
+            assert!(
+                alias
+                    .meshes
+                    .iter()
+                    .all(|m| !m.geometry.positions.is_empty())
+            );
+            drop(alias);
+            assert_eq!(budget.stats().unwrap().used, 0);
+        }
     }
     #[test]
     fn ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path() {

@@ -18,6 +18,9 @@ pub mod environment_decode;
 pub mod job;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
+// Procedural choices belong to the Native Host; portable core tests also use
+// these read-only fixtures, but a browser Host has not adopted them.
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub mod samples;
 pub mod source_camera;
 pub mod stage;

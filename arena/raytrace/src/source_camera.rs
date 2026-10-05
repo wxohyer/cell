@@ -75,17 +75,18 @@ fn choices(raw: &Value, cancelled: &dyn Fn() -> bool) -> TraceResult<Vec<SourceS
     if scenes.len() > MAX_SOURCE_OBJECTS {
         return Err("source scene count exceeds 4096".into());
     }
-    scenes
-        .iter()
-        .enumerate()
-        .map(|(index, scene)| {
-            check_cancel(cancelled)?;
-            Ok(SourceSceneChoice {
-                index: index as u32,
-                name: label(scene["name"].as_str(), &format!("Scene {}", index + 1)),
-            })
-        })
-        .collect()
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(scenes.len())
+        .map_err(|_| "source scene labels allocation failed")?;
+    for (index, scene) in scenes.iter().enumerate() {
+        check_cancel(cancelled)?;
+        result.push(SourceSceneChoice {
+            index: index as u32,
+            name: label(scene["name"].as_str(), &format!("Scene {}", index + 1))?,
+        });
+    }
+    Ok(result)
 }
 
 pub(crate) fn from_import(
@@ -113,6 +114,9 @@ pub(crate) fn from_import(
         .collect();
     let digest = BlobId::for_bytes(bytes);
     let mut cameras = Vec::new();
+    cameras
+        .try_reserve_exact(MAX_CAMERAS)
+        .map_err(|_| "source camera allocation failed")?;
     for (index, node) in nodes.iter().enumerate() {
         check_cancel(cancelled)?;
         let Some(camera_index) = node.get("camera") else {
@@ -161,7 +165,7 @@ pub(crate) fn from_import(
                 digest.hex(),
                 draft.selected_scene
             ),
-            name: label(definition["name"].as_str(), &canonical.name),
+            name: label(definition["name"].as_str(), &canonical.name)?,
             node: id,
             source_node: index as u32,
             projection,
@@ -345,9 +349,60 @@ fn validate_projection(projection: &SourceProjection) -> TraceResult<()> {
         Err("camera projection is invalid or uses unsupported mirrored magnification".into())
     }
 }
-fn label(raw: Option<&str>, fallback: &str) -> String {
+fn label(raw: Option<&str>, fallback: &str) -> TraceResult<String> {
     let raw = raw.filter(|s| !s.trim().is_empty()).unwrap_or(fallback);
-    raw.chars().filter(|c| !c.is_control()).take(256).collect()
+    let chars = || raw.chars().filter(|c| !c.is_control()).take(256);
+    let mut label = String::new();
+    label
+        .try_reserve_exact(chars().map(char::len_utf8).sum())
+        .map_err(|_| "source label allocation failed")?;
+    label.extend(chars());
+    Ok(label)
+}
+/// Output only; raw JSON, source mappings and world traversal are separate scratch.
+pub(crate) fn metadata_output_upper() -> TraceResult<usize> {
+    use crate::cpu_resources::{ARC_HEADER, add, multiply};
+    add(
+        std::mem::size_of::<SourceViewMetadata>() + ARC_HEADER,
+        add(
+            multiply(
+                MAX_SOURCE_OBJECTS,
+                std::mem::size_of::<SourceSceneChoice>() + 1024,
+            )?,
+            multiply(
+                MAX_CAMERAS,
+                std::mem::size_of::<SourceCamera>() + 1024 + 512 + 128 + 512,
+            )?,
+        )?,
+    )
+}
+pub(crate) fn metadata_layout(m: &SourceViewMetadata) -> TraceResult<usize> {
+    use crate::cpu_resources::{ARC_HEADER, add, multiply};
+    let mut n = std::mem::size_of::<SourceViewMetadata>() + ARC_HEADER;
+    n = add(
+        n,
+        multiply(
+            m.scenes.capacity(),
+            std::mem::size_of::<SourceSceneChoice>(),
+        )?,
+    )?;
+    n = add(
+        n,
+        multiply(m.cameras.capacity(), std::mem::size_of::<SourceCamera>())?,
+    )?;
+    for scene in &m.scenes {
+        n = add(n, scene.name.capacity())?;
+    }
+    for c in &m.cameras {
+        n = add(
+            add(add(n, c.key.capacity())?, c.name.capacity())?,
+            c.node.heap_capacity_bytes(),
+        )?;
+        if let Some(reason) = &c.unavailable_reason {
+            n = add(n, reason.capacity())?;
+        }
+    }
+    Ok(n)
 }
 fn check_cancel(cancelled: &dyn Fn() -> bool) -> TraceResult<()> {
     if cancelled() {
@@ -376,6 +431,28 @@ fn read_json(bytes: &[u8]) -> TraceResult<Value> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn source_metadata_output_bound_covers_maximum_utf8_labels_and_camera_slots() {
+        let text = format!("\t{}\n", "🛰".repeat(300));
+        let clipped = label(Some(&text), "fallback").unwrap();
+        assert_eq!(clipped.chars().count(), 256);
+        assert_eq!(clipped.len(), 1024);
+        assert_eq!(clipped.capacity(), 1024);
+        let mut metadata = (*preview(&base(), None).unwrap().source).clone();
+        let mut cameras = Vec::with_capacity(MAX_CAMERAS);
+        for _ in 0..MAX_CAMERAS {
+            let mut camera = metadata.cameras[0].clone();
+            camera.name = clipped.clone();
+            camera.unavailable_reason =
+                Some("camera world basis contains shear; exact activation is unsupported".into());
+            cameras.push(camera);
+        }
+        let raw = serde_json::json!({"scenes": (0..MAX_SOURCE_OBJECTS).map(|_| serde_json::json!({"name":text})).collect::<Vec<_>>()});
+        metadata.scenes = choices(&raw, &|| false).unwrap();
+        metadata.cameras = cameras;
+        assert_eq!(metadata.scenes.capacity(), MAX_SOURCE_OBJECTS);
+        assert!(metadata_layout(&metadata).unwrap() <= metadata_output_upper().unwrap());
+    }
     use serde_json::json;
     fn base() -> Value {
         json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"name":"First","nodes":[0]}],

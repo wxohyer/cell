@@ -335,13 +335,14 @@ pub async fn import_glb_with_cancel(
     bytes: &[u8],
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceScene> {
-    Ok(import_preview(bytes, None, cancelled).await?.scene)
+    Arc::try_unwrap(import_preview(bytes, None, cancelled).await?.scene)
+        .map_err(|_| "unbudgeted preview scene unexpectedly shared".into())
 }
 
 #[derive(Clone, Debug)]
 pub struct ImportedPreview {
-    pub scene: TraceScene,
-    pub source: crate::source_camera::SourceViewMetadata,
+    pub scene: Arc<TraceScene>,
+    pub source: Arc<crate::source_camera::SourceViewMetadata>,
     pub canonical: Arc<CanonicalPreview>,
 }
 
@@ -352,23 +353,34 @@ pub async fn import_preview(
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<ImportedPreview> {
-    import_preview_impl(bytes, selected_scene, cancelled, None).await
+    import_preview_impl(bytes, selected_scene, cancelled, None, &[]).await
 }
 /// Accounts immutable canonical output before its allocation. Importer/parser,
-/// validation scratch, source cameras and adapted TraceScene are not yet covered.
+/// validation scratch remain separate working sets.
 pub async fn import_preview_with_budget(
     bytes: &[u8],
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
     budget: &CpuBudget,
 ) -> TraceResult<ImportedPreview> {
-    import_preview_impl(bytes, selected_scene, cancelled, Some(budget)).await
+    import_preview_impl(bytes, selected_scene, cancelled, Some(budget), &[]).await
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn import_preview_with_budget_and_notes(
+    bytes: &[u8],
+    selected_scene: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+    budget: &CpuBudget,
+    notes: &[String],
+) -> TraceResult<ImportedPreview> {
+    import_preview_impl(bytes, selected_scene, cancelled, Some(budget), notes).await
 }
 async fn import_preview_impl(
     bytes: &[u8],
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
     budget: Option<&CpuBudget>,
+    notes: &[String],
 ) -> TraceResult<ImportedPreview> {
     if bytes.len() > MAX_INPUT_BYTES || bytes.get(..4) != Some(b"glTF".as_slice()) {
         return Err("expected a self-contained GLB up to 64 MiB".into());
@@ -528,7 +540,23 @@ async fn import_preview_impl(
         .get(&version.asset)
         .ok_or("missing imported Model")?
         .clone();
-    let metadata = crate::source_camera::from_import(bytes, &draft, &model.document, cancelled)?;
+    let mut metadata_phase = budget
+        .map(|b| {
+            b.reserve(crate::source_camera::metadata_output_upper()?)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
+    let metadata = Arc::new(crate::source_camera::from_import(
+        bytes,
+        &draft,
+        &model.document,
+        cancelled,
+    )?);
+    if let Some(p) = &mut metadata_phase {
+        p.bind_arc(&metadata, crate::source_camera::metadata_layout(&metadata)?)
+            .map_err(|e| e.to_string())?;
+    }
+    drop(metadata_phase);
     if model.document.skinning.is_some() {
         return Err(
             "skinned models require explicit frozen-pose geometry; first version is static".into(),
@@ -557,18 +585,49 @@ async fn import_preview_impl(
         &mut containers,
         cancelled,
     )?;
-    let mut result = trace_from_projection(&model, &projection, &source, cancelled)?;
+    let allocation = TraceAllocation::new(&source, &projection, &draft, notes, cancelled)?;
+    let mut trace_phase = budget
+        .map(|b| {
+            b.reserve(allocation.output_upper)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
+    let mut result = trace_from_projection_allocated(
+        &model,
+        &projection,
+        &source,
+        Some(&allocation),
+        cancelled,
+    )?;
     result.name = draft.prefab.name;
     for warning in draft.warnings {
         result
             .diagnostics
-            .push(format!("{}: {}", warning.code, warning.message));
+            .push(diagnostic_pair(&warning.code, &warning.message)?);
     }
     for loss in draft.outcomes.into_iter().flat_map(|o| o.losses) {
         result
             .diagnostics
-            .push(format!("{}: {}", loss.feature, loss.description));
+            .push(diagnostic_pair(&loss.feature, &loss.description)?);
     }
+    for note in notes {
+        if cancelled() {
+            return Err("GLB diagnostic copy cancelled".into());
+        }
+        result.diagnostics.push(copy_text(note)?);
+    }
+    let result = Arc::new(result);
+    if let Some(p) = &mut trace_phase {
+        p.bind_arc(
+            &result,
+            layout::add(
+                crate::cpu_scene::retained_scene_bytes(&result)?,
+                layout::ARC_HEADER,
+            )?,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    drop(trace_phase);
     let resources = Arc::new(source);
     if let Some(p) = &mut containers {
         p.bind_arc(&resources, resources.direct_layout_bytes()?)
@@ -600,6 +659,142 @@ async fn import_preview_impl(
     })
 }
 
+struct TraceAllocation {
+    meshes: usize,
+    instances: usize,
+    materials: usize,
+    textures: usize,
+    lights: usize,
+    diagnostics: usize,
+    output_upper: usize,
+}
+impl TraceAllocation {
+    fn new(
+        source: &FrozenResources,
+        projection: &ModelProjection,
+        draft: &cell_3d_tools::ImportDraft,
+        notes: &[String],
+        cancelled: &dyn Fn() -> bool,
+    ) -> TraceResult<Self> {
+        use std::mem::size_of;
+        let meshes = source.primitives.len();
+        let instances = projection.draws.len();
+        let textures = source.mips.len();
+        let mut materials = 1;
+        let mut fixed_diagnostics = 1;
+        let mut heap = draft.prefab.name.capacity();
+        for (key, proof) in &source.primitives {
+            if cancelled() {
+                return Err("Trace layout scan cancelled".into());
+            }
+            heap = layout::add(
+                heap,
+                crate::cpu_scene::geometry_bytes(proof, true, cancelled)?,
+            )?;
+            heap = layout::add(heap, key.primitive.as_str().len())?;
+        }
+        for proof in source.mips.values() {
+            if cancelled() {
+                return Err("Trace texture layout scan cancelled".into());
+            }
+            heap = layout::add(
+                heap,
+                proof
+                    .first()
+                    .ok_or("texture proof has no base mip")?
+                    .rgba8
+                    .capacity(),
+            )?;
+        }
+        for (_, asset) in source.assets.values() {
+            if cancelled() {
+                return Err("Trace material layout scan cancelled".into());
+            }
+            if let AssetData::Material(m) = asset {
+                materials = layout::add(materials, 1)?;
+                if matches!(m.alpha, AlphaMode::Blend) {
+                    fixed_diagnostics = layout::add(fixed_diagnostics, 1)?;
+                }
+                for binding in &m.textures {
+                    if binding.usage == TextureUsage::Occlusion {
+                        fixed_diagnostics = layout::add(fixed_diagnostics, 1)?;
+                    }
+                }
+            }
+        }
+        let model = source
+            .models
+            .values()
+            .next()
+            .ok_or("Trace source has no model")?;
+        let lights = model
+            .document
+            .lighting
+            .as_ref()
+            .map_or(0, |l| l.bindings.len());
+        let mut diagnostics = fixed_diagnostics;
+        heap = layout::add(heap, layout::multiply(materials, 32)?)?;
+        heap = layout::add(heap, layout::multiply(fixed_diagnostics, 256)?)?;
+        for warning in &draft.warnings {
+            diagnostics = layout::add(diagnostics, 1)?;
+            heap = layout::add(
+                heap,
+                layout::add(layout::add(warning.code.len(), warning.message.len())?, 2)?,
+            )?;
+        }
+        for loss in draft.outcomes.iter().flat_map(|o| &o.losses) {
+            diagnostics = layout::add(diagnostics, 1)?;
+            heap = layout::add(
+                heap,
+                layout::add(layout::add(loss.feature.len(), loss.description.len())?, 2)?,
+            )?;
+        }
+        diagnostics = layout::add(diagnostics, notes.len())?;
+        for note in notes {
+            heap = layout::add(heap, note.len())?;
+        }
+        let mut output_upper =
+            size_of::<TraceScene>() + layout::ARC_HEADER + size_of::<[f32; 3]>() + 32;
+        for (count, slot) in [
+            (meshes, size_of::<TraceMesh>()),
+            (instances, size_of::<TraceInstance>()),
+            (materials, size_of::<TraceMaterial>()),
+            (textures, size_of::<TraceTexture>()),
+            (lights, size_of::<TraceLight>()),
+            (diagnostics, size_of::<String>()),
+        ] {
+            output_upper = layout::add(output_upper, layout::multiply(count, slot)?)?;
+        }
+        output_upper = layout::add(output_upper, heap)?;
+        Ok(Self {
+            meshes,
+            instances,
+            materials,
+            textures,
+            lights,
+            diagnostics,
+            output_upper,
+        })
+    }
+}
+fn copy_text(text: &str) -> TraceResult<String> {
+    let mut result = String::new();
+    result
+        .try_reserve_exact(text.len())
+        .map_err(|_| "Trace text allocation failed")?;
+    result.push_str(text);
+    Ok(result)
+}
+fn diagnostic_pair(code: &str, message: &str) -> TraceResult<String> {
+    let mut result = String::new();
+    result
+        .try_reserve_exact(layout::add(layout::add(code.len(), message.len())?, 2)?)
+        .map_err(|_| "Trace diagnostic allocation failed")?;
+    result.push_str(code);
+    result.push_str(": ");
+    result.push_str(message);
+    Ok(result)
+}
 /// Consumes the caller's frozen, authorized canonical resource set; never reads a Project head.
 pub fn from_model(
     model: &Versioned<ModelAsset>,
@@ -627,10 +822,45 @@ fn trace_from_projection(
     source: &dyn SceneRenderSource,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceScene> {
+    trace_from_projection_allocated(model, projection, source, None, cancelled)
+}
+fn trace_from_projection_allocated(
+    model: &Versioned<ModelAsset>,
+    projection: &ModelProjection,
+    source: &dyn SceneRenderSource,
+    allocation: Option<&TraceAllocation>,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<TraceScene> {
     let mut result = TraceScene {
         name: "Imported model".into(),
         ..Default::default()
     };
+    if let Some(a) = allocation {
+        result
+            .meshes
+            .try_reserve_exact(a.meshes)
+            .map_err(|_| "Trace meshes allocation failed")?;
+        result
+            .instances
+            .try_reserve_exact(a.instances)
+            .map_err(|_| "Trace instances allocation failed")?;
+        result
+            .materials
+            .try_reserve_exact(a.materials)
+            .map_err(|_| "Trace materials allocation failed")?;
+        result
+            .textures
+            .try_reserve_exact(a.textures)
+            .map_err(|_| "Trace textures allocation failed")?;
+        result
+            .lights
+            .try_reserve_exact(a.lights)
+            .map_err(|_| "Trace lights allocation failed")?;
+        result
+            .diagnostics
+            .try_reserve_exact(a.diagnostics)
+            .map_err(|_| "Trace diagnostics allocation failed")?;
+    }
     result.materials.push(TraceMaterial {
         name: "Default material".into(),
         base_color: [1.; 4],

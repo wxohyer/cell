@@ -85,8 +85,8 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
 primitive／完整 mip 缓存，供正式光栅接入；Trace 适配核对指纹并复用这些解码结果。
 Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分开。当前 Native 光栅／
 分屏模式尚未接线。canonical payload 默认最多384 MiB（blocks＋verified allocations），
-另有128 MiB解码上限；该统计不包含 Trace 深拷贝、规范元数据、冻结输入及旧／新快照，
-不是整个作业峰值内存预算。
+另有128 MiB解码上限；payload统计独立于下文Host账本，不能作为整个作业峰值。
+Host已分别登记规范输出、原始TraceScene深副本、来源元数据与冻结输入的实际所有者。
 
 - 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
 - Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、LOD0最近/双线性过滤。
@@ -188,12 +188,17 @@ cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1
 复制包含所有几何属性、纹理、名字、诊断和HDR，逐chunk可取消；替换环境时可跳过
 原HDR复制。生产loader已接入派生场景／HDR输出／PreparedScene与冻结来源的准入。
 规范块复制、正式Model／Material／Texture描述副本、投影输出、完整proof／decoded／mip
-也在分配前预留，并分别跟踪共享子件。BTree节点采用锁定Rust实现的保守布局上界，
+也在分配前预留，并分别跟踪共享子件。原始TraceScene与SourceViewMetadata以不可变Arc
+直接返回；诊断在冻结前精确复制。内置工厂也按固定几何／环境容量提前准入。
+BTree节点采用锁定Rust实现的保守布局上界，
 String／Vec采用实际capacity；它不把共享child payload重复计入父容器。
 
 尚未覆盖导入器JSON／ImportDraft、验证／投影遍历map、指纹序列化scratch、
-SourceViewMetadata、原始TraceScene深副本与图像／输出数组。allocator、stack、ledger
+choices消息队列和外部调用方已创建输入的准入，以及图像／输出数组。allocator、stack、ledger
 bookkeeping、Node／解码库工作集及GPU也不计入；不能宣称整个Host或RSS在2GiB以内。
 
 规范资源准入回归验证独立Model／geometry／mip consumer、旧快照拒绝新分配、取消退款，
 以及64实例／共享灯／四UV容量预测；证据见[规范所有权结果](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/owners-results.json)。
+
+[原始场景与来源元数据证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/base-results.json)
+记录独立consumer寿命、Unicode标签容量、内置工厂拒绝与三例Metal输出对照。

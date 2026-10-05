@@ -51,6 +51,7 @@ VBox, HBox { padding: 0; spacing: 0; background: #00000000; border-color: none; 
 .viewport-dock { background: #151719; }
 .viewport-header, .viewport-footer { padding: 0; background: #191c1f; border-color: none; }
 .viewport-caption { padding: 7 12; color: #a7afb8; font-size: 11; }
+.render-mode { width: 150; min-width: 0; height: 28; padding: 5 8; background: #35383c; color: #edf0f4; border-color: #45494e; border-width: 1; }
 .navigation-hint { padding: 7 12; color: #88929c; font-size: 11; }
 .status-frame { padding: 0; background: #191c1f; border-color: #35383c; border-width: 1; }
 .status-label { padding: 7 12; color: #a1adb9; font-size: 11; }

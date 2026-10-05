@@ -138,6 +138,17 @@ impl RenderJob {
         self.reset(self.camera, self.settings);
         Ok(())
     }
+    /// The tag belongs to the accepted temporary material state. It is captured
+    /// by each publication, so a Host can retain its matching comparison source.
+    pub fn set_material_factors_tagged(
+        &mut self,
+        patches: &[(usize, f32, f32)],
+        tag: u64,
+    ) -> Result<(), String> {
+        self.set_material_factors(patches)?;
+        self.tracer.set_host_view_tag(tag);
+        Ok(())
+    }
     pub fn reset(&mut self, camera: TraceCamera, settings: TraceSettings) {
         self.camera = camera;
         self.settings = settings;

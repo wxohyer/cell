@@ -148,6 +148,7 @@ pub struct StaticSceneView {
     shadow_status: DirectionalShadowStatus,
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
+    preview_display: super::PreviewDisplay,
     pub(super) scene_lights_enabled: bool,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
     preview_lights: Option<PreparedPreviewLights>,
@@ -237,6 +238,7 @@ impl StaticSceneView {
             shadow_status: DirectionalShadowStatus::Disabled,
             shadow: None,
             shading: ShadingSettings::default(),
+            preview_display: Default::default(),
             scene_lights_enabled: true,
             transient_lights: None,
             preview_lights: None,
@@ -340,6 +342,14 @@ impl StaticSceneView {
     }
     pub fn set_shading(&mut self, settings: ShadingSettings) {
         self.shading = settings;
+    }
+    pub fn set_preview_display(
+        &mut self,
+        display: super::PreviewDisplay,
+    ) -> Result<(), StaticRenderError> {
+        display.validate()?;
+        self.preview_display = display;
+        Ok(())
     }
     /// One frame's unpublished editor candidate; None restores the accepted renderer rig.
     pub fn set_transient_lights(
@@ -705,6 +715,20 @@ impl StaticSceneRenderer {
         if target.format() != wgpu::TextureFormat::Rgba8UnormSrgb {
             return Err(StaticRenderError::TargetFormat);
         }
+        if view.preview_display.content_size.is_some()
+            && (overlay.is_some()
+                || linear_overlay.is_some()
+                || environment.is_some_and(|v| v.grid))
+        {
+            return Err(StaticRenderError::Unsupported(
+                "fitted preview with editor/grid/effect overlay",
+            ));
+        }
+        if view.preview_display.background.is_some() && clear[3] != 0. {
+            return Err(StaticRenderError::Unsupported(
+                "display background requires transparent HDR clear",
+            ));
+        }
         let required = match view.shading.mode {
             ShadingMode::FlatColor => cell_3d::display::ResourceDemand::FLAT,
             ShadingMode::BaseColor => cell_3d::display::ResourceDemand {
@@ -719,7 +743,7 @@ impl StaticSceneRenderer {
             ));
         }
         camera.validate()?;
-        let camera_data = camera_uniform(
+        let mut camera_data = camera_uniform(
             camera,
             view.shading,
             if view.scene_lights_enabled {
@@ -730,6 +754,10 @@ impl StaticSceneRenderer {
             view.studio,
             view.preview_light_intensity,
         )?;
+        view.preview_display.validate()?;
+        let content_rect = view.preview_display.rect(target.size());
+        camera_data.display_background = view.preview_display.background_uniform();
+        camera_data.content_rect = content_rect.unwrap_or([0., 0., -1., -1.]);
         if !clear
             .iter()
             .all(|v| v.is_finite() && (0. ..=1.).contains(v))
@@ -1498,6 +1526,9 @@ impl StaticSceneRenderer {
                     });
                     match stage {
                         Stage::Background => {
+                            if let Some([x, y, width, height]) = content_rect {
+                                pass.set_viewport(x, y, width, height, 0., 1.);
+                            }
                             if let Some(pipeline) = &studio_background {
                                 pass.set_pipeline(&pipeline.0);
                                 pass.set_bind_group(0, &view.bind_group, &[]);
@@ -1515,6 +1546,9 @@ impl StaticSceneRenderer {
                             stats.environment_draw_calls += 1;
                         }
                         Stage::Opaque | Stage::Transparent => {
+                            if let Some([x, y, width, height]) = content_rect {
+                                pass.set_viewport(x, y, width, height, 0., 1.);
+                            }
                             pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
                             let range = if stage == Stage::Opaque {
                                 0..opaque_batches

@@ -455,6 +455,20 @@ struct PresentationMetadata {
     epoch: u32,
     debug_mode: u32,
     background_mode: u32,
+    camera: TraceCamera,
+    settings: TraceSettings,
+    host_view_tag: u64,
+}
+/// View that produced the GPU-completed front image. Hosts can render another
+/// backend with this pose while a newer interactive epoch is still sampling.
+#[derive(Clone, Copy, Debug)]
+pub struct PresentedView {
+    pub size: (u32, u32),
+    pub epoch: u32,
+    pub camera: TraceCamera,
+    pub settings: TraceSettings,
+    /// Host-defined transient source/material generation, never an author revision.
+    pub host_view_tag: u64,
 }
 struct PublicationReceipt {
     metadata: PresentationMetadata,
@@ -510,6 +524,7 @@ pub struct PathTracer {
     height: u32,
     epoch: u32,
     configuration: Option<(TraceCamera, TraceSettings)>,
+    host_view_tag: u64,
     uploaded: u64,
     upload_total: u64,
     pending_upload: Option<UploadReceipt>,
@@ -670,6 +685,7 @@ impl PathTracer {
             height,
             epoch: 1,
             configuration: None,
+            host_view_tag: 0,
             uploaded: 0,
             upload_total,
             pending_upload: None,
@@ -680,6 +696,12 @@ impl PathTracer {
     }
     pub fn epoch(&self) -> u32 {
         self.epoch
+    }
+    /// Opaque transient Host snapshot identity captured with each published sweep.
+    /// Call with a queued reset/material change; it never edits an existing front
+    /// and is neither an author revision nor a persistent resource identity.
+    pub fn set_host_view_tag(&mut self, tag: u64) {
+        self.host_view_tag = tag;
     }
     /// Reuses immutable scene buffers and pipelines. A smaller working image retains capacity.
     /// The previous completed front image stays visible until a new complete sweep is published.
@@ -725,6 +747,15 @@ impl PathTracer {
     }
     pub fn presentation_size(&self) -> Option<(u32, u32)> {
         self.presentation.map(|p| (p.width, p.height))
+    }
+    pub fn presented_view(&self) -> Option<PresentedView> {
+        self.presentation.map(|p| PresentedView {
+            size: (p.width, p.height),
+            epoch: p.epoch,
+            camera: p.camera,
+            settings: p.settings,
+            host_view_tag: p.host_view_tag,
+        })
     }
     pub fn publication_pending(&self) -> bool {
         self.pending_publication.is_some()
@@ -785,7 +816,7 @@ impl PathTracer {
         if self.pending_publication.is_some() {
             return Ok(false);
         }
-        let Some((_, settings)) = self.configuration else {
+        let Some((camera, settings)) = self.configuration else {
             return Ok(false);
         };
         if !pins.belongs_to(self.domain.budget()) {
@@ -825,6 +856,9 @@ impl PathTracer {
                 epoch: self.epoch,
                 debug_mode: settings.debug_mode,
                 background_mode: settings.background_mode,
+                camera,
+                settings,
+                host_view_tag: self.host_view_tag,
             },
             state,
             cancelled: false,
@@ -1048,6 +1082,9 @@ impl PathTracer {
         });
         let finished = end_pixel == total_pixels;
         if finished {
+            let (camera, settings) = self
+                .configuration
+                .ok_or("No current denoised view configuration")?;
             self.pending_publication = Some(PublicationReceipt {
                 metadata: PresentationMetadata {
                     width: image.width,
@@ -1055,6 +1092,9 @@ impl PathTracer {
                     epoch: image.epoch,
                     debug_mode: image.debug_mode,
                     background_mode: image.background_mode,
+                    camera,
+                    settings,
+                    host_view_tag: self.host_view_tag,
                 },
                 state,
                 cancelled: false,
@@ -1492,6 +1532,9 @@ impl PathTracer {
             epoch: 0,
             debug_mode: 0,
             background_mode: 0,
+            camera: TraceCamera::default(),
+            settings: TraceSettings::default(),
+            host_view_tag: 0,
         });
         let params = DisplayUniform {
             image: [

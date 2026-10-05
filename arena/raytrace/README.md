@@ -83,8 +83,8 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
 
 导入同时保留不可变规范资源、Model owner、一次生成的 ModelProjection 和已验证的
 primitive／完整 mip 缓存，供正式光栅接入；Trace 适配核对指纹并复用这些解码结果。
-Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分开。当前 Native 光栅／
-分屏模式尚未接线。canonical payload 默认最多384 MiB（blocks＋verified allocations），
+Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分开。Native 已接入
+光栅／光追／同镜头分屏，来源光栅准备失败时显示原因并保留光追。canonical payload 默认最多384 MiB（blocks＋verified allocations），
 另有128 MiB解码上限；payload统计独立于下文Host账本，不能作为整个作业峰值。
 Host已分别登记规范输出、原始TraceScene深副本、来源元数据与冻结输入的实际所有者。
 
@@ -217,3 +217,22 @@ PNG库、NPY小IO缓冲与驱动映射不属于上述数组计数。
 raw树和来源元数据／choices解析，typed glTF、ImportDraft与后续校验仍另计。
 拒绝会递归解析字符串的serde内部保留键（含转义拼写）。该上界依赖当前serde features
 与Rust BTree布局，升级时须重新核查。见[来源选项证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/choices-results.json)。
+
+
+### RT2c Native 光栅与同镜头分屏
+
+顶部模式选择复用现有设备与统一 ImageViewport 意图。光栅读取冻结的正式 Model／Material／
+Blob／geometry proof；内置对象与舞台用现有工厂生成临时资源，不修改来源或项目作品。
+外部 HDR IBL、原解析灯和预设灯都来自同一派生快照；没有隐藏的辅助光。光栅为直接灯光与
+IBL近似，矩形灯无面积阴影，自发光不产生间接照明，不能视为光追同画质。
+
+光栅单视图立即使用当前相机；分屏使用已发布光追帧的相机、裁剪、尺寸、背景／环境设置与
+材质快照。导航中的低分辨率图也保持同一画幅。Host snapshot tag 是临时显示标记，非作者
+Revision。两侧候选 target 绘制成功后同时注册；resize、上传 defer 与第二侧失败保留旧对图。
+双缓冲目标和所有实际 GPU 提交仍经共享设备预算、FramePins 与 Host 上传 pump。
+
+[Native 模式证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/native-modes-results.json)
+分别记录 CPU 所有权／控件回归、正式光栅相机／画幅的实际 Metal 像素测试、8 舞台与8灯组的
+无窗口 RasterHost 运行，以及 wasm 编译。桌面锁屏阻止本轮 GUI 实际交互与视觉验收；
+无窗口像素不能替代该验收。临时 RasterSource 子件已独立登记 CPU owner，正式 renderer
+内部 packing／动态 encode scratch 仍不属于 Host CPU 账本，不能宣称全作业内存受限。

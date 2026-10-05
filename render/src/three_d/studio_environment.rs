@@ -40,6 +40,26 @@ impl std::fmt::Debug for PreparedEnvironment {
     }
 }
 impl PreparedEnvironment {
+    /// Fixed profile output and Arc header, before any cube allocation. Source
+    /// RGB remains borrowed; convolution has no input-sized temporary arrays.
+    pub fn managed_peak_bytes() -> usize {
+        std::mem::size_of::<Self>()
+            + 2 * std::mem::size_of::<usize>()
+            + LEVELS as usize * std::mem::size_of::<Vec<u16>>()
+            + IMAGE_BYTES as usize
+    }
+    /// Direct Rust value/vector capacities, excluding Arc and allocator headers.
+    pub fn retained_layout_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.images.radiance.capacity() * std::mem::size_of::<Vec<u16>>()
+            + self
+                .images
+                .radiance
+                .iter()
+                .map(|v| v.capacity() * 2)
+                .sum::<usize>()
+            + self.images.diffuse.capacity() * 2
+    }
     /// Cancellation is checked before allocation, while validating/hashing, and at every cube row.
     /// Source remains borrowed; only packed output is retained. A failed candidate is discarded.
     pub fn prepare(

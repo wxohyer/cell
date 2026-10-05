@@ -60,6 +60,9 @@ pub struct LoadedScene {
     pub source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
     pub frozen_model: Option<Arc<FrozenModel>>,
     pub canonical: Option<Arc<adapters::CanonicalPreview>>,
+    /// Independent backend capability. Unsupported raster preparation does not
+    /// discard an otherwise valid trace snapshot.
+    pub raster: Result<Arc<crate::raster_source::RasterPreview>, String>,
 }
 
 /// Run on a CPU worker, never synchronously from a UI callback. The caller must
@@ -201,6 +204,14 @@ pub fn load_with_scene_choices(
     drop(reservation);
     let prepared = crate::cpu_prepare::prepare_with_budget(&scene, budget, cancelled)?;
     check_cancel(cancelled)?;
+    let raster = crate::raster_source::prepare(
+        &scene,
+        base.meshes.len(),
+        canonical.clone(),
+        budget,
+        cancelled,
+    );
+    check_cancel(cancelled)?;
     Ok(LoadedScene {
         base,
         scene,
@@ -211,6 +222,7 @@ pub fn load_with_scene_choices(
         source_views,
         frozen_model,
         canonical,
+        raster,
     })
 }
 

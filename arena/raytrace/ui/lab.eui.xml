@@ -335,18 +335,35 @@
   </Right>
   <Center>
     <DockPanel class="viewport-dock" padding="0">
-      <Top size="26" min-size="0">
+      <Top size="32" min-size="0">
         <Frame class="viewport-header">
-          <Label class="viewport-caption" bind="lab.scene" />
+          <HBox spacing="6">
+            <Label class="viewport-caption" bind="lab.scene" slot-grow="1" />
+            <Select id="render-mode" class="render-mode" value="trace">
+              <Option value="raster" label="光栅" />
+              <Option value="trace" label="光追" />
+              <Option value="split" label="同镜头分屏" />
+            </Select>
+          </HBox>
         </Frame>
       </Top>
-      <Bottom size="26" min-size="0">
+      <Bottom size="42" min-size="0">
         <Frame class="viewport-footer">
-          <Label class="navigation-hint" text="左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样" />
+          <VBox>
+            <Label class="navigation-hint" bind="lab.render-state" />
+            <Label class="navigation-hint" text="左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样" />
+          </VBox>
         </Frame>
       </Bottom>
       <Center>
-        <ImageViewport id="viewport" alt="光追场景预览：左键旋转、右键平移、滚轮缩放" />
+        <HBox spacing="1">
+          <Visibility id="raster-pane" state="collapsed" slot-grow="1">
+            <ImageViewport id="raster-viewport" alt="左侧光栅预览：直接灯光与IBL近似；左键旋转、右键平移、滚轮缩放" />
+          </Visibility>
+          <Visibility id="trace-pane" state="visible" slot-grow="1">
+            <ImageViewport id="viewport" alt="右侧光追预览：左键旋转、右键平移、滚轮缩放" />
+          </Visibility>
+        </HBox>
       </Center>
     </DockPanel>
   </Center>

@@ -179,6 +179,7 @@ fn no_surface_cancel_pause_resize_and_late_readback() {
         .shared(GpuWorkScheduler::default)
         .register(GpuWorkPriority::Background);
     let mut job = job(domain.clone(), 2);
+    job.tracer.set_host_view_tag(17);
     job.paused = true;
     for _ in 0..3 {
         tick(&mut job, &admission);
@@ -187,6 +188,10 @@ fn no_surface_cancel_pause_resize_and_late_readback() {
     job.paused = false;
     until(&mut job, &admission, RenderJob::is_complete);
     let old_epoch = job.image.as_ref().unwrap().epoch;
+    let previous_view = job.tracer.presented_view().unwrap();
+    assert_eq!(previous_view.camera.position, job.camera.position);
+    assert_eq!(previous_view.settings, job.settings);
+    assert_eq!(previous_view.host_view_tag, 17);
     let serial = job.snapshot_serial;
     job.snapshot();
     tick(&mut job, &admission);
@@ -194,11 +199,22 @@ fn no_surface_cancel_pause_resize_and_late_readback() {
     let mut camera = job.camera;
     camera.position[0] += 0.25;
     job.set_view(camera, job.settings, (48, 24));
+    job.tracer.set_host_view_tag(18);
+    assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 17);
+    assert_eq!(
+        job.tracer.presented_view().unwrap().camera.position,
+        previous_view.camera.position
+    );
     until(&mut job, &admission, RenderJob::is_complete);
     let image = job.image.as_ref().unwrap();
     assert_eq!((image.width, image.height), (48, 24));
     assert_ne!(image.epoch, old_epoch);
     assert_eq!(image.min_spp(), 2);
+    let presented = job.tracer.presented_view().unwrap();
+    assert_eq!(presented.camera.position, camera.position);
+    assert_eq!(presented.size, (48, 24));
+    assert_eq!(presented.host_view_tag, 18);
+    assert_ne!(presented.epoch, previous_view.epoch);
     // Old-view readback retired without publication; only the new first/final snapshots count.
     assert_eq!(job.snapshot_serial, serial + 2);
     job.reset(job.camera, job.settings);

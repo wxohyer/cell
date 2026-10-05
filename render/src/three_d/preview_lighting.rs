@@ -30,11 +30,24 @@ struct PunctualPreview {
 
 /// At most 96 packed lights, using the existing camera ABI. Each rectangle occupies 16 slots.
 /// This quadrature has no area-light shadows; no author identity or document is created.
+/// Immutable allocation owner. Hosts may register this Arc independently;
+/// view clones retain the same payload after an outer source snapshot is gone.
+#[derive(Debug)]
+pub struct PreviewLightPayload {
+    lights: Vec<PunctualPreview>,
+}
+impl PreviewLightPayload {
+    /// Direct Rust payload, excluding its Arc header and allocator bookkeeping.
+    pub fn retained_layout_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.lights.capacity() * std::mem::size_of::<PunctualPreview>()
+    }
+}
 #[derive(Clone, Debug)]
-pub struct PreparedPreviewLights(Arc<[PunctualPreview]>);
+pub struct PreparedPreviewLights(Arc<PreviewLightPayload>);
 impl PreparedPreviewLights {
-    pub fn prepare(lights: &[PreviewLight]) -> Result<Self, StaticRenderError> {
-        let count = lights.iter().try_fold(0usize, |n, light| {
+    fn packed_count(lights: &[PreviewLight]) -> Result<usize, StaticRenderError> {
+        lights.iter().try_fold(0usize, |n, light| {
             n.checked_add(if matches!(light, PreviewLight::Rectangle { .. }) {
                 16
             } else {
@@ -42,7 +55,19 @@ impl PreparedPreviewLights {
             })
             .filter(|v| *v <= MAX_RENDER_LIGHTS)
             .ok_or(StaticRenderError::Budget("preview lights"))
-        })?;
+        })
+    }
+    /// Before allocation; includes the opaque payload, requested Vec and Arc header.
+    pub fn managed_peak_bytes(lights: &[PreviewLight]) -> Result<usize, StaticRenderError> {
+        Ok(std::mem::size_of::<PreviewLightPayload>()
+            + 2 * std::mem::size_of::<usize>()
+            + Self::packed_count(lights)? * std::mem::size_of::<PunctualPreview>())
+    }
+    pub fn allocation_owner(&self) -> Arc<PreviewLightPayload> {
+        self.0.clone()
+    }
+    pub fn prepare(lights: &[PreviewLight]) -> Result<Self, StaticRenderError> {
+        let count = Self::packed_count(lights)?;
         let mut packed = Vec::with_capacity(count);
         for light in lights {
             match light {
@@ -114,10 +139,10 @@ impl PreparedPreviewLights {
                 }
             }
         }
-        Ok(Self(packed.into()))
+        Ok(Self(Arc::new(PreviewLightPayload { lights: packed })))
     }
     pub fn packed_light_count(&self) -> usize {
-        self.0.len()
+        self.0.lights.len()
     }
 }
 
@@ -136,7 +161,7 @@ impl<'a> LightSlice<'a> {
     pub fn len(self) -> usize {
         match self {
             Self::Author(v) => v.len(),
-            Self::Preview(v) => v.0.len(),
+            Self::Preview(v) => v.0.lights.len(),
         }
     }
     pub fn iter(self) -> impl Iterator<Item = LightRef<'a>> {
@@ -147,8 +172,8 @@ impl<'a> LightSlice<'a> {
                 id: Some(&v[i].id),
             },
             Self::Preview(v) => LightRef {
-                light: &v.0[i].light,
-                world: &v.0[i].world,
+                light: &v.0.lights[i].light,
+                world: &v.0.lights[i].world,
                 id: None,
             },
         })
@@ -169,6 +194,11 @@ mod tests {
     #[test]
     fn rectangle_retains_energy_orientation_and_shear_without_identity() {
         let prepared = PreparedPreviewLights::prepare(&[rectangle()]).unwrap();
+        let owner = prepared.allocation_owner();
+        assert_eq!(
+            owner.retained_layout_bytes() + 2 * std::mem::size_of::<usize>(),
+            PreparedPreviewLights::managed_peak_bytes(&[rectangle()]).unwrap()
+        );
         assert_eq!(prepared.packed_light_count(), 16);
         let lights: Vec<_> = LightSlice::Preview(&prepared).iter().collect();
         assert_eq!(lights[0].world.columns()[3], [4.375, 5.375, 6.]);

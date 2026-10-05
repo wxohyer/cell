@@ -86,3 +86,16 @@ binding限制保留。估算不是所有camera/PBR/transform的完整验证，�
 旧候选、canonical proof、编码／解码工作集、递归栈、allocator bookkeeping、GPU或RSS。
 Host必须先为扫描预留至多384KiB（当前64位对象上限），再把准备peak和已有来源／
 快照统一准入；当前Arena尚未完成此整作业账本。升级Rust需复核BTree节点512字节上界。
+
+
+## 完整帧与同镜头比较
+
+`PathTracer::presented_view()`只报告已经成功提交并完成发布的 front：camera、settings、
+source尺寸、epoch 和可选 Host snapshot tag。工作视图改变时该元数据保持原样，下一整帧
+发布后再更新。tag由上层随临时材质／来源更新设置，不是 Project Revision。
+
+上层光栅比较器用该快照构造 `CameraSnapshot`，保持 rebased origin、原始裁剪与投影；
+`StaticSceneView::set_preview_display`可指定内容画幅和透明／单色背景，display margin
+与光追 resolve 一致，默认配置保持现有调用方行为。调用方先绘制未注册的 external image
+候选，再用 `ExternalImageRegistry::register_pair`原子替换双视图。候选受真实设备预算约束；
+注册容量仅描述已注册图，失败时两项注册及其像素保持旧值。

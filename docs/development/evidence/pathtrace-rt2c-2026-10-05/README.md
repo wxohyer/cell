@@ -151,3 +151,37 @@ ledger、stack、SDK、PNG内部、NPY小IO缓冲和GPU／驱动／RSS；整体H
 formal Meter只覆盖部分缓冲，不能据其256MiB声明真实峰值。typed glTF、ImportDraft、
 序列化／验证／遍历／指纹scratch继续核算，Widget显示文本和第三方库内部排除。
 没有新GUI／浏览器运行、allocator峰值或RSS结论；Rust／serde feature升级须复核公式。
+
+
+## Native光栅与同镜头分屏
+
+基线 `3fed7291`。Native 模式已接入正式 `StaticSceneRenderer`，共用 EUI DeviceResources，
+不创建第二台设备。worker 的 RasterSource 使用真实临时 Model／Material／Blob、geometry
+proof与实例world；来源规范 Model 与派生舞台独立，HDR／灯组payload共享，temporary material
+variant只替换材质版本和draw引用，不复制geometry。相机由已发布Trace camera snapshot构造，
+原点、裁剪、尺寸与背景保持相同；Raster单视图使用当前相机，Split使用已发布材料快照。
+
+候选 targets 不改变注册表；两側完整encode成功后一次 `register_pair`。新增真实GPU回归
+验证 detached candidate、joint grow/shrink、第二项容量失败和重复ID均不破坏旧pair；metadata
+回归验证旧相机／host tag保留至新整帧发布。模式Select通过现有SelectionChanged动作接线，
+新增CPU回归直接走该入口，另验证无Sphere的材质动作不递增generation。
+
+[原始命令／结果](native-modes-results.json)记录66项CPU、8项external image、13项material
+preview、7项Core Job、1项shader，以及实际无窗口RasterHost的16个组合案例。
+[固定seed三例](native-modes-equivalence.json)的PNG／beauty／albedo／normal共12个文件
+逐字节与上段结果相同。Native构建、default feature与两项wasm编译通过；单次耗时不作性能结论。
+
+![Native无窗口RasterHost像素，原图64x64，最近邻放大](native-raster-contact.png)
+
+图中每个舞台使用覆盖完整bounds的斜向镜头，8个灯组使用同一镜头和几何，像素均非空。
+8灯组结果各不相同；舞台的几何正确性仍依据CPU实例／Model／Blob／proof验证，不能只由
+不同镜头下的像素差证明。上述生成物不是工作台截图或用户默认近景的视觉验收。
+
+本轮macOS锁屏阻止实际GUI操作，已请求手动解锁；未绕过锁屏。GUI／分屏交互仍待验收。
+CPU keeper账本覆盖RasterSource子件与临时variant，但正式renderer packing／dynamic scratch
+仍未接入Host CPU账本，不能宣称整作业内存受限。矩形灯光栅无面积阴影；自发光无间接照明。
+
+第一次root GPU组合命令的两个套件通过，但job可执行文件被NoSpace后的rust-objcopy损坏，
+运行返回Permission denied；只迁移本轮生成的测试产物，重链接后7项通过。初始GPU fixture
+因API编译差异失败并修正；正面近景下arch/corner背景相同导致原过强断言失败，改为完整
+舞台镜头，灯组保留同镜头且验证8个唯一输出。所有这些原始失败保留在结果JSON内。

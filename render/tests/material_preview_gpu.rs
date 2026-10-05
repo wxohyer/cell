@@ -413,9 +413,11 @@ async fn read_pixels_with_camera(
     renderer
         .encode(view, &mut encoder, output, camera, clear)
         .unwrap();
+    let (width, height) = output.size();
+    let row_bytes = (width * 4).div_ceil(256) * 256;
     let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("material-preview RGBA readback"),
-        size: u64::from(EDGE * EDGE * 4),
+        size: u64::from(row_bytes * height),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -430,19 +432,20 @@ async fn read_pixels_with_camera(
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(EDGE * 4),
-                rows_per_image: Some(EDGE),
+                bytes_per_row: Some(row_bytes),
+                rows_per_image: Some(height),
             },
         },
         wgpu::Extent3d {
-            width: EDGE,
-            height: EDGE,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
     );
     let mut pins = ctx.device_resources().new_frame().unwrap();
     renderer.pin_frame(&mut pins).unwrap();
     view.pin_frame(&mut pins).unwrap();
+    output.pin_frame(&mut pins).unwrap();
     ctx.device_resources()
         .submit_tracked(encoder.finish(), pins)
         .unwrap();
@@ -463,11 +466,16 @@ async fn read_pixels_with_camera(
         .await
         .expect("GPU map callback dropped")
         .expect("GPU map failed");
-    let rgba = buffer
-        .slice(..)
-        .get_mapped_range()
-        .expect("GPU readback range must be mapped")
-        .to_vec();
+    let rgba = {
+        let mapped = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped");
+        mapped
+            .chunks_exact(row_bytes as usize)
+            .flat_map(|row| row[..width as usize * 4].iter().copied())
+            .collect::<Vec<_>>()
+    };
     buffer.unmap();
     if clear[3] == 1. {
         assert!(
@@ -1686,6 +1694,73 @@ fn identity_free_preview_rig_uses_area_orientation_and_restores_accepted_lights_
     pollster::block_on(
         identity_free_preview_rig_uses_area_orientation_and_restores_accepted_lights(),
     );
+}
+
+async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    let fixture = Fixture::new();
+    renderer
+        .update_model(&fixture.projection, &fixture.source)
+        .unwrap();
+    let output = UiMeshRenderer::new_with_format(&ctx, FORMAT)
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), 64, 96, FORMAT)
+        .unwrap();
+    view.set_preview_display(PreviewDisplay {
+        content_size: Some((256, 256)),
+        background: Some(PreviewBackground::Transparent),
+    })
+    .unwrap();
+    let transparent =
+        read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4]).await;
+    let pixel =
+        |data: &[u8], x: usize, y: usize| data[(y * 64 + x) * 4..(y * 64 + x + 1) * 4].to_vec();
+    assert_eq!(pixel(&transparent, 0, 0)[3], 255, "fitted margin is opaque");
+    assert_eq!(
+        pixel(&transparent, 0, 16),
+        [0, 0, 0, 0],
+        "empty transparent content"
+    );
+    assert_eq!(
+        pixel(&transparent, 32, 48)[3],
+        255,
+        "triangle still covers the centered fitted view"
+    );
+    view.set_preview_display(PreviewDisplay {
+        content_size: Some((256, 256)),
+        background: Some(PreviewBackground::Opaque([1.; 3])),
+    })
+    .unwrap();
+    let white =
+        read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4]).await;
+    assert_eq!(pixel(&white, 0, 16), [255; 4]);
+    assert_eq!(
+        pixel(&white, 0, 0),
+        pixel(&transparent, 0, 0),
+        "margin is independent of content background"
+    );
+    assert_eq!(pixel(&white, 32, 48), pixel(&transparent, 32, 48));
+    assert!(white.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(
+        view.set_preview_display(PreviewDisplay {
+            content_size: Some((0, 256)),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert_eq!(
+        read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4]).await,
+        white
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fitted_preview_preserves_camera_aspect_and_display_background_coverage_native() {
+    pollster::block_on(fitted_preview_preserves_camera_aspect_and_display_background_coverage());
 }
 
 #[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]

@@ -44,6 +44,8 @@ pub(super) struct CameraUniform {
     forward: [f32; 4],
     settings: [f32; 4],
     studio: [f32; 4],
+    pub(super) display_background: [f32; 4],
+    pub(super) content_rect: [f32; 4],
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
 pub(super) const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
@@ -85,6 +87,8 @@ pub(super) fn camera_uniform(
     let mut result = CameraUniform {
         matrix: camera.view_projection,
         inverse: inverse.to_cols_array_2d(),
+        display_background: [0., 0., 0., -1.],
+        content_rect: [0., 0., -1., -1.],
         eye,
         forward: [
             camera.forward[0] as f32,

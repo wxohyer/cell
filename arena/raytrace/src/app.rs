@@ -1,4 +1,5 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod raster_controls;
 mod recipe_controls;
 mod source_views;
 
@@ -85,6 +86,13 @@ fn denoise_worker() -> mpsc::SyncSender<DenoiseRequest> {
 pub struct RaytraceApp {
     ui: DeclarativeUi,
     viewport: WidgetId,
+    raster_viewport: WidgetId,
+    render_mode: raster_controls::RenderMode,
+    raster_host: Option<crate::raster::RasterHost>,
+    material_generation: u64,
+    comparison_source: Option<(u64, Arc<crate::raster_source::RasterPreview>)>,
+    raster_back: Option<Arc<render::ui::external_image::ExternalImageTarget>>,
+    trace_back: Option<Arc<render::ui::external_image::ExternalImageTarget>>,
     pending_ui: bool,
     catalog: AssetCatalog,
     applied_choices: Option<AppliedChoices>,
@@ -106,6 +114,8 @@ pub struct RaytraceApp {
     selected_camera: String,
     frozen_model: Option<Arc<crate::loader::FrozenModel>>,
     canonical: Option<Arc<crate::adapters::CanonicalPreview>>,
+    raster_preview: Option<Arc<crate::raster_source::RasterPreview>>,
+    raster_error: Option<String>,
     pending_model: Option<Arc<crate::loader::FrozenModel>>,
     requested_model: Option<ModelSource>,
     next_source: Option<LoadRequest>,
@@ -512,6 +522,19 @@ impl RaytraceApp {
                         self.source_views = loaded.source_views;
                         self.frozen_model = loaded.frozen_model;
                         self.canonical = loaded.canonical;
+                        self.comparison_source = None;
+                        match loaded.raster {
+                            Ok(preview) => {
+                                self.raster_preview = Some(preview);
+                                self.raster_error = None;
+                            }
+                            Err(error) => {
+                                self.raster_preview = None;
+                                self.raster_error = Some(error);
+                                self.render_mode = raster_controls::RenderMode::Trace;
+                                self.sync_render_mode();
+                            }
+                        }
                         self.pending_model = None;
                         self.requested_model = None;
                         if let Some(views) = &self.source_views {
@@ -579,6 +602,7 @@ impl RaytraceApp {
                             self.material_controls_dirty = false;
                         }
                         self.job = None;
+                        self.material_generation = self.material_generation.saturating_add(1);
                         self.last_navigation = None;
                         self.started = Instant::now();
                         self.paused = false;
@@ -735,11 +759,15 @@ impl RaytraceApp {
                 ) {
                     Ok(mut j) => {
                         j.settings = settings;
+                        j.tracer.set_host_view_tag(self.material_generation);
                         j.paused = self.paused;
                         j.tile_pixels = self.frame_budget;
                         j.set_waker(self.wake.clone());
                         if !self.material_overrides.is_empty() {
-                            if let Err(e) = j.set_material_factors(&self.material_overrides) {
+                            if let Err(e) = j.set_material_factors_tagged(
+                                &self.material_overrides,
+                                self.material_generation,
+                            ) {
                                 self.status(e);
                             }
                         }
@@ -819,6 +847,7 @@ impl RaytraceApp {
             self.export_requested = None;
             self.status(format!("渲染停止：{invalid} 个无效样本"));
         }
+        self.sync_comparison_source();
         self.pump_denoise();
         if self.export_requested.is_some_and(|(generation, serial)| {
             generation == self.generation
@@ -1017,6 +1046,7 @@ impl RaytraceApp {
     }
     fn adjust(&mut self, action: &UiAction) {
         let control = [
+            "render-mode",
             "model",
             "environment-map",
             "stage",
@@ -1093,6 +1123,10 @@ impl RaytraceApp {
                 return;
             }
             match control {
+                Some("render-mode") => {
+                    self.set_render_mode(v);
+                    return;
+                }
                 Some("model") => {
                     self.selected_model = v.clone();
                     self.selected_scene = None;
@@ -1263,8 +1297,12 @@ impl RaytraceApp {
                     if self.material_overrides.is_empty() {
                         return;
                     }
+                    self.material_generation = self.material_generation.saturating_add(1);
                     if let Some(j) = &mut self.job {
-                        if let Err(e) = j.set_material_factors(&self.material_overrides) {
+                        if let Err(e) = j.set_material_factors_tagged(
+                            &self.material_overrides,
+                            self.material_generation,
+                        ) {
                             self.status(e);
                             return;
                         }
@@ -1343,6 +1381,7 @@ impl RaytraceApp {
         )
         .expect("Raytrace UI");
         let viewport = ui.output().id("viewport").expect("viewport");
+        let raster_viewport = ui.output().id("raster-viewport").expect("raster viewport");
         let selected_model = catalog
             .models
             .iter()
@@ -1358,6 +1397,13 @@ impl RaytraceApp {
         let mut app = Self {
             ui,
             viewport,
+            raster_viewport,
+            render_mode: raster_controls::RenderMode::Trace,
+            raster_host: None,
+            material_generation: 0,
+            comparison_source: None,
+            raster_back: None,
+            trace_back: None,
             pending_ui: true,
             catalog,
             applied_choices: None,
@@ -1383,6 +1429,8 @@ impl RaytraceApp {
             selected_camera: "fit".into(),
             frozen_model: None,
             canonical: None,
+            raster_preview: None,
+            raster_error: None,
             pending_model: None,
             requested_model: None,
             next_source: None,
@@ -1420,6 +1468,7 @@ impl RaytraceApp {
         app.populate_catalog();
         app.select("samples", None, &app.target_spp.to_string());
         app.sync_view_controls();
+        app.sync_render_mode();
         app
     }
 }
@@ -1459,7 +1508,9 @@ impl EuiApplication for RaytraceApp {
     }
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         for action in &frame.actions {
-            if let Some(view) = ImageViewportAction::from_ui(action, self.viewport) {
+            if let Some(view) = ImageViewportAction::from_ui(action, self.viewport)
+                .or_else(|| ImageViewportAction::from_ui(action, self.raster_viewport))
+            {
                 self.navigate(view.intent());
                 continue;
             }
@@ -1494,6 +1545,10 @@ impl EuiApplication for RaytraceApp {
         self.pending_ui
             || self.loading.is_some()
             || self.last_navigation.is_some()
+            || self
+                .raster_host
+                .as_ref()
+                .is_some_and(crate::raster::RasterHost::pending)
             || (!self.fatal
                 && self
                     .job
@@ -1511,56 +1566,32 @@ impl EuiApplication for RaytraceApp {
             self.export_requested = None;
             self.fatal = false;
         }
+        if self
+            .domain
+            .as_ref()
+            .is_some_and(|old| !Arc::ptr_eq(old, frame.context.device_resources()))
+        {
+            self.raster_back = None;
+            self.trace_back = None;
+        }
         self.domain = Some(frame.context.device_resources().clone());
+        if self
+            .raster_host
+            .as_ref()
+            .is_some_and(|host| !host.belongs_to(frame.context.device_resources()))
+        {
+            self.raster_host = None;
+        }
         self.pump();
         if self.fatal {
             return;
         }
-        let image = self.runtime().scene().with_widget(self.viewport, |w| {
-            (
-                w.as_any()
-                    .downcast_ref::<ImageViewport>()
-                    .unwrap()
-                    .image_id(),
-                w.bounds().size(),
-            )
-        });
-        if let (Some((image, size)), Some(job)) = (image, &mut self.job) {
-            // Keep the existing external image during reset/upload until a whole new frame is ready.
-            if !job.tracer.has_presentation() {
-                return;
-            }
-            let scale = frame.scale_factor.min(2048. / size.x.max(size.y).max(1.));
-            let output_size = (
-                (size.x * scale).round().max(1.) as u32,
-                (size.y * scale).round().max(1.) as u32,
-            );
-            let target = match frame.images.get(image) {
-                Some(t) if t.size() == output_size => Ok(t.clone()),
-                _ => frame.images.create_target(
-                    image,
-                    output_size.0,
-                    output_size.1,
-                    wgpu::TextureFormat::Rgba8UnormSrgb,
-                ),
-            };
-            let result = target.map_err(|e| e.to_string()).and_then(|t| {
-                t.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-                job.tracer.encode_resolve(
-                    frame.encoder,
-                    frame.pins,
-                    frame.resources,
-                    t.view(),
-                    t.format(),
-                    output_size,
-                    self.exposure,
-                )
-            });
-            if let Err(e) = result {
-                self.fatal = true;
-                self.status(format!("预览失败：{e}"));
-            }
-        }
+        self.encode_previews(frame);
+    }
+}
+impl RaytraceApp {
+    fn encode_trace_preview(&mut self, frame: &mut UiGpuFrame<'_>) -> Result<(), String> {
+        self.encode_trace_candidate(frame)
     }
 }
 impl Drop for RaytraceApp {

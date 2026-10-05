@@ -61,3 +61,22 @@ Host可冻结 `CameraSnapshot`，以同一TraceCamera、rebased bounds、f64 ori
 透视／正交与near/far的主可见性。coverage边界允许AA差异，不宣称RGB等价或浏览器运行。
 
 实际正交覆盖率及近／远裁剪由 [GPU Job 回归](../tests/pathtrace_job.rs) 检查。
+
+## CPU准备布局预算
+
+`prepare::estimate_preparation[_with_cancel]`在大型输出分配前扫描冻结输入，返回
+`PreparationEstimate`。它复用严格零面积判定，保持“已有filtered面＋本mesh raw面”
+上限；共享mesh只建一份BLAS，发光面按每个emissive实例计数。纹理按(image、sRGB用途)
+去重，黑色／关闭环境仍计入其texel和CDF数组。
+
+输出Vec一次可失败精确预留，不依赖push扩容或TLAS collect的原分配复用。
+`retained_bytes`包含typed/packed records双份和字符串余量；`scratch_bytes`包含
+mesh ranges、锁定Rust BTree节点保守上界、light weights，以及最大BLAS/TLAS/HDR临时数组。
+`managed_peak_bytes`还覆盖先完成的有界计数扫描，扫描临时Vec不会留在准备阶段。
+`PreparedScene::retained_cpu_bytes()`按实际capacity报告保留布局字节。
+
+512MiB准入现在包含输出capacity及元数据，不再只比较数组len。128MiB单storage
+binding限制保留。估算不是所有camera/PBR/transform的完整验证，也不包含借用源输入、
+旧候选、canonical proof、编码／解码工作集、递归栈、allocator bookkeeping、GPU或RSS。
+Host必须先为扫描预留至多384KiB（当前64位对象上限），再把准备peak和已有来源／
+快照统一准入；当前Arena尚未完成此整作业账本。升级Rust需复核BTree节点512字节上界。

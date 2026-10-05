@@ -69,3 +69,113 @@ fn cancellation_does_not_prepare_or_modify_the_source() {
     assert_eq!(source.meshes[0].geometry.positions, positions);
     assert_eq!(source.instances.len(), 1);
 }
+
+#[test]
+fn forecast_covers_capacities_and_counts_shared_geometry_and_emissive_instances() {
+    let mut scene = triangle_scene();
+    scene.name = "容量预算".into();
+    scene.diagnostics = vec!["已有来源诊断".into(); 7];
+    scene.meshes[0].geometry.indices = vec![vec![0, 1, 2]; 9].concat();
+    scene.materials[0].emissive = [1.; 3];
+    scene.materials[0].double_sided = true;
+    scene.instances.extend(vec![scene.instances[0].clone(); 4]);
+    let forecast = prepare::estimate_preparation(&scene).unwrap();
+    let result = prepare::prepare(&scene).unwrap();
+    assert_eq!(forecast.triangles, 9);
+    assert_eq!(forecast.instances, 5);
+    assert_eq!(forecast.lights, 45); // Two-sided emission does not duplicate faces.
+    assert_eq!(forecast.bvh_nodes, 8); // B(9)=5, B(5)=3.
+    assert_eq!(forecast.record_bytes, 8 * 48 + 5 * 160 + 320 + 45 * 80);
+    assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
+    assert_eq!(
+        forecast.managed_peak_bytes,
+        forecast.retained_bytes + forecast.scratch_bytes
+    );
+}
+
+#[test]
+fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage() {
+    let mut scene = triangle_scene();
+    scene.textures.push(TraceTexture {
+        width: 2,
+        height: 1,
+        rgba8: vec![128; 8],
+    });
+    let binding = TraceTextureBinding {
+        texture: 0,
+        uv_set: 0,
+        transform: cell_3d::asset::TextureTransform {
+            offset: [0.; 2],
+            scale: [1.; 2],
+            rotation: 0.,
+        },
+        sampler: cell_3d::asset::Sampler {
+            wrap_u: cell_3d::asset::WrapMode::Repeat,
+            wrap_v: cell_3d::asset::WrapMode::Repeat,
+            min: cell_3d::asset::FilterMode::Nearest,
+            mag: cell_3d::asset::FilterMode::Linear,
+            mip: None,
+        },
+    };
+    scene.materials[0].maps[0] = Some(binding.clone());
+    scene.materials[0].maps[1] = Some(binding.clone());
+    scene.materials[0].maps[3] = Some(binding);
+    scene.meshes[0].geometry.texcoords = vec![vec![[0.; 2]; 3]];
+    scene.environment = TraceEnvironment {
+        width: 7,
+        height: 3,
+        pixels: vec![[0.; 3]; 21],
+        intensity: 0.,
+        rotation: 0.,
+    };
+    let forecast = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(forecast.texture_variants, 2);
+    assert_eq!(forecast.texels, 2 * 2 + 21);
+    let result = prepare::prepare(&scene).unwrap();
+    assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
+}
+
+#[test]
+fn forecast_preserves_filtered_triangle_admission_and_checks_resource_limits() {
+    let mut scene = triangle_scene();
+    // The first mesh has 200k raw faces but only one traceable face. A global
+    // raw-face sum would incorrectly reject the second mesh.
+    scene.meshes[0].geometry.indices.resize(600_000, 0);
+    scene.meshes.push(triangle_scene().meshes.remove(0));
+    let forecast = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(forecast.triangles, 2);
+    let result = prepare::prepare(&scene).unwrap();
+    assert_eq!(result.triangle_count(), 2);
+    assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
+    scene.meshes[0].geometry.indices.push(0);
+    assert!(prepare::estimate_preparation(&scene).is_err());
+    let mut scene = triangle_scene();
+    scene.materials[0].emissive = [1.; 3];
+    scene.meshes[0].geometry.indices = vec![vec![0, 1, 2]; 4].concat();
+    scene.instances.resize(65_536, scene.instances[0].clone());
+    assert!(
+        prepare::estimate_preparation(&scene)
+            .unwrap_err()
+            .contains("emissive")
+    );
+}
+
+#[test]
+fn forecast_cancellation_and_bad_references_are_errors_without_source_mutation() {
+    use std::cell::Cell;
+    let source = triangle_scene();
+    let calls = Cell::new(0);
+    let cancelled = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 2
+    };
+    assert!(prepare::estimate_preparation_with_cancel(&source, &cancelled).is_err());
+    assert_eq!(source.meshes[0].geometry.indices, [0, 1, 2]);
+    let mut bad = source.clone();
+    bad.meshes[0].geometry.indices[2] = u32::MAX;
+    assert!(prepare::estimate_preparation(&bad).is_err());
+    let mut bad = source;
+    bad.environment.width = u32::MAX;
+    bad.environment.height = u32::MAX;
+    assert!(prepare::estimate_preparation(&bad).is_err());
+}

@@ -1,6 +1,8 @@
 //! Bounded CPU validation, BLAS/TLAS construction and explicit GPU wire layouts.
 use super::input::*;
 use bytemuck::{Pod, Zeroable};
+mod memory;
+pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -97,6 +99,11 @@ pub struct PreparedScene {
 }
 
 impl PreparedScene {
+    /// Managed CPU layout bytes, including spare Vec/String capacity and both GPU record copies.
+    /// Excludes allocator bookkeeping, stacks, source data and GPU residency.
+    pub fn retained_cpu_bytes(&self) -> TraceResult<usize> {
+        memory::retained_bytes(self)
+    }
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -159,6 +166,8 @@ pub fn prepare_with_cancel(
         }
     };
     check()?;
+    let estimate = estimate_preparation_with_cancel(scene, cancelled)?;
+    check()?;
     if scene.meshes.is_empty() || scene.instances.is_empty() || scene.materials.is_empty() {
         return Err("scene requires geometry, instances and materials".into());
     }
@@ -186,14 +195,14 @@ pub fn prepare_with_cancel(
     }
     let mut out = PreparedScene {
         name: scene.name.clone(),
-        triangles: vec![],
-        nodes: vec![],
-        instances: vec![],
-        materials: vec![],
-        lights: vec![],
-        records: vec![],
+        triangles: memory::reserved(estimate.triangles)?,
+        nodes: memory::reserved(estimate.bvh_nodes)?,
+        instances: memory::reserved(estimate.instances)?,
+        materials: memory::reserved(estimate.materials)?,
+        lights: memory::reserved(estimate.lights)?,
+        records: memory::reserved(estimate.record_bytes / 16)?,
         record_offsets: [0; 4],
-        texels: vec![],
+        texels: memory::reserved(estimate.texels)?,
         tlas_root: 0,
         env_offset: 0,
         env_width: 0,
@@ -204,7 +213,14 @@ pub fn prepare_with_cancel(
         default_camera: camera,
         bounds_min: [0.; 3],
         bounds_max: [0.; 3],
-        diagnostics: scene.diagnostics.clone(),
+        diagnostics: {
+            let mut values = memory::reserved(scene.diagnostics.len() + 3)?;
+            for value in &scene.diagnostics {
+                check()?;
+                values.push(value.clone());
+            }
+            values
+        },
     };
     let mut texture_offsets = BTreeMap::<(usize, bool), (u32, u32, u32)>::new();
     let wrap = |w| match w {
@@ -337,7 +353,7 @@ pub fn prepare_with_cancel(
         }
         out.materials.push(gpu);
     }
-    let mut mesh_ranges = Vec::new();
+    let mut mesh_ranges = memory::reserved(scene.meshes.len())?;
     let mut degenerate_triangles = 0usize;
     for mesh in &scene.meshes {
         check()?;
@@ -395,7 +411,7 @@ pub fn prepare_with_cancel(
             return Err("invalid authored tangent basis".into());
         }
         let start = out.triangles.len();
-        let mut items = Vec::with_capacity(g.indices.len() / 3);
+        let mut items = memory::reserved(g.indices.len() / 3)?;
         let mut skipped_degenerate = 0usize;
         for (i, ix) in g.indices.chunks_exact(3).enumerate() {
             if i % 1024 == 0 {
@@ -489,7 +505,7 @@ pub fn prepare_with_cancel(
         out.default_camera.position[i] = (camera.position[i] as f64 - out.origin[i]) as f32;
         out.default_camera.target[i] = (camera.target[i] as f64 - out.origin[i]) as f32;
     }
-    let mut instances = Vec::with_capacity(scene.instances.len());
+    let mut instances = memory::reserved(scene.instances.len())?;
     for (id, instance) in scene.instances.iter().enumerate() {
         check()?;
         let (root, _, _, b) = mesh_ranges[instance.mesh];
@@ -547,7 +563,9 @@ pub fn prepare_with_cancel(
         instances.push((bounds, gpu));
     }
     out.tlas_root = build_bvh(&mut out.nodes, &mut instances, 0, 0, &check)?;
-    out.instances = instances.into_iter().map(|(_, v)| v).collect();
+    // Keep the declared 160-byte element allocation, rather than collect reusing
+    // the 184-byte TLAS scratch allocation and hiding its original layout.
+    out.instances.extend(instances.into_iter().map(|(_, v)| v));
     for light in &scene.lights {
         check()?;
         out.lights.push(pack_light(light, out.origin)?);
@@ -593,24 +611,21 @@ pub fn prepare_with_cancel(
     if out.lights.len() > MAX_LIGHTS {
         return Err("light budget exceeded".into());
     }
-    let light_weights: Vec<f64> = out
-        .lights
-        .iter()
-        .map(|l| {
-            let luminance = l.emission[0] as f64 * 0.2126
-                + l.emission[1] as f64 * 0.7152
-                + l.emission[2] as f64 * 0.0722;
-            // Give every declared emitter positive selection probability, even if a dark factor is
-            // later modulated by textures; triangle radiance is evaluated at the sampled UV on GPU.
-            (luminance
-                * if l.meta[0] >= 3 {
-                    l.emission[3] as f64
-                } else {
-                    1.
-                })
-            .max(1e-12)
-        })
-        .collect();
+    let mut light_weights = memory::reserved(out.lights.len())?;
+    light_weights.extend(out.lights.iter().map(|l| {
+        let luminance = l.emission[0] as f64 * 0.2126
+            + l.emission[1] as f64 * 0.7152
+            + l.emission[2] as f64 * 0.0722;
+        // Give every declared emitter positive selection probability, even if a dark factor is
+        // later modulated by textures; triangle radiance is evaluated at the sampled UV on GPU.
+        (luminance
+            * if l.meta[0] >= 3 {
+                l.emission[3] as f64
+            } else {
+                1.
+            })
+        .max(1e-12)
+    }));
     // A uniform floor keeps each delta light selectable in an f32 CDF even when radiance
     // spans many orders of magnitude. The shader uses actual CDF differences as its PDF.
     let weight_sum: f64 = light_weights.iter().sum();
@@ -654,6 +669,9 @@ pub fn prepare_with_cancel(
     }
     out.diagnostics
         .push("Texture filtering uses explicit LOD0; no automatic mip selection.".into());
+    if out.retained_cpu_bytes()? > estimate.retained_bytes {
+        return Err("prepared allocation exceeded its declared layout budget".into());
+    }
     Ok(out)
 }
 
@@ -762,7 +780,7 @@ fn pack_environment(
         return Err("invalid environment dimensions/intensity or budget".into());
     }
     let mut total = 0.0f64;
-    let mut weights = Vec::with_capacity(n);
+    let mut weights = memory::reserved(n)?;
     for (i, p) in env.pixels.iter().enumerate() {
         if i % 4096 == 0 {
             check()?;

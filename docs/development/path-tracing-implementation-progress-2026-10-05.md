@@ -199,3 +199,19 @@ retained capacity、取消、非法参数、Halo深度和小radius，cell_3d was
 命令和原始结果见[估算证据](evidence/pathtrace-rt2c-2026-10-05/stage-estimate-results.json)。
 这只是Host总账的一项geometry输入；未宣称整个作业/RSS受限，未新增GPU或Native视觉
 证据。正式Pathtrace准备forecast和旧／新候选统一CPU准入继续实施。
+
+## RT2c 第五段：正式准备布局估算
+
+基线`2e9e3d6c`。新增正式`PreparationEstimate`和实际retained capacity查询，
+准备输出一次精确预留；typed/packed records双份、纹理用途、发光面实例、BVH与HDR
+临时数组、诊断元数据均计入。保持filtered/raw混合准入和原三角排序，取消检查进入
+诊断统计／clone以及输出分配前。512MiB输出限制纳入capacity与元数据。
+
+7项CPU准备、5项实际Metal Job、1项Metal shader回归通过，render wasm与Arena
+Native构建通过。固定seed三例12/12文件和上一RT2c输出逐字节相同；命令与原始
+结果见[准备估算证据](evidence/pathtrace-rt2c-2026-10-05/memory-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/memory-equivalence.json)。
+
+独立只读审查确认锁定Rust1.99 BTree节点大小、scan临时Vec释放和TLAS输出分配；
+取消响应建议已修正。本段估算managed layout，不是allocator/RSS测量，仍不包含
+Host旧／新场景、来源和解码工作集。整作业准入、舞台共同派生和Native模式继续实施。

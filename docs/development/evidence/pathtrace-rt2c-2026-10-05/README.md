@@ -61,3 +61,19 @@ estimated counts与生成一致，retained字节覆盖实际Vec capacity。专�
 
 本段只对逻辑geometry heap数组和有限临时数组估算；不包含Host旧／新预览、来源、
 canonical encoding/proof或RSS。尚未接入整作业CPU准入；没有重复GPU或GUI验收。
+
+## 正式Pathtrace准备估算
+
+基线`2e9e3d6c`。[命令／原始结果](memory-results.json)包含7项CPU准备、5项实际
+Metal Job、1项shader回归及Native/wasm构建。[固定seed输出](memory-equivalence.json)
+的三例12/12文件与上一RT2c capture逐字节一致；不是性能对照。
+
+CPU断言覆盖共享mesh、发光实例（双面不重复计数）、sRGB/linear纹理去重、黑环境
+存储、capacity、取消、坏引用和超预算。200k raw面中199999个零面积面过滤后，仍
+能加入下一mesh；没有用sum(raw)改变旧准入。TLAS结果写入预留160B元素数组，
+避免collect复用184B临时元素的分配。输出包括typed和packed双份、字符串余量。
+
+独立审查读取锁定Rust1.99的BTree实现确认512B/node保守界，建议的诊断取消边界
+已补齐。初次新增fixture误用了没有Default的Sampler/TextureTransform，编译失败；
+按实际类型显式构造后全部通过。managed peak是保守逻辑layout，不包括allocator
+bookkeeping、stack、源／旧／新Host快照、解码工作集、GPU或RSS；整作业账本尚未接线。

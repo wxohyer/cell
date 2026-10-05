@@ -15,6 +15,7 @@ mod application_runtime_host;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod application_runtime_rollback_tests;
 pub mod automation;
+mod blueprint_navigation_view;
 mod command;
 mod editor_documents;
 mod editor_input;

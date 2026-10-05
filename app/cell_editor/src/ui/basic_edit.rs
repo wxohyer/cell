@@ -1035,7 +1035,7 @@ fn blueprint_context(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod format_tests {
     use super::super::blueprint_tests::fixture;
     use super::*;

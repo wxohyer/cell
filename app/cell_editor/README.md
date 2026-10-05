@@ -142,6 +142,16 @@ Invocation 选择帧、局部变量与实例变量。单步沿真实 VM 边界�
 底部输出面板优先显示打印和错误正文，后附冻结的资源名称、Run、Owner 与资产身份。
 记录选择与原文复制保留完整消息和来源，运行标识不会挤占正文的起始可见区域。
 
+纯蓝图通过资源绑定、`blueprint.create → blueprint.start → blueprint.close` 创建和管理
+独立子实例。创建后的 Preparing 阶段允许直接父实例设置公开属性；启动后通过已有公开
+函数、任务和事件接口通信，同一子资源的多个实例保有独立状态。关闭父实例递归清理子树。
+画布上方的“打开所选引用 / 实现”支持资源绑定、创建节点、函数/任务和公开调用；面包屑
+可逐层返回。固定历史引用以只读视图显示，不替换为当前可写来源。
+
+标题栏“蓝图全屏 / 恢复”、视图菜单与 Command+空格 / Ctrl+空格执行同一编辑区域最大化
+意图，再次执行恢复原工作区和分栏。临时最大化不进入作品或持久布局；系统截获快捷键时
+仍可使用按钮。生命周期、身份和验收边界见[蓝图实例组合与导航](../../docs/architecture/blueprint-instance-navigation.md)。
+
 完整设计、阶段边界和实际证据见[实施计划](../../docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)
 及[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
 M3 的 `run_input` 以确切 ProjectRevision、可选作者 Cursor 和完整授权闭包冻结当前已确认正文；

@@ -55,6 +55,7 @@ pub enum CellEditorCommand {
     UiHierarchy,
     BlueprintHierarchy,
     BlueprintVariables,
+    BlueprintMaximize,
     OutputConsole,
     Documentation,
     About,
@@ -98,6 +99,7 @@ impl CellEditorCommand {
             Self::UiHierarchy => "view.ui-hierarchy",
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
             Self::BlueprintVariables => "view.blueprint-variables",
+            Self::BlueprintMaximize => "view.blueprint-maximize",
             Self::OutputConsole => "view.output-console",
             Self::Documentation => "help.documentation",
             Self::About => "help.about",
@@ -141,6 +143,7 @@ impl CellEditorCommand {
             Self::UiHierarchy => "UI 层级",
             Self::BlueprintHierarchy => "蓝图层级",
             Self::BlueprintVariables => "当前蓝图变量",
+            Self::BlueprintMaximize => "蓝图全屏 / 恢复",
             Self::OutputConsole => "输出控制台",
             Self::Documentation => "Cell 文档",
             Self::About => "关于 Cell Editor",
@@ -149,6 +152,7 @@ impl CellEditorCommand {
 
     pub const fn accelerator(self) -> Option<&'static str> {
         match self {
+            Self::BlueprintMaximize => Some("CmdOrCtrl+Space"),
             Self::NewProject => Some("CmdOrCtrl+Shift+N"),
             Self::OpenProject => Some("CmdOrCtrl+O"),
             Self::SaveProject => Some("CmdOrCtrl+S"),
@@ -192,6 +196,7 @@ impl CellEditorCommand {
 
     pub const fn title_shortcut(self) -> Option<&'static str> {
         match self {
+            Self::BlueprintMaximize => Some("Ctrl+Space"),
             Self::NewProject => Some("Ctrl+Shift+N"),
             Self::OpenProject => Some("Ctrl+O"),
             Self::SaveProject => Some("Ctrl+S"),
@@ -277,6 +282,7 @@ pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::UiHierarchy,
     CellEditorCommand::BlueprintHierarchy,
     CellEditorCommand::BlueprintVariables,
+    CellEditorCommand::BlueprintMaximize,
     CellEditorCommand::OutputConsole,
 ];
 
@@ -338,6 +344,7 @@ pub enum CellEditorCommandExecution {
     OpenHierarchy(EditorKind),
     OpenVariables,
     ToggleOutputConsole,
+    ToggleBlueprintMaximize,
     ApplicationRuntime(CellEditorCommand),
 }
 
@@ -385,6 +392,7 @@ impl CellEditorCommandRegistry {
 
     pub fn triggered_command(&self, input: &InputFrame) -> Option<CellEditorCommand> {
         for command in [
+            CellEditorCommand::BlueprintMaximize,
             CellEditorCommand::NewProject,
             CellEditorCommand::OpenProject,
             CellEditorCommand::NewBlueprint,
@@ -413,6 +421,7 @@ impl CellEditorCommandRegistry {
         project: &ProjectController,
     ) -> bool {
         match command {
+            CellEditorCommand::BlueprintMaximize => project.blueprint_snapshot().is_some(),
             CellEditorCommand::ProjectSettings => {
                 project.has_open_project() && !project.has_pending_operation()
             }
@@ -548,6 +557,9 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::BlueprintHierarchy => {
                 return CellEditorCommandExecution::OpenHierarchy(EditorKind::Blueprint);
+            }
+            CellEditorCommand::BlueprintMaximize => {
+                return CellEditorCommandExecution::ToggleBlueprintMaximize;
             }
             CellEditorCommand::BlueprintVariables => {
                 return CellEditorCommandExecution::OpenVariables;

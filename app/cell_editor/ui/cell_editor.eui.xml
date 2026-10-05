@@ -49,6 +49,7 @@
               <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>
               <MenuItem key="view.blueprint-hierarchy" icon-ref="cell/editor/blueprint-hierarchy" label="蓝图层级"/>
               <MenuItem key="view.blueprint-variables" icon-ref="cell/resources/blueprint-scene" label="当前蓝图变量"/>
+              <MenuItem key="view.blueprint-maximize" icon-ref="cell/navigation/fullscreen" label="蓝图全屏 / 恢复"/>
               <MenuItem key="view.output-console" icon-ref="cell/widgets/label" label="输出控制台"/>
             </SubMenu>
             <SubMenu key="menu.help" label="帮助">

@@ -22,6 +22,7 @@ pub struct InputManager {
     live_actions: HashMap<ActionId, PreviousAction>,
     live_action_owners: HashMap<ActionId, Arc<str>>,
     pending_edges: HashMap<ActionId, PendingEdges>,
+    pending_chord_starts: HashSet<ActionId>,
     trigger_runtimes: HashMap<ActionId, ActionTriggerRuntime>,
     previous_trigger_states: HashMap<ActionId, TriggerState>,
     ui: UiInputCollector,
@@ -38,6 +39,7 @@ impl Default for InputManager {
             live_actions: HashMap::new(),
             live_action_owners: HashMap::new(),
             pending_edges: HashMap::new(),
+            pending_chord_starts: HashSet::new(),
             trigger_runtimes: HashMap::new(),
             previous_trigger_states: HashMap::new(),
             ui: UiInputCollector::default(),
@@ -254,6 +256,7 @@ impl InputManager {
         }
         let after = self.current_action_samples();
         self.record_changed_action_states(&before, &after);
+        self.record_instant_chord_starts(&before, &after);
         consumed
     }
 
@@ -431,12 +434,14 @@ impl InputManager {
                 let just_triggered = if plain {
                     edges.is_some_and(|edges| edges.started)
                 } else {
-                    trigger_active && !previous_triggered
+                    (trigger_active && !previous_triggered)
+                        || self.pending_chord_starts.contains(id.as_str())
                 };
                 let just_released = if plain {
                     edges.is_some_and(|edges| edges.completed)
                 } else {
-                    !trigger_active && previous_triggered
+                    !trigger_active
+                        && (previous_triggered || self.pending_chord_starts.contains(id.as_str()))
                 };
                 if let Some(owner) = sample.owner.as_ref() {
                     next_owners.insert(id.clone(), Arc::clone(owner));
@@ -467,6 +472,7 @@ impl InputManager {
         self.live_action_owners = next_owners;
         self.previous_trigger_states = trigger_states;
         self.pending_edges.clear();
+        self.pending_chord_starts.clear();
 
         InputFrame {
             actions,
@@ -529,6 +535,57 @@ impl InputManager {
             context.collect_current_samples(&mut samples);
         }
         resolve_action_samples(samples)
+    }
+
+    /// Keep an instantaneous chord's actual overlap edge, even if all keys are
+    /// released before the application samples its frame. Mere unrelated taps
+    /// in the same frame do not overlap. Clone timed state for observation only:
+    /// Hold/Tap clocks still advance exactly once, at the frame boundary.
+    fn record_instant_chord_starts(
+        &mut self,
+        before: &HashMap<ActionId, ActionSample>,
+        after: &HashMap<ActionId, ActionSample>,
+    ) {
+        // Pointer motion that changes magnitude but no activation cannot create
+        // a chord edge; keep its high-frequency path free of trigger clones.
+        if !before.keys().chain(after.keys()).any(|id| {
+            before.get(id).is_some_and(|s| s.value.is_active(s.kind))
+                != after.get(id).is_some_and(|s| s.value.is_active(s.kind))
+        }) {
+            return;
+        }
+        if !self
+            .trigger_runtimes
+            .values()
+            .any(ActionTriggerRuntime::is_instant_chord)
+        {
+            return;
+        }
+        let states = |samples: &HashMap<ActionId, ActionSample>| {
+            let inputs = samples
+                .iter()
+                .map(|(id, s)| {
+                    (
+                        id.clone(),
+                        TriggerInput {
+                            active: s.value.is_active(s.kind),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            evaluate_triggers(&mut self.trigger_runtimes.clone(), &inputs, 0.)
+        };
+        let before_states = states(before);
+        let after_states = states(after);
+        for (id, runtime) in &self.trigger_runtimes {
+            if runtime.is_instant_chord()
+                && after_states.get(id) == Some(&TriggerState::Triggered)
+                && before_states.get(id) != Some(&TriggerState::Triggered)
+            {
+                self.pending_chord_starts.insert(id.clone());
+            }
+        }
     }
 
     /// 只记录这次底层事件真正改变的全局 Action。

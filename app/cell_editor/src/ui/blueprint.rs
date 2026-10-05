@@ -23,7 +23,10 @@ impl CellEditor {
         };
         let focused = self.declarative.runtime().scene().focused_widget() == Some(geometry.widget);
         if focused && !self.text_editor_focused() {
-            if input.just_triggered("blueprint.run") {
+            if input.just_triggered("blueprint.run")
+                && !input.active("shortcut.command")
+                && !input.just_triggered("view.blueprint-maximize")
+            {
                 self.handle_blueprint_command("blueprint-run");
             }
             if input.just_triggered("blueprint.reset_view") {
@@ -253,5 +256,65 @@ impl CellEditor {
             _ => return,
         }
         self.sync_blueprint_runtime(0.);
+    }
+}
+
+impl CellEditor {
+    pub(super) fn restore_blueprint_maximize(&mut self) {
+        self.blueprint_maximize_project = None;
+        self.editor_documents
+            .maximize_active_group(&mut self.declarative, false);
+        self.with_workbench_mut(|workbench| workbench.set_editor_maximized(false));
+    }
+    pub(super) fn toggle_blueprint_maximize(&mut self) {
+        let modal = [
+            self.shared_event_modal(),
+            Some(self.ids.project_modal),
+            Some(self.ids.effect_binding_modal),
+            Some(self.ids.project_settings_modal),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|id| {
+            self.declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Modal>()
+                        .is_some_and(eui::Modal::is_visible)
+                })
+                .unwrap_or(false)
+        });
+        if modal
+            || self.application_input_owned()
+            || !self.author_surface_is_blueprint()
+            || self.text_editor_focused()
+            || self
+                .declarative
+                .runtime()
+                .scene()
+                .overlay_manager()
+                .focus_scopes()
+                .next()
+                .is_some()
+        {
+            return;
+        }
+        self.blueprint_inspector_rows
+            .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
+        self.blueprint_views
+            .cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
+        if self.blueprint_maximize_project.is_some() {
+            self.restore_blueprint_maximize();
+        } else if let Some(project) = self.project_controller.current_project_id() {
+            self.blueprint_maximize_project = self
+                .project_controller
+                .active_document()
+                .map(|(asset, _)| (project, asset));
+            self.editor_documents
+                .maximize_active_group(&mut self.declarative, true);
+            self.with_workbench_mut(|workbench| workbench.set_editor_maximized(true));
+        }
     }
 }

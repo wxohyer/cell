@@ -43,6 +43,7 @@ pub(crate) enum PrimaryAction {
     BlueprintZoomOut,
     BlueprintZoomIn,
     BlueprintFit,
+    BlueprintMaximize,
     UiDesign,
     UiPreview,
     UiLogic,
@@ -981,6 +982,12 @@ mod tests {
                 ToolbarGroup::View,
                 "放大",
                 "cell/actions/zoom-in",
+            ),
+            (
+                PrimaryAction::BlueprintMaximize,
+                ToolbarGroup::View,
+                "蓝图全屏 / 恢复",
+                "cell/navigation/fullscreen",
             ),
             (
                 PrimaryAction::BlueprintFit,

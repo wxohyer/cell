@@ -762,7 +762,16 @@ impl CellEditor {
             }
         }
     }
-    pub(super) fn update_application_run(&mut self, delta: f32) {
+    /// Consume preparation receipts independently of visible frames; never tick the VM or clock.
+    pub(super) fn service_application_run_preparation(&mut self) -> bool {
+        let before = (
+            self.application_run_ui
+                .preparing
+                .as_ref()
+                .map(|p| p.sequence),
+            self.application_run_ui.bound_session_generation,
+        );
+        let mut consumed = false;
         if self
             .application_run_ui
             .bound_session_generation
@@ -782,6 +791,7 @@ impl CellEditor {
             self.stop_application_run();
         }
         if let Some(completion) = self.application_run_ui.tasks.poll() {
+            consumed = true;
             let result =
                 completion
                     .map_err(|error| error.to_string())
@@ -817,6 +827,19 @@ impl CellEditor {
             }
         }
         self.install_deferred_application_run();
+        consumed
+            || before
+                != (
+                    self.application_run_ui
+                        .preparing
+                        .as_ref()
+                        .map(|p| p.sequence),
+                    self.application_run_ui.bound_session_generation,
+                )
+    }
+
+    pub(super) fn update_application_run(&mut self, delta: f32) {
+        self.service_application_run_preparation();
         let source = self.project_controller.application_run_source();
         let mut visible_diagnostic = self
             .application_run_ui

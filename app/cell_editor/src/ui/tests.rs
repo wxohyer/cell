@@ -812,6 +812,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             "view.ui-hierarchy",
             "view.blueprint-hierarchy",
             "view.blueprint-variables",
+            "view.blueprint-maximize",
             "view.output-console",
         ]
     );

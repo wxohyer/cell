@@ -1,0 +1,83 @@
+//! Retained navigation chrome composed above the real Blueprint canvas.
+use eui::{Breadcrumb, BreadcrumbItem, Button, Renderer, Widget, WidgetId, WidgetRef};
+use math::{Rect, Vec2};
+pub(crate) struct BlueprintNavigationView {
+    id: WidgetId,
+    bounds: Rect,
+    pub breadcrumb: Breadcrumb,
+    pub open: Button,
+    canvas: WidgetRef,
+    dirty: bool,
+}
+impl BlueprintNavigationView {
+    pub fn wrap(canvas: WidgetRef) -> WidgetRef {
+        Box::new(Self {
+            id: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            breadcrumb: Breadcrumb::new(Vec::new()),
+            open: Button::new("打开所选引用 / 实现"),
+            canvas,
+            dirty: true,
+        })
+    }
+    pub fn sync(&mut self, items: Vec<BreadcrumbItem>, enabled: bool) {
+        self.breadcrumb.set_items(items);
+        self.open.set_enabled(enabled);
+    }
+}
+impl Widget for BlueprintNavigationView {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        self.canvas.preferred_size()
+    }
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, origin + size);
+        let height = 32_f32.min(size.y.max(0.));
+        let button = 184_f32.min(size.x.max(0.));
+        self.breadcrumb
+            .layout(origin, Vec2::new((size.x - button).max(0.), height));
+        self.open.layout(
+            origin + Vec2::new((size.x - button).max(0.), 0.),
+            Vec2::new(button, height),
+        );
+        self.canvas.arrange_in_slot(Rect::from_min_max(
+            origin + Vec2::new(0., height),
+            origin + size,
+        ));
+        self.dirty = true;
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        self.visit_children(&mut |child| renderer.render_widget(child));
+    }
+    fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
+        visit(&self.breadcrumb);
+        visit(&self.open);
+        visit(self.canvas.as_ref());
+    }
+    fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
+        visit(&mut self.breadcrumb);
+        visit(&mut self.open);
+        visit(self.canvas.as_mut());
+    }
+    fn hit_test_behavior(&self) -> eui::HitTestBehavior {
+        eui::HitTestBehavior::ChildrenOnly
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.breadcrumb.is_dirty() || self.open.is_dirty() || self.canvas.is_dirty()
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}

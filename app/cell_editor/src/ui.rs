@@ -1,6 +1,9 @@
 #[path = "ui/application_run.rs"]
 mod application_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/application_run_preparation_tests.rs"]
+mod application_run_preparation_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,10 +21,15 @@ mod behavior_reuse;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod blueprint_maximize_tests;
+mod blueprint_navigation;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_pan_perf.rs"]
 mod blueprint_pan_perf;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_pan_visual;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod blueprint_shortcut_burst_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
@@ -189,6 +197,8 @@ pub struct CellEditor {
     blueprint_run: crate::blueprint_runtime::BlueprintRunState,
     run_output: crate::run_output::RunOutputPanel,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
+    blueprint_maximize_project: Option<(db::ProjectId, db::AssetId)>,
+    blueprint_navigation: blueprint_navigation::Navigation,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
@@ -500,6 +510,8 @@ impl CellEditor {
             blueprint_palette,
             blueprint_run: crate::blueprint_runtime::BlueprintRunState::default(),
             blueprint_view_key: None,
+            blueprint_maximize_project: None,
+            blueprint_navigation: Default::default(),
             ids,
             platform,
             project_controller,
@@ -1327,6 +1339,18 @@ impl CellEditor {
     }
 
     fn refresh_scene_ui(&mut self) {
+        self.advance_blueprint_navigation();
+        if self.blueprint_maximize_project.is_some()
+            && (self.blueprint_maximize_project
+                != self.project_controller.current_project_id().zip(
+                    self.project_controller
+                        .active_document()
+                        .map(|(asset, _)| asset),
+                )
+                || !self.author_surface_is_blueprint())
+        {
+            self.restore_blueprint_maximize();
+        }
         if let Some((lease, value)) = self.scene_ui.submitted_transform() {
             self.editor_documents
                 .preview_inspector_submission(lease, value);
@@ -1560,6 +1584,7 @@ impl CellEditor {
         }
         self.sync_hierarchy_trees();
         self.sync_graph_directory();
+        self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();
         if let Some((project, asset, revision, graph, node)) = self.pending_ui_entry_focus {
             if self.project_controller.current_project_id() != Some(project)
@@ -2414,6 +2439,10 @@ impl CellEditor {
                 }
             }
         }
+        if execution == CellEditorCommandExecution::ToggleBlueprintMaximize {
+            self.toggle_blueprint_maximize();
+            return true;
+        }
         if execution == CellEditorCommandExecution::ToggleOutputConsole {
             self.toggle_output_console();
             return true;
@@ -2927,6 +2956,9 @@ impl CellEditor {
 
 impl EuiApplication for CellEditor {
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.blueprint_navigation
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.shared_event_navigation
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -2963,7 +2995,8 @@ impl EuiApplication for CellEditor {
         let project_changed = self.pump_automation();
         // Resource receipts must be consumed even when the window has no visible frames.
         // A host notification does not advance the independent simulation clock.
-        project_changed
+        let prepared = self.service_application_run_preparation();
+        project_changed || prepared
     }
     fn init() -> Self {
         Self::new()
@@ -3073,7 +3106,9 @@ impl EuiApplication for CellEditor {
             return true;
         }
 
-        self.shared_event_navigation.tasks.is_pending()
+        self.blueprint_navigation.tasks.is_pending()
+            || self.blueprint_navigation.selecting_pending()
+            || self.shared_event_navigation.tasks.is_pending()
             || self.display_panel_preferences.tasks.is_pending()
             || self.application_run_ui.needs_frame()
             || self.project_settings.needs_frame()
@@ -3184,6 +3219,7 @@ impl EuiApplication for CellEditor {
         self.prepare_ui_test_geometry(size);
         self.refresh_ui_test_layer_context();
         self.poll_shared_event_navigation();
+        self.poll_blueprint_reference_navigation();
         self.poll_display_panel_preferences();
         self.poll_behavior_reuse();
         let _ = self.refresh_blueprint_variables(false);
@@ -3682,6 +3718,9 @@ impl EuiApplication for CellEditor {
             if self.run_output.handle_action(action) {
                 self.run_output.sync(&mut self.declarative);
                 changed = true;
+                continue;
+            }
+            if self.process_blueprint_breadcrumb_action(action) {
                 continue;
             }
             if self.process_graph_directory_action(action) {

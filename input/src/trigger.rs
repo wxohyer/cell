@@ -49,6 +49,14 @@ impl ActionTriggerRuntime {
     pub(crate) fn is_plain(&self) -> bool {
         self.configs.is_empty()
     }
+
+    pub(crate) fn is_instant_chord(&self) -> bool {
+        !self.configs.is_empty()
+            && self
+                .configs
+                .iter()
+                .all(|c| matches!(c, TriggerConfig::Chord { .. }))
+    }
 }
 
 pub(crate) fn evaluate_triggers(

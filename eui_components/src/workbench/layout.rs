@@ -75,6 +75,15 @@ impl Workbench {
     }
 
     pub(super) fn arrange_content(&mut self, content: Rect) {
+        if self.editor_maximized {
+            self.geometry.activity_bar = zero_at(content.min);
+            self.geometry.primary_side_bar = zero_at(content.min);
+            self.geometry.secondary_side_bar = zero_at(content.min);
+            self.geometry.panel = zero_at(content.min);
+            self.geometry.editor = content;
+            self.splitters.clear();
+            return;
+        }
         self.splitters.clear();
         if self.layout_state.panel_maximized && self.layout_state.panel_visible {
             let hidden = zero_at(content.min);

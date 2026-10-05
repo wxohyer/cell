@@ -31,8 +31,11 @@
 - `Workbench`：VS Code 风格、与业务无关的完整工作台布局；包含可换侧的 Primary Side Bar、
   对侧 Secondary Side Bar、Bottom/Left/Right Panel、弹性 Editor Area、标题栏布局控制、
   可拖动分割线和可序列化布局状态。它与 `EditorWorkspaceShell` 是两个独立组件。
+  `set_editor_maximized` 仅临时投影编辑区域，保留真实 Widget、标题栏和原布局快照；
+  与运行独占表面、底部面板最大化分开。
 - `WorkbenchViewGrid`：编辑区 View/Group 管理器；使用可嵌套 Split Tree，支持组内排序、
   跨组移动、拖到四边创建 Group、Drop Zone、Group sash、锁定和布局快照恢复。
+  `set_transient_maximized_group` 临时隐藏兄弟组，不改持久分栏树或快照中的最大化状态。
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
 - `ProjectBrowser`：Unity 风格的两列表现组件；组合可独立显隐的 Source Tree 与 Asset View，提供

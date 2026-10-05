@@ -495,6 +495,8 @@ pub struct Workbench {
     overlay: Option<WidgetRef>,
     modal: Option<WidgetRef>,
     exclusive_body: Option<WidgetRef>,
+    /// Temporary author-area projection; never changes the saved layout state.
+    editor_maximized: bool,
     /// Transient runtime attachment; never part of the persisted Dock layout.
     exclusive_auxiliary_region: Option<WorkbenchRegion>,
     geometry: WorkbenchGeometry,
@@ -591,6 +593,7 @@ impl Workbench {
             overlay: None,
             modal: None,
             exclusive_body: None,
+            editor_maximized: false,
             exclusive_auxiliary_region: None,
             geometry: WorkbenchGeometry::default(),
             splitters: Vec::new(),
@@ -783,6 +786,20 @@ impl Workbench {
 
     pub fn has_exclusive_body(&self) -> bool {
         self.exclusive_body.is_some()
+    }
+
+    pub fn editor_maximized(&self) -> bool {
+        self.editor_maximized
+    }
+
+    pub fn set_editor_maximized(&mut self, maximized: bool) {
+        if self.editor_maximized != maximized {
+            self.editor_maximized = maximized;
+            self.dragging_splitter = None;
+            self.hovered_splitter = None;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
     }
 
     pub fn set_activity_bar(&mut self, activity_bar: Option<WidgetRef>) {
@@ -1160,6 +1177,17 @@ impl Workbench {
             }
             return;
         }
+        if self.editor_maximized {
+            visitor(&self.title_bar);
+            visitor(self.editor.as_ref());
+            if let Some(child) = &self.overlay {
+                visitor(child.as_ref());
+            }
+            if let Some(child) = &self.modal {
+                visitor(child.as_ref());
+            }
+            return;
+        }
         self.all_children(visitor);
     }
 
@@ -1194,6 +1222,17 @@ impl Workbench {
             visitor(self.exclusive_body.as_mut().unwrap().as_mut());
             if let Some(region) = auxiliary {
                 visitor(self.exclusive_auxiliary_widget_mut(region));
+            }
+            return;
+        }
+        if self.editor_maximized {
+            visitor(&mut self.title_bar);
+            visitor(self.editor.as_mut());
+            if let Some(child) = &mut self.overlay {
+                visitor(child.as_mut());
+            }
+            if let Some(child) = &mut self.modal {
+                visitor(child.as_mut());
             }
             return;
         }
@@ -1270,14 +1309,20 @@ impl Widget for Workbench {
             return;
         }
         self.normalize_layout_state();
-        let panel_fills_workbench =
-            self.layout_state.panel_maximized && self.layout_state.panel_visible;
-        let title_height = if self.layout_state.title_bar_visible && !panel_fills_workbench {
+        let panel_fills_workbench = self.layout_state.panel_maximized
+            && self.layout_state.panel_visible
+            && !self.editor_maximized;
+        let title_height = if (self.layout_state.title_bar_visible || self.editor_maximized)
+            && !panel_fills_workbench
+        {
             self.style.title_bar_height.min(max_size.y)
         } else {
             0.0
         };
-        let status_height = if self.layout_state.status_bar_visible && !panel_fills_workbench {
+        let status_height = if self.layout_state.status_bar_visible
+            && !panel_fills_workbench
+            && !self.editor_maximized
+        {
             self.style
                 .status_bar_height
                 .min((max_size.y - title_height).max(0.0))
@@ -1370,6 +1415,17 @@ impl Widget for Workbench {
                 }
             }
             renderer.render_widget(&self.title_bar);
+            return;
+        }
+        if self.editor_maximized {
+            renderer.render_widget(&self.title_bar);
+            renderer.render_widget(self.editor.as_ref());
+            if let Some(child) = &self.overlay {
+                renderer.render_widget(child.as_ref());
+            }
+            if let Some(child) = &self.modal {
+                renderer.render_widget(child.as_ref());
+            }
             return;
         }
         for (rect, color) in [(self.geometry.activity_bar, self.style.activity_background)] {

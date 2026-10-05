@@ -667,6 +667,7 @@ pub struct WorkbenchViewGrid {
     groups: Vec<ViewGroup>,
     active_group: Option<String>,
     maximized_group: Option<String>,
+    transient_maximized_group: Option<String>,
     expanded_group: Option<String>,
     expanded_restore: Option<ViewLayoutState>,
     splitters: Vec<ViewSplitter>,
@@ -702,6 +703,7 @@ impl WorkbenchViewGrid {
             groups: Vec::new(),
             active_group: None,
             maximized_group: None,
+            transient_maximized_group: None,
             expanded_group: None,
             expanded_restore: None,
             splitters: Vec::new(),
@@ -1091,6 +1093,15 @@ impl WorkbenchViewGrid {
 
     pub fn maximized_group(&self) -> Option<&str> {
         self.maximized_group.as_deref()
+    }
+
+    /// Temporary editor focus projection, excluded from layout snapshots.
+    pub fn set_transient_maximized_group(&mut self, group: Option<String>) {
+        let group = group.filter(|key| self.group_index(key).is_some());
+        if self.transient_maximized_group != group {
+            self.transient_maximized_group = group;
+            self.invalidate_layout();
+        }
     }
 
     pub fn toggle_expand_group(&mut self, group: &str) -> bool {
@@ -1641,7 +1652,11 @@ impl Widget for WorkbenchViewGrid {
         self.bounds = Rect::from_min_max(origin, origin + max_size);
         self.splitters.clear();
         let mut placements = Vec::new();
-        if let Some(group) = &self.maximized_group {
+        if let Some(group) = self
+            .transient_maximized_group
+            .as_ref()
+            .or(self.maximized_group.as_ref())
+        {
             placements.push((group.clone(), self.bounds));
         } else if let Some(root) = &self.root {
             compute_layout(

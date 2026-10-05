@@ -13,6 +13,8 @@
   `consume`（适合全局快捷键）；
 - UE Enhanced Input-inspired `hold`、`tap`、`chord` Trigger 状态机；
 - 按下、保持、释放和同帧快速按下/释放的边缘保留；
+  瞬时 Chord 按事件次序保留真实重叠的触发边沿；同帧先松开修饰键、再按普通键不会
+  被拼成组合键。Hold/Tap 计时仍只在应用帧边界推进。
 - Winit 适配、`InputEvent` 直注入、逻辑像素指针/滚动坐标，以及包含
   Tab / Shift+Tab 焦点导航、四方向键和主/次鼠标键边沿在内的 EUI 输入收集；
 - RON 解析、完整校验，以及可选的 `ecs` 集成。

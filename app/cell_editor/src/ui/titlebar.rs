@@ -247,6 +247,13 @@ impl CellEditor {
                             ToolbarGroup::View,
                         ),
                         item(
+                            PrimaryAction::BlueprintMaximize,
+                            "蓝图全屏 / 恢复",
+                            "cell/navigation/fullscreen",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        item(
                             PrimaryAction::BlueprintFit,
                             "适应视图",
                             "cell/navigation/fit-view",
@@ -448,6 +455,13 @@ impl CellEditor {
                             PrimaryAction::BlueprintZoomIn,
                             "放大",
                             "cell/navigation/zoom-in",
+                            visible,
+                            ToolbarGroup::View,
+                        ),
+                        (
+                            PrimaryAction::BlueprintMaximize,
+                            "蓝图全屏 / 恢复",
+                            "cell/navigation/fullscreen",
                             visible,
                             ToolbarGroup::View,
                         ),
@@ -758,6 +772,10 @@ impl CellEditor {
             }
             PrimaryAction::BlueprintRedo => {
                 self.handle_blueprint_command("blueprint-redo");
+                Ok(())
+            }
+            PrimaryAction::BlueprintMaximize => {
+                self.toggle_blueprint_maximize();
                 Ok(())
             }
             PrimaryAction::BlueprintFit => {

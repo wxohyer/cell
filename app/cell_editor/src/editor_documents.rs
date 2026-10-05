@@ -63,6 +63,52 @@ pub struct EditorDocuments {
     effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
 }
 impl EditorDocuments {
+    pub(crate) fn blueprint_navigation_ids(
+        &self,
+        ui: &DeclarativeUi,
+    ) -> Option<(WidgetId, WidgetId)> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        ui.runtime()
+            .scene()
+            .with_widget(record.root, |w| {
+                w.as_any()
+                    .downcast_ref::<crate::blueprint_navigation_view::BlueprintNavigationView>()
+                    .map(|v| (v.breadcrumb.id(), v.open.id()))
+            })
+            .flatten()
+    }
+    pub(crate) fn sync_blueprint_navigation(
+        &self,
+        ui: &mut DeclarativeUi,
+        items: Vec<eui::BreadcrumbItem>,
+        enabled: bool,
+    ) {
+        let Some(record) = self.active.as_ref().and_then(|key| self.records.get(key)) else {
+            return;
+        };
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(record.root, |w| {
+                if let Some(view) =
+                    w.as_any_mut()
+                        .downcast_mut::<crate::blueprint_navigation_view::BlueprintNavigationView>()
+                {
+                    view.sync(items, enabled);
+                }
+            });
+    }
+    pub(crate) fn maximize_active_group(&self, ui: &mut DeclarativeUi, maximize: bool) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.tabs, |widget| {
+                let grid = widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap();
+                let group = maximize.then(|| grid.snapshot().active_group).flatten();
+                grid.set_transient_maximized_group(group);
+            });
+    }
     /// Rebind every declarative document mounted in the Workbench's UiScene.
     pub fn set_theme(
         &mut self,
@@ -264,7 +310,12 @@ impl EditorDocuments {
                             blueprint_editor_frontend::document::BlueprintDocument::new_with_theme(
                                 &ui.theme(),
                             );
-                        (content, Surface::Blueprint(document))
+                        (
+                            crate::blueprint_navigation_view::BlueprintNavigationView::wrap(
+                                content,
+                            ),
+                            Surface::Blueprint(document),
+                        )
                     }
                 };
                 let (content, spatial) = if matches!(kind, EditorKind::Scene | EditorKind::Prefab) {

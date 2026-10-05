@@ -11,7 +11,7 @@ pub(super) struct Navigation {
     pub tasks: ProjectTaskHost<(u64, u64, Result<Loaded, String>)>,
     serial: u64,
     pub(super) views: Option<crate::blueprint_surface::BlueprintViews>,
-    close: Option<WidgetId>,
+    pub(super) close: Option<WidgetId>,
     focus: Option<NodeId>,
     owner: Option<(db::ProjectId, db::AssetId, u64)>,
 }

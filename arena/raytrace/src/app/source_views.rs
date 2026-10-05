@@ -80,7 +80,7 @@ impl RaytraceApp {
             self.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
-                    if let Some(slider) = w.as_any_mut().downcast_mut::<eui::Slider>() {
+                    if let Some(slider) = w.as_any_mut().downcast_mut::<eui::InputNumber>() {
                         slider.set_enabled(enabled);
                     }
                 });
@@ -238,5 +238,22 @@ mod tests {
         assert!(
             matches!(app.camera.projection,crate::input::TraceProjection::Orthographic { half_height } if half_height<2.)
         );
+    }
+    #[test]
+    fn source_fov_outside_the_old_slider_range_is_displayed_without_clamping() {
+        let mut app = app();
+        let id = app.ui.output().id("fov").unwrap();
+        for fov in [3., 120.25] {
+            app.camera.fov_y = fov;
+            app.sync_view_controls();
+            assert_eq!(
+                app.runtime().scene().with_widget(id, |w| w
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value()),
+                Some(fov as f64)
+            );
+        }
     }
 }

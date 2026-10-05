@@ -317,8 +317,8 @@ impl RaytraceApp {
             self.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
-                    if let Some(s) = w.as_any_mut().downcast_mut::<eui::Slider>() {
-                        s.set_value(fov);
+                    if let Some(s) = w.as_any_mut().downcast_mut::<eui::InputNumber>() {
+                        s.set_value(fov as f64);
                     }
                 });
         }
@@ -1236,7 +1236,7 @@ impl RaytraceApp {
             Some("environment") => self.settings.environment_intensity = v as f32,
             Some("rotation") => self.settings.environment_rotation = (v as f32).to_radians(),
             Some("fov") => {
-                self.camera.fov_y = (v as f32).clamp(20., 90.);
+                self.camera.fov_y = (v as f32).clamp(0.001, 178.999);
                 self.selected_camera = "custom".into();
                 self.sync_source_views();
             }

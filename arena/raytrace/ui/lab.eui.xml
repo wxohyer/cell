@@ -50,7 +50,7 @@
                   <Label class="muted" bind="lab.camera" />
                   <HBox class="parameter-row">
                     <Label class="field-label" text="视场角" />
-                    <Slider id="fov" class="parameter-slider" min="20" max="90" value="45" />
+                    <InputNumber id="fov" class="field-number" min="0.001" max="178.999" step="0.5" value="45" format="0.000" />
                   </HBox>
                   <Button class="button full-button" text="适应模型" on-click="fit-view" />
                 </VBox>

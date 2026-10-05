@@ -110,7 +110,7 @@ MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不�
 | --- | --- |
 | [正式 input](../../render/src/pathtrace/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
 | [catalog.rs](src/catalog.rs)、[asset_prep.rs](src/asset_prep.rs)、[loader.rs](src/loader.rs) | 只读目录、缓存转换、可取消CPU加载 |
-| [cpu_budget.rs](src/cpu_budget.rs)、[cpu_scene.rs](src/cpu_scene.rs)、[cpu_prepare.rs](src/cpu_prepare.rs)、[cpu_resources.rs](src/cpu_resources.rs) | Host规范资源／派生输入／准备结果的分配前准入与所有权记账 |
+| [cpu_budget.rs](src/cpu_budget.rs)、[cpu_scene.rs](src/cpu_scene.rs)、[cpu_prepare.rs](src/cpu_prepare.rs)、[cpu_resources.rs](src/cpu_resources.rs)、[cpu_image.rs](src/cpu_image.rs) | Host规范资源／派生输入／准备结果／图像的分配前准入与所有权记账 |
 | [stage.rs](src/stage.rs)、[正式 prepare](../../render/src/pathtrace/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
 | [正式 tracer](../../render/src/pathtrace/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
 | [denoise.rs](src/denoise.rs)、[app.rs](src/app.rs) | Native降噪worker、EUI组合与临时参数 |
@@ -182,7 +182,8 @@ cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1
 账本保留一个keeper；原子try_unwrap证明没有其它强拥有者后，在锁外完成析构才退款。
 固定点回收处理父容器释放的子Arc，未消费消息／旧作业／renderer持有的别名继续收费。
 不能用Weak强计数0作为析构完成证明。同一Arc不得登记到不同账本，登记对象不能强持有
-账本形成环，也不能再make_mut或移动／扩容。非共享CpuOwned只用于无自定义Drop的Host数据。
+账本形成环，也不能再make_mut或移动／扩容。非共享CpuOwned先析构值再退款，析构panic
+保留收费并停止新准入。可变worker增长后先装入新lease再释放旧lease；增长失败先销毁worker。
 
 `cpu_scene`按实际capacity报告Tracing输入布局，并在复制前计算精确请求容量。
 复制包含所有几何属性、纹理、名字、诊断和HDR，逐chunk可取消；替换环境时可跳过
@@ -194,7 +195,7 @@ BTree节点采用锁定Rust实现的保守布局上界，
 String／Vec采用实际capacity；它不把共享child payload重复计入父容器。
 
 尚未覆盖导入器JSON／ImportDraft、验证／投影遍历map、指纹序列化scratch、
-choices消息队列和外部调用方已创建输入的准入，以及图像／输出数组。allocator、stack、ledger
+choices消息队列和外部调用方已创建输入的准入。allocator、stack、ledger
 bookkeeping、Node／解码库工作集及GPU也不计入；不能宣称整个Host或RSS在2GiB以内。
 
 规范资源准入回归验证独立Model／geometry／mip consumer、旧快照拒绝新分配、取消退款，
@@ -202,3 +203,10 @@ bookkeeping、Node／解码库工作集及GPU也不计入；不能宣称整个Ho
 
 [原始场景与来源元数据证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/base-results.json)
 记录独立consumer寿命、Unicode标签容量、内置工厂拒绝与三例Metal输出对照。
+
+读回在CPU数组分配前调用正式layout入口，登记成功后才替换旧图像；TraceImage不可变Arc
+在作业、降噪消息、renderer上传和导出之间共享。OIDN四个Rust buffer按实际capacity收费，
+扩容时旧／新全量存储共同占用额度，输出clone另行预留；SDK内部存储仍排除。降噪上传
+按最多4MiB chunk预留packed Vec；PNG转换的RGBA Vec从分配到编码结束保持租约。
+PNG库、NPY小IO缓冲与驱动映射不属于上述数组计数。
+见[图像预算证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/images-results.json)。

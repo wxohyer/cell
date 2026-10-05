@@ -30,6 +30,15 @@ pub struct OidnWorker {
     session: native::Session,
 }
 impl OidnWorker {
+    /// Rust-owned storage only; SDK/filter/weights/threads and allocator overhead
+    /// are not represented by these layout counters.
+    pub fn retained_buffer_bytes(&self) -> Result<usize, String> {
+        self.session.buffer_layout(None)
+    }
+    /// Full next storage upper bound; old storage remains charged during growth.
+    pub fn forecast_buffer_bytes(&self, image: &TraceImage) -> Result<usize, String> {
+        self.session.buffer_layout(Some(image))
+    }
     pub fn denoise(
         &mut self,
         image: &TraceImage,
@@ -147,6 +156,7 @@ mod native {
         normals: Vec<[f32; 3]>,
         guide_features: (bool, bool),
         dimensions: (usize, usize),
+        bindings_dirty: bool,
     }
 
     impl Drop for Session {
@@ -177,6 +187,7 @@ mod native {
                 normals: Vec::new(),
                 guide_features: (false, false),
                 dimensions: (0, 0),
+                bindings_dirty: true,
             };
             session.api.check(device, "create CPU device")?;
             if device.is_null() {
@@ -208,6 +219,39 @@ mod native {
             Ok(session)
         }
 
+        pub(super) fn buffer_layout(&self, image: Option<&TraceImage>) -> Result<usize, String> {
+            let (count, guides) = if let Some(image) = image.filter(|i| i.debug_mode == 0) {
+                let count = (image.width as usize)
+                    .checked_mul(image.height as usize)
+                    .filter(|n| *n > 0 && *n <= 16_777_216)
+                    .ok_or("invalid OIDN buffer dimensions")?;
+                if image.pixels.len() != count || image.samples.len() != count {
+                    return Err("OIDN snapshot dimensions do not match its buffers".into());
+                }
+                let a = image.albedo.as_ref().is_some_and(|v| v.len() == count);
+                let n = a && image.normals.as_ref().is_some_and(|v| v.len() == count);
+                (count, (a, n))
+            } else {
+                (0, (false, false))
+            };
+            let mut bytes = std::mem::size_of::<super::OidnWorker>();
+            for (capacity, requested) in [
+                (self.color.capacity(), count),
+                (self.output.capacity(), count),
+                (self.albedo.capacity(), if guides.0 { count } else { 0 }),
+                (self.normals.capacity(), if guides.1 { count } else { 0 }),
+            ] {
+                bytes = bytes
+                    .checked_add(
+                        capacity
+                            .max(requested)
+                            .checked_mul(12)
+                            .ok_or("OIDN buffer layout overflow")?,
+                    )
+                    .ok_or("OIDN buffer layout overflow")?;
+            }
+            Ok(bytes)
+        }
         pub(super) fn run(
             &mut self,
             image: &TraceImage,
@@ -227,6 +271,8 @@ mod native {
             if cancel.load(Ordering::Acquire) {
                 return Err("OIDN cancelled".into());
             }
+            grow(&mut self.color, count, &mut self.bindings_dirty)?;
+            grow(&mut self.output, count, &mut self.bindings_dirty)?;
             self.color.resize(count, [0.0; 3]);
             self.output.resize(count, [0.0; 3]);
             let albedo = image.albedo.as_deref().filter(|v| v.len() == count);
@@ -253,6 +299,7 @@ mod native {
                     }
                     // Own contiguous, stable storage for the complete synchronous
                     // filter call, independent of the caller's image lifetime.
+                    grow(owned, count, &mut self.bindings_dirty)?;
                     owned.resize(count, [0.0; 3]);
                     owned.copy_from_slice(source);
                 }
@@ -282,8 +329,9 @@ mod native {
                 }
             }
             // Stable allocations allow reuse without costly per-snapshot filter commits.
-            let reconfigure =
-                dimensions != self.dimensions || guide_features != self.guide_features;
+            let reconfigure = self.bindings_dirty
+                || dimensions != self.dimensions
+                || guide_features != self.guide_features;
             unsafe {
                 (self.api.set_progress)(
                     self.filter,
@@ -341,6 +389,7 @@ mod native {
             self.api.check(self.device, "execute RT snapshot")?;
             self.dimensions = dimensions;
             self.guide_features = guide_features;
+            self.bindings_dirty = false;
             if cancel.load(Ordering::Acquire) {
                 return Err("OIDN cancelled".into());
             }
@@ -362,6 +411,16 @@ mod native {
         }
     }
 
+    fn grow(v: &mut Vec<[f32; 3]>, count: usize, dirty: &mut bool) -> Result<(), String> {
+        if v.capacity() < count {
+            v.try_reserve_exact(count - v.len())
+                .map_err(|_| "OIDN Rust buffer allocation failed")?;
+            // Even at identical dimensions, any new address must be rebound
+            // before the next synchronous filter commit/execute.
+            *dirty = true;
+        }
+        Ok(())
+    }
     unsafe extern "C" fn progress(user: *mut c_void, _fraction: f64) -> bool {
         // OIDN's synchronous commit/execute cannot outlive the borrowed AtomicBool.
         // The callback neither panics nor calls OIDN APIs.

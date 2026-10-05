@@ -244,6 +244,100 @@ fn two_jobs_share_one_device_and_both_finish_with_fair_admission() {
 }
 
 #[test]
+fn readback_admission_and_registration_failure_preserve_previous_image() {
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut job = job(domain, 2);
+    until(&mut job, &admission, RenderJob::is_complete);
+    let old = job.image.as_ref().unwrap().clone();
+    let serial = job.snapshot_serial;
+    for reject_allocation in [true, false] {
+        job.snapshot();
+        tick(&mut job, &admission);
+        assert!(job.pending());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut invoked = false;
+        loop {
+            assert!(Instant::now() < deadline);
+            job.domain.device().poll(wgpu::PollType::Poll).unwrap();
+            let result = job.retire_completed_with_image_admission(
+                |bytes| {
+                    invoked = true;
+                    assert_eq!(
+                        bytes,
+                        render::pathtrace::tracer::TraceImage::readback_layout_bytes(32, 32, 0)
+                            .unwrap()
+                    );
+                    if reject_allocation {
+                        Err("allocation rejected".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_, ()| Err("registration rejected".into()),
+            );
+            if let Err(error) = result {
+                assert_eq!(
+                    error,
+                    if reject_allocation {
+                        "allocation rejected"
+                    } else {
+                        "registration rejected"
+                    }
+                );
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(invoked);
+        assert!(Arc::ptr_eq(&old, job.image.as_ref().unwrap()));
+        assert_eq!(job.snapshot_serial, serial);
+        assert!(!job.pending());
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn denoised_chunk_rejection_keeps_pending_owner_and_can_retry() {
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut job = job(domain, 2);
+    until(&mut job, &admission, RenderJob::is_complete);
+    let old = job.image.as_ref().unwrap().clone();
+    job.tracer.queue_denoised_image(old.clone()).unwrap();
+    let mut encoder = job
+        .domain
+        .device()
+        .create_command_encoder(&Default::default());
+    let mut pins = job.domain.new_frame().unwrap();
+    let mut budget = FrameResourceBudget::default();
+    let result =
+        job.encode_next_with_image_admission(&mut encoder, &mut pins, &mut budget, |bytes| {
+            assert_eq!(bytes, 32 * 1024 + std::mem::size_of::<Vec<u8>>());
+            Err::<(), _>("upload rejected".into())
+        });
+    assert!(matches!(result, Err(ref error) if error == "upload rejected"));
+    drop((encoder, pins));
+    assert!(job.tracer.has_pending_denoise());
+    assert!(Arc::ptr_eq(&old, job.image.as_ref().unwrap()));
+    until(&mut job, &admission, |job| {
+        !job.tracer.has_pending_denoise()
+    });
+    assert!(Arc::ptr_eq(&old, job.image.as_ref().unwrap()));
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
 fn invalidated_device_retires_job_without_retrying_or_claiming_completion() {
     let domain = domain();
     let mut job = job(domain.clone(), 1);

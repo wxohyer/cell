@@ -62,7 +62,7 @@ pub struct RenderJob {
     pub target_spp: u32,
     pub paused: bool,
     pub cancelled: bool,
-    pub image: Option<TraceImage>,
+    pub image: Option<Arc<TraceImage>>,
     pub width: u32,
     pub height: u32,
     /// Pixel budget, independent from UI redraw rate. A 512px image fits one batch.
@@ -182,6 +182,15 @@ impl RenderJob {
     }
     /// Retire completed receipts and apply coalesced view changes. Host polls the device first.
     pub fn retire_completed(&mut self) -> Result<bool, String> {
+        self.retire_completed_with_image_admission(|_| Ok(()), |image, ()| Ok(Arc::new(image)))
+    }
+    /// CPU admission precedes arrays; freeze/register succeeds before replacing
+    /// the current image. Failed admission/registration preserves the old owner.
+    pub fn retire_completed_with_image_admission<G>(
+        &mut self,
+        mut admit: impl FnMut(usize) -> Result<G, String>,
+        mut freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
+    ) -> Result<bool, String> {
         if !self.domain.budget().is_valid() {
             self.submission_failed();
             self.image = None;
@@ -218,13 +227,21 @@ impl RenderJob {
             }
         }
         if let Some(ticket) = &mut self.readback {
-            let Some(result) = ticket.poll() else {
+            let result = if self.reset_pending {
+                // Preserve the previous policy of ignoring a retired old-view
+                // readback error; no arrays or registration are needed for it.
+                ticket.retire_without_decode().map(|_| None)
+            } else {
+                ticket.poll_with_admission(&mut admit).map(Some)
+            };
+            let Some(result) = result else {
                 return Ok(changed);
             };
             self.readback = None;
             // A reset retires an old-view readback rather than publishing it to the new view.
             if !self.reset_pending {
-                self.image = Some(result?);
+                let (image, guard) = result.expect("current-view readback")?;
+                self.image = Some(freeze(image, guard)?);
                 self.snapshot_serial += 1;
                 changed = true;
             }
@@ -277,6 +294,15 @@ impl RenderJob {
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
     ) -> Result<Option<EncodedJobBatch>, String> {
+        self.encode_next_with_image_admission(encoder, pins, budget, |_| Ok(()))
+    }
+    pub fn encode_next_with_image_admission<G>(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        admit: impl FnOnce(usize) -> Result<G, String>,
+    ) -> Result<Option<EncodedJobBatch>, String> {
         if !self.ready.load(Ordering::Acquire) || self.readback.is_some() || self.reset_pending {
             return Ok(None);
         }
@@ -300,7 +326,8 @@ impl RenderJob {
                 self.raw_publish_requested = false;
             }
         } else if self.tracer.has_pending_denoise() {
-            self.tracer.encode_denoised_image(encoder, pins, budget)?;
+            self.tracer
+                .encode_denoised_image_with_admission(encoder, pins, budget, admit)?;
         } else if self.snapshot_requested {
             self.readback = Some(self.tracer.encode_readback(encoder, pins, budget)?);
             self.snapshot_requested = false;

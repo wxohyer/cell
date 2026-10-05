@@ -4,6 +4,7 @@ use std::{
     any::TypeId,
     collections::BTreeMap,
     fmt,
+    mem::ManuallyDrop,
     ops::{Deref, DerefMut},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -241,9 +242,10 @@ impl CpuReservation {
         })))
     }
     pub fn own<T>(&mut self, value: T, bytes: usize) -> Result<CpuOwned<T>, CpuBudgetError> {
+        let lease = self.retain(bytes)?;
         Ok(CpuOwned {
-            value,
-            lease: self.retain(bytes)?,
+            value: ManuallyDrop::new(value),
+            lease: ManuallyDrop::new(lease),
         })
     }
     /// Transfer to an immutable Arc allocation. Aliases charge once and need no new
@@ -307,16 +309,56 @@ impl CpuLease {
         self.0.bytes
     }
 }
-/// Declaration order matters: Rust drops value (and all its fields) before lease.
+/// Drop destroys value and all its fields before releasing the lease. A panicking
+/// destructor keeps the charge and stops future admission conservatively.
 /// Arc<CpuOwned<T>> aliases share one charge. Never clone a payload Arc into a
 /// longer-lived consumer without also retaining this owner or its lease there.
 pub struct CpuOwned<T> {
-    value: T,
-    lease: CpuLease,
+    value: ManuallyDrop<T>,
+    lease: ManuallyDrop<CpuLease>,
 }
 impl<T> CpuOwned<T> {
     pub fn lease(&self) -> CpuLease {
-        self.lease.clone()
+        (*self.lease).clone()
+    }
+    /// Replace a mutable owner's charge after admitted growth has completed.
+    /// Retain the new charge before releasing the old one. On failure, destroy
+    /// changed data before refunding its growth reservation.
+    pub fn recharge(
+        &mut self,
+        phase: &mut CpuReservation,
+        bytes: usize,
+    ) -> Result<(), CpuBudgetError> {
+        if !Arc::ptr_eq(&self.lease.0.budget.0, &phase.budget.0) {
+            return Err(CpuBudgetError::AllocationChanged);
+        }
+        let lease = phase.retain(bytes)?;
+        let mut old = std::mem::replace(&mut self.lease, ManuallyDrop::new(lease));
+        // SAFETY: old was moved out once; the new lease is already installed.
+        unsafe { ManuallyDrop::drop(&mut old) };
+        Ok(())
+    }
+}
+impl<T> Drop for CpuOwned<T> {
+    fn drop(&mut self) {
+        // SAFETY: neither field is dropped by Rust automatically. Value is dropped
+        // once here, including its fields; the lease is released only afterwards.
+        let destroyed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            ManuallyDrop::drop(&mut self.value);
+        }));
+        if destroyed.is_ok() {
+            unsafe { ManuallyDrop::drop(&mut self.lease) };
+        } else {
+            // Unknown destructor outcome: keep the charge, stop future admission.
+            self.lease
+                .0
+                .budget
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .destructor_failed = true;
+        }
     }
 }
 impl<T> Deref for CpuOwned<T> {
@@ -334,6 +376,58 @@ impl<T> DerefMut for CpuOwned<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mutable_owner_recharges_after_growth_without_a_refund_gap() {
+        let budget = CpuBudget::new(160);
+        let mut initial = budget.reserve(64).unwrap();
+        let mut data = initial.own(vec![0u8; 64], 64).unwrap();
+        drop(initial);
+        let mut growth = budget.reserve(96).unwrap();
+        assert!(budget.reserve(1).is_err());
+        *data = vec![0u8; 96];
+        data.recharge(&mut growth, 96).unwrap();
+        assert_eq!(budget.stats().unwrap().used, 96);
+        assert_eq!(growth.remaining(), 0);
+        let other = CpuBudget::new(96);
+        assert!(data.recharge(&mut other.reserve(96).unwrap(), 96).is_err());
+        assert_eq!(budget.stats().unwrap().used, 96);
+        drop(data);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn owned_panicking_destructor_stops_admission_and_failed_own_drops_value() {
+        struct Panicking;
+        impl Drop for Panicking {
+            fn drop(&mut self) {
+                panic!("controlled owned Drop failure");
+            }
+        }
+        let budget = CpuBudget::new(64);
+        let mut phase = budget.reserve(64).unwrap();
+        let data = phase.own(Panicking, 64).unwrap();
+        drop(phase);
+        drop(data);
+        assert_eq!(budget.stats(), Err(CpuBudgetError::DestructorPanicked));
+        assert!(matches!(
+            budget.reserve(1),
+            Err(CpuBudgetError::DestructorPanicked)
+        ));
+        assert_eq!(budget.0.state.lock().unwrap().used, 64);
+        struct Marker(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let healthy = CpuBudget::new(64);
+        let mut phase = healthy.reserve(64).unwrap();
+        assert!(phase.own(Marker(dropped.clone()), 65).is_err());
+        assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(healthy.stats().unwrap().used, 64);
+        drop(phase);
+        assert_eq!(healthy.stats().unwrap().used, 0);
+    }
     #[test]
     fn merging_admitted_phases_keeps_charge_and_rejects_another_ledger() {
         let budget = CpuBudget::new(100);

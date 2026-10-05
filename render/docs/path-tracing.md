@@ -64,6 +64,12 @@ Host可冻结 `CameraSnapshot`，以同一TraceCamera、rebased bounds、f64 ori
 
 ## CPU准备布局预算
 
+`TraceImage`提供读回、clone和实际capacity布局查询。`RenderJob.image`为不可变Arc；
+Host可调用`retire_completed_with_image_admission`在数组分配前预留，完成登记后才替换旧图像。
+注册失败保留旧owner；旧epoch读回直接retire，不创建CPU数组。OIDN worker提供四个Rust
+buffer的当前／增长forecast，库内部存储不包含在计数中。降噪上传与RGBA转换也提供
+分配前admission callback；Host须保持图像owner及返回guard直至消费结束。
+
 `prepare::estimate_preparation[_with_cancel]`在大型输出分配前扫描冻结输入，返回
 `PreparationEstimate`。它复用严格零面积判定，保持“已有filtered面＋本mesh raw面”
 上限；共享mesh只建一份BLAS，发光面按每个emissive实例计数。纹理按(image、sRGB用途)

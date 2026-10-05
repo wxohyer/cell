@@ -125,3 +125,15 @@ key与读取数组精确预留；文件增长不触发容量翻倍。错误只�
 只读审查指出成功UTF8转换复用Vec、line总payload不能按每行上限相乘；
 错误lossy字符串可能增长，已改为先截有界尾部。Frozen container与byte Arc
 分别登记；buffer地址保持不变，容器释放后独立byte owner仍保持收费。
+
+## 读回、降噪与输出数组
+
+基线`639557be`。[图像预算原始结果](images-results.json)记录54项Arena CPU、2项正式
+图像CPU、7项实际Metal Job和实际OIDN的正式／Host回归；Native／wasm编译及文档／格式门禁。
+拒绝读回数组或登记新Arc时旧图像不变；拒绝降噪上传chunk后保留pending并可重试。
+worker增长计旧／新全量，消息与独立consumer保留图像费；最后owner释放后才退款。
+
+[三例固定seed对照](images-equivalence.json)的12份PNG／NPY与第十段逐字节相同。
+[实际OIDN与导出](images-oidn.json)三例通过，9份降噪前NPY不变；没有旧版降噪PNG对比。
+独立只读审查无P1/P2；没有新GUI／浏览器视觉验收或性能结论。计数排除allocator、
+ledger、stack、SDK、PNG内部、NPY小IO缓冲和GPU／驱动／RSS；整体Host峰值仍在推进。

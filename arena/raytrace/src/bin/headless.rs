@@ -268,7 +268,7 @@ async fn run() -> anyhow::Result<()> {
     }
     image::save_buffer(
         &out,
-        &image.tone_mapped_rgba8(exposure),
+        &raytrace::cpu_image::tone_mapped(image, exposure).map_err(anyhow::Error::msg)?,
         image.width,
         image.height,
         image::ColorType::Rgba8,

@@ -71,7 +71,17 @@ impl RenderJob {
             .device()
             .poll(wgpu::PollType::Poll)
             .map_err(|e| e.to_string())?;
-        let changed = self.core.retire_completed()?;
+        let changed = self.core.retire_completed_with_image_admission(
+            |bytes| {
+                crate::cpu_budget::host_cpu_budget()
+                    .reserve(crate::cpu_resources::add(
+                        bytes,
+                        crate::cpu_resources::ARC_HEADER,
+                    )?)
+                    .map_err(|e| e.to_string())
+            },
+            |image, mut phase| crate::cpu_image::freeze(image, &mut phase),
+        )?;
         if !self.core.needs_encode() {
             self.admission.withdraw();
             return Ok(changed);
@@ -93,7 +103,16 @@ impl RenderJob {
                 });
         let mut pins = self.core.domain.new_frame().map_err(|e| e.to_string())?;
         let mut budget = FrameResourceBudget::new(Default::default());
-        let encoded = self.core.encode_next(&mut encoder, &mut pins, &mut budget);
+        let encoded = self.core.encode_next_with_image_admission(
+            &mut encoder,
+            &mut pins,
+            &mut budget,
+            |bytes| {
+                crate::cpu_budget::host_cpu_budget()
+                    .reserve(bytes)
+                    .map_err(|e| e.to_string())
+            },
+        );
         self.core.tile_pixels = requested_tile;
         let Some(batch) = encoded? else {
             return Ok(changed);

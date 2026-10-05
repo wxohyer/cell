@@ -70,6 +70,49 @@ pub struct TraceImage {
     pub background_mode: u32,
 }
 impl TraceImage {
+    /// Managed value and requested vector payloads, excluding allocator and Arc
+    /// headers. Host admission precedes creation of the readback arrays.
+    pub fn readback_layout_bytes(
+        width: u32,
+        height: u32,
+        debug_mode: u32,
+    ) -> Result<usize, String> {
+        let count = (width as usize)
+            .checked_mul(height as usize)
+            .filter(|n| *n > 0 && *n <= 16_777_216)
+            .ok_or("invalid CPU readback dimensions")?;
+        count
+            .checked_mul(if debug_mode == 0 { 44 } else { 20 })
+            .and_then(|n| n.checked_add(std::mem::size_of::<Self>()))
+            .ok_or("CPU image layout overflow".into())
+    }
+    /// Direct value and all vector capacities; immutable shared owners count once.
+    pub fn retained_layout_bytes(&self) -> Result<usize, String> {
+        self.layout_bytes(true)
+    }
+    /// Clone copies requested lengths, including any optional guide arrays.
+    pub fn cloned_layout_bytes(&self) -> Result<usize, String> {
+        self.layout_bytes(false)
+    }
+    fn layout_bytes(&self, retained: bool) -> Result<usize, String> {
+        fn slots<T>(v: &Vec<T>, retained: bool) -> Result<usize, String> {
+            (if retained { v.capacity() } else { v.len() })
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or("CPU image layout overflow".into())
+        }
+        let mut n = std::mem::size_of::<Self>();
+        for bytes in [
+            slots(&self.pixels, retained)?,
+            slots(&self.samples, retained)?,
+            self.albedo.as_ref().map_or(Ok(0), |v| slots(v, retained))?,
+            self.normals
+                .as_ref()
+                .map_or(Ok(0), |v| slots(v, retained))?,
+        ] {
+            n = n.checked_add(bytes).ok_or("CPU image layout overflow")?;
+        }
+        Ok(n)
+    }
     pub fn min_spp(&self) -> u32 {
         self.samples.iter().copied().min().unwrap_or(0)
     }
@@ -82,8 +125,28 @@ impl TraceImage {
     }
     /// Same ACES fitted curve as resolve.wgsl, followed by sRGB encoding for PNG.
     pub fn tone_mapped_rgba8(&self, exposure: f32) -> Vec<u8> {
+        self.tone_mapped_rgba8_admitted(exposure, |_| Ok(()))
+            .expect("tone map allocation")
+            .0
+    }
+    /// Keep the returned Host guard alive through image encoding. Tuple field
+    /// order drops the byte vector before its associated allocation allowance.
+    pub fn tone_mapped_rgba8_admitted<G>(
+        &self,
+        exposure: f32,
+        admit: impl FnOnce(usize) -> Result<G, String>,
+    ) -> Result<(Vec<u8>, G), String> {
+        let bytes = self
+            .pixels
+            .len()
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(std::mem::size_of::<Vec<u8>>()))
+            .ok_or("tone map layout overflow")?;
+        let guard = admit(bytes)?;
         let scale = 2.0f32.powf(exposure.clamp(-20.0, 20.0));
-        let mut rgba = Vec::with_capacity(self.pixels.len() * 4);
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(self.pixels.len() * 4)
+            .map_err(|_| "tone map allocation failed")?;
         for p in &self.pixels {
             let composite = self.debug_mode == 0 && self.background_mode != 0;
             let coverage = if composite { p[3].clamp(0.0, 1.0) } else { 1.0 };
@@ -120,7 +183,7 @@ impl TraceImage {
                 255
             });
         }
-        rgba
+        Ok((rgba, guard))
     }
 }
 
@@ -150,6 +213,15 @@ impl ReadbackTicket {
     }
     /// Never blocks; the caller/host must poll the device or process the browser event loop.
     pub fn poll(&mut self) -> Option<Result<TraceImage, String>> {
+        self.poll_with_admission(|_| Ok(()))
+            .map(|result| result.map(|(image, ())| image))
+    }
+    /// The reservation travels with the output until the Host registers/freezes it.
+    /// Tuple order drops image arrays before their associated reservation.
+    pub fn poll_with_admission<G>(
+        &mut self,
+        admit: impl FnOnce(usize) -> Result<G, String>,
+    ) -> Option<Result<(TraceImage, G), String>> {
         if self.consumed {
             return None;
         }
@@ -169,62 +241,105 @@ impl ReadbackTicket {
                 return Some(Err(format!("trace readback range failed: {error}")));
             }
         };
-        let mut pixels = Vec::with_capacity((self.width * self.height) as usize);
-        let mut samples = Vec::with_capacity(pixels.capacity());
-        let mut albedo = (self.debug_mode == 0).then(|| Vec::with_capacity(pixels.capacity()));
-        let mut normals = (self.debug_mode == 0).then(|| Vec::with_capacity(pixels.capacity()));
-        let mut invalid_samples = 0;
-        for bytes in view.chunks_exact(std::mem::size_of::<Pixel>()) {
-            let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
-            let count = if p.count[1] == self.epoch {
-                p.count[0]
+        let decoded: Result<(TraceImage, G), String> = (|| {
+            let layout =
+                TraceImage::readback_layout_bytes(self.width, self.height, self.debug_mode)?;
+            let count = (self.width as usize) * self.height as usize;
+            if view.len() != count * std::mem::size_of::<Pixel>() {
+                return Err("CPU readback byte count mismatch".into());
+            }
+            let guard = admit(layout)?;
+            fn allocate<T>(count: usize) -> Result<Vec<T>, String> {
+                let mut v = Vec::new();
+                v.try_reserve_exact(count)
+                    .map_err(|_| "CPU readback allocation failed")?;
+                Ok(v)
+            }
+            let mut pixels = allocate(count)?;
+            let mut samples = allocate(count)?;
+            let mut albedo = if self.debug_mode == 0 {
+                Some(allocate(count)?)
             } else {
-                0
+                None
             };
-            let scale = if count > 0 { 1.0 / count as f32 } else { 0.0 };
-            pixels.push([
-                p.sum[0] * scale,
-                p.sum[1] * scale,
-                p.sum[2] * scale,
-                p.sum[3] * scale,
-            ]);
-            samples.push(count);
-            if let Some(albedo) = &mut albedo {
-                albedo.push(if count > 0 {
-                    [
-                        (p.count[2] & 255) as f32 / 255.0,
-                        ((p.count[2] >> 8) & 255) as f32 / 255.0,
-                        ((p.count[2] >> 16) & 255) as f32 / 255.0,
-                    ]
+            let mut normals = if self.debug_mode == 0 {
+                Some(allocate(count)?)
+            } else {
+                None
+            };
+            let mut invalid_samples = 0;
+            for bytes in view.chunks_exact(std::mem::size_of::<Pixel>()) {
+                let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
+                let count = if p.count[1] == self.epoch {
+                    p.count[0]
                 } else {
-                    [0.0; 3]
-                });
+                    0
+                };
+                let scale = if count > 0 { 1.0 / count as f32 } else { 0.0 };
+                pixels.push([
+                    p.sum[0] * scale,
+                    p.sum[1] * scale,
+                    p.sum[2] * scale,
+                    p.sum[3] * scale,
+                ]);
+                samples.push(count);
+                if let Some(albedo) = &mut albedo {
+                    albedo.push(if count > 0 {
+                        [
+                            (p.count[2] & 255) as f32 / 255.0,
+                            ((p.count[2] >> 8) & 255) as f32 / 255.0,
+                            ((p.count[2] >> 16) & 255) as f32 / 255.0,
+                        ]
+                    } else {
+                        [0.0; 3]
+                    });
+                }
+                if let Some(normals) = &mut normals {
+                    normals.push(if count > 0 {
+                        decode_guide_normal(p.count[3])
+                    } else {
+                        [0.0; 3]
+                    });
+                }
+                if p.count[1] == self.epoch {
+                    invalid_samples += (p.count[2] >> 24) as u64;
+                }
             }
-            if let Some(normals) = &mut normals {
-                normals.push(if count > 0 {
-                    decode_guide_normal(p.count[3])
-                } else {
-                    [0.0; 3]
-                });
-            }
-            if p.count[1] == self.epoch {
-                invalid_samples += (p.count[2] >> 24) as u64;
-            }
-        }
+            Ok((
+                TraceImage {
+                    width: self.width,
+                    height: self.height,
+                    epoch: self.epoch,
+                    pixels,
+                    albedo,
+                    normals,
+                    samples,
+                    invalid_samples,
+                    debug_mode: self.debug_mode,
+                    background_mode: self.background_mode,
+                },
+                guard,
+            ))
+        })();
         drop(view);
         self.buffer.unmap();
-        Some(Ok(TraceImage {
-            width: self.width,
-            height: self.height,
-            epoch: self.epoch,
-            pixels,
-            albedo,
-            normals,
-            samples,
-            invalid_samples,
-            debug_mode: self.debug_mode,
-            background_mode: self.background_mode,
-        }))
+        Some(decoded)
+    }
+    /// Old-epoch/reset readbacks need no CPU arrays. Retire mapping only once ready.
+    pub fn retire_without_decode(&mut self) -> Option<Result<(), String>> {
+        if self.consumed {
+            return None;
+        }
+        let result = self
+            .result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()?;
+        self.consumed = true;
+        if result.is_ok() {
+            self.buffer.unmap();
+        }
+        Some(result)
     }
 }
 /// Matches WGSL's octahedral encoding with each axis in 1..=65535. Zero remains an
@@ -802,6 +917,17 @@ impl PathTracer {
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
     ) -> Result<bool, String> {
+        self.encode_denoised_image_with_admission(encoder, pins, budget, |_| Ok(()))
+    }
+    /// Admit the temporary Rust upload array before packing. The local guard
+    /// outlives that array; staging/targets retain their existing GPU leases.
+    pub fn encode_denoised_image_with_admission<G>(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        admit: impl FnOnce(usize) -> Result<G, String>,
+    ) -> Result<bool, String> {
         if !self.poll_denoise_copy() || self.pending_publication.is_some() {
             return Ok(false);
         }
@@ -830,7 +956,16 @@ impl PathTracer {
         }
         let image = upload.image.clone();
         let serial = upload.serial;
-        let mut packed = Vec::with_capacity(count);
+        let _admission = admit(
+            count
+                .checked_mul(std::mem::size_of::<Pixel>())
+                .and_then(|n| n.checked_add(std::mem::size_of::<Vec<Pixel>>()))
+                .ok_or("denoised upload layout overflow")?,
+        )?;
+        let mut packed = Vec::new();
+        packed
+            .try_reserve_exact(count)
+            .map_err(|_| "denoised upload allocation failed")?;
         for index in first_pixel..first_pixel + count {
             let mean = image.pixels[index];
             let samples = image.samples[index];

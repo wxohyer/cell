@@ -58,14 +58,14 @@ struct DenoiseTag {
 }
 struct DenoiseWork {
     tag: DenoiseTag,
-    receiver: Receiver<Result<TraceImage, String>>,
+    receiver: Receiver<Result<Arc<TraceImage>, String>>,
     cancel: Arc<AtomicBool>,
 }
 
 struct DenoiseRequest {
-    image: TraceImage,
+    image: Arc<TraceImage>,
     cancel: Arc<AtomicBool>,
-    response: mpsc::Sender<Result<TraceImage, String>>,
+    response: mpsc::Sender<Result<Arc<TraceImage>, String>>,
     wake: Option<HostWaker>,
 }
 fn denoise_worker() -> mpsc::SyncSender<DenoiseRequest> {
@@ -630,7 +630,6 @@ impl RaytraceApp {
             if self.denoise_enabled && Some(tag) == self.current_tag() {
                 match result {
                     Ok(image) => {
-                        let image = Arc::new(image);
                         if let Some(job) = &mut self.job {
                             match if !job.active() {
                                 job.tracer.queue_denoised_image(image.clone())
@@ -984,12 +983,7 @@ impl RaytraceApp {
         } else {
             None
         };
-        let image = image.or_else(|| {
-            self.job
-                .as_ref()
-                .and_then(|j| j.image.clone())
-                .map(Arc::new)
-        });
+        let image = image.or_else(|| self.job.as_ref().and_then(|j| j.image.clone()));
         let Some(image) = image else {
             return;
         };
@@ -1006,7 +1000,7 @@ impl RaytraceApp {
                     .ok_or("已取消导出")?;
                 image::save_buffer(
                     &path,
-                    &image.tone_mapped_rgba8(exposure),
+                    &crate::cpu_image::tone_mapped(&image, exposure)?,
                     image.width,
                     image.height,
                     image::ColorType::Rgba8,

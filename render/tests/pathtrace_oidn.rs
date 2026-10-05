@@ -26,7 +26,9 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
     for guided in [true, false, true] {
         image.albedo = guided.then(|| vec![[0.8, 0.4, 0.2]; 512]);
         image.normals = guided.then(|| vec![[0., 0., 1.]; 512]);
+        let forecast = worker.forecast_buffer_bytes(&image).unwrap();
         let result = worker.denoise(&image, &AtomicBool::new(false)).unwrap();
+        assert_eq!(worker.retained_buffer_bytes().unwrap(), forecast);
         assert_eq!(result.epoch, 41);
         assert_eq!(result.samples, image.samples);
         assert!(
@@ -36,6 +38,15 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
                 .all(|pixel| pixel[3] == 0.5 && pixel.iter().all(|v| v.is_finite()))
         );
     }
+    let retained = worker.retained_buffer_bytes().unwrap();
+    image.width = 16;
+    image.pixels.truncate(256);
+    image.samples.truncate(256);
+    image.albedo.as_mut().unwrap().truncate(256);
+    image.normals.as_mut().unwrap().truncate(256);
+    assert_eq!(worker.forecast_buffer_bytes(&image).unwrap(), retained);
+    worker.denoise(&image, &AtomicBool::new(false)).unwrap();
+    assert_eq!(worker.retained_buffer_bytes().unwrap(), retained);
     assert!(worker.denoise(&image, &AtomicBool::new(true)).is_err());
     image.pixels[0][3] = 2.;
     assert!(worker.denoise(&image, &AtomicBool::new(false)).is_err());

@@ -322,3 +322,27 @@ PNG与三份NPY共12个文件和原loading基线逐字节相同，非性能基�
 仍未覆盖JSON／ImportDraft、validation／traversal／fingerprint scratch、choices消息、
 外部调用方已创建输入的准入、图像等；allocator／Node／解码库工作集／GPU／RSS也未统计。
 没有新增GUI／浏览器视觉验收。整体Host峰值与后续Native模式继续实施。
+
+## RT2c 第十一段：读回、降噪与输出数组
+
+基线`639557be`。正式TraceImage提供读回／clone／capacity布局，Host在readback数组
+分配前预留并登记不可变Arc，再替换旧图像。作业、消息、降噪上传和导出持有同一owner；
+旧epoch读回只退役映射。预算拒绝／登记失败均保留旧图像和snapshot serial。
+
+OIDN四个Rust buffer单独常驻计费，增长期间保留旧lease并预留新存储全量；输出clone
+另行收费。部分扩容将绑定标为dirty，成功执行后才清除，错误销毁worker后退款。
+CpuOwned先析构值再释放lease；析构panic保留收费并停止准入。降噪上传packed Vec
+在分配前预留最多4MiB chunk；PNG RGBA转换与编码消费保持同一租约。
+
+54项Arena CPU回归、2项正式图像CPU回归、2项实际OIDN回归及1项Host OIDN回归通过。
+7项实际Metal Job通过，包括读回准入／登记失败保留旧图，以及上传拒绝保留pending并重试。
+Native all-targets／两bin、正式render feature-off、render与Arena wasm编译通过。
+固定seed三例PNG／NPY共12文件与第十段逐字节相同；另三例实际OIDN＋PNG导出通过，
+9份降噪前NPY保持一致。没有比较旧版降噪PNG，也不把单次运行作为性能基准。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/images-results.json)、
+[固定seed对照](evidence/pathtrace-rt2c-2026-10-05/images-equivalence.json)及
+[实际OIDN运行](evidence/pathtrace-rt2c-2026-10-05/images-oidn.json)。
+
+独立只读审查未发现P1/P2；未进行新GUI／浏览器视觉验收。JSON／ImportDraft、验证／
+指纹／遍历scratch、choices队列与外部输入准入继续推进；allocator、stack、ledger、
+PNG内部、NPY小IO缓冲、OIDN SDK／Node／解码器内部、GPU／驱动及RSS未包含。

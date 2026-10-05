@@ -1,0 +1,27 @@
+{
+  "asset": "studio_small_09",
+  "source_page": "https://polyhaven.com/a/studio_small_09",
+  "license": "CC0",
+  "license_source": "https://polyhaven.com/license",
+  "fetched_at": "2026-10-05T13:56:15.879431+00:00",
+  "api": "https://api.polyhaven.com/files/studio_small_09",
+  "files": [
+    {
+      "file": "studio_small_09_1k.hdr",
+      "format": "hdr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr",
+      "bytes": 1615248,
+      "sha256": "e7cfda5f4e98e623db12b8bfd0184e048488e4855d9c83e2751fb44a32e80c45",
+      "api_md5": "d5d7eb9d26d341d6aa4d11c1a54fd97c"
+    },
+    {
+      "file": "studio_small_09_1k.exr",
+      "format": "exr",
+      "url": "https://dl.polyhaven.org/file/ph-assets/HDRIs/exr/1k/studio_small_09_1k.exr",
+      "bytes": 1319434,
+      "sha256": "44dcbed056512ecd8afd2a3d7ba73d2dd4c24694d0c72005fafcb2469bbc8fd4",
+      "api_md5": "d85346bc4f0d041d27393d5f9aee211c"
+    }
+  ],
+  "cache": "arena/raytrace/target/environments/polyhaven (ignored; not distributed)"
+}

@@ -408,11 +408,27 @@ fn emissive_pdf(hit:Hit,ray:Ray)->f32 {
     }
     return 0.0;
 }
+// Projection extents are CPU validated. Clip distances are measured along camera -Z.
+fn primary_ray(screen:vec2<f32>,seed:u32)->Ray {
+    var origin=p.origin.xyz;
+    var direction=safe_normalize(p.forward.xyz+screen.x*p.right.xyz-screen.y*p.up.xyz);
+    if p.origin.w==1.0 {
+        direction=p.forward.xyz;
+        origin+=screen.x*p.right.xyz-screen.y*p.up.xyz;
+    }
+    if p.right.w>0.0 {origin+=direction*(p.right.w/max(dot(direction,p.forward.xyz),1e-20));}
+    return Ray(origin,direction,seed);
+}
+fn primary_maximum(direction:vec3<f32>)->f32 {
+    if p.up.w==0.0 {return FAR;}
+    return min(FAR,(p.up.w-p.right.w)/max(dot(direction,p.forward.xyz),1e-20));
+}
 fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
     var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;
     var diffuse_depth=0u;var glossy_depth=0u;
     for(var depth=0u;depth<p.settings.y;depth++) {
-        let hit=trace_scene(ray,FAR,depth>0u);
+        var maximum=FAR;if depth==0u {maximum=primary_maximum(ray.direction);}
+        let hit=trace_scene(ray,maximum,depth>0u);
         if hit.kind==0u {
             // Display background only affects camera visibility; all secondary rays retain HDR lighting.
             if depth==0u && p.state.w!=0u {return vec4<f32>(0.0);}
@@ -472,10 +488,9 @@ fn pack_guide_normal(value:vec3<f32>)->u32 {
 fn primary_guides(index:u32,seed:u32)->vec2<u32> {
     let xy=vec2<f32>(f32(index%p.image.x)+0.5,f32(index/p.image.x)+0.5);
     let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
-    let direction=safe_normalize(p.forward.xyz+screen.x*p.right.xyz-screen.y*p.up.xyz);
     // A distinct domain gives Blend layers stable coverage without advancing path RNG.
-    let ray=Ray(p.origin.xyz,direction,hash(seed^0x8da6b343u));
-    let hit=trace_scene(ray,FAR,false);
+    let ray=primary_ray(screen,hash(seed^0x8da6b343u));
+    let hit=trace_scene(ray,primary_maximum(ray.direction),false);
     if hit.kind!=1u {return vec2<u32>(0u);}
     let s=surface(hit,ray);
     let albedo=vec3<u32>(round(clamp(s.base,vec3<f32>(0.0),vec3<f32>(1.0))*255.0));
@@ -492,12 +507,11 @@ fn primary_guides(index:u32,seed:u32)->vec2<u32> {
     }
     let xy=vec2<f32>(f32(index%p.image.x)+random(&rng),f32(index/p.image.x)+random(&rng));
     let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
-    let direction=safe_normalize(p.forward.xyz+screen.x*p.right.xyz-screen.y*p.up.xyz);
     // Derive coverage seeds without consuming the opaque path's sampling sequence.
-    let ray=Ray(p.origin.xyz,direction,hash(rng^0x9e3779b9u));var value:vec4<f32>;
+    let ray=primary_ray(screen,hash(rng^0x9e3779b9u));let direction=ray.direction;var value:vec4<f32>;
     if p.state.z==0u {value=integrate(ray,&rng);}
     else {
-        let hit=trace_scene(ray,FAR,false);value=vec4<f32>(0.0,0.0,0.0,1.0);
+        let hit=trace_scene(ray,primary_maximum(ray.direction),false);value=vec4<f32>(0.0,0.0,0.0,1.0);
         if hit.kind!=0u {
             if p.state.z==1u {
                 var normal:vec3<f32>;if hit.kind==1u {normal=surface(hit,ray).normal;}else{let light=load_light(hit.light);normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));if dot(normal,direction)>0.0 {normal=-normal;}}

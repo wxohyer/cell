@@ -40,10 +40,14 @@
                     <Button class="button preset" text="材质球" on-click="spheres" />
                   </HBox>
                   <Label class="muted" bind="lab.geometry" />
+                  <Label class="asset-caption" text="源场景" />
+                  <Select id="source-scene" class="field-select" value="default"><Option value="default" label="源文件默认场景" /></Select>
                 </VBox>
               </CollapseItem>
               <CollapseItem key="camera" label="Camera · 相机">
                 <VBox class="group-body">
+                  <Select id="source-camera" class="field-select" value="fit"><Option value="fit" label="适应模型" /></Select>
+                  <Label class="muted" bind="lab.camera" />
                   <HBox class="parameter-row">
                     <Label class="field-label" text="视场角" />
                     <Slider id="fov" class="parameter-slider" min="20" max="90" value="45" />
@@ -95,7 +99,7 @@
                     <Label class="field-label" text="环境旋转" />
                     <Slider id="rotation" class="parameter-slider" min="0" max="360" value="0" />
                   </HBox>
-                  <Button class="button full-button" text="加载 HDR 环境…" on-click="hdr" />
+                  <Button class="button full-button" text="加载 HDR / EXR 环境…" on-click="hdr" />
                 </VBox>
               </ScrollView>
             </Tab>

@@ -132,3 +132,24 @@ GPU资源使用 `DeviceResources`、consumer lease和FramePins记账；提交完
 预算仍明确生效：GLB64MiB、20万输入三角形、65536实例、4096材质、累计8388608 texture/HDR texel、
 单HDR4194304像素、256解析灯；GPU还受实际设备绑定与共享驻留限额约束。
 生成物与运行日志位于忽略目录 `captures/oct04/`；缓存/下载库/Node依赖均未纳入源码资产。
+
+### RT2b 源场景、相机与 OpenEXR
+
+对象页可选择同一冻结 GLB 的源场景与相机；场景选择复用正式导入器，未给默认场景时
+保留候选供选择。相机保留 perspective/orthographic、aspect 与裁剪；正交视域可缩放，
+FOV 禁用。剪切／反射／退化／不可表示范围有不可激活原因。取消和失败不会丢失已应用来源。
+
+环境搜索与文件对话框支持 HDR/EXR。EXR 仅接单层全分辨率线性 Rec.709 RGB(A)、
+half/float、单 mip；DWA/HTJ2K、deep/multipart 与隐式 crop 明确拒绝，头部和块预算先于解码。
+
+```bash
+python3 scripts/fetch-environments.py
+cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1 --hdr environment.exr --size 512 --spp 64 --out captures/source-camera.png
+```
+
+下载脚本在 ignored target 中取得官方 1K Studio Small 09 的 HDR/EXR；摘要匹配后自动加入
+菜单，原素材目录只读。CLI camera 值为冻结准备 GLB 的源节点 index；size 为最长边，
+源 aspect 决定实际输出宽高。完整作业快照仍在 RT2 后续接入。
+
+[RT2b 验收与数值边界](../../docs/development/evidence/pathtrace-rt2b-2026-10-05/README.md)
+记录实际 EXR、源相机、Native 最小化新作业与 CPU/GPU 回归；RT3 的画质验收尚未完成。

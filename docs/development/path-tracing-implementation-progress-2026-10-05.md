@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | 交互设计 | Computer Use 现场参考、Next.js 可交互设计与源码审阅完成 | 管理员浏览器策略拒绝访问本机原型地址；原型视觉、GLB/HDR 及键盘流程未验收 |
 | RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
-| RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新批次完成、物理 device loss、浏览器 GPU 运行仍未验收 |
-| RT2 工作台与配方 | RT2a 共享 8 灯组／8 展示组合，Native 保留式页签、单灯／构件参数和 16 项 Metal 渲染已实现 | 源相机、EXR／catcher、同镜头光栅分屏与完整作业快照仍在实施 |
+| RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
+| RT2 工作台与配方 | RT2a 的 8 灯组／8 展示与 Native 页签已实现；RT2b 源场景／透视正交相机、EXR 与冻结候选恢复已实现 | catcher、接地背景、同镜头光栅分屏、完整作业快照与复杂室内仍在实施 |
 | RT3–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有新版 guide、SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
 
 ## RT0／RT1 已完成的实现
@@ -117,3 +117,23 @@ Job 测试无 Window／Surface，证明新批次可离屏完成；不代替实�
   原路径；源码、模型、asset-cache 和 OIDN 目录未移动。重新编译与 8 项测试通过。
 - 当前已有 Project 恢复代码的 6 项 dead_code 警告，本次不改其范围。
 - 格式、依赖和文档门禁随每个提交边界执行；浏览器策略限制与 Native GPU 能力分开记录。
+
+## RT2b 源相机与 EXR
+
+基线 `692a9f05`。正式 ImportOptions 决定 scene；同一导入草稿的源映射和 canonical
+祖先变换产生只读相机元数据。保留透视／正交、aspect 与 clip，激活后只对 primary 可见性
+裁剪；辅助 guide/debug 使用相同射线。源文件选择的候选冻结 prepared bytes，可在无默认
+场景时重试；快速交叉输入和取消统一恢复已应用来源，不能把旧几何记为新文件。
+
+Native 正交 FOV 禁用、缩放改视域、平移采用相机 up；GUI/CLI 输出按源 aspect 取实际
+宽高，CLI PNG 尺寸断言已修。Host EXR 输入有头部和压缩块预算；DWA/HTJ2K 等不在
+本轮 profile 内。取得官方同源 1K HDR/EXR，带摘要缓存菜单与可复现下载脚本。
+
+20 项 Arena CPU、2 项相机数学、5 项实际 Metal Job、1 项 shader，以及 Native 构建、
+wasm check 通过；最终状态断言另复跑 3 项。实际 EXR、源透视／正交 CLI 和 Native 出图
+已完成。真实最小化后同一新作业完成 1–64 SPP，期间没有 present，恢复显示完整结果。
+
+[证据、命令、失败修正与数值边界](evidence/pathtrace-rt2b-2026-10-05/README.md)。
+与 RT0 的三组 coverage 一致；仅 Cornell 全部逐位一致，材质球／Rover 的浮点或 PNG
+差值如实记录，不沿用 RT1 提升阶段的“12/12 byte identical”作为新版 shader 结论。
+RT3 的多 seed 能量、收敛和细节仍未验收。

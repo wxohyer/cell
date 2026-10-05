@@ -102,6 +102,74 @@ fn until(job: &mut RenderJob, admission: &GpuWorkClient, done: impl Fn(&RenderJo
     }
 }
 #[test]
+fn primary_orthographic_and_clip_planes_use_the_real_gpu_projection() {
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut job = job(domain, 2);
+    let camera = TraceCamera {
+        position: [0., 0., 3.],
+        target: [0., 0., 0.],
+        projection: TraceProjection::Orthographic { half_height: 2. },
+        ..Default::default()
+    };
+    let settings = pathtrace::tracer::TraceSettings {
+        background_mode: 4,
+        ..Default::default()
+    };
+    job.set_view(camera, settings, (32, 32));
+    until(&mut job, &admission, RenderJob::is_complete);
+    let coverage = job
+        .image
+        .as_ref()
+        .unwrap()
+        .pixels
+        .iter()
+        .map(|p| p[3])
+        .sum::<f32>();
+    // Triangle area=2, orthographic field area=16: 1/8 of 1024 pixels.
+    assert!(
+        (coverage - 128.).abs() < 16.,
+        "orthographic coverage {coverage}"
+    );
+    for camera in [
+        TraceCamera {
+            far: Some(2.),
+            ..camera
+        },
+        TraceCamera {
+            near: 3.5,
+            ..camera
+        },
+    ] {
+        job.set_view(camera, settings, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        assert!(
+            job.image
+                .as_ref()
+                .unwrap()
+                .pixels
+                .iter()
+                .all(|p| p[3] == 0.)
+        );
+        assert!(
+            job.image
+                .as_ref()
+                .unwrap()
+                .normals
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|n| *n == [0.; 3])
+        );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+#[test]
 fn no_surface_cancel_pause_resize_and_late_readback() {
     let domain = domain();
     let scope = domain

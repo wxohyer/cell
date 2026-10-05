@@ -23,7 +23,7 @@ async fn run() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "raytrace headless\n  --scene cornell|materials  --glb FILE  --hdr FILE\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
+            "raytrace headless\n  --scene cornell|materials  --glb FILE  --source-scene INDEX  --camera NODE_INDEX  --hdr HDR_OR_EXR\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
         );
         println!(
             "  --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise"
@@ -36,6 +36,8 @@ async fn run() -> anyhow::Result<()> {
             || ![
                 "--scene",
                 "--glb",
+                "--source-scene",
+                "--camera",
                 "--hdr",
                 "--size",
                 "--spp",
@@ -103,6 +105,13 @@ async fn run() -> anyhow::Result<()> {
     .context("Invalid lighting")?;
     let loaded = loader::load(
         LoadRequest {
+            selected_scene: options
+                .get("--source-scene")
+                .map(|v| v.parse::<u32>())
+                .transpose()
+                .context("Invalid source scene index")?,
+            source_views: None,
+            frozen_model: None,
             model,
             environment,
             stage: StageOptions {
@@ -149,13 +158,27 @@ async fn run() -> anyhow::Result<()> {
     let scope = domain
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
-    let camera = prepared.default_camera();
+    let camera = if let Some(key) = options.get("--camera") {
+        let views = loaded
+            .source_views
+            .as_ref()
+            .context("No source cameras in this sample")?;
+        let source = views
+            .cameras
+            .iter()
+            .find(|c| c.source_node.to_string() == *key)
+            .context("Unknown source camera node")?;
+        raytrace::loader::source_trace_camera(source, prepared.origin())
+            .map_err(anyhow::Error::msg)?
+    } else {
+        prepared.default_camera()
+    };
     let mut job = RenderJob::new_with_priority(
         domain.clone(),
         prepared,
         camera,
-        size,
-        size,
+        camera.output_extent(size).0,
+        camera.output_extent(size).1,
         spp,
         render::core::gpu_work::GpuWorkPriority::Background,
     )
@@ -188,7 +211,7 @@ async fn run() -> anyhow::Result<()> {
     job.tile_pixels = tile;
     eprintln!(
         "{} / {:?} · {} · {}×{} · {} SPP",
-        info.name, info.backend, scene.name, size, size, spp
+        info.name, info.backend, scene.name, job.width, job.height, spp
     );
     let mut last_spp = 0;
     while !job.is_complete() {
@@ -245,8 +268,8 @@ async fn run() -> anyhow::Result<()> {
     image::save_buffer(
         &out,
         &image.tone_mapped_rgba8(exposure),
-        size,
-        size,
+        image.width,
+        image.height,
         image::ColorType::Rgba8,
     )?;
     println!(

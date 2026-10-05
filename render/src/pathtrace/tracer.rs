@@ -1167,29 +1167,16 @@ impl PathTracer {
         {
             return Err("Invalid tracing settings".into());
         }
+        let camera_frame = super::camera::frame(camera, self.width, self.height)?;
         if self.configuration != Some((camera, settings)) {
             if self.configuration.is_some() {
                 self.reset();
             }
             self.configuration = Some((camera, settings));
         }
-        let forward =
-            unit(sub(camera.target, camera.position)).ok_or("Camera target coincides with eye")?;
-        let right =
-            unit(cross(forward, camera.up)).ok_or("Camera up is parallel to view direction")?;
-        let up = cross(right, forward);
-        if !(1.0..179.0).contains(&camera.fov_y)
-            || !camera
-                .position
-                .into_iter()
-                .chain(camera.target)
-                .chain(camera.up)
-                .all(f32::is_finite)
-        {
-            return Err("Invalid camera".into());
-        }
-        let tan = (camera.fov_y.to_radians() * 0.5).tan();
-        let aspect = self.width as f32 / self.height as f32;
+        let forward = camera_frame.forward;
+        let right = camera_frame.right;
+        let up = camera_frame.up;
         let rot = self.scene.env_rotation + settings.environment_rotation;
         let extent = self
             .scene
@@ -1203,15 +1190,10 @@ impl PathTracer {
                 camera.position[0],
                 camera.position[1],
                 camera.position[2],
-                0.,
+                f32::from(camera_frame.orthographic),
             ],
-            right: [
-                right[0] * tan * aspect,
-                right[1] * tan * aspect,
-                right[2] * tan * aspect,
-                0.,
-            ],
-            up: [up[0] * tan, up[1] * tan, up[2] * tan, 0.],
+            right: [right[0], right[1], right[2], camera.near],
+            up: [up[0], up[1], up[2], camera.far.unwrap_or(0.)],
             forward: [forward[0], forward[1], forward[2], extent.max(1e-6)],
             image: [self.width, self.height, tile.start, tile.count],
             settings: [
@@ -1522,16 +1504,6 @@ fn buffer_layout(
         },
         count: None,
     }
-}
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();

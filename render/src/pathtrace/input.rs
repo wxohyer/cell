@@ -11,12 +11,24 @@ pub const IDENTITY: Matrix4 = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TraceProjection {
+    Perspective,
+    Orthographic { half_height: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceCamera {
     pub position: [f32; 3],
     pub target: [f32; 3],
     pub up: [f32; 3],
     /// Vertical field of view in degrees.
     pub fov_y: f32,
+    pub projection: TraceProjection,
+    /// None follows the render target. Source cameras may retain an authored aspect.
+    pub aspect_ratio: Option<f32>,
+    /// Camera-space clip planes, applied only to primary visibility.
+    pub near: f32,
+    pub far: Option<f32>,
 }
 impl Default for TraceCamera {
     fn default() -> Self {
@@ -25,6 +37,21 @@ impl Default for TraceCamera {
             target: [0., 1., 0.],
             up: [0., 1., 0.],
             fov_y: 45.,
+            projection: TraceProjection::Perspective,
+            aspect_ratio: None,
+            near: 0.,
+            far: None,
+        }
+    }
+}
+impl TraceCamera {
+    /// Host target preserving an authored aspect, with a bounded longest edge.
+    /// None keeps the lab's existing square output convention.
+    pub fn output_extent(&self, edge: u32) -> (u32, u32) {
+        match self.aspect_ratio.filter(|v| v.is_finite() && *v > 0.) {
+            Some(aspect) if aspect >= 1. => (edge, ((edge as f32 / aspect).round() as u32).max(1)),
+            Some(aspect) => (((edge as f32 * aspect).round() as u32).max(1), edge),
+            None => (edge, edge),
         }
     }
 }

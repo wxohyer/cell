@@ -10,10 +10,12 @@ pub mod capture;
 pub mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod denoise;
+pub mod environment_decode;
 pub mod job;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
 pub mod samples;
+pub mod source_camera;
 pub mod stage;
 
 // Transitional module names re-export the sole implementation owned by render.

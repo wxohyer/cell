@@ -50,6 +50,65 @@ pub fn default_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(DEFAULT_ASSET_ROOT))
 }
 impl AssetCatalog {
+    /// A fetched, optional Host cache. Only exact manifest bytes enter this list.
+    /// Missing files are skipped; source directories are never populated or changed.
+    pub fn append_downloaded_environments(&mut self, directory: &Path) -> TraceResult<()> {
+        let manifest: Value =
+            serde_json::from_str(include_str!("../assets/environment-manifest.json"))
+                .map_err(|e| e.to_string())?;
+        let files = manifest["files"]
+            .as_array()
+            .ok_or("environment manifest files missing")?;
+        if files.len() > 32 {
+            return Err("downloaded environment manifest budget exceeded".into());
+        }
+        for record in files {
+            let file = record["file"]
+                .as_str()
+                .ok_or("environment filename missing")?;
+            if file.is_empty() || file.contains(['/', '\\']) || file == "." || file == ".." {
+                return Err("invalid downloaded environment filename".into());
+            }
+            let path = directory.join(file);
+            if !path.is_file() {
+                continue;
+            }
+            let bytes = read_limited(&path, MAX_SOURCE_BYTES)?;
+            if Some(bytes.len() as u64) != record["bytes"].as_u64()
+                || Some(db::BlobId::for_bytes(&bytes).hex().as_str()) != record["sha256"].as_str()
+            {
+                self.diagnostics
+                    .push(format!("{}：下载缓存摘要不匹配，未加入环境列表", file));
+                continue;
+            }
+            let format = record["format"]
+                .as_str()
+                .ok_or("environment format missing")?;
+            match format {
+                "exr" => {
+                    crate::environment_decode::preflight_exr(&bytes)?;
+                    self.counts.exr += 1;
+                }
+                "hdr" => {
+                    preflight_hdr(&path, bytes.len() as u64)?;
+                    self.counts.hdr += 1;
+                }
+                _ => return Err("unsupported downloaded environment format".into()),
+            }
+            let key = format!("official/polyhaven/{file}");
+            if self.environments.iter().any(|e| e.key == key) {
+                continue;
+            }
+            self.environments.push(AssetEntry {
+                key,
+                label: format!("Poly Haven · Studio Small 09 · {}", format.to_uppercase()),
+                path,
+                byte_len: bytes.len() as u64,
+            });
+        }
+        self.environments.sort_by(|a, b| a.key.cmp(&b.key));
+        Ok(())
+    }
     pub fn scan(root: impl AsRef<Path>) -> TraceResult<Self> {
         let root = fs::canonicalize(root.as_ref()).map_err(|e| format!("资源目录不可读：{e}"))?;
         if !root.is_dir() {
@@ -136,8 +195,12 @@ impl AssetCatalog {
                     }
                     "exr" => {
                         out.counts.exr += 1;
-                        out.diagnostics
-                            .push(format!("{}：尚未启用 EXR 环境读取", asset.label));
+                        match read_limited(&asset.path, MAX_SOURCE_BYTES)
+                            .and_then(|bytes| crate::environment_decode::preflight_exr(&bytes))
+                        {
+                            Ok(()) => out.environments.push(asset),
+                            Err(e) => out.diagnostics.push(format!("{}：{}", asset.label, e)),
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -344,7 +407,7 @@ fn friendly_label(relative: &Path) -> String {
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    if parent == "hdri" {
+    if parent.is_empty() || parent == "hdri" {
         pretty(stem)
     } else {
         format!("{} · {}", pretty(parent), pretty(stem))

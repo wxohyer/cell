@@ -7,9 +7,8 @@ use cell_3d_tools::{
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use db::{AssetId, AssetRevisionId, BlobId};
-use math::core::Affine3d;
 use render::three_d::SceneRenderSource;
-use std::{collections::BTreeMap, io::Cursor, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 const MAX_INPUT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_DECODED_BYTES: u64 = 128 * 1024 * 1024;
@@ -90,10 +89,27 @@ pub async fn import_glb_with_cancel(
     bytes: &[u8],
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceScene> {
+    Ok(import_preview(bytes, None, cancelled).await?.scene)
+}
+
+#[derive(Clone, Debug)]
+pub struct ImportedPreview {
+    pub scene: TraceScene,
+    pub source: crate::source_camera::SourceViewMetadata,
+}
+
+/// Imports geometry and source camera metadata from exactly the same byte snapshot.
+/// The canonical importer is the sole authority on selected_scene and node identity.
+pub async fn import_preview(
+    bytes: &[u8],
+    selected_scene: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<ImportedPreview> {
     if bytes.len() > MAX_INPUT_BYTES || bytes.get(..4) != Some(b"glTF".as_slice()) {
         return Err("expected a self-contained GLB up to 64 MiB".into());
     }
     let mut options = ImportOptions::new("raytrace.readonly", "model.glb");
+    options.selected_scene = selected_scene;
     options.limits.max_root_bytes = MAX_INPUT_BYTES as u64;
     options.limits.max_input_bytes = MAX_INPUT_BYTES as u64;
     options.limits.max_json_bytes = 4 * 1024 * 1024;
@@ -188,6 +204,7 @@ pub async fn import_glb_with_cancel(
     }
     let version = model_id.ok_or("GLB produced no Model")?;
     let model = source.model(version).ok_or("missing imported Model")?;
+    let metadata = crate::source_camera::from_import(bytes, &draft, model, cancelled)?;
     let mut result = from_model_with_cancel(
         &Versioned {
             version,
@@ -207,7 +224,10 @@ pub async fn import_glb_with_cancel(
             .diagnostics
             .push(format!("{}: {}", loss.feature, loss.description));
     }
-    Ok(result)
+    Ok(ImportedPreview {
+        scene: result,
+        source: metadata,
+    })
 }
 
 /// Consumes the caller's frozen, authorized canonical resource set; never reads a Project head.
@@ -309,7 +329,7 @@ pub fn from_model_with_cancel(
             world,
         });
     }
-    add_model_lights(&model.document, &mut result)?;
+    add_model_lights(&model.document, &mut result, cancelled)?;
     if let Some(bounds) = projection.bounds {
         let extent: [f64; 3] = std::array::from_fn(|i| bounds.max[i] - bounds.min[i]);
         if bounds
@@ -363,6 +383,7 @@ pub fn from_model_with_cancel(
             target: center.map(|x| x as f32),
             up: [0., 1., 0.],
             fov_y: 40.,
+            ..TraceCamera::default()
         };
     }
     result.diagnostics.push(
@@ -469,40 +490,22 @@ fn adapt_material(
     }
     Ok(m)
 }
-fn add_model_lights(model: &ModelAsset, scene: &mut TraceScene) -> TraceResult<()> {
+fn add_model_lights(
+    model: &ModelAsset,
+    scene: &mut TraceScene,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<()> {
     let Some(lighting) = &model.lighting else {
         return Ok(());
     };
-    let nodes: BTreeMap<_, _> = model.nodes.iter().map(|n| (n.id.clone(), n)).collect();
-    let mut worlds = BTreeMap::new();
-    fn world(
-        id: &LocalId,
-        nodes: &BTreeMap<LocalId, &ModelNode>,
-        worlds: &mut BTreeMap<LocalId, Affine3d>,
-        depth: u32,
-    ) -> TraceResult<Affine3d> {
-        if let Some(w) = worlds.get(id) {
-            return Ok(*w);
-        }
-        if depth > 256 {
-            return Err("model light hierarchy depth exceeds 256".into());
-        }
-        let n = nodes.get(id).ok_or("light node missing")?;
-        let p = if let Some(parent) = &n.parent {
-            world(parent, nodes, worlds, depth + 1)?
-        } else {
-            Affine3d::IDENTITY
-        };
-        let w = p * Affine3d::from_scale_rotation_translation(
-            n.transform.scale,
-            n.transform.rotation,
-            n.transform.translation,
-        );
-        worlds.insert(id.clone(), w);
-        Ok(w)
-    }
+    let targets: Vec<_> = lighting
+        .bindings
+        .iter()
+        .map(|binding| binding.node.clone())
+        .collect();
+    let worlds = crate::source_camera::canonical_worlds(model, &targets, cancelled)?;
     for binding in &lighting.bindings {
-        let w = world(&binding.node, &nodes, &mut worlds, 0)?;
+        let w = *worlds.get(&binding.node).ok_or("light node missing")?;
         let p = w.transform_point([0.; 3]).map(|x| x as f32);
         let direction = w.transform_vector([0., 0., -1.]).map(|x| x as f32);
         let light = &lighting
@@ -543,32 +546,5 @@ fn add_model_lights(model: &ModelAsset, scene: &mut TraceScene) -> TraceResult<(
 
 /// Reads only a Radiance HDR byte stream, with dimensions checked before float allocation.
 pub fn import_hdr(bytes: &[u8]) -> TraceResult<TraceEnvironment> {
-    use image::ImageDecoder;
-    if bytes.len() > MAX_INPUT_BYTES {
-        return Err("HDR source exceeds 64 MiB".into());
-    }
-    let decoder =
-        image::codecs::hdr::HdrDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let (width, height) = decoder.dimensions();
-    if width == 0
-        || height == 0
-        || width as u64 * height as u64 > 4_194_304
-        || decoder.total_bytes() > 64 * 1024 * 1024
-    {
-        return Err("HDR pixel budget exceeded".into());
-    }
-    let image = image::DynamicImage::from_decoder(decoder)
-        .map_err(|e| e.to_string())?
-        .into_rgb32f();
-    let pixels: Vec<_> = image.pixels().map(|p| p.0).collect();
-    if pixels.iter().flatten().any(|v| !v.is_finite() || *v < 0.) {
-        return Err("non-finite or negative HDR input".into());
-    }
-    Ok(TraceEnvironment {
-        width,
-        height,
-        pixels,
-        intensity: 1.,
-        rotation: 0.,
-    })
+    crate::environment_decode::import_hdr(bytes)
 }

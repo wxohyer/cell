@@ -40,3 +40,13 @@ Native 可选 `pathtrace-denoise-oidn` 开启 OidnBackend／线程内 OidnWorker
 Compact4 是当前实现，Extended8 尚未编码。App 可选注册使用 required=false，WebGL2 保持光栅。
 共享有限工作使用 [设备工作准入](device-resources.md#合作式离屏工作准入)，不在核心 Job 内提交。
 实际阶段与平台证据见[实施记录](../../docs/development/path-tracing-implementation-progress-2026-10-05.md)。
+
+## 相机投影与裁剪
+
+TraceCamera 保留旧的默认透视，并支持 Orthographic half_height、可选 authored aspect、
+near>=0、可选 far>near。有限 f32 范围及视轴在编码前验证；near/far 只裁剪 primary，
+secondary 继续访问完整场景。guide/debug 复用同一 primary 射线。
+`output_extent(longest_edge)` 供 Host 按源 aspect 选择图像尺寸，PNG/读回必须用实际 width/height。
+来源 camera 选择和 canonical TRS 元数据由 Host adapter 负责，不由 render 读取 glTF 文件。
+
+实际正交覆盖率及近／远裁剪由 [GPU Job 回归](../tests/pathtrace_job.rs) 检查。

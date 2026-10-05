@@ -1,5 +1,6 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
 mod recipe_controls;
+mod source_views;
 
 use crate::{
     catalog::{self, AssetCatalog},
@@ -36,9 +37,17 @@ struct AppliedChoices {
     model: String,
     environment: String,
     stage: StageOptions,
+    selected_scene: Option<u32>,
+}
+enum LoadEvent {
+    Choices(
+        Arc<crate::loader::FrozenModel>,
+        Vec<crate::source_camera::SourceSceneChoice>,
+    ),
+    Finished(Result<LoadedScene, String>),
 }
 struct Loading {
-    receiver: Receiver<(u64, Result<LoadedScene, String>)>,
+    receiver: Receiver<(u64, LoadEvent)>,
     cancel: Arc<AtomicBool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +100,13 @@ pub struct RaytraceApp {
     stage: StageOptions,
     selected_part: usize,
     selected_light: usize,
+    selected_scene: Option<u32>,
+    scene_choices: Vec<crate::source_camera::SourceSceneChoice>,
+    source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
+    selected_camera: String,
+    frozen_model: Option<Arc<crate::loader::FrozenModel>>,
+    pending_model: Option<Arc<crate::loader::FrozenModel>>,
+    requested_model: Option<ModelSource>,
     next_source: Option<LoadRequest>,
     loading: Option<Loading>,
     generation: u64,
@@ -147,7 +163,13 @@ impl RaytraceApp {
                                 .into_iter()
                                 .map(|o| {
                                     eui::AutoCompleteOption::new(o.value(), o.label())
-                                        .with_secondary(if name == "model" { "GLB" } else { "HDR" })
+                                        .with_secondary(if name == "model" {
+                                            "GLB"
+                                        } else if o.value().to_ascii_lowercase().ends_with(".exr") {
+                                            "EXR"
+                                        } else {
+                                            "HDR"
+                                        })
                                 })
                                 .collect(),
                         );
@@ -203,7 +225,16 @@ impl RaytraceApp {
                         select.set_options(
                             options
                                 .into_iter()
-                                .map(|(key, label)| eui::AutoCompleteOption::new(key, label))
+                                .map(|(key, label)| {
+                                    let format = if name == "model" {
+                                        "GLB"
+                                    } else if key.to_ascii_lowercase().ends_with(".exr") {
+                                        "EXR"
+                                    } else {
+                                        "HDR"
+                                    };
+                                    eui::AutoCompleteOption::new(key, label).with_secondary(format)
+                                })
                                 .collect(),
                         );
                         select.set_open(true);
@@ -305,10 +336,22 @@ impl RaytraceApp {
         self.pending_ui = true;
     }
     fn model_source(&self) -> Result<ModelSource, String> {
-        if self.loaded_model == self.selected_model {
+        if let Some(model) = &self.requested_model {
+            return Ok(model.clone());
+        }
+        if self.loaded_model == self.selected_model
+            && self.selected_scene == self.source_views.as_ref().map(|s| s.selected_scene)
+        {
             if let Some(base) = &self.base {
                 return Ok(ModelSource::Existing(base.clone()));
             }
+        }
+        if let Some(model) = self.pending_model.as_ref().or_else(|| {
+            (self.loaded_model == self.selected_model)
+                .then_some(self.frozen_model.as_ref())
+                .flatten()
+        }) {
+            return Ok(ModelSource::Frozen(model.clone()));
         }
         match self.selected_model.as_str() {
             "cornell" => Ok(ModelSource::Cornell),
@@ -351,6 +394,9 @@ impl RaytraceApp {
                 model,
                 environment,
                 stage: self.stage.clone(),
+                selected_scene: self.selected_scene,
+                source_views: self.source_views.clone(),
+                frozen_model: self.frozen_model.clone(),
             }),
             (Err(e), _) | (_, Err(e)) => self.status(e),
         }
@@ -363,6 +409,14 @@ impl RaytraceApp {
         self.denoise_failed = None;
     }
     fn queue_source(&mut self, request: LoadRequest) {
+        if !matches!(&request.model, ModelSource::Existing(_)) {
+            self.requested_model = Some(request.model.clone());
+            if !matches!(&request.model, ModelSource::Frozen(_)) {
+                self.pending_model = None;
+                self.scene_choices.clear();
+                self.sync_source_views();
+            }
+        }
         self.retire_denoise();
         self.export_requested = None;
         self.generation += 1;
@@ -393,8 +447,17 @@ impl RaytraceApp {
         let stop = cancel.clone();
         let wake = self.wake.clone();
         std::thread::spawn(move || {
-            let result = crate::loader::load(request, &|| stop.load(Ordering::Acquire));
-            let _ = tx.send((generation, result));
+            let result = crate::loader::load_with_scene_choices(
+                request,
+                &|| stop.load(Ordering::Acquire),
+                &|model, choices| {
+                    let _ = tx.send((generation, LoadEvent::Choices(model, choices)));
+                    if let Some(w) = &wake {
+                        w();
+                    }
+                },
+            );
+            let _ = tx.send((generation, LoadEvent::Finished(result)));
             if let Some(w) = wake {
                 w();
             }
@@ -410,10 +473,22 @@ impl RaytraceApp {
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => Some((
                     self.generation,
-                    Err("场景 worker 意外退出，请重新加载".into()),
+                    LoadEvent::Finished(Err("场景 worker 意外退出，请重新加载".into())),
                 )),
             });
-        if let Some((generation, result)) = loaded {
+        if let Some((generation, event)) = loaded {
+            let result = match event {
+                LoadEvent::Choices(model, choices) => {
+                    if generation == self.generation {
+                        self.requested_model = Some(ModelSource::Frozen(model.clone()));
+                        self.pending_model = Some(model);
+                        self.scene_choices = choices;
+                        self.sync_source_views();
+                    }
+                    return;
+                }
+                LoadEvent::Finished(result) => result,
+            };
             self.loading = None;
             if generation == self.generation {
                 match result {
@@ -430,6 +505,18 @@ impl RaytraceApp {
                             }
                         } else {
                             self.camera = loaded.prepared.default_camera();
+                            self.selected_camera = "fit".into();
+                        }
+                        self.source_views = loaded.source_views;
+                        self.frozen_model = loaded.frozen_model;
+                        self.pending_model = None;
+                        self.requested_model = None;
+                        if let Some(views) = &self.source_views {
+                            self.selected_scene = Some(views.selected_scene);
+                            self.scene_choices = views.scenes.clone();
+                        } else {
+                            self.selected_scene = None;
+                            self.scene_choices.clear();
                         }
                         if let Some(path) = loaded.model_path {
                             self.custom_model = Some(path);
@@ -463,10 +550,12 @@ impl RaytraceApp {
                         self.source = Some(loaded.scene);
                         self.prepared = Some(loaded.prepared);
                         self.loaded_model = self.selected_model.clone();
+                        self.sync_source_views();
                         self.applied_choices = Some(AppliedChoices {
                             model: self.selected_model.clone(),
                             environment: self.selected_environment.clone(),
                             stage: self.stage.clone(),
+                            selected_scene: self.selected_scene,
                         });
                         if self.material_controls_dirty {
                             self.material_overrides.clear();
@@ -494,13 +583,10 @@ impl RaytraceApp {
                         self.status("场景已准备 · 正在渲染首帧");
                     }
                     Err(e) => {
-                        if let Some(applied) = self.applied_choices.clone() {
-                            self.selected_model = applied.model;
-                            self.selected_environment = applied.environment;
-                            self.stage = applied.stage;
-                            self.populate_catalog();
-                            self.sync_view_controls();
+                        if !e.contains("no unambiguous default scene") {
+                            self.rollback_source_choices();
                         }
+                        self.sync_source_views();
                         self.status(e);
                         if let Some(j) = &mut self.job {
                             j.paused = self.paused;
@@ -640,8 +726,8 @@ impl RaytraceApp {
                     domain.clone(),
                     prepared.clone(),
                     self.camera,
-                    render_size,
-                    render_size,
+                    self.camera.output_extent(render_size).0,
+                    self.camera.output_extent(render_size).1,
                     self.target_spp,
                 ) {
                     Ok(mut j) => {
@@ -665,7 +751,11 @@ impl RaytraceApp {
         }
         if let Some(j) = &mut self.job {
             if !j.cancelled {
-                j.set_view(self.camera, settings, (render_size, render_size));
+                j.set_view(
+                    self.camera,
+                    settings,
+                    self.camera.output_extent(render_size),
+                );
             }
             j.paused = self.paused || self.loading.is_some() || self.next_source.is_some();
             j.target_spp = self.target_spp;
@@ -771,6 +861,10 @@ impl RaytraceApp {
         self.set_text("lab.spp", format!("0 / {} SPP", self.target_spp));
     }
     fn preset(&mut self, key: &str) {
+        self.pending_model = None;
+        self.requested_model = None;
+        self.selected_scene = None;
+        self.scene_choices.clear();
         self.selected_model = key.into();
         self.selected_environment = "original".into();
         self.stage = StageOptions::default();
@@ -787,6 +881,9 @@ impl RaytraceApp {
             "open" => {
                 self.selected_model = "custom".into();
                 self.loaded_model.clear();
+                self.selected_scene = None;
+                self.pending_model = None;
+                self.requested_model = None;
                 let environment = self
                     .environment_source()
                     .unwrap_or(EnvironmentSource::Original);
@@ -794,16 +891,25 @@ impl RaytraceApp {
                     model: ModelSource::Dialog,
                     environment,
                     stage: self.stage.clone(),
+                    selected_scene: self.selected_scene,
+                    source_views: self.source_views.clone(),
+                    frozen_model: self.frozen_model.clone(),
                 });
             }
             "hdr" => {
-                if let Some(base) = &self.base {
-                    let model = ModelSource::Existing(base.clone());
+                if let Ok(model) = self.model_source() {
+                    if matches!(&model, ModelSource::Dialog) {
+                        self.status("请先完成模型文件选择");
+                        return;
+                    }
                     self.selected_environment = "dialog".into();
                     self.queue_source(LoadRequest {
                         model,
                         environment: EnvironmentSource::Dialog,
                         stage: self.stage.clone(),
+                        selected_scene: self.selected_scene,
+                        source_views: self.source_views.clone(),
+                        frozen_model: self.frozen_model.clone(),
                     });
                 }
             }
@@ -817,20 +923,18 @@ impl RaytraceApp {
                 }
             }
             "cancel" => {
-                if self.loading.is_some() || self.next_source.is_some() {
-                    if let Some(applied) = self.applied_choices.clone() {
-                        self.selected_model = applied.model;
-                        self.selected_environment = applied.environment;
-                        self.stage = applied.stage;
-                        self.populate_catalog();
-                        self.sync_view_controls();
-                    }
+                if self.loading.is_some()
+                    || self.next_source.is_some()
+                    || self.pending_model.is_some()
+                {
+                    self.rollback_source_choices();
                 }
                 self.last_navigation = None;
                 self.export_requested = None;
                 self.retire_denoise();
                 self.generation += 1;
                 self.next_source = None;
+                self.pending_model = None;
                 if let Some(l) = &self.loading {
                     l.cancel.store(true, Ordering::Release);
                 }
@@ -842,6 +946,8 @@ impl RaytraceApp {
             "reset" | "fit-view" => {
                 if let Some(p) = &self.prepared {
                     self.camera = p.default_camera();
+                    self.selected_camera = "fit".into();
+                    self.sync_source_views();
                 }
                 self.last_navigation = None;
                 self.paused = false;
@@ -962,6 +1068,7 @@ impl RaytraceApp {
             "light-b",
         ]
         .into_iter()
+        .chain(["source-scene", "source-camera"])
         .find(|name| self.ui.output().id(name) == Some(action.source));
         if action.kind == UiActionKind::Closed
             && matches!(control, Some("model" | "environment-map"))
@@ -988,10 +1095,34 @@ impl RaytraceApp {
             match control {
                 Some("model") => {
                     self.selected_model = v.clone();
+                    self.selected_scene = None;
+                    self.pending_model = None;
+                    self.requested_model = None;
                     self.populate_catalog();
                     self.material_overrides.clear();
                     self.reload_scene();
                 }
+                Some("source-scene") => {
+                    let model = self.pending_model.clone().or_else(|| {
+                        (self.loaded_model == self.selected_model)
+                            .then(|| self.frozen_model.clone())
+                            .flatten()
+                    });
+                    if let Some(model) = model {
+                        self.selected_scene = v.parse().ok();
+                        if let Ok(environment) = self.environment_source() {
+                            self.queue_source(LoadRequest {
+                                model: ModelSource::Frozen(model),
+                                environment,
+                                stage: self.stage.clone(),
+                                selected_scene: self.selected_scene,
+                                source_views: None,
+                                frozen_model: None,
+                            });
+                        }
+                    }
+                }
+                Some("source-camera") => self.activate_source_camera(v),
                 Some("environment-map") => {
                     self.selected_environment = v.clone();
                     self.populate_catalog();
@@ -1104,7 +1235,11 @@ impl RaytraceApp {
             }
             Some("environment") => self.settings.environment_intensity = v as f32,
             Some("rotation") => self.settings.environment_rotation = (v as f32).to_radians(),
-            Some("fov") => self.camera.fov_y = (v as f32).clamp(20., 90.),
+            Some("fov") => {
+                self.camera.fov_y = (v as f32).clamp(20., 90.);
+                self.selected_camera = "custom".into();
+                self.sync_source_views();
+            }
             Some("metallic") | Some("roughness") => {
                 self.material_parameters[usize::from(control == Some("roughness"))] = v as f32;
                 if self.loading.is_some() {
@@ -1141,6 +1276,8 @@ impl RaytraceApp {
         self.reset_job();
     }
     fn navigate(&mut self, intent: ViewportIntent) {
+        self.selected_camera = "custom".into();
+        self.sync_source_views();
         let c = &mut self.camera;
         let p = Vec3::new(c.position[0], c.position[1], c.position[2]);
         let t = Vec3::new(c.target[0], c.target[1], c.target[2]);
@@ -1158,14 +1295,32 @@ impl RaytraceApp {
             }
             ViewportIntent::Pan(d) => {
                 let forward = (t - p).normalize_or_zero();
-                let right = forward.cross(Vec3::new(0., 1., 0.)).normalize_or_zero();
+                let right = forward
+                    .cross(Vec3::new(c.up[0], c.up[1], c.up[2]))
+                    .normalize_or_zero();
                 let up = right.cross(forward);
-                let delta = (right * (-d.x) + up * d.y) * (distance * 0.0015);
+                let scale = match c.projection {
+                    crate::input::TraceProjection::Perspective => distance * 0.0015,
+                    crate::input::TraceProjection::Orthographic { half_height } => {
+                        half_height * 0.004
+                    }
+                };
+                let delta = (right * (-d.x) + up * d.y) * scale;
                 let target = t + delta;
                 c.target = [target.x, target.y, target.z];
                 p + delta
             }
-            ViewportIntent::Zoom(d) => t + offset * ((-d.y * 0.0015).exp().clamp(0.5, 2.)),
+            ViewportIntent::Zoom(d) => {
+                let factor = (-d.y * 0.0015).exp().clamp(0.5, 2.);
+                if let crate::input::TraceProjection::Orthographic { half_height } =
+                    &mut c.projection
+                {
+                    *half_height = (*half_height * factor).clamp(1e-6, 1e10);
+                    p
+                } else {
+                    t + offset * factor
+                }
+            }
             _ => return,
         };
         c.position = [p.x, p.y, p.z];
@@ -1173,11 +1328,8 @@ impl RaytraceApp {
         self.reset_job();
     }
 }
-impl EuiApplication for RaytraceApp {
-    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
-        render::pathtrace::gpu_requirements(true)
-    }
-    fn init() -> Self {
+impl RaytraceApp {
+    fn with_catalog(catalog: AssetCatalog, denoise_enabled: bool) -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories).expect("EUI factories");
         let ui = DeclarativeUi::new_with_theme(
@@ -1190,15 +1342,6 @@ impl EuiApplication for RaytraceApp {
         )
         .expect("Raytrace UI");
         let viewport = ui.output().id("viewport").expect("viewport");
-        let catalog =
-            AssetCatalog::scan(catalog::default_root()).unwrap_or_else(|e| AssetCatalog {
-                root: catalog::default_root(),
-                models: vec![],
-                environments: vec![],
-                unavailable_models: vec![],
-                counts: Default::default(),
-                diagnostics: vec![e],
-            });
         let selected_model = catalog
             .models
             .iter()
@@ -1211,7 +1354,6 @@ impl EuiApplication for RaytraceApp {
             .find(|a| a.key.to_lowercase().contains("aristea_wreck"))
             .map(|a| a.key.clone())
             .unwrap_or("original".into());
-        let denoise_enabled = crate::denoise::available();
         let mut app = Self {
             ui,
             viewport,
@@ -1234,6 +1376,13 @@ impl EuiApplication for RaytraceApp {
             },
             selected_part: 0,
             selected_light: 0,
+            selected_scene: None,
+            scene_choices: vec![],
+            source_views: None,
+            selected_camera: "fit".into(),
+            frozen_model: None,
+            pending_model: None,
+            requested_model: None,
             next_source: None,
             loading: None,
             generation: 0,
@@ -1269,6 +1418,29 @@ impl EuiApplication for RaytraceApp {
         app.populate_catalog();
         app.select("samples", None, &app.target_spp.to_string());
         app.sync_view_controls();
+        app
+    }
+}
+impl EuiApplication for RaytraceApp {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        render::pathtrace::gpu_requirements(true)
+    }
+    fn init() -> Self {
+        let mut catalog =
+            AssetCatalog::scan(catalog::default_root()).unwrap_or_else(|e| AssetCatalog {
+                root: catalog::default_root(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![e],
+            });
+        if let Err(error) = catalog.append_downloaded_environments(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/environments/polyhaven"),
+        ) {
+            catalog.diagnostics.push(error);
+        }
+        let mut app = Self::with_catalog(catalog, crate::denoise::available());
         app.reload_scene();
         app
     }

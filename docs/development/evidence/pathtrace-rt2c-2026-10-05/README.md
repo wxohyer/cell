@@ -137,3 +137,17 @@ worker增长计旧／新全量，消息与独立consumer保留图像费；最后
 [实际OIDN与导出](images-oidn.json)三例通过，9份降噪前NPY不变；没有旧版降噪PNG对比。
 独立只读审查无P1/P2；没有新GUI／浏览器视觉验收或性能结论。计数排除allocator、
 ledger、stack、SDK、PNG内部、NPY小IO缓冲和GPU／驱动／RSS；整体Host峰值仍在推进。
+
+## 来源选项与raw JSON树
+
+基线`c6d0649d`。[原始结果](choices-results.json)记录59项Arena CPU、10项loader CPU与
+1项实际Metal冷规范上传；Native all-targets／两bin／wasm及文档／格式门禁。
+[固定seed Rover](choices-equivalence.json)四份PNG／NPY与上一段逐字节相同。
+
+词法布局扫描先准入raw Value的BTree／Vec／String及解析scratch；choices输出独立Arc
+贯穿消息，Applied／回滚复用来源元数据owner。独立审查发现启用raw_value时内部键
+可二次解析字符串；分配前拒绝保留键及Unicode转义后P1关闭，有零peak入口回归。
+
+formal Meter只覆盖部分缓冲，不能据其256MiB声明真实峰值。typed glTF、ImportDraft、
+序列化／验证／遍历／指纹scratch继续核算，Widget显示文本和第三方库内部排除。
+没有新GUI／浏览器运行、allocator峰值或RSS结论；Rust／serde feature升级须复核公式。

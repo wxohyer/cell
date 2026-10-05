@@ -385,6 +385,15 @@ async fn import_preview_impl(
     if bytes.len() > MAX_INPUT_BYTES || bytes.get(..4) != Some(b"glTF".as_slice()) {
         return Err("expected a self-contained GLB up to 64 MiB".into());
     }
+    // Admit the importer's raw Value tree before its first parse. The separately
+    // typed glTF document, ImportDraft and validation scratch remain additional
+    // working sets; the formal Meter is not a whole-allocation peak proof.
+    // This scan also refuses internal serde keys that recursively expand strings.
+    let raw_json_upper =
+        crate::cpu_json::peak_upper(crate::source_camera::json_bytes(bytes)?, cancelled)?;
+    let import_json_phase = budget
+        .map(|b| b.reserve(raw_json_upper).map_err(|e| e.to_string()))
+        .transpose()?;
     let mut options = ImportOptions::new("raytrace.readonly", "model.glb");
     options.selected_scene = selected_scene;
     options.limits.max_root_bytes = MAX_INPUT_BYTES as u64;
@@ -411,6 +420,8 @@ async fn import_preview_impl(
     )
     .await
     .map_err(|e| e.to_string())?;
+    // Parsed/raw is private to the completed importer future and is now gone.
+    drop(import_json_phase);
     if cancelled() {
         return Err("GLB import cancelled".into());
     }
@@ -546,12 +557,17 @@ async fn import_preview_impl(
                 .map_err(|e| e.to_string())
         })
         .transpose()?;
-    let metadata = Arc::new(crate::source_camera::from_import(
-        bytes,
-        &draft,
-        &model.document,
-        cancelled,
-    )?);
+    let metadata = Arc::new(if let Some(budget) = budget {
+        crate::source_camera::from_import_with_budget(
+            bytes,
+            &draft,
+            &model.document,
+            cancelled,
+            budget,
+        )?
+    } else {
+        crate::source_camera::from_import(bytes, &draft, &model.document, cancelled)?
+    });
     if let Some(p) = &mut metadata_phase {
         p.bind_arc(&metadata, crate::source_camera::metadata_layout(&metadata)?)
             .map_err(|e| e.to_string())?;

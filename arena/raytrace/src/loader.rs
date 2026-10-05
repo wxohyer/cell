@@ -73,7 +73,7 @@ pub fn load(request: LoadRequest, cancelled: &dyn Fn() -> bool) -> Result<Loaded
 pub fn load_with_scene_choices(
     request: LoadRequest,
     cancelled: &dyn Fn() -> bool,
-    choices: &dyn Fn(Arc<FrozenModel>, Vec<crate::source_camera::SourceSceneChoice>),
+    choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
 ) -> Result<LoadedScene, String> {
     check_cancel(cancelled)?;
     let keep_camera = matches!(&request.model, ModelSource::Existing(_));
@@ -218,7 +218,7 @@ fn load_model(
     path: PathBuf,
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
-    choices: &dyn Fn(Arc<FrozenModel>, Vec<crate::source_camera::SourceSceneChoice>),
+    choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
 ) -> Result<
     (
         Arc<TraceScene>,
@@ -313,7 +313,7 @@ fn load_frozen_model(
     model: Arc<FrozenModel>,
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
-    choices: &dyn Fn(Arc<FrozenModel>, Vec<crate::source_camera::SourceSceneChoice>),
+    choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
 ) -> Result<
     (
         Arc<TraceScene>,
@@ -326,7 +326,11 @@ fn load_frozen_model(
 > {
     choices(
         model.clone(),
-        crate::source_camera::scene_choices(&model.bytes, cancelled)?,
+        crate::source_camera::scene_choices_with_budget(
+            &model.bytes,
+            host_cpu_budget(),
+            cancelled,
+        )?,
     );
     let imported = pollster::block_on(adapters::import_preview_with_budget_and_notes(
         &model.bytes,

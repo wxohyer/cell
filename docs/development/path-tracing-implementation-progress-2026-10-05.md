@@ -346,3 +346,29 @@ Native all-targets／两bin、正式render feature-off、render与Arena wasm编�
 独立只读审查未发现P1/P2；未进行新GUI／浏览器视觉验收。JSON／ImportDraft、验证／
 指纹／遍历scratch、choices队列与外部输入准入继续推进；allocator、stack、ledger、
 PNG内部、NPY小IO缓冲、OIDN SDK／Node／解码器内部、GPU／驱动及RSS未包含。
+
+## RT2c 第十二段：来源选择消息与raw JSON树
+
+基线`c6d0649d`。choices输出提前预留4096个label槽及各1024字节UTF-8，冻结为独立
+已登记Arc后发消息。Pending持有消息owner，Applied与回滚直接引用已登记来源元数据，
+不再深clone标签Vec；channel／独立consumer仍保有收费，最后owner释放后退款。
+
+新增无分配JSON词法扫描，按对象／成员数量计保守BTree节点，按所有value／key计
+四倍Value槽覆盖Vec最小capacity与增长共存，按原字符串字节覆盖String和解析scratch。
+完整语法／递归深度仍由serde_json检查；扫描按4096字节检查取消。来源元数据／choices
+解析以CpuOwned保持raw树租约；importer raw树预留持续至其future完成。没有用既有
+formal Meter的256MiB冒充实际峰值，typed glTF／Draft／validation等仍未完整覆盖。
+
+独立审查发现当前gltf-json启用serde_json/raw_value，特殊内部键可二次展开字符串，
+绕过普通布局扫描。已在分配前拒绝RawValue／Number保留键，支持混合Unicode转义，
+普通字符串值不受影响；复核确认关闭该P1。新增隐藏树与入口回归验证零预算peak、零sink输出。
+
+59项Arena CPU回归通过，含5项新增JSON／choices／入口回归；10项loader CPU与1项
+实际Metal冷规范上传另行通过。Native all-targets／两bin和wasm lib编译通过。
+Rover固定seed实际Metal四份PNG／NPY与上一段逐字节相同；没有新GUI／浏览器视觉验收。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/choices-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/choices-equivalence.json)。
+
+上述布局依赖Rust1.99与serde_json1.0.151的当前features，升级须复核；UI Widget
+自身展示字符串、allocator／stack／ledger、第三方库内部与RSS排除。ImportDraft、
+typed JSON、序列化／验证／遍历／指纹scratch及外部输入准入继续实施。

@@ -42,7 +42,7 @@ struct AppliedChoices {
 enum LoadEvent {
     Choices(
         Arc<crate::loader::FrozenModel>,
-        Vec<crate::source_camera::SourceSceneChoice>,
+        Arc<Vec<crate::source_camera::SourceSceneChoice>>,
     ),
     Finished(Result<LoadedScene, String>),
 }
@@ -101,7 +101,7 @@ pub struct RaytraceApp {
     selected_part: usize,
     selected_light: usize,
     selected_scene: Option<u32>,
-    scene_choices: Vec<crate::source_camera::SourceSceneChoice>,
+    scene_choices: crate::source_camera::SceneChoices,
     source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
     selected_camera: String,
     frozen_model: Option<Arc<crate::loader::FrozenModel>>,
@@ -484,7 +484,7 @@ impl RaytraceApp {
                     if generation == self.generation {
                         self.requested_model = Some(ModelSource::Frozen(model.clone()));
                         self.pending_model = Some(model);
-                        self.scene_choices = choices;
+                        self.scene_choices = crate::source_camera::SceneChoices::Pending(choices);
                         self.sync_source_views();
                     }
                     return;
@@ -516,7 +516,8 @@ impl RaytraceApp {
                         self.requested_model = None;
                         if let Some(views) = &self.source_views {
                             self.selected_scene = Some(views.selected_scene);
-                            self.scene_choices = views.scenes.clone();
+                            self.scene_choices =
+                                crate::source_camera::SceneChoices::Applied(views.clone());
                         } else {
                             self.selected_scene = None;
                             self.scene_choices.clear();
@@ -1377,7 +1378,7 @@ impl RaytraceApp {
             selected_part: 0,
             selected_light: 0,
             selected_scene: None,
-            scene_choices: vec![],
+            scene_choices: Default::default(),
             source_views: None,
             selected_camera: "fit".into(),
             frozen_model: None,

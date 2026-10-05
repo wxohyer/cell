@@ -8,6 +8,8 @@ use db::BlobId;
 use math::core::Affine3d;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 const MAX_CAMERAS: usize = 64;
 const MAX_SOURCE_OBJECTS: usize = 4096;
@@ -17,6 +19,33 @@ const MAX_JSON: usize = 4 * 1024 * 1024;
 pub struct SourceSceneChoice {
     pub index: u32,
     pub name: String,
+}
+/// UI aliases either a pending label message or the applied metadata owner.
+/// Applied choices never deep-copy the metadata's label vector.
+#[derive(Clone, Default)]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) enum SceneChoices {
+    #[default]
+    Empty,
+    Pending(Arc<Vec<SourceSceneChoice>>),
+    Applied(Arc<SourceViewMetadata>),
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl std::ops::Deref for SceneChoices {
+    type Target = [SourceSceneChoice];
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Empty => &[],
+            Self::Pending(v) => v,
+            Self::Applied(v) => &v.scenes,
+        }
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl SceneChoices {
+    pub(crate) fn clear(&mut self) {
+        *self = Self::Empty;
+    }
 }
 #[derive(Clone, Debug)]
 pub struct SourceViewMetadata {
@@ -70,6 +99,41 @@ pub fn scene_choices(
     let raw = read_json(bytes)?;
     choices(&raw, cancelled)
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn scene_choices_with_budget(
+    bytes: &[u8],
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<Arc<Vec<SourceSceneChoice>>> {
+    use crate::cpu_resources::{ARC_HEADER, add, multiply};
+    let mut phase = budget
+        .reserve(choices_output_upper()?)
+        .map_err(|e| e.to_string())?;
+    let raw = crate::cpu_json::parse(json_bytes(bytes)?, budget, cancelled)?;
+    let output = Arc::new(choices(&raw, cancelled)?);
+    let mut retained = add(
+        std::mem::size_of::<Vec<SourceSceneChoice>>() + ARC_HEADER,
+        multiply(output.capacity(), std::mem::size_of::<SourceSceneChoice>())?,
+    )?;
+    for choice in output.iter() {
+        retained = add(retained, choice.name.capacity())?;
+    }
+    phase
+        .bind_arc(&output, retained)
+        .map_err(|e| e.to_string())?;
+    Ok(output)
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn choices_output_upper() -> TraceResult<usize> {
+    use crate::cpu_resources::{ARC_HEADER, add, multiply};
+    add(
+        std::mem::size_of::<Vec<SourceSceneChoice>>() + ARC_HEADER,
+        multiply(
+            MAX_SOURCE_OBJECTS,
+            std::mem::size_of::<SourceSceneChoice>() + 1024,
+        )?,
+    )
+}
 fn choices(raw: &Value, cancelled: &dyn Fn() -> bool) -> TraceResult<Vec<SourceSceneChoice>> {
     let scenes = raw["scenes"].as_array().ok_or("source scenes missing")?;
     if scenes.len() > MAX_SOURCE_OBJECTS {
@@ -95,8 +159,35 @@ pub(crate) fn from_import(
     model: &ModelAsset,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<SourceViewMetadata> {
+    from_import_impl(bytes, draft, model, cancelled, None)
+}
+pub(crate) fn from_import_with_budget(
+    bytes: &[u8],
+    draft: &ImportDraft,
+    model: &ModelAsset,
+    cancelled: &dyn Fn() -> bool,
+    budget: &crate::cpu_budget::CpuBudget,
+) -> TraceResult<SourceViewMetadata> {
+    from_import_impl(bytes, draft, model, cancelled, Some(budget))
+}
+fn from_import_impl(
+    bytes: &[u8],
+    draft: &ImportDraft,
+    model: &ModelAsset,
+    cancelled: &dyn Fn() -> bool,
+    budget: Option<&crate::cpu_budget::CpuBudget>,
+) -> TraceResult<SourceViewMetadata> {
     check_cancel(cancelled)?;
-    let raw = read_json(bytes)?;
+    // Keep the owned parse guard through choices, mappings and camera extraction.
+    let owned = budget
+        .map(|b| crate::cpu_json::parse(json_bytes(bytes)?, b, cancelled))
+        .transpose()?;
+    let plain = if owned.is_none() {
+        Some(read_json(bytes)?)
+    } else {
+        None
+    };
+    let raw = owned.as_deref().or(plain.as_ref()).expect("one JSON owner");
     let scenes = choices(&raw, cancelled)?;
     if !scenes.iter().any(|s| s.index == draft.selected_scene) {
         return Err("imported source scene is missing".into());
@@ -411,7 +502,7 @@ fn check_cancel(cancelled: &dyn Fn() -> bool) -> TraceResult<()> {
         Ok(())
     }
 }
-fn read_json(bytes: &[u8]) -> TraceResult<Value> {
+pub(crate) fn json_bytes(bytes: &[u8]) -> TraceResult<&[u8]> {
     if bytes.len() < 20 || bytes.len() > 64 * 1024 * 1024 || &bytes[..4] != b"glTF" {
         return Err("invalid bounded camera GLB".into());
     }
@@ -425,12 +516,64 @@ fn read_json(bytes: &[u8]) -> TraceResult<Value> {
     {
         return Err("invalid or oversized camera JSON chunk".into());
     }
-    serde_json::from_slice(&bytes[20..20 + length]).map_err(|e| e.to_string())
+    Ok(&bytes[20..20 + length])
+}
+fn read_json(bytes: &[u8]) -> TraceResult<Value> {
+    serde_json::from_slice(json_bytes(bytes)?).map_err(|e| e.to_string())
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn scene_choice_messages_and_applied_metadata_aliases_keep_their_owner() {
+        use crate::{cpu_budget::CpuBudget, cpu_resources::ARC_HEADER};
+        let bytes = glb(&base());
+        let upper = choices_output_upper().unwrap()
+            + crate::cpu_json::peak_upper(json_bytes(&bytes).unwrap(), &|| false).unwrap();
+        let budget = CpuBudget::new(upper);
+        let choices = scene_choices_with_budget(&bytes, &budget, &|| false).unwrap();
+        let charged = std::mem::size_of::<Vec<SourceSceneChoice>>()
+            + ARC_HEADER
+            + choices.capacity() * std::mem::size_of::<SourceSceneChoice>()
+            + choices.iter().map(|c| c.name.capacity()).sum::<usize>();
+        assert_eq!(budget.stats().unwrap().used, charged);
+        let list = SceneChoices::Pending(choices.clone());
+        let (send, recv) = std::sync::mpsc::channel();
+        send.send(choices).unwrap();
+        assert!(scene_choices_with_budget(&bytes, &budget, &|| false).is_err());
+        assert_eq!(budget.stats().unwrap().used, charged);
+        drop(list);
+        assert_eq!(budget.stats().unwrap().used, charged);
+        let received = recv.recv().unwrap();
+        assert_eq!(received[0].name, "First");
+        drop(received);
+        assert_eq!(budget.stats().unwrap().used, 0);
+        assert!(scene_choices_with_budget(&bytes, &budget, &|| true).is_err());
+        assert_eq!(budget.stats().unwrap().used, 0);
+
+        let source = preview(&base(), None).unwrap().source;
+        let list = SceneChoices::Applied(source.clone());
+        assert_eq!(list.as_ptr(), source.scenes.as_ptr());
+        let alias = list.clone();
+        drop((source, list));
+        assert_eq!(alias[0].name, "First");
+    }
+    #[test]
+    fn preview_entry_rejects_reserved_json_before_any_import_output() {
+        let mut raw = base();
+        raw["extras"] = serde_json::json!({"$serde_json::private::RawValue":"[{\"hidden\":0}]"});
+        let budget = crate::cpu_budget::CpuBudget::new(64 * 1024 * 1024);
+        let result = pollster::block_on(crate::adapters::import_preview_with_budget(
+            &glb(&raw),
+            None,
+            &|| false,
+            &budget,
+        ));
+        assert!(matches!(result, Err(e) if e.contains("reserved serde_json")));
+        assert_eq!(budget.stats().unwrap().peak, 0);
+        assert_eq!(budget.stats().unwrap().tracked_allocations, 0);
+    }
     #[test]
     fn source_metadata_output_bound_covers_maximum_utf8_labels_and_camera_slots() {
         let text = format!("\t{}\n", "🛰".repeat(300));

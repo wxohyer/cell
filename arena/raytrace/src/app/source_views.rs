@@ -16,7 +16,7 @@ impl RaytraceApp {
         self.scene_choices = self
             .source_views
             .as_ref()
-            .map(|s| s.scenes.clone())
+            .map(|s| crate::source_camera::SceneChoices::Applied(s.clone()))
             .unwrap_or_default();
         self.populate_catalog();
         self.sync_view_controls();
@@ -201,10 +201,11 @@ mod tests {
         app.requested_model = Some(ModelSource::Frozen(candidate("unapplied")));
         app.selected_model = "new model".into();
         app.selected_scene = Some(2);
-        app.scene_choices = vec![SourceSceneChoice {
-            index: 2,
-            name: "Foreign scene".into(),
-        }];
+        app.scene_choices =
+            crate::source_camera::SceneChoices::Pending(Arc::new(vec![SourceSceneChoice {
+                index: 2,
+                name: "Foreign scene".into(),
+            }]));
         app.execute("cancel");
         assert_eq!(app.selected_model, "custom");
         assert_eq!(app.loaded_model, "custom");

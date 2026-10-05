@@ -1,0 +1,106 @@
+{
+  "baseline": "c6d0649d",
+  "scope": "Source choice output Arc + raw Value JSON layout admission; typed glTF, Draft/validation/serialization/world/fingerprint remain incomplete",
+  "checks": [
+    {
+      "name": "JSON initial",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path arena/raytrace/Cargo.toml --lib cpu_json",
+      "exit_code": 0,
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 7.96s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 2 tests\ntest cpu_json::tests::rejection_cancel_and_malformed_json_refund_before_output ... ok\ntest cpu_json::tests::lexical_upper_covers_nested_small_objects_arrays_escapes_and_duplicates ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 56 filtered out; finished in 0.01s\n\n"
+    },
+    {
+      "name": "JSON repaired raw key",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path arena/raytrace/Cargo.toml --lib cpu_json",
+      "exit_code": 0,
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 6.07s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 3 tests\ntest cpu_json::tests::reserved_raw_value_keys_are_rejected_before_hidden_tree_expansion ... ok\ntest cpu_json::tests::rejection_cancel_and_malformed_json_refund_before_output ... ok\ntest cpu_json::tests::lexical_upper_covers_nested_small_objects_arrays_escapes_and_duplicates ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 0.01s\n\n"
+    },
+    {
+      "name": "Arena final",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path arena/raytrace/Cargo.toml --lib",
+      "exit_code": 0,
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 6.13s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 61 tests\ntest app::recipe_controls::tests::confirmed_lock_survives_rollback_without_publishing_pending_geometry ... ok\ntest capture::tests::invalid_samples_do_not_create_a_capture ... ok\ntest asset_prep::tests::bounded_read_uses_declared_capacity_and_rejects_growth_before_extend ... ok\ntest capture::tests::numpy_header_and_little_endian_values_match_the_interchange_format ... ok\ntest cpu_budget::tests::dropping_last_arc_refunds_only_after_payload_destructor_finishes ... ok\ntest cpu_budget::tests::concurrent_phases_cannot_overbook ... ok\ntest capture::tests::reuse_is_rejected_so_absent_guides_cannot_mix_generations ... ok\ntest asset_prep::tests::diagnostic_lists_and_each_string_have_bounded_exact_append_capacity ... ok\ntest cpu_budget::tests::failed_admission_and_cancel_return_only_temporary_space ... ok\ntest cpu_budget::tests::late_result_and_job_aliases_keep_one_charge_until_last_owner_drops ... ok\ntest cpu_budget::tests::merging_admitted_phases_keeps_charge_and_rejects_another_ledger ... ok\ntest cpu_budget::tests::mutable_owner_recharges_after_growth_without_a_refund_gap ... ok\ntest cpu_budget::tests::tracked_arc_aliases_and_queued_results_charge_once_without_lease_changes ... ok\ntest cpu_budget::tests::tracked_parent_and_child_reclaim_to_a_fixed_point ... ok\ntest cpu_budget::tests::tracked_destructor_can_reenter_without_deadlock_and_panics_stop_admission ... ok\ntest cpu_budget::tests::owned_panicking_destructor_stops_admission_and_failed_own_drops_value ... ok\ntest cpu_image::tests::immutable_image_channels_and_exports_share_one_registered_charge ... ok\ntest cpu_image::tests::tone_mapping_admits_before_copy_and_retains_through_encoding ... ok\ntest cpu_budget::tests::tracked_reclamation_keeps_charge_during_a_blocked_destructor ... ok\ntest cpu_json::tests::rejection_cancel_and_malformed_json_refund_before_output ... ok\ntest cpu_prepare::tests::cancelled_preparation_and_invalid_source_refund_reservations ... ok\ntest cpu_json::tests::reserved_raw_value_keys_are_rejected_before_hidden_tree_expansion ... ok\ntest cpu_scene::tests::copying_can_cancel_inside_an_attribute_without_modifying_source ... ok\ntest denoise::tests::native_storage_growth_and_image_aliases_keep_admitted_charges ... ignored, requires the native OIDN library selected by the Host\ntest cpu_scene::tests::fallible_copy_preserves_values_and_forecast_matches_requested_capacities ... ok\ntest environment_decode::tests::exr_header_budgets_precede_pixel_allocation ... ok\ntest environment_decode::tests::exr_retains_float_range_and_rejects_invalid_radiance ... ok\ntest loader::tests::ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path ... ok\ntest asset_prep::tests::error_tail_preserves_last_scalars_without_converting_the_entire_log ... ok\ntest loader::tests::builtin_admission_precedes_generation_and_aliases_refund_after_last_owner ... ok\ntest loader::tests::base_and_source_metadata_arcs_keep_exact_charges_and_copy_notes_once ... ok\ntest loader::tests::canonical_budget_tracks_independent_model_geometry_and_mip_owners ... ok\ntest loader::tests::canonical_layout_forecasts_cover_instancing_lights_and_four_uv_sets ... ok\ntest cpu_prepare::tests::old_prepared_arc_blocks_new_admission_until_every_owner_drops ... ok\ntest loader::tests::frozen_byte_owner_moves_buffer_and_outlives_container_charge ... ok\ntest loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ignored, requires a real native GPU\ntest loader::tests::canonical_admission_rejects_with_old_owners_and_refunds_cancelled_import ... ok\ntest loader::tests::frozen_source_phase_rejects_before_io_and_cancel_refunds ... ok\ntest loader::tests::canonical_proofs_include_all_material_textures_and_preserve_base_mip ... ok\ntest source_camera::tests::preview_entry_rejects_reserved_json_before_any_import_output ... ok\ntest source_camera::tests::scene_choice_messages_and_applied_metadata_aliases_keep_their_owner ... ok\ntest source_camera::tests::source_camera_instances_keep_complete_projections ... ok\ntest source_camera::tests::source_camera_rejects_bad_projection_and_oversized_json ... ok\ntest cpu_json::tests::lexical_upper_covers_nested_small_objects_arrays_escapes_and_duplicates ... ok\ntest source_camera::tests::source_camera_matrix_and_trs_match_canonical_import ... ok\ntest source_camera::tests::source_camera_retains_f64_ancestors_and_ignores_basis_scale ... ok\ntest source_camera::tests::source_camera_shear_reflection_and_degenerate_pose_are_unavailable ... ok\ntest loader::tests::loader_none_omits_original_hdr_and_retains_derived_charge ... ok\ntest stage::tests::cancellation_after_admission_releases_all_composition_bytes ... ok\ntest stage::tests::custom_parts_and_source_lights_survive_recomposition ... ok\ntest source_camera::tests::source_camera_budget_cancel_and_snapshot_identity ... ok\ntest source_camera::tests::source_camera_scene_selection_uses_imported_node_mappings ... ok\ntest stage::tests::omitted_hdr_and_failed_composition_keep_old_source_and_charge ... ok\ntest stage::tests::composition_forecasts_cover_presets_and_legacy_capacity ... ok\ntest source_camera::tests::source_metadata_output_bound_covers_maximum_utf8_labels_and_camera_slots ... ok\ntest stage::tests::every_recipe_prepares_without_mutating_frozen_source ... ok\ntest app::recipe_controls::tests::three_inspector_pages_construct_with_retained_recipe_controls ... ok\ntest app::source_views::tests::orthographic_zoom_and_top_camera_pan_change_the_visible_projection ... ok\ntest app::source_views::tests::cancelling_a_finished_ambiguous_candidate_restores_applied_scene_labels ... ok\ntest app::source_views::tests::pending_scene_and_preset_do_not_reuse_an_unrelated_candidate ... ok\ntest app::source_views::tests::source_fov_outside_the_old_slider_range_is_displayed_without_clamping ... ok\n\ntest result: ok. 59 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.87s\n\n"
+    },
+    {
+      "name": "Actual Metal loader",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --manifest-path arena/raytrace/Cargo.toml --lib loader:: -- --include-ignored --nocapture",
+      "exit_code": 0,
+      "output": "    Blocking waiting for file lock on build directory\n    Finished `test` profile [optimized] target(s) in 5.05s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 11 tests\ntest loader::tests::frozen_source_phase_rejects_before_io_and_cancel_refunds ... ok\ntest loader::tests::frozen_byte_owner_moves_buffer_and_outlives_container_charge ... ok\ntest loader::tests::builtin_admission_precedes_generation_and_aliases_refund_after_last_owner ... ok\ntest loader::tests::canonical_proofs_include_all_material_textures_and_preserve_base_mip ... ok\ntest loader::tests::base_and_source_metadata_arcs_keep_exact_charges_and_copy_notes_once ... ok\ntest loader::tests::canonical_budget_tracks_independent_model_geometry_and_mip_owners ... ok\ntest loader::tests::loader_none_omits_original_hdr_and_retains_derived_charge ... ok\ntest loader::tests::ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path ... ok\ntest loader::tests::canonical_layout_forecasts_cover_instancing_lights_and_four_uv_sets ... ok\ntest loader::tests::canonical_admission_rejects_with_old_owners_and_refunds_cancelled_import ... ok\ncold canonical raster GPU: AdapterInfo { name: \"Apple M4\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }\ntest loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ok\n\ntest result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.08s\n\n"
+    },
+    {
+      "name": "All-targets",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo check --locked --manifest-path arena/raytrace/Cargo.toml --all-targets",
+      "exit_code": 0,
+      "output": "    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 1.15s\n"
+    },
+    {
+      "name": "Native bins",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --manifest-path arena/raytrace/Cargo.toml --bins",
+      "exit_code": 0,
+      "output": "    Blocking waiting for file lock on build directory\n   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 11.35s\n"
+    },
+    {
+      "name": "Wasm initial warning",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo check --locked --manifest-path arena/raytrace/Cargo.toml --target wasm32-unknown-unknown --lib",
+      "exit_code": 0,
+      "output": "    Blocking waiting for file lock on build directory\n    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\nwarning: unused import: `sync::Arc`\n  --> src/source_camera.rs:12:5\n   |\n12 |     sync::Arc,\n   |     ^^^^^^^^^\n   |\n   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `raytrace` (lib) generated 1 warning (run `cargo fix --lib -p raytrace` to apply 1 suggestion)\n    Finished `dev` profile [optimized] target(s) in 7.47s\n"
+    },
+    {
+      "name": "Wasm final",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo check --locked --manifest-path arena/raytrace/Cargo.toml --target wasm32-unknown-unknown --lib",
+      "exit_code": 0,
+      "output": "    Blocking waiting for file lock on build directory\n    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 5.95s\n"
+    },
+    {
+      "name": "Root fmt",
+      "command": "cargo fmt --all --check",
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "name": "Arena fmt",
+      "command": "cargo fmt --manifest-path arena/raytrace/Cargo.toml -- --check",
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "name": "Documentation",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "output": "Documentation checks passed (430 Markdown files).\n"
+    },
+    {
+      "name": "diff whitespace",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "output": ""
+    }
+  ],
+  "audit": {
+    "read_only": true,
+    "initial_finding": "P1: active serde_json/raw_value reserved key recursively expands a string beyond lexical ordinary-tree forecast",
+    "fixed": "Before admission and parse, reject reserved RawValue/Number keys including any ASCII Unicode escape spelling; ordinary string values still accepted",
+    "recheck": "P1 closed; no second concrete issue found. No allocator/RSS proof and auditor did not run tests"
+  },
+  "layout_basis": {
+    "serde_json": "1.0.151",
+    "actual_native_features": [
+      "default",
+      "raw_value",
+      "std"
+    ],
+    "Rust": "1.99.0",
+    "maps": "Conservative locked B=6 node bound, one full node/member + extra node/object",
+    "arrays": "Four Value slots/all lexical values+keys covers min4 and old/new Vec growth",
+    "strings": "Four raw bytes/JSON string byte plus minimum/scratch and fixed error allowance",
+    "syntax_depth": "Full validation by serde_json; scanner stores no tree"
+  },
+  "limits": [
+    "typed glTF JSON and ImportDraft",
+    "serialization, validation, world/fingerprint scratch",
+    "external already-created inputs",
+    "UI Widget display strings",
+    "allocator, stack, ledger and third-party internals",
+    "GPU/driver/RSS"
+  ],
+  "gui_visual_new_acceptance": false
+}

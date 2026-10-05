@@ -194,8 +194,8 @@ cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1
 BTree节点采用锁定Rust实现的保守布局上界，
 String／Vec采用实际capacity；它不把共享child payload重复计入父容器。
 
-尚未覆盖导入器JSON／ImportDraft、验证／投影遍历map、指纹序列化scratch、
-choices消息队列和外部调用方已创建输入的准入。allocator、stack、ledger
+尚未覆盖导入器typed JSON／ImportDraft、验证／投影遍历map、指纹序列化scratch、
+以及外部调用方已创建输入的准入。allocator、stack、ledger
 bookkeeping、Node／解码库工作集及GPU也不计入；不能宣称整个Host或RSS在2GiB以内。
 
 规范资源准入回归验证独立Model／geometry／mip consumer、旧快照拒绝新分配、取消退款，
@@ -210,3 +210,10 @@ bookkeeping、Node／解码库工作集及GPU也不计入；不能宣称整个Ho
 按最多4MiB chunk预留packed Vec；PNG转换的RGBA Vec从分配到编码结束保持租约。
 PNG库、NPY小IO缓冲与驱动映射不属于上述数组计数。
 见[图像预算证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/images-results.json)。
+
+来源选择消息是独立已登记的Arc<Vec<Choice>>，Pending／Applied界面只保有其owner或
+来源元数据owner；成功与回滚均不再深复制标签。`cpu_json`在分配前扫描JSON结构，
+按锁定serde_json的BTree／Vec／String布局预留raw Value树与解析scratch；覆盖导入器
+raw树和来源元数据／choices解析，typed glTF、ImportDraft与后续校验仍另计。
+拒绝会递归解析字符串的serde内部保留键（含转义拼写）。该上界依赖当前serde features
+与Rust BTree布局，升级时须重新核查。见[来源选项证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/choices-results.json)。

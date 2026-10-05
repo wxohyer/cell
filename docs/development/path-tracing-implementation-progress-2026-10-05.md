@@ -215,3 +215,17 @@ Native构建通过。固定seed三例12/12文件和上一RT2c输出逐字节相�
 独立只读审查确认锁定Rust1.99 BTree节点大小、scan临时Vec释放和TLAS输出分配；
 取消响应建议已修正。本段估算managed layout，不是allocator/RSS测量，仍不包含
 Host旧／新场景、来源和解码工作集。整作业准入、舞台共同派生和Native模式继续实施。
+
+## RT2c 第六段：Host账本与可取消复制基础
+
+基线`aae153f2`。Arena新增CPU预算原语及精确输入复制布局。共享Arc由keeper继续
+拥有，原子try_unwrap领取最后所有权；数据在锁外析构完才退款，父子分件固定点回收。
+同一账本的别名不额外收费。非共享临时与常驻额度通过reservation／lease原子转账。
+
+10项CPU回归与Arena Native all-targets、wasm lib检查通过；wasm保留11项既有样例
+dead-code警告。回归包含未消费消息、旧job别名、超限／取消、并发、阻塞析构、析构重入、
+两次受控析构panic，以及输入复制容量／保真／取消。见[原始证据](evidence/pathtrace-rt2c-2026-10-05/budget-foundation-results.json)。
+
+只读审查确认Weak强计数0可早于析构完成，撤掉该方案；keeper实现的panic批次提前
+return风险已修正为逐个catch后统一失败。生产加载、解码、图像与输出路径尚未接线，
+未宣称整作业峰值，未重复GPU或GUI验收。接下来连接真实所有者和阶段预留。

@@ -160,3 +160,17 @@ cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1
 
 [RT2b 验收与数值边界](../../docs/development/evidence/pathtrace-rt2b-2026-10-05/README.md)
 记录实际 EXR、源相机、Native 最小化新作业与 CPU/GPU 回归；RT3 的画质验收尚未完成。
+
+### RT2c CPU账本基础
+
+`cpu_budget`提供checked准入、失败自动退款和常驻租约。已登记的不可变Arc由唯一共享
+账本保留一个keeper；原子try_unwrap证明没有其它强拥有者后，在锁外完成析构才退款。
+固定点回收处理父容器释放的子Arc，未消费消息／旧作业／renderer持有的别名继续收费。
+不能用Weak强计数0作为析构完成证明。同一Arc不得登记到不同账本，登记对象不能强持有
+账本形成环，也不能再make_mut或移动／扩容。非共享CpuOwned只用于无自定义Drop的Host数据。
+
+`cpu_scene`按实际capacity报告Tracing输入布局，并在复制前计算精确请求容量。
+复制包含所有几何属性、纹理、名字、诊断和HDR，逐chunk可取消；替换环境时可跳过
+原HDR复制。它们目前是已验证基础API，生产loader尚未采用，不能据此宣称整个作业
+CPU预算已生效。输入／旧新快照、解码、图像及输出路径后续统一接入；allocator、stack、
+ledger bookkeeping和Node子进程RSS不属于managed layout统计。

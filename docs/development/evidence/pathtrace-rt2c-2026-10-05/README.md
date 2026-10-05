@@ -77,3 +77,17 @@ CPU断言覆盖共享mesh、发光实例（双面不重复计数）、sRGB/linea
 已补齐。初次新增fixture误用了没有Default的Sampler/TextureTransform，编译失败；
 按实际类型显式构造后全部通过。managed peak是保守逻辑layout，不包括allocator
 bookkeeping、stack、源／旧／新Host快照、解码工作集、GPU或RSS；整作业账本尚未接线。
+
+## Host账本与输入复制基础
+
+基线`aae153f2`。[原始结果](budget-foundation-results.json)记录10项CPU回归、Arena
+Native all-targets及wasm lib；wasm有11项既有dead-code警告，没有运行浏览器。
+
+独立审查核对std Arc析构顺序，Weak归零不能证明释放完成，所以新实现用强keeper
+和原子try_unwrap，并在锁外析构完成后退款。阻塞析构期间观察到Weak已归零，但
+额度仍占满；新预留被拒绝。析构重入不死锁，连续两个panic被逐个捕获并停止新准入。
+父容器／子Arc在同一次固定点collect回收，channel未消费与旧job别名仍保留一份收费。
+
+输入copy包括全部属性及元数据，实际capacity与forecast相等；跳过HDR保留一个默认
+像素，不修改原数据，attribute chunk可取消。目前API未进入生产loader，没有GPU／
+GUI新证据，也没有RSS或整作业内存受限的结论。新代码无第三方依赖或作者格式变化。

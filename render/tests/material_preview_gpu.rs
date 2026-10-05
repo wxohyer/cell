@@ -430,7 +430,12 @@ async fn read_pixels(
             depth_or_array_layers: 1,
         },
     );
-    ctx.queue().submit(Some(encoder.finish()));
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
+    view.pin_frame(&mut pins).unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (tx, rx) = flume::bounded(1);
     buffer
         .slice(..)
@@ -1447,4 +1452,134 @@ async fn independent_models_share_one_budget_and_reject_wrong_identity_atomicall
 #[test]
 fn independent_models_share_one_budget_and_reject_wrong_identity_atomically_native() {
     pollster::block_on(independent_models_share_one_budget_and_reject_wrong_identity_atomically());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn external_hdr_environment_shares_and_swaps_atomically() {
+    use render::core::frame_resources::{FrameResourceBudget, FrameResourceLimits};
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let other = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let mut other_view = StaticSceneView::new(&other, StaticViewLimits::default());
+    preview(&mut view);
+    view.set_preview_light_intensity(0.).unwrap();
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    fixture.material(pbr());
+    let legacy = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    let image =
+        PreparedEnvironment::prepare(4, 2, &[[2., 1., 0.5]; 8], Default::default(), &|| false)
+            .unwrap();
+    let different =
+        PreparedEnvironment::prepare(4, 2, &[[0.1, 0.5, 3.]; 8], Default::default(), &|| false)
+            .unwrap();
+    let settings = StudioEnvironment {
+        intensity: 0.3,
+        ..Default::default()
+    };
+    let mut tiny = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: image.packed_bytes() - 1,
+        ..Default::default()
+    });
+    assert!(matches!(
+        renderer.set_environment_image_with_budget(&mut view, Some((&image, settings)), &mut tiny),
+        Err(StaticRenderError::InitializationBudgetExceeded { .. })
+    ));
+    assert_eq!(view.environment_image_digest(), None);
+    assert_eq!(renderer.environment_image_bytes(), 0);
+    let mut deferred = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: image.packed_bytes(),
+        ..Default::default()
+    });
+    deferred.reserve_dynamic_upload(1).unwrap();
+    assert!(
+        !renderer
+            .set_environment_image_with_budget(&mut view, Some((&image, settings)), &mut deferred)
+            .unwrap()
+    );
+    assert_eq!(view.studio_environment(), None);
+    assert_eq!(renderer.environment_image_bytes(), 0);
+    let mut budget = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: image.packed_bytes(),
+        ..Default::default()
+    });
+    assert!(
+        renderer
+            .set_environment_image_with_budget(&mut view, Some((&image, settings)), &mut budget)
+            .unwrap()
+    );
+    assert_eq!(
+        budget.stats().dynamic_upload_reserved_bytes,
+        image.packed_bytes()
+    );
+    let lit = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &legacy,
+        &lit,
+        "external HDR lights materials with background disabled",
+    );
+    assert_eq!(pixel(&lit, 0, 0), pixel(&legacy, 0, 0));
+    let uploads = renderer.shared_auxiliary_stats().studio_uploads;
+    let mut zero = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: 0,
+        ..Default::default()
+    });
+    assert!(
+        other
+            .set_environment_image_with_budget(&mut other_view, Some((&image, settings)), &mut zero)
+            .unwrap()
+    );
+    assert_eq!(other.shared_auxiliary_stats().studio_uploads, uploads);
+    assert_eq!(zero.stats().dynamic_upload_reserved_bytes, 0);
+    assert!(matches!(
+        renderer.set_environment_image(
+            &mut view,
+            Some((
+                &different,
+                StudioEnvironment {
+                    intensity: f32::NAN,
+                    ..settings
+                }
+            ))
+        ),
+        Err(StaticRenderError::NonFinite)
+    ));
+    assert_eq!(view.environment_image_digest(), Some(image.digest()));
+    assert_eq!(read_pixels(&ctx, &renderer, &mut view, &output).await, lit);
+    // Same settings on switching custom -> builtin must actually replace the texture binding.
+    renderer
+        .set_studio_environment(&mut view, Some(settings))
+        .unwrap();
+    assert_eq!(view.environment_image_digest(), None);
+    let builtin = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &lit,
+        &builtin,
+        "custom and built-in share uniforms but different textures",
+    );
+    renderer
+        .set_environment_image(&mut view, Some((&different, settings)))
+        .unwrap();
+    let blue = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(&lit, &blue, "source replacement affects IBL");
+    renderer.set_environment_image(&mut view, None).unwrap();
+    assert_eq!(
+        read_pixels(&ctx, &renderer, &mut view, &output).await,
+        legacy
+    );
+    other.set_environment_image(&mut other_view, None).unwrap();
+    // Built-in stays renderer-cached; custom images have only view/frame leases and are reclaimable.
+    assert!(renderer.clear_unused_environment_images() >= 2);
+    assert_eq!(
+        renderer.environment_image_bytes(),
+        renderer.studio_environment_bytes()
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn external_hdr_environment_shares_and_swaps_atomically_native() {
+    pollster::block_on(external_hdr_environment_shares_and_swaps_atomically());
 }

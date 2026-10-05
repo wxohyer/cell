@@ -148,6 +148,28 @@ CPU packed 缓存另为 274,416 字节。关闭某视图的 IBL 保留 renderer 
 真实材料照明、镜面粗糙度、金属与非金属、旋转/强度、背景遮挡、非法设置原子性、复用、None
 和 BaseColor 兼容；Native/WebGPU wrappers 使用同一测试体。测试定义不表示全部平台已执行。
 
+### 外部 HDR 的只读 IBL 入口
+
+Host 在 CPU worker 上调用 `PreparedEnvironment::prepare`，提供冻结的线性 Rec.709 RGB32
+等距柱状图和取消回调。默认最多 8192 单边、4194304 像素、48 MiB 输入；输入借用不复制，
+结果仅保留 274416 字节 packed cube。尺寸、有限非负值、长度及输出预算先检查；每 1024
+输入像素及每 cube 行检查取消。内容 key 覆盖尺寸、每个 RGB 位及固定卷积 profile，不能由
+调用者伪造。使用与内置工作室相同的 64/16 cube、GGX/余弦卷积和 64 样本。
+
+半浮点转换保留可表示的低亮度子正规数，采用 nearest-even；超过 60000 的来源明确返回
+Unsupported，避免旧内置转换的高亮 clamp 或 RGBA16F 溢出。固定 cube 和 split-sum 是
+实时近似，不宣称与路径追踪同像素或所有 HDR 来源都可用。
+
+`set_environment_image_with_budget` 在上传 pump 前接入正式共享设备／consumer／frame
+预算：miss 消耗 packed 字节，hit 不上传；剩余额度不足返回 false，单帧上限不足返回错误。
+失败保留旧 view。旧环境的未提交编码租约在 `view.pin_frame` 中保活，已提交的旧图继续
+由 FramePins 保活。自定义图按视图持有，关闭或替换后可被 `clear_unused_environment_images`
+回收；`environment_image_bytes` 报告整个设备池，内置查询仍只报告内置图。
+
+同一 `StudioEnvironment` 参数控制强度、旋转、背景。`None` 恢复既有 ambient，调用
+`set_studio_environment` 会正确从自定义切回内置。此 API 没有路径、格式解码、下载或
+Project 写入。Arena 的资源快照、工作台模式／分屏接线仍需后续完成。
+
 ## 临时编辑覆盖与 Gizmo
 
 `encode_with_editor_overlay` 在环境参数后接收 `StaticEditorOverlay`。其 `transforms`

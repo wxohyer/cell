@@ -7,7 +7,7 @@ use crate::core::resource_budget::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use view_graph::{Features, Stage, ViewGraph};
 
-struct Charged<T> {
+pub(super) struct Charged<T> {
     value: T,
     lease: ResourceLease,
 }
@@ -119,8 +119,8 @@ pub struct StaticSceneView {
     device: Arc<wgpu::Device>,
     owner: ConsumerId,
     limits: StaticViewLimits,
-    uniform: Arc<Charged<wgpu::Buffer>>,
-    bind_group: wgpu::BindGroup,
+    pub(super) uniform: Arc<Charged<wgpu::Buffer>>,
+    pub(super) bind_group: wgpu::BindGroup,
     environment_uniform: Arc<Charged<wgpu::Buffer>>,
     environment_binding: wgpu::BindGroup,
     instances: Option<Arc<Charged<wgpu::Buffer>>>,
@@ -141,15 +141,16 @@ pub struct StaticSceneView {
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
     graph: Option<ViewGraph>,
     imported_target: Option<ResourceLease>,
-    pending_frame_leases: Vec<ResourceLease>,
-    frame_unpinned: bool,
+    pub(super) pending_frame_leases: Vec<ResourceLease>,
+    pub(super) frame_unpinned: bool,
     shadow_settings: Option<DirectionalShadowSettings>,
     shadow_status: DirectionalShadowStatus,
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
     pub(super) scene_lights_enabled: bool,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
-    studio: Option<StudioEnvironment>,
+    pub(super) studio: Option<StudioEnvironment>,
+    pub(super) environment_image: Option<super::environment_image::EnvironmentImageBinding>,
     preview_light_intensity: f32,
     stats: StaticViewStats,
 }
@@ -237,6 +238,7 @@ impl StaticSceneView {
             scene_lights_enabled: true,
             transient_lights: None,
             studio: None,
+            environment_image: None,
             preview_light_intensity: 1.,
             stats: StaticViewStats::default(),
         })
@@ -257,6 +259,7 @@ impl StaticSceneView {
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
             self.imported_target.as_ref(),
+            self.environment_image.as_ref().map(|v| &v.lease),
         ]
         .into_iter()
         .flatten()
@@ -274,7 +277,10 @@ impl StaticSceneView {
     pub fn owner_consumer(&self) -> ConsumerId {
         self.owner
     }
-    fn validate_renderer(&self, renderer: &StaticSceneRenderer) -> Result<(), StaticRenderError> {
+    pub(super) fn validate_renderer(
+        &self,
+        renderer: &StaticSceneRenderer,
+    ) -> Result<(), StaticRenderError> {
         if !Arc::ptr_eq(&self.device, &renderer.device) {
             return Err(StaticRenderError::WrongDevice);
         }
@@ -318,6 +324,7 @@ impl StaticSceneView {
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
             self.imported_target.as_ref(),
+            self.environment_image.as_ref().map(|v| &v.lease),
         ]
         .into_iter()
         .flatten()
@@ -355,6 +362,11 @@ impl StaticSceneView {
     }
     pub fn studio_environment(&self) -> Option<StudioEnvironment> {
         self.studio
+    }
+    pub fn environment_image_digest(&self) -> Option<[u8; 32]> {
+        self.environment_image
+            .as_ref()
+            .map(|v| v.resource.key().digest)
     }
     /// Scale only the MaterialPreview profile's fixed pair of lights; zero disables them.
     /// Scene-projected author lights remain unchanged.
@@ -426,7 +438,7 @@ impl StaticSceneRenderer {
     ) -> Result<bool, StaticRenderError> {
         self.set_studio_environment_inner(view, settings, Some(budget))
     }
-    fn set_studio_environment_inner(
+    pub(super) fn set_studio_environment_inner(
         &self,
         view: &mut StaticSceneView,
         settings: Option<StudioEnvironment>,
@@ -437,10 +449,10 @@ impl StaticSceneRenderer {
             settings.validate()?;
         }
         super::auxiliary::initialization_fits(budget.as_deref(), 0)?;
-        if view.studio == settings {
+        if view.studio == settings && view.environment_image.is_none() {
             return Ok(true);
         }
-        if view.studio.is_some() != settings.is_some() {
+        if view.studio.is_some() != settings.is_some() || view.environment_image.is_some() {
             view.bind_group = if settings.is_some() {
                 let Some(textures) = self.studio_textures(budget)? else {
                     return Ok(false);
@@ -452,13 +464,19 @@ impl StaticSceneRenderer {
                     .binding(&self.device, &self.view_layout, &view.uniform)
             };
         }
+        view.retire_environment_image();
         view.studio = settings;
         Ok(true)
     }
     /// Logical resident studio texels; excludes the always-bound 96-byte black fallback,
     /// driver allocation overhead and upload staging. CPU packed texels share one process cache.
     pub fn studio_environment_bytes(&self) -> u64 {
-        if self.auxiliary.studio.stats().resources != 0 {
+        if self
+            .auxiliary
+            .studio
+            .peek(super::auxiliary::key(10, 0))
+            .is_some()
+        {
             super::studio_environment::IMAGE_BYTES
         } else {
             0

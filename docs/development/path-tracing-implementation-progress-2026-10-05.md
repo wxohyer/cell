@@ -137,3 +137,15 @@ wasm check 通过；最终状态断言另复跑 3 项。实际 EXR、源透视�
 与 RT0 的三组 coverage 一致；仅 Cornell 全部逐位一致，材质球／Rover 的浮点或 PNG
 差值如实记录，不沿用 RT1 提升阶段的“12/12 byte identical”作为新版 shader 结论。
 RT3 的多 seed 能量、收敛和细节仍未验收。
+
+## RT2c 第一段：正式光栅外部 HDR IBL
+
+基线 `ff083ca1`。新增 worker 端 `PreparedEnvironment`：冻结线性 RGB 的有界卷积、取消、
+完整内容摘要及固定 profile；GPU 沿用正式工作室绑定、共享池、consumer 与 FramePins。
+自定义环境替换、退回内置／ambient、预算 defer／拒绝均保留明确语义。独立审查发现旧
+half 转换会归零外部低亮度输入，已单独修正外部路径并加入子正规数回归。
+
+[本段证据](evidence/pathtrace-rt2c-2026-10-05/README.md)：6 项 CPU、10 项实际 Metal
+材质回归通过，其中 1 项覆盖外部 HDR、共享／预算／原子替换；render wasm check 通过。
+没有新增依赖或修改作者格式。本段是正式渲染能力入口；尚未完成 Arena 光栅／分屏、
+共享规范导入资源保留、接地背景、shadow catcher 或完整 RenderRecipe 作业快照。

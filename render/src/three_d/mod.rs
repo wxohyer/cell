@@ -9,6 +9,7 @@
 mod area_lighting;
 mod auxiliary;
 mod environment;
+mod environment_image;
 mod gizmo;
 mod lighting;
 mod lines;
@@ -43,7 +44,7 @@ pub use scene::{
 pub use shader_source::static_preview_shader_source;
 pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};
 pub use shared_resources::StaticPreparationStats;
-pub use studio_environment::StudioEnvironment;
+pub use studio_environment::{EnvironmentPrepareLimits, PreparedEnvironment, StudioEnvironment};
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
 
 use cell_3d::{
@@ -144,6 +145,8 @@ impl Default for StaticSceneLimits {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StaticRenderError {
+    #[error("static preview preparation cancelled")]
+    Cancelled,
     #[error(transparent)]
     FrameResource(#[from] crate::core::frame_resources::FrameResourceError),
     #[error(

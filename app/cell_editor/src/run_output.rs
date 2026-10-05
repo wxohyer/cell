@@ -422,12 +422,13 @@ fn log_row(record: &RunOutputEntry) -> LogEntry {
         record.sequence,
         kind,
         format!(
-            "{}{} · {} · Run:{} · Owner:{} · Asset:{}\n{}",
+            "{}{}\n{} · {} · Run:{} · Owner:{} · Asset:{}",
             if record.truncated {
                 "[正文已截断] "
             } else {
                 ""
             },
+            record.text,
             record.origin.origin.label(),
             record.origin.display_name,
             short_id(record.run.map(|run| run.into_raw())),
@@ -441,8 +442,7 @@ fn log_row(record: &RunOutputEntry) -> LogEntry {
                     )
                 }
             ),
-            short_id(record.origin.asset.map(|asset| asset.into_raw())),
-            record.text
+            short_id(record.origin.asset.map(|asset| asset.into_raw()))
         ),
     )
 }
@@ -588,7 +588,8 @@ mod tests {
             truncated: false,
         };
         let row = log_row(&record);
-        let header = row.text.split_once('\n').unwrap().0;
+        let (message, header) = row.text.rsplit_once('\n').unwrap();
+        assert_eq!(message, record.text);
         assert!(header.contains("Run:") && header.contains("Owner:") && header.contains("Asset:"));
         let mut other_asset = record.clone();
         other_asset.origin.asset = Some(ids.generate());
@@ -602,10 +603,11 @@ mod tests {
         next_generation.owner.as_mut().unwrap().generation += 1;
         for other in [other_asset, other_run, other_owner, next_generation] {
             let other_row = log_row(&other);
-            assert_ne!(header, other_row.text.split_once('\n').unwrap().0);
-            assert_eq!(other_row.text.split_once('\n').unwrap().1, record.text);
+            let (message, other_header) = other_row.text.rsplit_once('\n').unwrap();
+            assert_ne!(header, other_header);
+            assert_eq!(message, record.text);
         }
-        assert_eq!(row.text.split_once('\n').unwrap().1, record.text);
+        assert_eq!(row.text.rsplit_once('\n').unwrap().0, record.text);
     }
     #[test]
     fn explicit_shared_service_aggregates_multiple_panels_and_stopped_history() {

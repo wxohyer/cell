@@ -139,6 +139,9 @@ Invocation 选择帧、局部变量与实例变量。单步沿真实 VM 边界�
 宿主授权与每次来源校验，文本及复合值默认脱敏。源码入口 `ui/debugger.rs`、
 `ui/debugger_host.rs` 与 `ui/automation_debug.rs`。当前整合验收限制见实施记录。
 
+底部输出面板优先显示打印和错误正文，后附冻结的资源名称、Run、Owner 与资产身份。
+记录选择与原文复制保留完整消息和来源，运行标识不会挤占正文的起始可见区域。
+
 完整设计、阶段边界和实际证据见[实施计划](../../docs/development/embedded-blueprint-implementation-plan-2026-09-29.md)
 及[实施记录](../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)。
 M3 的 `run_input` 以确切 ProjectRevision、可选作者 Cursor 和完整授权闭包冻结当前已确认正文；

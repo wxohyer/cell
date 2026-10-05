@@ -2452,6 +2452,7 @@ dependencies = [
  "pollster",
  "render",
  "rfd",
+ "serde",
  "serde_json",
  "wgpu",
 ]

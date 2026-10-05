@@ -171,7 +171,7 @@ cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1
 
 下载脚本在 ignored target 中取得官方 1K Studio Small 09 的 HDR/EXR；摘要匹配后自动加入
 菜单，原素材目录只读。CLI camera 值为冻结准备 GLB 的源节点 index；size 为最长边，
-源 aspect 决定实际输出宽高。完整作业快照仍在 RT2 后续接入。
+源 aspect 决定实际输出宽高。完整作业快照已在下方 RT2d 接入。
 
 [RT2b 验收与数值边界](../../docs/development/evidence/pathtrace-rt2b-2026-10-05/README.md)
 记录实际 EXR、源相机、Native 最小化新作业与 CPU/GPU 回归；RT3 的画质验收尚未完成。
@@ -236,3 +236,14 @@ Revision。两侧候选 target 绘制成功后同时注册；resize、上传 def
 无窗口 RasterHost 运行，以及 wasm 编译。桌面锁屏阻止本轮 GUI 实际交互与视觉验收；
 无窗口像素不能替代该验收。临时 RasterSource 子件已独立登记 CPU owner，正式 renderer
 内部 packing／动态 encode scratch 仍不属于 Host CPU 账本，不能宣称全作业内存受限。
+
+
+### RT2d 配方快照与回放
+
+Native“输出”页新增“导出配方快照”；CLI支持 `--write-recipe NEW_FILE` 和 `--recipe FILE`。
+[协议与用法](docs/render-job-snapshots.md)说明当前baseline-1/v1 envelope、来源与工具摘要、
+完整camera／Stage／Studio／材质覆盖及原子新文件输出。快照、PNG均禁止覆盖既有路径，
+请选择新文件名；NPY仍要求新目录。它不提供项目保存或作者材质写入。
+[实际证据](../../docs/development/evidence/pathtrace-rt2d-2026-10-06/README.md)区分CPU、Metal、
+CLI、controller捕获与尚未完成的GUI验收。source文件变化、算法／shader变化与混用CLI渲染
+参数均明确拒绝；不用新来源替换旧快照。

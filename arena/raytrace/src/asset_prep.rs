@@ -20,12 +20,62 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(120);
-const POLICY: &str = "gltf-prep-v1;maxtri=200000;texture-budget=6291456;decoded=134217728";
+pub const MODEL_PREPARATION_PROFILE: &str =
+    "gltf-prep-v1;maxtri=200000;texture-budget=6291456;decoded=134217728";
 static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreparationReceipt {
+    pub source_sha256: db::BlobId,
+    pub source_bytes: u64,
+    pub prepared_sha256: db::BlobId,
+    pub profile: &'static str,
+    pub texture_edge: u32,
+    /// convert.mjs, package-lock.json, package.json, in that fixed order.
+    pub tools: [db::BlobId; 3],
+}
+impl PreparationReceipt {
+    #[cfg(test)]
+    pub(crate) fn fixture(bytes: &[u8]) -> Self {
+        let digest = db::BlobId::for_bytes(bytes);
+        Self {
+            source_sha256: digest,
+            source_bytes: bytes.len() as u64,
+            prepared_sha256: digest,
+            profile: MODEL_PREPARATION_PROFILE,
+            texture_edge: 512,
+            tools: [digest; 3],
+        }
+    }
+}
+
+/// Current converter receipt, checked before snapshot replay. Each bounded file
+/// buffer has its own phase; source data is never copied here.
+pub(crate) fn tool_digests_with_budget(
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<[db::BlobId; 3], String> {
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/gltf-prep");
+    let mut output = [db::BlobId::for_bytes(&[]); 3];
+    for (slot, name) in output
+        .iter_mut()
+        .zip(["convert.mjs", "package-lock.json", "package.json"])
+    {
+        let mut phase = budget
+            .reserve(MAX_LOG_BYTES as usize + std::mem::size_of::<Vec<u8>>())
+            .map_err(|e| e.to_string())?;
+        let bytes = read_bounded(&tool.join(name), MAX_LOG_BYTES, cancelled)?;
+        let retained = std::mem::size_of::<Vec<u8>>() + bytes.capacity();
+        let bytes = phase.own(bytes, retained).map_err(|e| e.to_string())?;
+        *slot = db::BlobId::for_bytes(&bytes);
+    }
+    Ok(output)
+}
 
 pub struct PreparedModel {
     pub bytes: Vec<u8>,
     pub diagnostics: Vec<String>,
+    pub receipt: PreparationReceipt,
 }
 
 /// Prepares a static self-contained GLB at the 512-pixel preview texture policy.
@@ -66,22 +116,32 @@ pub fn prepare_model_with_texture_limit(
     let script = tool.join("convert.mjs");
     let lock = tool.join("package-lock.json");
     let package = tool.join("package.json");
-    let key_bytes = POLICY
+    let source_digest = db::BlobId::for_bytes(&source);
+    let source_bytes = source.len() as u64;
+    let key_bytes = MODEL_PREPARATION_PROFILE
         .len()
         .checked_add(4 + 1 + 4 * 32)
         .and_then(|n| n.checked_add(path.as_os_str().as_encoded_bytes().len()))
         .ok_or("GLB cache key layout overflow")?;
     let mut key = crate::cpu_scene::reserve(key_bytes)?;
-    key.extend_from_slice(POLICY.as_bytes());
+    key.extend_from_slice(MODEL_PREPARATION_PROFILE.as_bytes());
     key.extend_from_slice(&max_texture_edge.to_le_bytes());
     key.extend_from_slice(path.as_os_str().as_encoded_bytes());
     key.push(0);
-    key.extend_from_slice(db::BlobId::for_bytes(&source).as_bytes());
-    for file in [&script, &lock, &package] {
-        key.extend_from_slice(
-            db::BlobId::for_bytes(&read_bounded(file, MAX_LOG_BYTES, cancelled)?).as_bytes(),
-        );
+    key.extend_from_slice(source_digest.as_bytes());
+    let mut tools = [source_digest; 3];
+    for (slot, file) in tools.iter_mut().zip([&script, &lock, &package]) {
+        *slot = db::BlobId::for_bytes(&read_bounded(file, MAX_LOG_BYTES, cancelled)?);
+        key.extend_from_slice(slot.as_bytes());
     }
+    let receipt = |bytes: &[u8]| PreparationReceipt {
+        source_sha256: source_digest,
+        source_bytes,
+        prepared_sha256: db::BlobId::for_bytes(bytes),
+        profile: MODEL_PREPARATION_PROFILE,
+        texture_edge: max_texture_edge,
+        tools,
+    };
     let cache = base.join("target/asset-cache");
     fs::create_dir_all(&cache).map_err(|e| format!("create asset cache: {e}"))?;
     let key = db::BlobId::for_bytes(&key).hex();
@@ -95,7 +155,11 @@ pub fn prepare_model_with_texture_limit(
             let mut diagnostics = read_diagnostics(&diagnostic, cancelled)?;
             diagnostics
                 .push("Derived preview cache hit; original source remains unchanged.".into());
-            return Ok(PreparedModel { bytes, diagnostics });
+            return Ok(PreparedModel {
+                receipt: receipt(&bytes),
+                bytes,
+                diagnostics,
+            });
         }
     }
     if !tool
@@ -206,7 +270,11 @@ pub fn prepare_model_with_texture_limit(
         started.elapsed().as_secs_f64(),
         log_path.display()
     ));
-    Ok(PreparedModel { bytes, diagnostics })
+    Ok(PreparedModel {
+        receipt: receipt(&bytes),
+        bytes,
+        diagnostics,
+    })
 }
 
 fn error_tail(bytes: &[u8]) -> String {

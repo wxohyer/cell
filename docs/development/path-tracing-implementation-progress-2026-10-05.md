@@ -391,3 +391,30 @@ allocator／stack排除。正式同步decode前后检查取消，尚无内部逐
 
 没有GPU／GUI新结论，也没有宣称Native模式已经接线；后续Host将组合原CanonicalPreview
 与临时舞台Model，复用正式renderer及相机／灯组／IBL。
+
+
+## RT2c 第十四段：Native 光栅与同镜头分屏
+
+基线 `3fed7291`，提交 `89b037cb`。实际 StaticSceneRenderer 与 Trace 共享宿主设备。
+Split 使用已发布 Trace 的源Arc、材料generation、相机和显示参数；新targets先完整
+encode，再一次register_pair，不在第二项失败时破坏旧画面。单独Raster可继续当前相机。
+66项Arena CPU、8项external image、13项材质预览、7项Job及1项shader通过；无窗口
+RasterHost实际运行8个舞台与8个灯组，灯组同镜头输出各不同。Native／wasm编译通过，
+固定seed的12份PNG／NPY保持一致。详见
+[证据与视觉限制](evidence/pathtrace-rt2c-2026-10-05/README.md#native光栅与同镜头分屏)。
+桌面锁屏阻止GUI交互；舞台fixture使用完整bounds镜头，不是用户默认近景验收。
+
+## RT2d 第十五段：冻结作业快照与严格回放
+
+基线 `89b037cb`。共享纯参数DTO与Arena envelope分离，保存完整请求而非导航预览。
+实际读取时保留GLB／HDR原字节凭据、转换结果及工具摘要，重放在加载前后分别核对，
+随后按原pose重定位，不重新fit。格式登记baseline-1/v1，拒绝未知／缺失／重复字段及
+算法／输入变化。编码、读取与元数据先预算；PNG／快照以同目录新文件原子发布。
+
+6项共享参数、8项Prepared摘要和71项Arena CPU通过；实际Metal controller捕获、重开
+与两作业像素一致。3组固定seed的12份PNG／NPY与RT2c相同且重放一致，3份JSON重导出
+相同。自生成GLB的scene 1／正交camera node 2／HDR回放128×64，来源或shader变化
+拒绝且不创建输出。Native／feature-off／wasm及格式、文档、依赖边界通过。
+[原始证据与失败记录](evidence/pathtrace-rt2d-2026-10-06/README.md)区分无Window GPU与GUI。
+RT2d QA应用已构建，桌面锁屏仍阻止本轮按钮验收；接地天空盒／shadow catcher继续，
+typed glTF／renderer scratch等仍未完整计入Host预算，不能声明RSS或整作业峰值上限。

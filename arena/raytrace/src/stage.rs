@@ -350,6 +350,28 @@ fn compose_resolved(
     let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
     let scale = size.into_iter().fold(0.01f64, f64::max);
     let mut result = cpu_scene::copy_scene_with_capacity(base, keep_environment, extra, cancelled)?;
+    let stage_label = options
+        .stage_recipe
+        .as_ref()
+        .map(|recipe| {
+            if !recipe.enabled {
+                "已关闭展示配方"
+            } else {
+                recipe.preset.map(|p| p.label()).unwrap_or("自定义展示")
+            }
+        })
+        .unwrap_or_else(|| options.stage.label());
+    let light_label = options
+        .studio_recipe
+        .as_ref()
+        .map(|recipe| {
+            if !recipe.enabled {
+                "已关闭灯组配方"
+            } else {
+                recipe.preset.map(|p| p.label()).unwrap_or("自定义灯组")
+            }
+        })
+        .unwrap_or_else(|| options.lighting.label());
     let stage_recipe = options.stage_recipe;
     if let Some(recipe) = &stage_recipe {
         append_recipe(
@@ -433,8 +455,7 @@ fn compose_resolved(
     }
     result.diagnostics.push(format!(
         "临时舞台：{}；灯组：{}。环境和材质自发光保留；原始模型与资源文件未改变。",
-        options.stage.label(),
-        options.lighting.label()
+        stage_label, light_label
     ));
     Ok(result)
 }

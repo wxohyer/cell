@@ -326,6 +326,8 @@
                   <Label class="field-value" bind="lab.exposure" />
                 </HBox>
                 <Label class="muted" text="PNG 为显示变换后的直通 Alpha；当前不保存到项目。" />
+                <Button id="export-recipe" class="button" text="导出配方快照" on-click="export-recipe" />
+                <Label class="muted" text="冻结当前参数供 CLI 回放；回放会核对来源文件，不保存到项目。" />
               </VBox>
             </VBox>
           </ScrollView>

@@ -179,3 +179,38 @@ fn forecast_cancellation_and_bad_references_are_errors_without_source_mutation()
     bad.environment.height = u32::MAX;
     assert!(prepare::estimate_preparation(&bad).is_err());
 }
+
+#[test]
+fn base_input_digest_qualifies_buffers_and_excludes_nonrender_metadata() {
+    let source = triangle_scene();
+    let first = prepare::prepare(&source).unwrap();
+    let digest = first.render_input_digest();
+    assert_eq!(digest, first.clone().render_input_digest());
+    let mut renamed = source.clone();
+    renamed.name = "different UI label".into();
+    renamed.diagnostics.push("different diagnostic".into());
+    assert_eq!(
+        digest,
+        prepare::prepare(&renamed).unwrap().render_input_digest()
+    );
+    let mut material = source.clone();
+    material.materials[0].roughness = 0.25;
+    assert_ne!(
+        digest,
+        prepare::prepare(&material).unwrap().render_input_digest()
+    );
+    let mut lighting = source.clone();
+    lighting.environment.intensity = 2.;
+    assert_ne!(
+        digest,
+        prepare::prepare(&lighting).unwrap().render_input_digest()
+    );
+    let mut moved = source.clone();
+    moved.instances[0].world[3][0] = 1e15;
+    let far = prepare::prepare(&moved).unwrap();
+    assert_ne!(digest, far.render_input_digest());
+    assert_eq!(
+        far.render_input_digest(),
+        prepare::prepare(&moved).unwrap().render_input_digest()
+    );
+}

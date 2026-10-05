@@ -1,6 +1,7 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
 mod raster_controls;
 mod recipe_controls;
+mod snapshot_controls;
 mod source_views;
 
 use crate::{
@@ -116,6 +117,7 @@ pub struct RaytraceApp {
     canonical: Option<Arc<crate::adapters::CanonicalPreview>>,
     raster_preview: Option<Arc<crate::raster_source::RasterPreview>>,
     raster_error: Option<String>,
+    environment_receipt: Option<crate::loader::EnvironmentReceipt>,
     pending_model: Option<Arc<crate::loader::FrozenModel>>,
     requested_model: Option<ModelSource>,
     next_source: Option<LoadRequest>,
@@ -522,6 +524,7 @@ impl RaytraceApp {
                         self.source_views = loaded.source_views;
                         self.frozen_model = loaded.frozen_model;
                         self.canonical = loaded.canonical;
+                        self.environment_receipt = loaded.environment_receipt;
                         self.comparison_source = None;
                         match loaded.raster {
                             Ok(preview) => {
@@ -988,6 +991,7 @@ impl RaytraceApp {
                 self.sync_view_controls();
                 self.reset_job();
             }
+            "export-recipe" => self.export_render_snapshot(),
             "export" => {
                 if self.export_result.is_none() {
                     if let Some(j) = &mut self.job {
@@ -1028,14 +1032,17 @@ impl RaytraceApp {
                     .set_file_name("raytrace.png")
                     .save_file()
                     .ok_or("已取消导出")?;
-                image::save_buffer(
-                    &path,
-                    &crate::cpu_image::tone_mapped(&image, exposure)?,
-                    image.width,
-                    image.height,
-                    image::ColorType::Rgba8,
-                )
-                .map_err(|e| e.to_string())?;
+                let rgba = crate::cpu_image::tone_mapped(&image, exposure)?;
+                crate::snapshot::write_artifact_new(&path, |file| {
+                    image::ImageEncoder::write_image(
+                        image::codecs::png::PngEncoder::new(file),
+                        &rgba,
+                        image.width,
+                        image.height,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .map_err(|e| e.to_string())
+                })?;
                 Ok(path.display().to_string())
             })();
             let _ = tx.send(result);
@@ -1431,6 +1438,7 @@ impl RaytraceApp {
             canonical: None,
             raster_preview: None,
             raster_error: None,
+            environment_receipt: None,
             pending_model: None,
             requested_model: None,
             next_source: None,

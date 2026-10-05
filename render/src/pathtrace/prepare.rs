@@ -1,6 +1,10 @@
 //! Bounded CPU validation, BLAS/TLAS construction and explicit GPU wire layouts.
 use super::input::*;
 use bytemuck::{Pod, Zeroable};
+use sha2::{Digest, Sha256};
+
+/// Digest domain for exact base GPU inputs, before transient material patches.
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-input-v1";
 mod memory;
 pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
 
@@ -103,6 +107,52 @@ impl PreparedScene {
     /// Excludes allocator bookkeeping, stacks, source data and GPU residency.
     pub fn retained_cpu_bytes(&self) -> TraceResult<usize> {
         memory::retained_bytes(self)
+    }
+    /// Stream the exact uploaded base buffers and uniforms with stable little-endian
+    /// encoding. No heap allocation, names, capacity, pointer identity or diagnostics.
+    /// Camera/settings/SPP and later material patches are qualified separately by Host.
+    pub fn render_input_digest(&self) -> [u8; 32] {
+        fn words(hash: &mut Sha256, bytes: &[u8]) {
+            hash.update((bytes.len() as u64).to_le_bytes());
+            #[cfg(target_endian = "little")]
+            hash.update(bytes);
+            #[cfg(target_endian = "big")]
+            {
+                let mut scratch = [0u8; 4096];
+                for chunk in bytes.chunks(4096) {
+                    for (from, into) in chunk.chunks_exact(4).zip(scratch.chunks_exact_mut(4)) {
+                        into.copy_from_slice(
+                            &u32::from_ne_bytes(from.try_into().unwrap()).to_le_bytes(),
+                        );
+                    }
+                    hash.update(&scratch[..chunk.len()]);
+                }
+            }
+        }
+        let mut hash = Sha256::new();
+        hash.update(PREPARED_INPUT_PROFILE.as_bytes());
+        words(&mut hash, bytemuck::cast_slice(&self.triangles));
+        words(&mut hash, bytemuck::cast_slice(&self.records));
+        words(&mut hash, bytemuck::cast_slice(&self.texels));
+        for value in self.record_offsets.into_iter().chain([
+            self.tlas_root,
+            self.env_offset,
+            self.env_width,
+            self.env_height,
+        ]) {
+            hash.update(value.to_le_bytes());
+        }
+        for value in [self.env_intensity, self.env_rotation]
+            .into_iter()
+            .chain(self.bounds_min)
+            .chain(self.bounds_max)
+        {
+            hash.update(value.to_bits().to_le_bytes());
+        }
+        for value in self.origin {
+            hash.update(value.to_bits().to_le_bytes());
+        }
+        hash.finalize().into()
     }
     pub fn name(&self) -> &str {
         &self.name

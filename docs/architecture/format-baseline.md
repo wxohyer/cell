@@ -22,6 +22,8 @@ Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，
 所有基线标识必须显式存在，Serde 不补默认 generation。缺失 generation、错误身份、未知版本
 都拒绝。新基线并不接受旧文件中恰巧相同的数字 1。正文内部的 Transform、曲线点、Slot、
 资源引用、命令参数等 DTO 由所属 envelope 约束，不重复套文档头部。
+登记的Arena作业快照及其codec helper执行相同检查；只纳入显式登记的源文件，不把其它
+实验输出一并定义为当前生产格式。渲染作业快照是派生回放文件，不是Project作者资产。
 
 ## 保持的作品合同
 

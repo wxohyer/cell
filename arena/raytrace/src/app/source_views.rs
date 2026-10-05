@@ -144,6 +144,7 @@ mod tests {
     fn candidate(label: &str) -> Arc<FrozenModel> {
         Arc::new(FrozenModel {
             path: PathBuf::from(label),
+            receipt: crate::asset_prep::PreparationReceipt::fixture(label.as_bytes()),
             bytes: Arc::new(label.as_bytes().to_vec()),
             diagnostics: vec![],
         })

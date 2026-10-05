@@ -28,6 +28,8 @@ pub mod raster_source;
 // these read-only fixtures, but a browser Host has not adopted them.
 #[cfg(any(not(target_arch = "wasm32"), test))]
 pub mod samples;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod snapshot;
 pub mod source_camera;
 pub mod stage;
 

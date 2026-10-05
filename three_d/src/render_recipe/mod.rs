@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 mod geometry;
+mod parameters;
 pub use geometry::{StageGeometryEstimate, estimate_stage_geometry, generate_stage_geometry};
+pub use parameters::*;
 
 macro_rules! preset_enum {
     ($name:ident { $($variant:ident => ($key:literal, $label:literal)),+ $(,)? }) => {
@@ -59,6 +61,7 @@ pub enum StudioLight {
 #[serde(deny_unknown_fields)]
 pub struct StudioRecipe {
     /// None means the user edited a generated light.
+    #[serde(deserialize_with = "parameters::required_optional")]
     pub preset: Option<StudioPreset>,
     pub enabled: bool,
     pub include_source_lights: bool,
@@ -273,6 +276,7 @@ impl StagePart {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageRecipe {
+    #[serde(deserialize_with = "parameters::required_optional")]
     pub preset: Option<StagePreset>,
     pub enabled: bool,
     /// True: dimensions relative to model maximum extent. False: world metres.

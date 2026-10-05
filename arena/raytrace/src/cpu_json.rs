@@ -14,13 +14,25 @@ pub(crate) fn parse(
     budget: &CpuBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<CpuOwned<Value>> {
+    parse_with(bytes, budget, cancelled, |bytes| {
+        serde_json::from_slice(bytes).map_err(|e| e.to_string())
+    })
+}
+/// Same admitted Value layout, with a caller's stricter deserializer. Source glTF
+/// retains its existing parser; registered Host snapshots reject duplicate keys.
+pub(crate) fn parse_with(
+    bytes: &[u8],
+    budget: &CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+    decode: impl FnOnce(&[u8]) -> TraceResult<Value>,
+) -> TraceResult<CpuOwned<Value>> {
     let mut phase = budget
         .reserve(peak_upper(bytes, cancelled)?)
         .map_err(|e| e.to_string())?;
     if cancelled() {
         return Err("source JSON cancelled".into());
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let value = decode(bytes)?;
     if cancelled() {
         return Err("source JSON cancelled".into());
     }

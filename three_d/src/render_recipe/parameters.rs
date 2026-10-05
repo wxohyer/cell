@@ -1,0 +1,316 @@
+//! Complete, device-independent parameters for a frozen render request.
+//! Hosts own provenance/envelopes and map these fields to their renderer.
+use super::{StageRecipe, StudioRecipe};
+use serde::{Deserialize, Serialize};
+
+pub(super) fn required_optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Option::<T>::deserialize(deserializer)
+}
+
+/// The exact rebase frame used when capturing the camera. Origin is encoded as
+/// IEEE-754 hex words: JSON/JavaScript number parsing must not change a frame by
+/// one ULP. Position/target/up remain the renderer's original f32 values.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeCamera {
+    #[serde(rename = "origin_f64_bits", with = "origin_bits")]
+    pub origin: [f64; 3],
+    pub position: [f32; 3],
+    pub target: [f32; 3],
+    pub up: [f32; 3],
+    pub projection: RecipeProjection,
+    pub fov_y_degrees: f32,
+    #[serde(deserialize_with = "required_optional")]
+    pub aspect_ratio: Option<f32>,
+    pub near: f32,
+    #[serde(deserialize_with = "required_optional")]
+    pub far: Option<f32>,
+}
+mod origin_bits {
+    use serde::{Deserialize, Serialize};
+    pub fn serialize<S: serde::Serializer>(
+        value: &[f64; 3],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .map(|v| format!("{:016x}", v.to_bits()))
+            .serialize(serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<[f64; 3], D::Error> {
+        let words = <[String; 3]>::deserialize(deserializer)?;
+        let mut origin = [0.; 3];
+        for (word, value) in words.iter().zip(&mut origin) {
+            if word.len() != 16
+                || !word
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err(serde::de::Error::custom(
+                    "camera origin requires three lowercase f64 hex words",
+                ));
+            }
+            *value =
+                f64::from_bits(u64::from_str_radix(word, 16).map_err(serde::de::Error::custom)?);
+        }
+        if !origin.iter().all(|value| value.is_finite()) {
+            return Err(serde::de::Error::custom("camera origin must be finite"));
+        }
+        Ok(origin)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecipeProjection {
+    Perspective,
+    Orthographic { half_height: f32 },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeBackground {
+    Environment,
+    White,
+    Gray,
+    Black,
+    Transparent,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeDiagnostic {
+    Beauty,
+    Normals,
+    Depth,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeDenoise {
+    Off,
+    Oidn,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeTrace {
+    pub seed: u32,
+    pub max_bounces: u32,
+    pub diffuse_bounces: u32,
+    pub glossy_bounces: u32,
+    pub roulette_start: u32,
+    pub environment_rotation_radians: f32,
+    pub environment_intensity: f32,
+    pub diagnostic: RecipeDiagnostic,
+    pub background: RecipeBackground,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeOutput {
+    pub size: [u32; 2],
+    pub samples_per_pixel: u32,
+    pub batch_pixels: u32,
+    pub exposure_ev: f32,
+    pub denoise: RecipeDenoise,
+}
+/// Simple floor/pedestal identify the existing model-bound compositions. Parts
+/// is an explicitly edited recipe; no preset is reapplied during replay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecipeStage {
+    None,
+    Floor,
+    Pedestal,
+    Parts { recipe: StageRecipe },
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecipeLighting {
+    Source,
+    None,
+    Studio,
+    LightBox,
+    Lights { recipe: StudioRecipe },
+}
+/// Index is meaningful only within the exact input qualified by the Host's
+/// prepared-input digest. It is not a persistent Model slot or author identity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeMaterialOverride {
+    pub index: u32,
+    pub metallic: f32,
+    pub roughness: f32,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenderRecipeParameters {
+    pub camera: RecipeCamera,
+    pub trace: RecipeTrace,
+    pub output: RecipeOutput,
+    pub stage: RecipeStage,
+    pub lighting: RecipeLighting,
+    pub material_overrides: Vec<RecipeMaterialOverride>,
+}
+impl RenderRecipeParameters {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let c = &self.camera;
+        if !c.origin.iter().all(|v| v.is_finite())
+            || !c
+                .position
+                .iter()
+                .chain(&c.target)
+                .chain(&c.up)
+                .all(|v| v.is_finite())
+            || !c.fov_y_degrees.is_finite()
+            || !(0. ..179.).contains(&c.fov_y_degrees)
+            || c.fov_y_degrees == 0.
+            || c.aspect_ratio.is_some_and(|v| !v.is_finite() || v <= 0.)
+            || !c.near.is_finite()
+            || c.near < 0.
+            || c.far.is_some_and(|v| !v.is_finite() || v <= c.near)
+            || matches!(c.projection, RecipeProjection::Orthographic { half_height } if !half_height.is_finite() || half_height <= 0.)
+        {
+            return Err("invalid recipe camera frame or optics");
+        }
+        let forward = std::array::from_fn::<_, 3, _>(|i| c.target[i] as f64 - c.position[i] as f64);
+        let up = c.up.map(f64::from);
+        let cross = [
+            forward[1] * up[2] - forward[2] * up[1],
+            forward[2] * up[0] - forward[0] * up[2],
+            forward[0] * up[1] - forward[1] * up[0],
+        ];
+        if cross.iter().all(|v| *v == 0.) {
+            return Err("degenerate recipe camera axes");
+        }
+        let t = &self.trace;
+        if !(1..=32).contains(&t.max_bounces)
+            || t.diffuse_bounces > 32
+            || t.glossy_bounces > 32
+            || t.roulette_start > 32
+            || !t.environment_rotation_radians.is_finite()
+            || !t.environment_intensity.is_finite()
+            || t.environment_intensity < 0.
+        {
+            return Err("invalid recipe tracing settings");
+        }
+        let o = &self.output;
+        if o.size.iter().any(|v| *v == 0 || *v > 8192)
+            || !(1..=65536).contains(&o.samples_per_pixel)
+            || o.batch_pixels == 0
+            || o.batch_pixels > 1_048_576
+            || !o.exposure_ev.is_finite()
+            || !(-20. ..=20.).contains(&o.exposure_ev)
+        {
+            return Err("invalid bounded recipe output");
+        }
+        if let RecipeStage::Parts { recipe } = &self.stage {
+            recipe.validate()?;
+        }
+        if let RecipeLighting::Lights { recipe } = &self.lighting {
+            recipe.validate()?;
+        }
+        if self.material_overrides.len() > 128 {
+            return Err("recipe material override budget exceeded");
+        }
+        for (at, patch) in self.material_overrides.iter().enumerate() {
+            if patch.index >= 4096
+                || !patch.metallic.is_finite()
+                || !patch.roughness.is_finite()
+                || !(0. ..=1.).contains(&patch.metallic)
+                || !(0. ..=1.).contains(&patch.roughness)
+                || self.material_overrides[..at]
+                    .iter()
+                    .any(|old| old.index == patch.index)
+            {
+                return Err("invalid or repeated recipe material target");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parameters() -> RenderRecipeParameters {
+        RenderRecipeParameters {
+            camera: RecipeCamera {
+                origin: [f64::from_bits(0x43ab_cdef_1234_5678), 1e18, -0.],
+                position: [1., 2., 4.],
+                target: [0.; 3],
+                up: [0., 1., 0.],
+                projection: RecipeProjection::Orthographic { half_height: 2. },
+                fov_y_degrees: 45.,
+                aspect_ratio: Some(2.),
+                near: 0.1,
+                far: Some(100.),
+            },
+            trace: RecipeTrace {
+                seed: 31,
+                max_bounces: 6,
+                diffuse_bounces: 4,
+                glossy_bounces: 4,
+                roulette_start: 3,
+                environment_rotation_radians: 0.8,
+                environment_intensity: 1.2,
+                diagnostic: RecipeDiagnostic::Beauty,
+                background: RecipeBackground::Transparent,
+            },
+            output: RecipeOutput {
+                size: [128, 64],
+                samples_per_pixel: 16,
+                batch_pixels: 4096,
+                exposure_ev: 0.5,
+                denoise: RecipeDenoise::Off,
+            },
+            stage: RecipeStage::Parts {
+                recipe: StageRecipe::from_preset(super::super::StagePreset::ArchNiche),
+            },
+            lighting: RecipeLighting::Lights {
+                recipe: StudioRecipe::from_preset(super::super::StudioPreset::Product),
+            },
+            material_overrides: vec![RecipeMaterialOverride {
+                index: 0,
+                metallic: 0.2,
+                roughness: 0.7,
+            }],
+        }
+    }
+    #[test]
+    fn parameters_roundtrip_preserve_exact_frame_and_explicit_nullability() {
+        let p = parameters();
+        p.validate().unwrap();
+        let bytes = serde_json::to_vec(&p).unwrap();
+        let parsed: RenderRecipeParameters = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed, p);
+        assert_eq!(
+            parsed.camera.origin.map(f64::to_bits),
+            p.camera.origin.map(f64::to_bits)
+        );
+        let mut value = serde_json::to_value(&p).unwrap();
+        value["camera"]["far"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<RenderRecipeParameters>(value.clone()).is_ok());
+        value["camera"].as_object_mut().unwrap().remove("far");
+        assert!(serde_json::from_value::<RenderRecipeParameters>(value).is_err());
+    }
+    #[test]
+    fn unknown_fields_and_invalid_parameters_are_rejected() {
+        let mut value = serde_json::to_value(parameters()).unwrap();
+        value["trace"]["hidden_light"] = true.into();
+        assert!(serde_json::from_value::<RenderRecipeParameters>(value).is_err());
+        let mut p = parameters();
+        p.material_overrides.push(p.material_overrides[0].clone());
+        assert!(p.validate().is_err());
+        let mut p = parameters();
+        p.camera.target = p.camera.position;
+        assert!(p.validate().is_err());
+        let mut p = parameters();
+        p.output.batch_pixels = 0;
+        assert!(p.validate().is_err());
+        let mut p = parameters();
+        p.camera.origin[0] = f64::INFINITY;
+        assert!(p.validate().is_err());
+        let mut p = parameters();
+        p.output.exposure_ev = f32::NAN;
+        assert!(p.validate().is_err());
+    }
+}

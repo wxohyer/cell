@@ -50,7 +50,7 @@ Bézier / NURBS 分别提供互斥 Circle/Free 作者模式和稳定 `CurvePoint
 见[拾取](docs/picking.md)。`gaussian` 保存各向异性高斯与球谐颜色的纯数据和预算，来源
 见[模型预览器](../docs/development/model-previewer.md)。这些模块不拥有作品写入或运行时钟。
 
-`render_recipe` 提供临时工作室灯光与展示构件的纯参数、8 灯组／8 展示预设和有界几何生成。
+`render_recipe` 提供当前渲染请求的纯参数DTO、临时工作室灯光与展示构件、8灯组／8展示预设和有界几何生成。
 它不拥有项目写入、资源 locator 或独立文件 envelope；见[展示配方](docs/render-recipes.md)。
 
 ## 资源与运行

@@ -1,6 +1,6 @@
 # 临时展示与工作室配方
 
-`render_recipe` 提供与 GPU、来源路径、UI 和项目无关的临时参数。当前共享 `StageRecipe`、
+`render_recipe` 提供与 GPU、来源路径、UI 和项目无关的临时参数。当前共享 `RenderRecipeParameters`、`StageRecipe`、
 `StudioRecipe`；它们是嵌套 DTO，调用者在使用和解码后必须执行 `validate`。项目资产、稳定
 SemanticRef、Command 和独立作业快照的 envelope 不由本模块代管。
 
@@ -57,5 +57,17 @@ Arena 从不可变 base 场景组合派生结果，反复切换不累加构件�
 页签保留实例，场景包含环境／工作室／展示页；编辑单灯、单构件后只重建临时预览。
 锁定仅控制参数编辑，不改变渲染；加载失败或取消不能撤销已确认锁定。
 
-本模块尚未包含完整 RenderRecipe 的来源、相机、输出、HDR 引用或 shadow catcher。
-光栅分屏、项目保存与正式材质修改仍按光追升级阶段推进，不能因 DTO 或控件存在而标记完成。
+`RenderRecipeParameters`已包含相机rebase frame／完整光学、当前追踪／输出参数、Stage／Studio
+与临时材质覆盖；Source locator、HDR文件引用和独立envelope仍属于Host。
+[Native作业快照](../../arena/raytrace/docs/render-job-snapshots.md)复用此DTO；项目资产与Command
+尚未接入。shadow catcher及高级材质仍按后续阶段推进，不能因DTO存在而标记完成。
+
+
+## 完整请求参数
+
+相机原点以f64位词保存，相对pose保持f32，projection／aspect／near／far都显式保留。
+追踪参数含独立diffuse／glossy bounce限制和roulette；输出含实际二维size、SPP、batch、
+曝光及明确降噪选择。校验保证数值有限、相机轴不退化、固定输出预算及最多128个唯一材质
+覆盖。覆盖的数值index只在Host完整输入摘要限定的同一GPU材料表内有意义，不是持久Slot ID。
+Stage／Studio的可空preset显式存在，编辑后的完整参数不靠默认值重建。
+纯DTO解码后必须validate；外部字节、原始Value树与typed输出的资源准入由Host承担。

@@ -19,7 +19,16 @@ pub struct FrozenModel {
     pub path: PathBuf,
     pub bytes: Arc<Vec<u8>>,
     pub diagnostics: Vec<String>,
+    /// Receipt from the actual original/prepared reads, never regenerated at export.
+    pub receipt: asset_prep::PreparationReceipt,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentReceipt {
+    pub source_sha256: db::BlobId,
+    pub source_bytes: u64,
+    pub decode_profile: &'static str,
+}
+pub const ENVIRONMENT_DECODE_PROFILE: &str = "cell-hdr-exr-rgb32f-equirect-image-0.25.10-v1";
 #[derive(Clone, Debug)]
 pub enum ModelSource {
     Cornell,
@@ -56,6 +65,7 @@ pub struct LoadedScene {
     pub model_path: Option<PathBuf>,
     /// Present for File/Dialog environment choices.
     pub environment_path: Option<PathBuf>,
+    pub environment_receipt: Option<EnvironmentReceipt>,
     pub keep_camera: bool,
     pub source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
     pub frozen_model: Option<Arc<FrozenModel>>,
@@ -159,8 +169,8 @@ pub fn load_with_scene_choices(
         .reserve(plan.estimate.managed_peak_bytes_upper)
         .map_err(|e| e.to_string())?;
     let mut scene = plan.compose(&base, cancelled)?;
-    let environment_path = match environment {
-        EnvironmentSource::Original => None,
+    let (environment_path, environment_receipt) = match environment {
+        EnvironmentSource::Original => (None, None),
         EnvironmentSource::None => {
             // The copy omitted the original HDR; the default pixel has zero intensity.
             scene.environment.pixels[0] = [0.; 3];
@@ -168,7 +178,7 @@ pub fn load_with_scene_choices(
             scene
                 .diagnostics
                 .push("临时关闭环境照明；模型原始环境未改变。".into());
-            None
+            (None, None)
         }
         EnvironmentSource::File(path) => {
             // Admits our compressed file buffer and RGB/rgba conversion/output
@@ -177,11 +187,11 @@ pub fn load_with_scene_choices(
             let environment_phase = budget
                 .reserve(224 * 1024 * 1024)
                 .map_err(|e| e.to_string())?;
-            let path = load_environment(&mut scene, path, cancelled)?;
+            let (path, receipt) = load_environment(&mut scene, path, cancelled)?;
             reservation
                 .merge(environment_phase)
                 .map_err(|e| e.to_string())?;
-            Some(path)
+            (Some(path), Some(receipt))
         }
         EnvironmentSource::Dialog => unreachable!(),
     };
@@ -218,6 +228,7 @@ pub fn load_with_scene_choices(
         prepared,
         model_path,
         environment_path,
+        environment_receipt,
         keep_camera,
         source_views,
         frozen_model,
@@ -286,6 +297,7 @@ fn freeze_model(
         path,
         bytes,
         diagnostics: prepared.diagnostics,
+        receipt: prepared.receipt,
     });
     register_frozen(&frozen, &mut reservation)?;
     Ok(frozen)
@@ -365,11 +377,16 @@ fn load_environment(
     scene: &mut TraceScene,
     path: PathBuf,
     cancelled: &dyn Fn() -> bool,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, EnvironmentReceipt), String> {
     let path = path
         .canonicalize()
         .map_err(|error| format!("环境 {}: {error}", path.display()))?;
     let bytes = read_hdr_bytes(&path, cancelled)?;
+    let receipt = EnvironmentReceipt {
+        source_sha256: db::BlobId::for_bytes(&bytes),
+        source_bytes: bytes.len() as u64,
+        decode_profile: ENVIRONMENT_DECODE_PROFILE,
+    };
     let environment = crate::environment_decode::import_environment(&bytes)?;
     check_cancel(cancelled)?;
     scene.environment = environment;
@@ -379,7 +396,7 @@ fn load_environment(
         scene.environment.width,
         scene.environment.height
     ));
-    Ok(path)
+    Ok((path, receipt))
 }
 
 fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
@@ -506,6 +523,7 @@ mod tests {
         let buffer = bytes.as_ptr();
         let frozen = Arc::new(FrozenModel {
             path: PathBuf::from("source.glb"),
+            receipt: asset_prep::PreparationReceipt::fixture(&bytes),
             bytes: Arc::new(bytes),
             diagnostics: vec!["preview".into()],
         });
@@ -636,6 +654,7 @@ mod tests {
         bytes.extend(binary);
         Arc::new(FrozenModel {
             path: PathBuf::from("/unreadable-source-is-a-locator-only/ambiguous.glb"),
+            receipt: asset_prep::PreparationReceipt::fixture(&bytes),
             bytes: bytes.into(),
             diagnostics: vec![],
         })

@@ -3,17 +3,32 @@
 use super::{StagePart, StagePartKind};
 use crate::{asset::DecodedPrimitive, parametric::*};
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::sync::Arc;
 
-pub fn generate_stage_geometry(
-    part: &StagePart,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<DecodedPrimitive, ParametricError> {
-    part.validate().map_err(ParametricError::Invalid)?;
-    if cancelled() {
-        return Err(ParametricError::Cancelled);
+const ROUND_SEGMENTS: u32 = 64;
+const HALO_MINOR_SEGMENTS: u32 = 12;
+const COVE_SEGMENTS: usize = 24;
+const CORNER_SEGMENTS: usize = 8;
+const ARCH_SEGMENTS: usize = 32;
+
+/// Logical geometry allocation forecast before generation. Metadata, allocator overhead,
+/// canonical encoding/verification and the Host's other snapshots are separate budget entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StageGeometryEstimate {
+    pub vertices: usize,
+    pub triangles: usize,
+    pub retained_bytes: u64,
+    pub scratch_bytes: u64,
+}
+impl StageGeometryEstimate {
+    pub fn peak_bytes(self) -> u64 {
+        self.retained_bytes + self.scratch_bytes
     }
+}
+
+fn standard_primitive(part: &StagePart) -> Option<ParametricMesh> {
     let [x, y, z] = part.size;
-    let primitive = match part.kind {
+    match part.kind {
         StagePartKind::Floor => Some(ParametricMesh::Plane(PlaneMesh {
             length: x,
             width: z,
@@ -28,22 +43,70 @@ pub fn generate_stage_geometry(
         StagePartKind::RoundPedestal => Some(ParametricMesh::Cylinder(CylinderMesh {
             radius: 0.5,
             height: y,
-            radial_segments: 64,
+            radial_segments: ROUND_SEGMENTS,
             ..Default::default()
         })),
         StagePartKind::Halo => Some(ParametricMesh::Torus(TorusMesh {
             major_radius: x * 0.5,
             minor_radius: part.radius,
-            major_segments: 64,
-            minor_segments: 12,
+            major_segments: ROUND_SEGMENTS,
+            minor_segments: HALO_MINOR_SEGMENTS,
             ..Default::default()
         })),
         _ => None,
+    }
+}
+
+pub fn estimate_stage_geometry(part: &StagePart) -> Result<StageGeometryEstimate, ParametricError> {
+    part.validate().map_err(ParametricError::Invalid)?;
+    if let Some(primitive) = standard_primitive(part) {
+        let estimate = primitive.estimate()?;
+        return Ok(StageGeometryEstimate {
+            vertices: estimate.vertices,
+            triangles: estimate.triangles,
+            retained_bytes: estimate.resident_bytes,
+            // Parametric tangent/bitangent accumulators are two f64x3 arrays. An extra complete
+            // output covers a future shared generated Arc requiring copy-on-write for deformation.
+            scratch_bytes: estimate.vertices as u64 * 48 + estimate.resident_bytes,
+        });
+    }
+    let (triangles, scratch_bytes) = match part.kind {
+        StagePartKind::Cyclorama => (
+            (1 + COVE_SEGMENTS + usize::from(part.size[1] > part.radius)) * 2,
+            (2 + COVE_SEGMENTS + 1) as u64 * std::mem::size_of::<(f64, f64, [f64; 3])>() as u64,
+        ),
+        StagePartKind::SquarePedestal => (
+            4 * (CORNER_SEGMENTS + 1) * 4,
+            (4 * (CORNER_SEGMENTS + 1)) as u64 * std::mem::size_of::<([f64; 2], [f64; 3])>() as u64,
+        ),
+        StagePartKind::Arch => ((ARCH_SEGMENTS + 2) * 12, 0),
+        _ => unreachable!(),
     };
+    let vertices = triangles * 3;
+    Ok(StageGeometryEstimate {
+        vertices,
+        triangles,
+        retained_bytes: vertices as u64 * 24
+            + triangles as u64 * 12
+            + std::mem::size_of::<DecodedPrimitive>() as u64,
+        scratch_bytes,
+    })
+}
+
+pub fn generate_stage_geometry(
+    part: &StagePart,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DecodedPrimitive, ParametricError> {
+    part.validate().map_err(ParametricError::Invalid)?;
+    if cancelled() {
+        return Err(ParametricError::Cancelled);
+    }
+    let [x, y, z] = part.size;
+    let estimate = estimate_stage_geometry(part)?;
+    let primitive = standard_primitive(part);
     if let Some(primitive) = primitive {
-        let mut g = generate_mesh_with_cancel(&primitive, cancelled)?
-            .decoded()
-            .clone();
+        let decoded = generate_mesh_with_cancel(&primitive, cancelled)?.decoded_arc();
+        let mut g = Arc::unwrap_or_clone(decoded);
         if part.kind == StagePartKind::RoundPedestal {
             for p in &mut g.positions {
                 p[0] *= x as f32;
@@ -78,17 +141,18 @@ pub fn generate_stage_geometry(
         }
         return Ok(g);
     }
-    let mut b = Builder::new();
+    let mut b = Builder::new(estimate.vertices, estimate.triangles)?;
     match part.kind {
         StagePartKind::Cyclorama => {
             // Floor reaches z=-depth/2, then a tangent quarter circle rises into the wall.
             let r = part.radius;
-            let mut section = vec![
+            let mut section = Vec::with_capacity(2 + COVE_SEGMENTS + 1);
+            section.extend([
                 (z * 0.5, 0., [0., 1., 0.]),
                 (-z * 0.5 + r, 0., [0., 1., 0.]),
-            ];
-            for i in 1..=24 {
-                let a = FRAC_PI_2 * i as f64 / 24.;
+            ]);
+            for i in 1..=COVE_SEGMENTS {
+                let a = FRAC_PI_2 * i as f64 / COVE_SEGMENTS as f64;
                 section.push((
                     -z * 0.5 + r - r * a.sin(),
                     r - r * a.cos(),
@@ -114,15 +178,15 @@ pub fn generate_stage_geometry(
         }
         StagePartKind::SquarePedestal => {
             let r = part.radius;
-            let mut ring = vec![];
+            let mut ring = Vec::with_capacity(4 * (CORNER_SEGMENTS + 1));
             for corner in 0..4 {
                 let a0 = FRAC_PI_2 * corner as f64;
                 let center = [
                     (x * 0.5 - r) * if corner == 0 || corner == 3 { 1. } else { -1. },
                     (z * 0.5 - r) * if corner < 2 { 1. } else { -1. },
                 ];
-                for i in 0..=8 {
-                    let a = a0 + FRAC_PI_2 * i as f64 / 8.;
+                for i in 0..=CORNER_SEGMENTS {
+                    let a = a0 + FRAC_PI_2 * i as f64 / CORNER_SEGMENTS as f64;
                     ring.push((
                         [center[0] + r * a.cos(), center[1] + r * a.sin()],
                         [a.cos(), 0., a.sin()],
@@ -152,10 +216,10 @@ pub fn generate_stage_geometry(
                 let t = if inside { r } else { 0. };
                 [(rx - t) * a.cos(), spring + (ry - t) * a.sin()]
             };
-            for i in 0..32 {
+            for i in 0..ARCH_SEGMENTS {
                 check(cancelled)?;
-                let a = PI * i as f64 / 32.;
-                let c = PI * (i + 1) as f64 / 32.;
+                let a = PI * i as f64 / ARCH_SEGMENTS as f64;
+                let c = PI * (i + 1) as f64 / ARCH_SEGMENTS as f64;
                 let o = ring(a, false);
                 let p = ring(c, false);
                 let j = ring(a, true);
@@ -227,8 +291,8 @@ struct Builder {
     g: DecodedPrimitive,
 }
 impl Builder {
-    fn new() -> Self {
-        Self {
+    fn new(vertices: usize, triangles: usize) -> Result<Self, ParametricError> {
+        let mut result = Self {
             g: DecodedPrimitive {
                 positions: vec![],
                 normals: Some(vec![]),
@@ -239,7 +303,25 @@ impl Builder {
                 weights: None,
                 indices: vec![],
             },
-        }
+        };
+        result
+            .g
+            .positions
+            .try_reserve_exact(vertices)
+            .map_err(|_| ParametricError::Budget)?;
+        result
+            .g
+            .normals
+            .as_mut()
+            .unwrap()
+            .try_reserve_exact(vertices)
+            .map_err(|_| ParametricError::Budget)?;
+        result
+            .g
+            .indices
+            .try_reserve_exact(triangles * 3)
+            .map_err(|_| ParametricError::Budget)?;
+        Ok(result)
     }
     fn triangle(&mut self, p: [[f64; 3]; 3], n: [[f64; 3]; 3]) {
         let first = self.g.positions.len() as u32;

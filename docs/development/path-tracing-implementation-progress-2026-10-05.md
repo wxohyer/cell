@@ -186,3 +186,16 @@ Arena UI，因此不改变当前CLI对照或默认观察相机。
 最初透明coverage回读触发旧thumbnail helper的不透明断言，改为只对不透明clear检查；
 既有全部缩略图用例仍保留该断言。Native模式／分屏、舞台共同派生与整体CPU峰值准入
 仍在实施；本段没有新增依赖、修改shader或作者格式。
+
+### 舞台生成前的分配估算
+
+基线 `4bb3cabf`。`cell_3d::render_recipe::estimate_stage_geometry` 与生成共用primitive
+参数和分段常量，输出精确counts及逻辑geometry retained/scratch字节。专用Builder
+提前可失败预留完整输出，section／ring容量有界；标准构件移出当前独占Arc，保守估算
+仍包含未来共享Arc的复制。生成顺序和数值公式保持。
+
+4项纯配方／几何回归与2项Arena composition回归通过；覆盖全部预设、counts、实际
+retained capacity、取消、非法参数、Halo深度和小radius，cell_3d wasm检查通过。
+命令和原始结果见[估算证据](evidence/pathtrace-rt2c-2026-10-05/stage-estimate-results.json)。
+这只是Host总账的一项geometry输入；未宣称整个作业/RSS受限，未新增GPU或Native视觉
+证据。正式Pathtrace准备forecast和旧／新候选统一CPU准入继续实施。

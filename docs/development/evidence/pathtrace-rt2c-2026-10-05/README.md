@@ -51,3 +51,13 @@ coverage对照允许边缘AA差异，near/far排除几何时均全透明。派�
 独立只读审查发现Punctual的有限零方向矩阵可被接受，已修正并补CPU/GPU回归。第一次
 透明相机回读触发原thumbnail helper的不透明断言，改为对不透明clear仍严格检查；
 没有放宽既有不透明缩略图用例。舞台共同派生、CPU峰值和工作台接线继续推进。
+
+## 舞台分配估算入口
+
+基线`4bb3cabf`。[命令／原始结果](stage-estimate-results.json)记录4项CPU配方、2项Arena
+composition和cell_3d wasm编译。所有预设以及无直墙cyclorama、极小radius halo的
+estimated counts与生成一致，retained字节覆盖实际Vec capacity。专用Builder提前
+可失败预留；标准构件移出独占Arc，估算保守计入共享复制分支。
+
+本段只对逻辑geometry heap数组和有限临时数组估算；不包含Host旧／新预览、来源、
+canonical encoding/proof或RSS。尚未接入整作业CPU准入；没有重复GPU或GUI验收。

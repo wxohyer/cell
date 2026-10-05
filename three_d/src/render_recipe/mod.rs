@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 mod geometry;
-pub use geometry::generate_stage_geometry;
+pub use geometry::{StageGeometryEstimate, estimate_stage_geometry, generate_stage_geometry};
 
 macro_rules! preset_enum {
     ($name:ident { $($variant:ident => ($key:literal, $label:literal)),+ $(,)? }) => {
@@ -441,5 +441,63 @@ mod tests {
             assert!((2. * a[2] - b[2]).abs() < 1e-7);
         }
         assert!(a.normals.unwrap().iter().flatten().all(|v| v.is_finite()));
+    }
+    #[test]
+    fn stage_forecasts_cover_all_generated_counts_and_retained_allocations() {
+        let retained = |g: &crate::asset::DecodedPrimitive| {
+            std::mem::size_of_val(g) as u64
+                + g.positions.capacity() as u64 * 12
+                + g.indices.capacity() as u64 * 4
+                + g.normals.as_ref().map_or(0, |v| v.capacity() as u64 * 12)
+                + g.tangents.as_ref().map_or(0, |v| v.capacity() as u64 * 16)
+                + g.texcoords.capacity() as u64 * std::mem::size_of::<Vec<[f32; 2]>>() as u64
+                + g.texcoords
+                    .iter()
+                    .map(|v| v.capacity() as u64 * 8)
+                    .sum::<u64>()
+        };
+        let mut parts: Vec<_> = StagePreset::ALL
+            .iter()
+            .flat_map(|p| StageRecipe::from_preset(*p).parts)
+            .collect();
+        let mut cove = StageRecipe::from_preset(StagePreset::Cyclorama)
+            .parts
+            .remove(0);
+        cove.size[1] = cove.radius;
+        parts.push(cove);
+        let mut halo = StageRecipe::from_preset(StagePreset::HaloStage)
+            .parts
+            .remove(2);
+        halo.size = [100., 80., 0.02];
+        halo.radius = 0.001;
+        parts.push(halo);
+        for part in parts {
+            let estimate = estimate_stage_geometry(&part).unwrap();
+            let geometry = generate_stage_geometry(&part, &|| false).unwrap();
+            assert_eq!(
+                estimate.vertices,
+                geometry.positions.len(),
+                "{:?}",
+                part.kind
+            );
+            assert_eq!(
+                estimate.triangles,
+                geometry.indices.len() / 3,
+                "{:?}",
+                part.kind
+            );
+            assert!(
+                estimate.retained_bytes >= retained(&geometry),
+                "{:?}: {estimate:?} < {}",
+                part.kind,
+                retained(&geometry)
+            );
+            assert!(estimate.peak_bytes() >= estimate.retained_bytes);
+        }
+        let mut invalid = StageRecipe::from_preset(StagePreset::Cyclorama)
+            .parts
+            .remove(0);
+        invalid.size[0] = f64::INFINITY;
+        assert!(estimate_stage_geometry(&invalid).is_err());
     }
 }

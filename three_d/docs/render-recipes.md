@@ -38,6 +38,19 @@ square-pedestal、arch、halo、cyclorama 七类构件组成。地面、墙、�
 返回 `DecodedPrimitive`，复用原验证／准备入口；取消不修改输入配方。
 当前拱门分段内部存在相对的封闭面，全部在实体内部，不是新的布尔几何建模器。
 
+### 生成前的几何分配估算
+
+`estimate_stage_geometry` 返回精确顶点／三角形数量、逻辑常驻与临时几何字节，先校验
+参数。标准构件与生成共用相同primitive参数；专用形状与生成共用分段常量。标准路径
+计入切线／副切线f64累加数组和保守的完整输出复制，专用路径计入section／ring。
+Builder以`try_reserve_exact`预留完整输出，避免增长容量低报；标准构件当前独占Arc可
+直接移出解码数组，未来共享时退回copy-on-write，估算仍覆盖该分支。
+
+这是几何heap分配口径，不包含参数编码元数据、栈、allocator／RSS、规范Model编码／
+proof、来源输入或Host其它快照。Host需要在生成前取得统一工作集预算；这个接口本身
+不拥有全作业内存准入。所有预设、无直墙cyclorama及极小半径halo的实际count／capacity
+由回归对照，取消仍不发布候选。
+
 ## 当前接入与限制
 
 Arena 从不可变 base 场景组合派生结果，反复切换不累加构件。Native 的对象／场景／输出

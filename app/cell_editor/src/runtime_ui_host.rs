@@ -483,7 +483,7 @@ impl RuntimeUiHost {
         }
         Ok(())
     }
-    fn effect_scope(&self, scope: &InvocationScope) -> Result<()> {
+    pub(crate) fn effect_scope(&self, scope: &InvocationScope) -> Result<()> {
         self.caller(scope)?;
         if self.host_gate != RuntimeInputGate::Running && self.debug_scope != Some(*scope) {
             return Err(RuntimeUiHostError::Paused);

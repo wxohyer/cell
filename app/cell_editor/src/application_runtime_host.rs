@@ -17,6 +17,9 @@ use std::{
     ops::{Deref, DerefMut},
     sync::Arc,
 };
+#[path = "application_runtime_host/blueprint.rs"]
+mod blueprint_children;
+use blueprint_children::{BlueprintInstance, BlueprintPlan, BlueprintPlanKind};
 
 /// Host identity is captured while the owner is alive; `message.source` remains
 /// the frozen code location, which can belong to a shared Blueprint Library.
@@ -40,6 +43,8 @@ pub(crate) struct ApplicationRuntimeHost {
     owners: BTreeMap<OwnerHandle, (OwnerKind, Option<OwnerHandle>)>,
     messages: std::collections::VecDeque<RuntimeOutput>,
     message_bytes: usize,
+    blueprint_instances: BTreeMap<OwnerHandle, BlueprintInstance>,
+    blueprint_pending: std::collections::VecDeque<BlueprintPlan>,
 }
 impl Deref for ApplicationRuntimeHost {
     type Target = RuntimeUiHost;
@@ -69,10 +74,12 @@ impl ApplicationRuntimeHost {
             owners: BTreeMap::new(),
             messages: Default::default(),
             message_bytes: 0,
+            blueprint_instances: Default::default(),
+            blueprint_pending: Default::default(),
         })
     }
     pub(crate) fn pending_len(&self) -> usize {
-        self.ui.pending_len() + self.scene_host.pending_len()
+        self.ui.pending_len() + self.scene_host.pending_len() + self.blueprint_pending.len()
     }
     pub(crate) fn take_outputs(&mut self) -> Vec<RuntimeOutput> {
         self.message_bytes = 0;
@@ -81,6 +88,13 @@ impl ApplicationRuntimeHost {
     fn output_source(&self, owner: OwnerHandle) -> Result<OutputSource, String> {
         let (kind, _) = self.owners.get(&owner).ok_or("运行输出 Owner 已失效")?;
         let (key, origin) = match kind {
+            OwnerKind::Blueprint => (
+                self.blueprint_instances
+                    .get(&owner)
+                    .ok_or("子蓝图来源已退役")?
+                    .key,
+                OutputOrigin::Blueprint,
+            ),
             OwnerKind::Ui => (
                 self.ui
                     .owner_asset(owner)
@@ -157,6 +171,13 @@ impl ApplicationRuntimeHost {
         session: &RunSession,
         identity: &DebugInstallIdentity,
     ) -> Result<bool, String> {
+        if self
+            .blueprint_pending
+            .iter()
+            .any(|plan| plan.identity == *identity)
+        {
+            return Ok(true);
+        }
         let ui = self
             .ui
             .debug_install_identity(&identity.scope, &identity.call)?;
@@ -175,6 +196,9 @@ impl ApplicationRuntimeHost {
         }
         let result = self.pump_selected(session, Some(identity));
         if let Err(error) = &result {
+            if let Some(candidate) = self.cancel_blueprint_install(identity) {
+                let _ = session.destroy_owner(candidate, self);
+            }
             for (kind, ticket) in self.scene_host.cancel_debug_install(identity) {
                 let _ = self.complete_scene_task(session, kind, ticket, Err(error.clone()));
             }
@@ -194,6 +218,7 @@ impl ApplicationRuntimeHost {
         session: &mut RunSession,
         identity: Option<&DebugInstallIdentity>,
     ) -> Result<(), String> {
+        self.pump_blueprints(session, identity)?;
         let ui_plans = match identity {
             Some(identity) => self.ui.take_plans_for_debug(session, identity),
             None => self.ui.take_plans(session),
@@ -556,6 +581,10 @@ impl ApplicationHost for ApplicationRuntimeHost {
         owner: OwnerHandle,
         instance: Option<InstanceHandle>,
     ) -> Result<(), String> {
+        if let Some(record) = self.blueprint_instances.get_mut(&owner) {
+            record.instance = instance;
+            return Ok(());
+        }
         if self
             .owners
             .get(&owner)
@@ -661,6 +690,13 @@ impl HostDispatcher for ApplicationRuntimeHost {
         scope: &InvocationScope,
         call: &EffectCallId,
     ) -> Result<Option<DebugInstallIdentity>, String> {
+        if let Some(plan) = self
+            .blueprint_pending
+            .iter()
+            .find(|p| p.identity.scope == *scope && p.identity.call == *call)
+        {
+            return Ok(Some(plan.identity.clone()));
+        }
         match self.ui.debug_install_identity(scope, call)? {
             Some(identity) => Ok(Some(identity)),
             None => self.scene_host.debug_install_identity(scope, call),
@@ -721,18 +757,26 @@ impl HostDispatcher for ApplicationRuntimeHost {
         ticket: HostTaskHandle,
         disposition: cell_runtime::CancelDisposition,
     ) {
+        self.blueprint_pending
+            .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui
             .cancel_task_with_disposition(scope, ticket, disposition);
         self.scene_host
             .cancel_task_with_disposition(scope, ticket, disposition);
     }
     fn safe_point_required(&self) -> bool {
-        self.ui.safe_point_required() || self.scene_host.safe_point_required()
+        self.blueprint_pending
+            .iter()
+            .any(|p| !matches!(p.kind, BlueprintPlanKind::Create(_, _)))
+            || self.ui.safe_point_required()
+            || self.scene_host.safe_point_required()
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec> {
-        self.ui
-            .operation_spec(operation)
-            .or_else(|| self.scene_host.operation_spec(operation))
+        Self::blueprint_spec(operation).or_else(|| {
+            self.ui
+                .operation_spec(operation)
+                .or_else(|| self.scene_host.operation_spec(operation))
+        })
     }
     fn prepare_owner(
         &mut self,
@@ -750,11 +794,13 @@ impl HostDispatcher for ApplicationRuntimeHost {
     }
     fn mount_owner(&mut self, owner: OwnerHandle) -> Result<(), String> {
         match self.owners.get(&owner).ok_or("运行 Owner 未准备")?.0 {
+            OwnerKind::Blueprint => Ok(()),
             OwnerKind::Scene | OwnerKind::Prefab => self.scene_host.mount_owner(owner),
             _ => self.ui.mount_owner(owner),
         }
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.retire_blueprint(owner);
         self.ui.retire_owner(owner);
         self.scene_host.retire_owner(owner);
         self.owners.remove(&owner);
@@ -779,6 +825,12 @@ impl HostDispatcher for ApplicationRuntimeHost {
         operation: HostOperation,
         arguments: HostValues,
     ) -> Result<HostValues, String> {
+        if matches!(
+            operation,
+            HostOperation::BlueprintStart | HostOperation::BlueprintClose
+        ) {
+            return self.blueprint_command(scope, call, operation, arguments);
+        }
         if self.ui.operation_spec(operation).is_some() {
             self.ui.command(scope, call, operation, arguments)
         } else {
@@ -792,6 +844,9 @@ impl HostDispatcher for ApplicationRuntimeHost {
         operation: HostOperation,
         arguments: HostValues,
     ) -> Result<HostTaskHandle, String> {
+        if operation == HostOperation::BlueprintCreate {
+            return self.blueprint_create(scope, call, arguments);
+        }
         if self.scene_preview
             && matches!(
                 operation,
@@ -808,6 +863,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn cancel_task(&mut self, scope: &InvocationScope, ticket: HostTaskHandle) {
+        self.blueprint_pending
+            .retain(|p| !(p.identity.scope == *scope && p.identity.ticket == Some(ticket)));
         self.ui.cancel_task(scope, ticket);
         self.scene_host.cancel_task(scope, ticket);
     }
@@ -819,3 +876,7 @@ mod navigation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "application_runtime_host_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "application_runtime_blueprint_tests.rs"]
+mod blueprint_tests;

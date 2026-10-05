@@ -942,11 +942,10 @@ impl RunSession {
         }
     }
     fn update_completion(&mut self) {
-        let live_sources = self
-            .owners
-            .records
-            .values()
-            .any(|r| r.state == OwnerState::Ready && r.kind != OwnerKind::Application);
+        let live_sources = self.owners.records.values().any(|r| {
+            r.state == OwnerState::Ready
+                && !matches!(r.kind, OwnerKind::Application | OwnerKind::Blueprint)
+        });
         if self.sources_sealed
             && !live_sources
             && self.scheduler.tasks.is_empty()

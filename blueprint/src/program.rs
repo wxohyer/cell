@@ -1272,7 +1272,7 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
         .map(|operation| {
             use HostOperation::*;
             let (inputs, outputs) = match operation {
-                UiCreate => (
+                BlueprintCreate | UiCreate => (
                     vec![resource()],
                     vec![param("instance", ValueType::Handle, None)],
                 ),
@@ -1283,7 +1283,9 @@ pub fn builtin_operation_specs() -> Vec<HostOperationSpec> {
                     ],
                     vec![],
                 ),
-                UiClose => (vec![param("instance", ValueType::Handle, None)], vec![]),
+                BlueprintStart | BlueprintClose | UiClose => {
+                    (vec![param("instance", ValueType::Handle, None)], vec![])
+                }
                 UiGetText => (vec![widget()], vec![param("value", ValueType::Text, None)]),
                 UiSetText => (
                     vec![widget(), param("value", ValueType::Text, None)],

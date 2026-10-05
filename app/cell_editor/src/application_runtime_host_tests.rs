@@ -2239,7 +2239,7 @@ fn formal_scene_prefab_and_ui_output_keeps_host_origins_after_stop() {
             .into_iter()
             .filter_map(|owner| {
                 let expected = match owner.kind {
-                    OwnerKind::Application => return None,
+                    OwnerKind::Application | OwnerKind::Blueprint => return None,
                     OwnerKind::Scene => (OutputOrigin::Scene, scene_asset, "SCENE_OUTPUT"),
                     OwnerKind::Prefab => (OutputOrigin::Scene, prefab_asset, "PREFAB_OUTPUT"),
                     OwnerKind::Ui => (OutputOrigin::Ui, ui_asset, "UI_OUTPUT"),

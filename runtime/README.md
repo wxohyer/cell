@@ -23,6 +23,12 @@ Host 的 Handle／Resource 参数仍要求真实引用，并继续校验代际�
 退出。作者变化只 `mark_source_stale`，切作者标签不影响会话；项目关闭或权限撤销由组合根 stop。
 UI/Scene 实际宿主由应用组合根实现；此包只拥有 prepare/mount/retire 与类型化操作协议。
 
+纯蓝图子实例使用 Blueprint Owner，保持真实 parent 链和独立 Instance。应用宿主的
+`blueprint.create` 先登记 Preparing 候选，`blueprint.start` 再挂载并触发一次 ready；
+公开属性初始化、函数/任务调用沿用同一实例绑定和公开 ABI。`blueprint.close` 经原关闭
+协议后序清理子树，Ready 子实例发送 `blueprint.closed`，未启动候选静默退役。
+Blueprint Owner 不算外部输入来源，纯计算完成后不会因保留子实例而永久运行。
+
 ## Host 输入与关闭
 
 宿主把复制出的设备无关意图交给 `host_event_routes`／`emit_host_event`，传入当前

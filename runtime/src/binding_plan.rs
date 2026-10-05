@@ -124,7 +124,7 @@ impl RunSession {
             ResourceKind::Ui => OwnerKind::Ui,
             ResourceKind::Scene => OwnerKind::Scene,
             ResourceKind::Prefab => OwnerKind::Prefab,
-            ResourceKind::Blueprint => OwnerKind::Application,
+            ResourceKind::Blueprint => OwnerKind::Blueprint,
             _ => {
                 return Err(RuntimeError::new(
                     RuntimeErrorKind::TypeMismatch,
@@ -132,7 +132,10 @@ impl RunSession {
                 ));
             }
         };
-        if owner_kind != expected_kind {
+        if owner_kind != expected_kind
+            && !(plan.endpoint_source.kind == ResourceKind::Blueprint
+                && owner_kind == OwnerKind::Application)
+        {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::TypeMismatch,
                 "endpoint resource has the wrong runtime host kind",

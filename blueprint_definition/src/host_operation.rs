@@ -3,6 +3,9 @@
 )]
 #[serde(rename_all = "snake_case")]
 pub enum HostOperation {
+    BlueprintCreate,
+    BlueprintStart,
+    BlueprintClose,
     UiCreate,
     UiMount,
     UiClose,
@@ -50,7 +53,8 @@ impl HostOperation {
             | Self::SceneGetTransform
             | Self::SceneGetPrefabInstance
             | Self::AnimatorGetPhase => HostOperationKind::Query,
-            Self::UiCreate
+            Self::BlueprintCreate
+            | Self::UiCreate
             | Self::SceneLoad
             | Self::SceneReplace
             | Self::SceneInstantiatePrefab => HostOperationKind::Task,
@@ -60,7 +64,10 @@ impl HostOperation {
 }
 
 impl HostOperation {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 32] = [
+        Self::BlueprintCreate,
+        Self::BlueprintStart,
+        Self::BlueprintClose,
         Self::UiCreate,
         Self::UiMount,
         Self::UiClose,
@@ -93,6 +100,9 @@ impl HostOperation {
     ];
     pub const fn identifier(self) -> &'static str {
         match self {
+            Self::BlueprintCreate => "blueprint.create",
+            Self::BlueprintStart => "blueprint.start",
+            Self::BlueprintClose => "blueprint.close",
             Self::UiCreate => "ui.create",
             Self::UiMount => "ui.mount",
             Self::UiClose => "ui.close",

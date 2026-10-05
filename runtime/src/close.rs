@@ -67,6 +67,7 @@ impl RunSession {
             .filter(|handle| ready.contains(handle))
         {
             let event = match self.owners.records[&handle.owner].kind {
+                OwnerKind::Blueprint => "blueprint.closed",
                 OwnerKind::Ui => "ui.unmount",
                 OwnerKind::Scene => "scene.closed",
                 OwnerKind::Prefab => "prefab.closed",

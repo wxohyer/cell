@@ -71,3 +71,12 @@ Arena 从不可变 base 场景组合派生结果，反复切换不累加构件�
 覆盖。覆盖的数值index只在Host完整输入摘要限定的同一GPU材料表内有意义，不是持久Slot ID。
 Stage／Studio的可空preset显式存在，编辑后的完整参数不靠默认值重建。
 纯DTO解码后必须validate；外部字节、原始Value树与typed输出的资源准入由Host承担。
+
+
+## 接地环境投影
+
+`GroundedBackground`为纯相机可见背景参数，`dome-plane-v1`定义有限球穹顶与水平地面。
+参数位于配方camera的同一rebase frame；正值capture_height小于radius，数值与半径有界。
+`direction`和`rebase`提供CPU参考；render的两种背景pass复用相同GPU公式。
+它不产生几何、不参与照明／反射，也不是shadow catcher。RenderRecipeParameters中的
+`grounded_background`必须显式提供null或完整对象；未知／缺失字段仍拒绝。

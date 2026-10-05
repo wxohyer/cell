@@ -1,4 +1,5 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod grounded_controls;
 mod raster_controls;
 mod recipe_controls;
 mod snapshot_controls;
@@ -88,6 +89,7 @@ pub struct RaytraceApp {
     ui: DeclarativeUi,
     viewport: WidgetId,
     raster_viewport: WidgetId,
+    grounded_parameters: cell_3d::render_recipe::GroundedBackground,
     render_mode: raster_controls::RenderMode,
     raster_host: Option<crate::raster::RasterHost>,
     material_generation: u64,
@@ -346,6 +348,7 @@ impl RaytraceApp {
                 });
         }
         self.sync_recipe_controls();
+        self.sync_grounded_controls();
         self.pending_ui = true;
     }
     fn model_source(&self) -> Result<ModelSource, String> {
@@ -508,9 +511,25 @@ impl RaytraceApp {
                 match result {
                     Ok(loaded) => {
                         if loaded.keep_camera {
-                            if let Some(old) = &self.prepared {
+                            if let Some(old_origin) = self.prepared.as_ref().map(|old| old.origin())
+                            {
+                                let delta = std::array::from_fn(|i| {
+                                    old_origin[i] - loaded.prepared.origin()[i]
+                                });
+                                match self.grounded_parameters.rebase(delta) {
+                                    Ok(dome) => {
+                                        self.grounded_parameters = dome;
+                                        if self.settings.grounded_background.is_some() {
+                                            self.settings.grounded_background = Some(dome);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        self.settings.grounded_background = None;
+                                        self.status(error);
+                                    }
+                                }
                                 for i in 0..3 {
-                                    let delta = old.origin()[i] - loaded.prepared.origin()[i];
+                                    let delta = old_origin[i] - loaded.prepared.origin()[i];
                                     self.camera.position[i] =
                                         (self.camera.position[i] as f64 + delta) as f32;
                                     self.camera.target[i] =
@@ -579,6 +598,12 @@ impl RaytraceApp {
                         self.base = Some(loaded.base);
                         self.source = Some(loaded.scene);
                         self.prepared = Some(loaded.prepared);
+                        if !loaded.keep_camera {
+                            self.grounded_parameters = self.fit_grounded_parameters();
+                            if self.settings.grounded_background.is_some() {
+                                self.settings.grounded_background = Some(self.grounded_parameters);
+                            }
+                        }
                         self.loaded_model = self.selected_model.clone();
                         self.sync_source_views();
                         self.applied_choices = Some(AppliedChoices {
@@ -1053,6 +1078,12 @@ impl RaytraceApp {
     }
     fn adjust(&mut self, action: &UiAction) {
         let control = [
+            "grounded-enabled",
+            "grounded-height",
+            "grounded-radius",
+            "grounded-ground",
+            "grounded-x",
+            "grounded-z",
             "render-mode",
             "model",
             "environment-map",
@@ -1236,6 +1267,9 @@ impl RaytraceApp {
             return;
         }
         if let UiActionValue::Bool(enabled) = action.value {
+            if control.is_some_and(|name| self.change_grounded_bool(name, enabled)) {
+                return;
+            }
             if control.is_some_and(|name| self.change_recipe_bool(name, enabled)) {
                 return;
             }
@@ -1259,6 +1293,9 @@ impl RaytraceApp {
             return;
         };
         if !v.is_finite() {
+            return;
+        }
+        if control.is_some_and(|name| self.change_grounded_number(name, v)) {
             return;
         }
         if control.is_some_and(|name| self.change_recipe_number(name, v)) {
@@ -1405,6 +1442,7 @@ impl RaytraceApp {
             ui,
             viewport,
             raster_viewport,
+            grounded_parameters: Default::default(),
             render_mode: raster_controls::RenderMode::Trace,
             raster_host: None,
             material_generation: 0,

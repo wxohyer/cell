@@ -99,3 +99,12 @@ source尺寸、epoch 和可选 Host snapshot tag。工作视图改变时该元�
 与光追 resolve 一致，默认配置保持现有调用方行为。调用方先绘制未注册的 external image
 候选，再用 `ExternalImageRegistry::register_pair`原子替换双视图。候选受真实设备预算约束；
 注册容量仅描述已注册图，失败时两项注册及其像素保持旧值。
+
+
+## 接地环境背景
+
+TraceSettings的grounded_background仅参与相机primary miss，不参与NEE和secondary环境求值。
+参数由cell_3d的纯GroundedBackground验证，render的trace与raster背景共享一份WGSL。
+这是dome-plane-v1投影；不生成地板或阴影。TraceUniform尾加两vec4，shader摘要包含实际
+拼接源码，已发布view保留该settings。无Window透视／正交与隐藏背景等价回归见
+[RT2e证据](../../docs/development/evidence/pathtrace-rt2e-2026-10-06/README.md)。

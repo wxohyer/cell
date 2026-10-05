@@ -418,3 +418,20 @@ RasterHost实际运行8个舞台与8个灯组，灯组同镜头输出各不同�
 [原始证据与失败记录](evidence/pathtrace-rt2d-2026-10-06/README.md)区分无Window GPU与GUI。
 RT2d QA应用已构建，桌面锁屏仍阻止本轮按钮验收；接地天空盒／shadow catcher继续，
 typed glTF／renderer scratch等仍未完整计入Host预算，不能声明RSS或整作业峰值上限。
+
+
+## RT2e 第十六段：接地环境投影
+
+基线 `1aaa6c11`。纯GroundedBackground以dome-plane-v1定义有限穹顶＋水平地面，
+正式Raster与Trace共用一份WGSL。只改变相机可见环境，secondary／选光／反射不变。
+Native环境页5项参数＋开关，CLI及快照完整保留，回放按f64原点差重定位；新模型拟合初值，
+同来源重载保留自定义。旧发布帧的settings仍冻结，不套用当前UI值。
+
+7项共享参数、72项Arena CPU通过，4项硬件用例ignored；正式material preview13项、
+Job8项、shader1项以及两种投影／光栅追加用例通过。禁用的三例12份PNG／NPY仍与RT2d
+相同且回放相同；启用Rover/HDR四文件与JSON重导出相同。Native构建、default all-targets、
+两项wasm与文档／格式／依赖通过。NoSpace原始失败保留；仅迁移自生成exe，之后新检查
+使用/private/tmp target并复用本任务debug。没有移动用户源码或既有缓存。
+[原始证据与16SPP示例](evidence/pathtrace-rt2e-2026-10-06/README.md)说明折面算法、数值和
+视觉限制；无窗口证据不能代替Native点击。RT2e QA已准备但未在锁屏下启动。
+下一段为独立透明shadow catcher；接地背景不是阴影，也不表示RT2整体完成。

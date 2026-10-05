@@ -1,6 +1,6 @@
 //! Complete, device-independent parameters for a frozen render request.
 //! Hosts own provenance/envelopes and map these fields to their renderer.
-use super::{StageRecipe, StudioRecipe};
+use super::{GroundedBackground, StageRecipe, StudioRecipe};
 use serde::{Deserialize, Serialize};
 
 pub(super) fn required_optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -93,6 +93,8 @@ pub enum RecipeDenoise {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeTrace {
+    #[serde(deserialize_with = "required_optional")]
+    pub grounded_background: Option<GroundedBackground>,
     pub seed: u32,
     pub max_bounces: u32,
     pub diffuse_bounces: u32,
@@ -182,6 +184,9 @@ impl RenderRecipeParameters {
             return Err("degenerate recipe camera axes");
         }
         let t = &self.trace;
+        if let Some(dome) = t.grounded_background {
+            dome.validate()?;
+        }
         if !(1..=32).contains(&t.max_bounces)
             || t.diffuse_bounces > 32
             || t.glossy_bounces > 32
@@ -245,6 +250,12 @@ mod tests {
                 far: Some(100.),
             },
             trace: RecipeTrace {
+                grounded_background: Some(GroundedBackground {
+                    capture_height: 3.1,
+                    radius: 21.35,
+                    ground_height: -1.25,
+                    center: [0.75, -2.5],
+                }),
                 seed: 31,
                 max_bounces: 6,
                 diffuse_bounces: 4,
@@ -286,6 +297,12 @@ mod tests {
             parsed.camera.origin.map(f64::to_bits),
             p.camera.origin.map(f64::to_bits)
         );
+        let mut missing = serde_json::to_value(&p).unwrap();
+        missing["trace"]
+            .as_object_mut()
+            .unwrap()
+            .remove("grounded_background");
+        assert!(serde_json::from_value::<RenderRecipeParameters>(missing).is_err());
         let mut value = serde_json::to_value(&p).unwrap();
         value["camera"]["far"] = serde_json::Value::Null;
         assert!(serde_json::from_value::<RenderRecipeParameters>(value.clone()).is_ok());

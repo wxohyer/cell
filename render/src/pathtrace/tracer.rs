@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
+    pub grounded_background: Option<cell_3d::render_recipe::GroundedBackground>,
     pub seed: u32,
     pub max_bounces: u32,
     pub diffuse_bounces: u32,
@@ -34,6 +35,7 @@ impl Default for TraceSettings {
     fn default() -> Self {
         Self {
             seed: 1,
+            grounded_background: None,
             max_bounces: 6,
             diffuse_bounces: 4,
             glossy_bounces: 4,
@@ -432,6 +434,8 @@ struct TraceUniform {
     environment: [f32; 4],
     state: [u32; 4],
     record_offsets: [u32; 4],
+    grounded_dome: [f32; 4],
+    grounded_center: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -632,7 +636,7 @@ impl PathTracer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace integrator"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/trace.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::INTEGRATOR_SOURCE.into()),
         });
         let trace_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("raytrace trace"),
@@ -1329,7 +1333,10 @@ impl PathTracer {
         {
             return Err("Trace tile exceeds dispatch limit".into());
         }
-        if settings.max_bounces == 0
+        if settings
+            .grounded_background
+            .is_some_and(|d| d.validate().is_err())
+            || settings.max_bounces == 0
             || settings.max_bounces > 32
             || settings.diffuse_bounces > 32
             || settings.glossy_bounces > 32
@@ -1407,6 +1414,12 @@ impl PathTracer {
                 settings.background_mode,
             ],
             record_offsets: self.scene.record_offsets,
+            grounded_dome: settings
+                .grounded_background
+                .map_or([0.; 4], |d| d.uniforms()[0]),
+            grounded_center: settings
+                .grounded_background
+                .map_or([0.; 4], |d| d.uniforms()[1]),
         };
         if budget.upload_remaining() < std::mem::size_of::<TraceUniform>() as u64 {
             return Ok(false);

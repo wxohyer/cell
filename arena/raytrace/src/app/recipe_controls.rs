@@ -1,7 +1,7 @@
 //! Retained temporary recipe controls; all changes rebuild a derived preview only.
 use super::*;
 impl RaytraceApp {
-    fn number_control(&mut self, name: &str, value: f64, enabled: bool) {
+    pub(super) fn number_control(&mut self, name: &str, value: f64, enabled: bool) {
         if let Some(id) = self.ui.output().id(name) {
             self.runtime_mut()
                 .scene_mut()
@@ -13,7 +13,7 @@ impl RaytraceApp {
                 });
         }
     }
-    fn check_control(&mut self, name: &str, value: bool, enabled: bool) {
+    pub(super) fn check_control(&mut self, name: &str, value: bool, enabled: bool) {
         if let Some(id) = self.ui.output().id(name) {
             self.runtime_mut()
                 .scene_mut()

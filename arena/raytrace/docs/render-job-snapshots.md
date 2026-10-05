@@ -21,7 +21,7 @@ Host持有来源凭据、格式身份与文件操作；`render::PreparedScene::r
 | model | Cornell／材质球的fixture身份，或自包含GLB：实际原字节长度／摘要、转换结果摘要、导入profile、512px纹理档位、3个转换工具摘要、选中源Scene与import snapshot摘要 |
 | environment | 来源默认环境、明确关闭，或实际读取HDR/EXR的locator、长度、原字节摘要及解码profile |
 | camera_selection | fit／custom或属于该GLB与Scene的完整源camera key＋node；实际pose始终由parameters提供，回放不重新fit |
-| parameters | 相机rebase frame、projection／aspect／near／far；seed、独立bounce预算、roulette、环境参数、diagnostic／背景；尺寸、SPP、batch、曝光、降噪；完整Stage／Studio与临时材质覆盖 |
+| parameters | 相机rebase frame、projection／aspect／near／far；seed、独立bounce预算、roulette、环境参数、diagnostic／背景；尺寸、SPP、batch、曝光、降噪；完整Stage／Studio、接地背景参数与临时材质覆盖 |
 | base_prepared_input_sha256 | 原始派生PreparedScene buffers与uniforms摘要；材质queue patch另外保存，并校验重复／范围和实际材质数量 |
 | renderer | 具体算法／ABI profile及实际trace／resolve shader摘要；不匹配明确拒绝，不自动用新算法替换 |
 
@@ -67,7 +67,7 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
 共享DTO／摘要／codec CPU回归、实际Metal快照往返、controller捕获与重开后的图像比较、
 source Scene／camera／HDR与来源变更拒绝。无Window运行不能证明Native按钮实际交互或视觉。
 桌面锁屏仍阻止本轮GUI验收；浏览器宿主也未接入。首次schema存在不表示RT2全部完成，
-shadow catcher与接地天空盒仍需实现，RT3以上按实施计划继续。
+接地天空盒已在RT2e接入，shadow catcher继续，RT3以上按实施计划推进。
 
 新元数据、编码Vec和文件读取先准入CPU预算，原始reader Value独立登记；typed参数借用已准入
 Value解码。PreparedScene由原owner保活，不深复制。这个口径排除allocator、stack、FileDialog、

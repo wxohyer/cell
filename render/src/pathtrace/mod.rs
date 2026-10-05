@@ -8,13 +8,15 @@ pub mod job;
 pub mod prepare;
 pub mod tracer;
 
+pub(super) const INTEGRATOR_SOURCE: &str = concat!(
+    include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/trace.wgsl")
+);
+
 /// Production shader text, also used by backend validation.
 pub fn shader_sources() -> [(&'static str, &'static str); 2] {
     [
-        (
-            "render.pathtrace.integrator",
-            include_str!("shaders/trace.wgsl"),
-        ),
+        ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
         (
             "render.pathtrace.resolve",
             include_str!("shaders/resolve.wgsl"),

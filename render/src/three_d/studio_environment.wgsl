@@ -10,6 +10,8 @@ struct BackgroundVertex {
     let a = camera.inverse * vec4<f32>(input.ndc, 0.0, 1.0);
     let b = camera.inverse * vec4<f32>(input.ndc, 0.999, 1.0);
     let direction = normalize(b.xyz / b.w - a.xyz / a.w);
-    let radiance = textureSampleLevel(studio_radiance, studio_sampler, studio_direction(direction), 0.0).rgb;
+    // The near-plane origin also preserves orthographic camera rays.
+    let visible_direction = grounded_background_direction(a.xyz/a.w, direction, camera.grounded_dome, camera.grounded_center);
+    let radiance = textureSampleLevel(studio_radiance, studio_sampler, studio_direction(visible_direction), 0.0).rgb;
     return vec4<f32>(radiance * camera.studio.x, 1.0);
 }

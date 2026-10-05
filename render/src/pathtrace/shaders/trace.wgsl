@@ -13,6 +13,7 @@ struct Parameters {
     origin:vec4<f32>, right:vec4<f32>, up:vec4<f32>, forward:vec4<f32>,
     image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,
     environment:vec4<f32>, state:vec4<u32>, record_offsets:vec4<u32>,
+    grounded_dome:vec4<f32>, grounded_center:vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> p:Parameters;
 @group(0) @binding(1) var<storage,read> triangles:array<Triangle>;
@@ -433,7 +434,9 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
             // Display background only affects camera visibility; all secondary rays retain HDR lighting.
             if depth==0u && p.state.w!=0u {return vec4<f32>(0.0);}
             var weight=1.0;if depth>0u {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
-            radiance+=throughput*environment_radiance(ray.direction)*weight;break;
+            var visible_direction=ray.direction;
+            if depth==0u {visible_direction=grounded_background_direction(ray.origin,ray.direction,p.grounded_dome,p.grounded_center);}
+            radiance+=throughput*environment_radiance(visible_direction)*weight;break;
         }
         if hit.kind==2u {
             let light=load_light(hit.light);if dot(cross(light.p1.xyz,light.p2.xyz),-ray.direction)>0.0 {

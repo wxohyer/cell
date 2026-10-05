@@ -13,12 +13,16 @@ pub struct PreviewDisplay {
     /// Fit this frozen source extent into the target, matching trace resolve.
     pub content_size: Option<(u32, u32)>,
     pub background: Option<PreviewBackground>,
+    pub grounded_environment: Option<cell_3d::render_recipe::GroundedBackground>,
 }
 impl PreviewDisplay {
     pub(super) fn validate(self) -> Result<(), StaticRenderError> {
         if self
-            .content_size
-            .is_some_and(|(w, h)| w == 0 || h == 0 || w > 8192 || h > 8192)
+            .grounded_environment
+            .is_some_and(|d| d.validate().is_err())
+            || self
+                .content_size
+                .is_some_and(|(w, h)| w == 0 || h == 0 || w > 8192 || h > 8192)
             || matches!(self.background, Some(PreviewBackground::Opaque(rgb)) if rgb.iter().any(|v| !v.is_finite() || !(0. ..=1.).contains(v)))
         {
             return Err(StaticRenderError::NonFinite);
@@ -56,6 +60,7 @@ mod tests {
         let display = PreviewDisplay {
             content_size: Some((256, 256)),
             background: Some(PreviewBackground::Opaque([1.; 3])),
+            grounded_environment: None,
         };
         display.validate().unwrap();
         assert_eq!(display.rect((64, 96)), Some([0., 16., 64., 64.]));

@@ -178,6 +178,7 @@ impl RasterHost {
         self.view
             .set_preview_display(PreviewDisplay {
                 content_size: Some(camera.output_size()),
+                grounded_environment: settings.grounded_background,
                 background,
             })
             .map_err(|e| e.to_string())?;

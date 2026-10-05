@@ -426,8 +426,9 @@ pub(super) fn background_pipeline(
         label: Some("render.three_d.studio.background"),
         source: wgpu::ShaderSource::Wgsl(
             format!(
-                "{}\n{}",
+                "{}\n{}\n{}",
                 include_str!("view_types.wgsl"),
+                include_str!("grounded_background.wgsl"),
                 include_str!("studio_environment.wgsl")
             )
             .into(),

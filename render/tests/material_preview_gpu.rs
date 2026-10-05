@@ -1313,6 +1313,38 @@ async fn studio_ibl_changes_material_without_background_and_restores_legacy() {
     );
     assert_ne!(pixel(&background, 0, 0), pixel(&smooth, 0, 0));
     assert_eq!(view.stats().environment_draw_calls, 1);
+    view.set_preview_display(PreviewDisplay {
+        grounded_environment: Some(cell_3d::render_recipe::GroundedBackground {
+            capture_height: 2.,
+            radius: 20.,
+            ground_height: -10.,
+            center: [3., 0.],
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let grounded = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &grounded,
+        &background,
+        "grounded dome changes visible environment",
+    );
+    assert_eq!(
+        pixel(&grounded, 32, 32),
+        pixel(&background, 32, 32),
+        "grounding cannot modify material reflection"
+    );
+    renderer
+        .set_studio_environment(&mut view, Some(settings))
+        .unwrap();
+    let hidden_grounded = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    same_pixels(
+        &hidden_grounded,
+        &smooth,
+        "hidden dome retains complete IBL and reflection",
+        0,
+    );
+    view.set_preview_display(PreviewDisplay::default()).unwrap();
     renderer
         .set_studio_environment(
             &mut view,
@@ -1712,6 +1744,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
     view.set_preview_display(PreviewDisplay {
         content_size: Some((256, 256)),
         background: Some(PreviewBackground::Transparent),
+        grounded_environment: None,
     })
     .unwrap();
     let transparent =
@@ -1732,6 +1765,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
     view.set_preview_display(PreviewDisplay {
         content_size: Some((256, 256)),
         background: Some(PreviewBackground::Opaque([1.; 3])),
+        grounded_environment: None,
     })
     .unwrap();
     let white =

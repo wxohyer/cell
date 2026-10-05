@@ -27,7 +27,8 @@ async fn run() -> anyhow::Result<()> {
             "raytrace headless\n  --scene cornell|materials  --glb FILE  --source-scene INDEX  --camera NODE_INDEX  --hdr HDR_OR_EXR\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
         );
         println!(
-            "  --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
+            "  --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
+  --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
 With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also be supplied."
@@ -59,6 +60,7 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                 "--capture-npy",
                 "--recipe",
                 "--write-recipe",
+                "--grounded",
             ]
             .contains(&pair[0].as_str())
         {
@@ -205,7 +207,9 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
     };
     let settings = recipe
         .as_ref()
-        .map(|recipe| snapshot::trace_settings(&recipe.parameters))
+        .map(|recipe| snapshot::trace_settings_at(&recipe.parameters, prepared.origin()))
+        .transpose()
+        .map_err(anyhow::Error::msg)?
         .unwrap_or(raytrace::tracer::TraceSettings {
             seed,
             max_bounces: bounces,
@@ -215,6 +219,28 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
             background_mode: background,
             ..Default::default()
         });
+    let mut settings = settings;
+    if let Some(value) = options.get("--grounded") {
+        let mut values = [0f32; 5];
+        let mut parts = value.split(',');
+        for v in &mut values {
+            *v = parts
+                .next()
+                .context("--grounded requires height,radius,ground_y,center_x,center_z")?
+                .parse()?;
+        }
+        if parts.next().is_some() {
+            bail!("--grounded requires exactly five values");
+        }
+        let dome = cell_3d::render_recipe::GroundedBackground {
+            capture_height: values[0],
+            radius: values[1],
+            ground_height: values[2],
+            center: [values[3], values[4]],
+        };
+        dome.validate().map_err(anyhow::Error::msg)?;
+        settings.grounded_background = Some(dome);
+    }
     let output_size = recipe
         .as_ref()
         .map(|r| (r.parameters.output.size[0], r.parameters.output.size[1]))
@@ -311,6 +337,7 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                 parameters.camera.position = camera.position;
                 parameters.camera.target = camera.target;
                 parameters.camera.up = camera.up;
+                parameters.trace.grounded_background = settings.grounded_background;
                 parameters
             } else {
                 snapshot::parameters(

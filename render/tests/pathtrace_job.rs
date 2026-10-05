@@ -35,8 +35,8 @@ fn domain() -> Arc<DeviceResources> {
         DeviceResources::new(instance, device, queue, Default::default())
     })
 }
-fn job(domain: Arc<DeviceResources>, spp: u32) -> RenderJob {
-    let scene = TraceScene {
+fn scene_input() -> TraceScene {
+    TraceScene {
         meshes: vec![TraceMesh {
             name: "triangle".into(),
             geometry: DecodedPrimitive {
@@ -57,7 +57,10 @@ fn job(domain: Arc<DeviceResources>, spp: u32) -> RenderJob {
         }],
         materials: vec![TraceMaterial::default()],
         ..TraceScene::default()
-    };
+    }
+}
+fn job(domain: Arc<DeviceResources>, spp: u32) -> RenderJob {
+    let scene = scene_input();
     let scene = Arc::new(prepare::prepare(&scene).unwrap());
     let camera = scene.default_camera();
     let mut job = RenderJob::new(domain, scene, camera, 32, 32, spp).unwrap();
@@ -387,4 +390,106 @@ fn dropping_an_encoded_batch_without_submission_cannot_leave_job_pending() {
     assert!(job.retire_completed().unwrap_err().contains("abandoned"));
     assert!(job.cancelled);
     assert_eq!(job.completed_spp(), 0);
+}
+
+#[test]
+fn grounded_background_changes_only_primary_misses_and_retains_published_settings() {
+    use cell_3d::render_recipe::GroundedBackground;
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut input = scene_input();
+    input.environment = TraceEnvironment {
+        width: 16,
+        height: 8,
+        pixels: (0..128)
+            .map(|i| [i as f32 / 128., 1. - i as f32 / 256., 0.1])
+            .collect(),
+        intensity: 1.,
+        rotation: 0.,
+    };
+    let scene = Arc::new(prepare::prepare(&input).unwrap());
+    let camera = TraceCamera {
+        position: [3., 2., 5.],
+        target: [0.; 3],
+        ..Default::default()
+    };
+    for camera in [
+        camera,
+        TraceCamera {
+            projection: TraceProjection::Orthographic { half_height: 2. },
+            ..camera
+        },
+    ] {
+        let mut job = RenderJob::new(domain.clone(), scene.clone(), camera, 32, 32, 4).unwrap();
+        let settings = pathtrace::tracer::TraceSettings {
+            seed: 41,
+            background_mode: 4,
+            ..Default::default()
+        };
+        job.set_view(camera, settings, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let ordinary = job.image.as_ref().unwrap().clone();
+        let dome = GroundedBackground {
+            capture_height: 2.,
+            radius: 20.,
+            ground_height: -1.,
+            center: [0.; 2],
+        };
+        let grounded = pathtrace::tracer::TraceSettings {
+            grounded_background: Some(dome),
+            ..settings
+        };
+        job.set_view(camera, grounded, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let image = job.image.as_ref().unwrap();
+        assert_eq!(
+            image.pixels, ordinary.pixels,
+            "hidden background cannot modify any beauty or coverage sample"
+        );
+        assert_eq!(image.albedo, ordinary.albedo);
+        assert_eq!(image.normals, ordinary.normals);
+        assert_eq!(image.invalid_samples, 0);
+        let visible = pathtrace::tracer::TraceSettings {
+            background_mode: 0,
+            ..settings
+        };
+        job.set_view(camera, visible, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let ordinary = job.image.as_ref().unwrap().clone();
+        let visible_grounded = pathtrace::tracer::TraceSettings {
+            grounded_background: Some(dome),
+            ..visible
+        };
+        job.set_view(camera, visible_grounded, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let image = job.image.as_ref().unwrap();
+        assert!(
+            image
+                .pixels
+                .iter()
+                .zip(&ordinary.pixels)
+                .any(|(a, b)| a != b),
+            "visible gradient environment must change"
+        );
+        assert_eq!(image.albedo, ordinary.albedo);
+        assert_eq!(image.normals, ordinary.normals);
+        assert_eq!(image.samples, ordinary.samples);
+        assert_eq!(image.invalid_samples, 0);
+        assert_eq!(
+            job.tracer.presented_view().unwrap().settings,
+            visible_grounded
+        );
+        // A working change must not relabel the already published full frame.
+        job.set_view(camera, visible, (32, 32));
+        assert_eq!(
+            job.tracer.presented_view().unwrap().settings,
+            visible_grounded
+        );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

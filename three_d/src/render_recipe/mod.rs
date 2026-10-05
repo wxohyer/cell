@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 mod geometry;
+mod grounded;
+pub use grounded::GroundedBackground;
 mod parameters;
 pub use geometry::{StageGeometryEstimate, estimate_stage_geometry, generate_stage_geometry};
 pub use parameters::*;

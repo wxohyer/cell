@@ -757,6 +757,12 @@ impl StaticSceneRenderer {
         view.preview_display.validate()?;
         let content_rect = view.preview_display.rect(target.size());
         camera_data.display_background = view.preview_display.background_uniform();
+        let dome = view
+            .preview_display
+            .grounded_environment
+            .map_or([[0.; 4]; 2], |d| d.uniforms());
+        camera_data.grounded_dome = dome[0];
+        camera_data.grounded_center = dome[1];
         camera_data.content_rect = content_rect.unwrap_or([0., 0., -1., -1.]);
         if !clear
             .iter()

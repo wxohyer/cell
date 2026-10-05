@@ -99,6 +99,13 @@
                     <Label class="field-label" text="环境旋转" />
                     <Slider id="rotation" class="parameter-slider" min="0" max="360" value="0" />
                   </HBox>
+                  <Checkbox id="grounded-enabled" text="接地天空盒" checked="false" />
+                  <Label class="muted" text="仅改变环境背景 · 照明与反射保留原 HDR" />
+                  <HBox class="parameter-row"><Label class="field-label" text="捕获高度" /><InputNumber id="grounded-height" class="field-number" value="2" min="1e-12" max="1e18" step="0.1" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="背景半径" /><InputNumber id="grounded-radius" class="field-number" value="20" min="1e-12" max="1e18" step="0.1" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="地面高度" /><InputNumber id="grounded-ground" class="field-number" value="0" min="-1e+18" max="1e18" step="0.1" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="中心 X" /><InputNumber id="grounded-x" class="field-number" value="0" min="-1e+18" max="1e18" step="0.1" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="中心 Z" /><InputNumber id="grounded-z" class="field-number" value="0" min="-1e+18" max="1e18" step="0.1" /></HBox>
                   <Button class="button full-button" text="加载 HDR / EXR 环境…" on-click="hdr" />
                 </VBox>
               </ScrollView>

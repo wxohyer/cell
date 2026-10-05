@@ -898,9 +898,25 @@ pub fn camera(
         far: c.far,
     })
 }
+pub fn trace_settings_at(
+    parameters: &RenderRecipeParameters,
+    new_origin: [f64; 3],
+) -> Result<TraceSettings, String> {
+    let mut settings = trace_settings(parameters);
+    if let Some(dome) = settings.grounded_background {
+        settings.grounded_background = Some(
+            dome.rebase(std::array::from_fn(|i| {
+                parameters.camera.origin[i] - new_origin[i]
+            }))
+            .map_err(str::to_owned)?,
+        );
+    }
+    Ok(settings)
+}
 pub fn trace_settings(parameters: &RenderRecipeParameters) -> TraceSettings {
     let t = &parameters.trace;
     TraceSettings {
+        grounded_background: t.grounded_background,
         seed: t.seed,
         max_bounces: t.max_bounces,
         diffuse_bounces: t.diffuse_bounces,
@@ -990,6 +1006,7 @@ pub fn parameters(
             far: camera.far,
         },
         trace: RecipeTrace {
+            grounded_background: settings.grounded_background,
             seed: settings.seed,
             max_bounces: settings.max_bounces,
             diffuse_bounces: settings.diffuse_bounces,

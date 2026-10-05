@@ -247,3 +247,12 @@ Native“输出”页新增“导出配方快照”；CLI支持 `--write-recipe 
 [实际证据](../../docs/development/evidence/pathtrace-rt2d-2026-10-06/README.md)区分CPU、Metal、
 CLI、controller捕获与尚未完成的GUI验收。source文件变化、算法／shader变化与混用CLI渲染
 参数均明确拒绝；不用新来源替换旧快照。
+
+
+### RT2e 接地环境背景
+
+环境页支持接地天空盒及捕获高度／半径／地面高度／中心；仅改变可见环境。
+CLI `--grounded height,radius,ground_y,center_x,center_z` 使用prepared相对世界坐标，
+快照保存完整参数和rebase frame。光栅与光追共用 `dome-plane-v1` 投影，反射及环境选光不变。
+[实际证据与限制](../../docs/development/evidence/pathtrace-rt2e-2026-10-06/README.md)包括透视／
+正交、光栅、固定seed和启用配方回放；真实GUI及shadow catcher继续。

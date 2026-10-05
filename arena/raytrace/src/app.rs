@@ -1,4 +1,6 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod recipe_controls;
+
 use crate::{
     catalog::{self, AssetCatalog},
     input::{TraceCamera, TraceScene},
@@ -8,6 +10,7 @@ use crate::{
     stage::{LightingPreset, StageKind, StageOptions},
     tracer::{TraceImage, TraceSettings},
 };
+use cell_3d::render_recipe::{StageRecipe, StudioLight, StudioRecipe};
 use eui::{
     DeclarativeUi, FontAtlas, ThemeDefinition, UiAction, UiActionKind, UiActionValue, UiFrame,
     UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
@@ -86,6 +89,8 @@ pub struct RaytraceApp {
     custom_model: Option<PathBuf>,
     custom_environment: Option<PathBuf>,
     stage: StageOptions,
+    selected_part: usize,
+    selected_light: usize,
     next_source: Option<LoadRequest>,
     loading: Option<Loading>,
     generation: u64,
@@ -296,6 +301,7 @@ impl RaytraceApp {
                     }
                 });
         }
+        self.sync_recipe_controls();
         self.pending_ui = true;
     }
     fn model_source(&self) -> Result<ModelSource, String> {
@@ -344,7 +350,7 @@ impl RaytraceApp {
             (Ok(model), Ok(environment)) => self.queue_source(LoadRequest {
                 model,
                 environment,
-                stage: self.stage,
+                stage: self.stage.clone(),
             }),
             (Err(e), _) | (_, Err(e)) => self.status(e),
         }
@@ -460,7 +466,7 @@ impl RaytraceApp {
                         self.applied_choices = Some(AppliedChoices {
                             model: self.selected_model.clone(),
                             environment: self.selected_environment.clone(),
-                            stage: self.stage,
+                            stage: self.stage.clone(),
                         });
                         if self.material_controls_dirty {
                             self.material_overrides.clear();
@@ -787,7 +793,7 @@ impl RaytraceApp {
                 self.queue_source(LoadRequest {
                     model: ModelSource::Dialog,
                     environment,
-                    stage: self.stage,
+                    stage: self.stage.clone(),
                 });
             }
             "hdr" => {
@@ -797,7 +803,7 @@ impl RaytraceApp {
                     self.queue_source(LoadRequest {
                         model,
                         environment: EnvironmentSource::Dialog,
-                        stage: self.stage,
+                        stage: self.stage.clone(),
                     });
                 }
             }
@@ -922,6 +928,38 @@ impl RaytraceApp {
             "roughness",
             "fov",
             "denoise",
+            "stage-part",
+            "studio-light",
+            "stage-enabled",
+            "stage-fit",
+            "studio-enabled",
+            "source-lights",
+            "part-visible",
+            "part-locked",
+            "stage-scale",
+            "stage-yaw",
+            "studio-intensity",
+            "part-size-x",
+            "part-size-y",
+            "part-size-z",
+            "part-x",
+            "part-y",
+            "part-z",
+            "part-yaw",
+            "part-radius",
+            "part-roughness",
+            "part-metallic",
+            "part-r",
+            "part-g",
+            "part-b",
+            "light-x",
+            "light-y",
+            "light-z",
+            "light-width",
+            "light-height",
+            "light-r",
+            "light-g",
+            "light-b",
         ]
         .into_iter()
         .find(|name| self.ui.output().id(name) == Some(action.source));
@@ -962,6 +1000,12 @@ impl RaytraceApp {
                 Some("stage") => {
                     if let Some(stage) = StageKind::from_key(v) {
                         self.stage.stage = stage;
+                        self.stage.stage_recipe = match stage {
+                            StageKind::Preset(p) => Some(StageRecipe::from_preset(p)),
+                            _ => None,
+                        };
+                        self.selected_part = 0;
+                        self.sync_recipe_controls();
                         self.reload_scene();
                     }
                 }
@@ -970,8 +1014,22 @@ impl RaytraceApp {
                         LightingPreset::from_key(if v == "original" { "model" } else { v })
                     {
                         self.stage.lighting = light;
+                        self.stage.studio_recipe = match light {
+                            LightingPreset::Preset(p) => Some(StudioRecipe::from_preset(p)),
+                            _ => None,
+                        };
+                        self.selected_light = 0;
+                        self.sync_recipe_controls();
                         self.reload_scene();
                     }
+                }
+                Some("stage-part") => {
+                    self.selected_part = v.parse().unwrap_or(0);
+                    self.sync_recipe_controls();
+                }
+                Some("studio-light") => {
+                    self.selected_light = v.parse().unwrap_or(0);
+                    self.sync_recipe_controls();
                 }
                 Some("background") => {
                     self.settings.background_mode = match v.as_str() {
@@ -1005,6 +1063,9 @@ impl RaytraceApp {
             return;
         }
         if let UiActionValue::Bool(enabled) = action.value {
+            if control.is_some_and(|name| self.change_recipe_bool(name, enabled)) {
+                return;
+            }
             if control == Some("denoise") {
                 self.denoise_enabled = enabled;
                 self.retire_denoise();
@@ -1025,6 +1086,9 @@ impl RaytraceApp {
             return;
         };
         if !v.is_finite() {
+            return;
+        }
+        if control.is_some_and(|name| self.change_recipe_number(name, v)) {
             return;
         }
         match control {
@@ -1165,8 +1229,11 @@ impl EuiApplication for RaytraceApp {
             custom_environment: None,
             stage: StageOptions {
                 stage: StageKind::None,
-                lighting: LightingPreset::LightBox,
+                lighting: LightingPreset::Preset(cell_3d::render_recipe::StudioPreset::Softbox),
+                ..Default::default()
             },
+            selected_part: 0,
+            selected_light: 0,
             next_source: None,
             loading: None,
             generation: 0,

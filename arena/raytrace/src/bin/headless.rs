@@ -105,7 +105,11 @@ async fn run() -> anyhow::Result<()> {
         LoadRequest {
             model,
             environment,
-            stage: StageOptions { stage, lighting },
+            stage: StageOptions {
+                stage,
+                lighting,
+                ..Default::default()
+            },
         },
         &|| false,
     )

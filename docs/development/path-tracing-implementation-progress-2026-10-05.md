@@ -11,7 +11,7 @@
 | 交互设计 | Computer Use 现场参考、Next.js 可交互设计与源码审阅完成 | 管理员浏览器策略拒绝访问本机原型地址；原型视觉、GLB/HDR 及键盘流程未验收 |
 | RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新批次完成、物理 device loss、浏览器 GPU 运行仍未验收 |
-| RT2 工作台与配方 | 交互设计已表达 8 灯组与 8 展示方案 | Native、共享配方、EXR／catcher 和逐项渲染正在后续实施 |
+| RT2 工作台与配方 | RT2a 共享 8 灯组／8 展示组合，Native 保留式页签、单灯／构件参数和 16 项 Metal 渲染已实现 | 源相机、EXR／catcher、同镜头光栅分屏与完整作业快照仍在实施 |
 | RT3–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有新版 guide、SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
 
 ## RT0／RT1 已完成的实现
@@ -71,6 +71,41 @@ Job 测试无 Window／Surface，证明新批次可离屏完成；不代替实�
 本机 QA bundle 启动实际 Arena：Rover 完成 768²／16 SPP／OIDN，Computer Use 截图可见实际
 模型、光追输出与状态；后续窗口已被用户切换为 Sony 录音机的 512²／256 SPP 深度预览。
 这证明正式核心已接入原有 Native 演示。新布局仍在 RT2，不能以旧界面截图宣布交互改版完成。
+
+## RT2a 展示配方与 Native 页签
+
+基线：`126f0c571a0becc89ddfecca278fc27e2f833746`。这是 RT2 的第一个可回退边界，
+尚未完成整个出图工作台。
+
+- `cell_3d::render_recipe` 共享纯 `StageRecipe`／`StudioRecipe`，嵌套参数不含 GPU、路径、
+  Project、独立 envelope 或另一份作者文档。8 灯组、8 展示组合、7 构件及预算见
+  [展示配方](../../three_d/docs/render-recipes.md)。
+- Arena 每次从冻结 base 组合；源灯、工作室启用和环境独立。既有 floor／pedestal、studio／
+  light-box CLI 参数仍服务 RT0 对照；新菜单使用完整八组预设。场景资源和原材质不修改。
+- Native 为对象／场景／输出三页，场景含环境／工作室／展示页。选项、滚动与控件实例保留。
+  单灯方向／位置／边长／辐亮度，单构件 TRS／表面／可见／锁定可编辑；编辑后显示自定义。
+  无效几何字段禁用；小数格式明确，radius 0.04 不再显示为 0.0。
+- 锁定无需 GPU 重建，单独复制进上次成功加载的回滚元数据；不会把待应用几何写成已应用。
+- 实际 Native 发现 Select 辅助操作只能聚焦。补全通用 Activate／Expand／Collapse、稳定选项
+  虚拟节点与按 key 的 SetValue，共用原 SelectionChanged。重复 key 列表变更分配新身份，
+  旧请求不能选中另一个重复项；SetValue 拒绝重复 key。
+
+### 本阶段证据
+
+| 证据 | 结果 |
+| --- | --- |
+| 纯配方／几何回归 | `cell_3d` 3 项通过；全部预设有界生成，有限值、索引、法线与 winding，Halo 深度与最小半径、取消检查 |
+| Arena 回归 | 7 项通过；包含 16 种组合可 prepare、重复组合不累加、不修改 base、自定义保留、锁定回滚、真实 XML 三页构建 |
+| EUI Select | 11 项通过；包含 3 项新辅助操作／身份／UiRuntime 回归 |
+| EUI Host | 33 项通过；Native 辅助操作与 Host 调度原回归 |
+| Native 编译 | Arena 两个 bin 构建通过；未升级依赖／工具链 |
+| wasm 编译 | `eui`、`cell_3d` 通过；不等同浏览器运行 |
+| Metal 出图 | 8 灯组 + 8 展示方案分别运行 128²／4 SPP、seed 17、不降噪；16/16 成功，invalid samples 0；[配方／原始日志／摘要](evidence/pathtrace-rt2a-2026-10-05/preset-runs.json) |
+| Native 交互／画面 | 真实 Rover 768²／16 SPP／OIDN；展开菜单并选择圆台，编辑整体比例 0.8 后自定义，锁定后字段禁用；打开 HDR 选择并取消后比例／锁定保留；日光灯组强度 0.6、方向 X=-0.3 的自定义渲染完成，环境选择保持；[画面及操作记录](evidence/pathtrace-rt2a-2026-10-05/README.md) |
+
+原始 CLI PNG/NPY 仍在 ignored captures，没有将来源模型／环境复制进版本库。
+128²／4 SPP 是逐项 smoke，不是画质或重复性能结论。展示构件当前是临时预览，尚未接入项目
+保存或完整快照；本阶段不宣称已完成 source camera、EXR、接地天空盒、catcher 或光栅分屏。
 
 ### 环境与限制
 

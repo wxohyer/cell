@@ -18,6 +18,7 @@ pub mod effects;
 pub mod runtime;
 
 pub mod display;
+pub mod render_recipe;
 
 /// Identity of the only supported Cell author format generation.
 pub const FORMAT_GENERATION: &str = "cell-baseline-1";

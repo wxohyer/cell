@@ -14,10 +14,10 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FrozenModel {
     pub path: PathBuf,
-    pub bytes: Arc<[u8]>,
+    pub bytes: Arc<Vec<u8>>,
     pub diagnostics: Vec<String>,
 }
 #[derive(Clone, Debug)]
@@ -232,18 +232,60 @@ fn load_model(
     let path = path
         .canonicalize()
         .map_err(|error| format!("模型 {}: {error}", path.display()))?;
-    let model = asset_prep::prepare_model(&path, cancelled)?;
+    let model = freeze_model(path, host_cpu_budget(), cancelled)?;
+    load_frozen_model(model, selected_scene, cancelled, choices)
+}
+/// Both Arcs are registered separately, so even a consumer retaining only the
+/// byte snapshot keeps that buffer charged. Vec -> Arc<Vec> moves its buffer.
+fn freeze_model(
+    path: PathBuf,
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Arc<FrozenModel>, String> {
+    let mut reservation = budget
+        .reserve(asset_prep::MANAGED_PHASE_BYTES)
+        .map_err(|e| e.to_string())?;
+    let prepared = asset_prep::prepare_model(&path, cancelled)?;
     check_cancel(cancelled)?;
-    load_frozen_model(
-        Arc::new(FrozenModel {
-            path,
-            bytes: model.bytes.into(),
-            diagnostics: model.diagnostics,
-        }),
-        selected_scene,
-        cancelled,
-        choices,
-    )
+    let bytes = Arc::new(prepared.bytes);
+    let frozen = Arc::new(FrozenModel {
+        path,
+        bytes,
+        diagnostics: prepared.diagnostics,
+    });
+    register_frozen(&frozen, &mut reservation)?;
+    Ok(frozen)
+}
+fn register_frozen(
+    model: &Arc<FrozenModel>,
+    reservation: &mut crate::cpu_budget::CpuReservation,
+) -> Result<(), String> {
+    use std::mem::size_of;
+    let overflow = || "frozen model layout overflow".to_owned();
+    let bytes_layout = size_of::<Vec<u8>>()
+        .checked_add(2 * size_of::<usize>())
+        .and_then(|n| n.checked_add(model.bytes.capacity()))
+        .ok_or_else(overflow)?;
+    let mut metadata = size_of::<FrozenModel>()
+        .checked_add(2 * size_of::<usize>())
+        .and_then(|n| n.checked_add(model.path.capacity()))
+        .and_then(|n| {
+            model
+                .diagnostics
+                .capacity()
+                .checked_mul(size_of::<String>())
+                .and_then(|d| n.checked_add(d))
+        })
+        .ok_or_else(overflow)?;
+    for line in &model.diagnostics {
+        metadata = metadata.checked_add(line.capacity()).ok_or_else(overflow)?;
+    }
+    reservation
+        .bind_arc(&model.bytes, bytes_layout)
+        .map_err(|e| e.to_string())?;
+    reservation
+        .bind_arc(model, metadata)
+        .map_err(|e| e.to_string())
 }
 fn load_frozen_model(
     model: Arc<FrozenModel>,
@@ -417,6 +459,50 @@ fn read_hdr_bytes(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frozen_byte_owner_moves_buffer_and_outlives_container_charge() {
+        use std::mem::size_of;
+        let budget = crate::cpu_budget::CpuBudget::new(8192);
+        let mut reservation = budget.reserve(8192).unwrap();
+        let bytes = vec![7u8; 4096];
+        let buffer = bytes.as_ptr();
+        let frozen = Arc::new(FrozenModel {
+            path: PathBuf::from("source.glb"),
+            bytes: Arc::new(bytes),
+            diagnostics: vec!["preview".into()],
+        });
+        assert_eq!(frozen.bytes.as_ptr(), buffer);
+        register_frozen(&frozen, &mut reservation).unwrap();
+        drop(reservation);
+        let alias = frozen.clone();
+        let byte_consumer = frozen.bytes.clone();
+        let total = budget.stats().unwrap().used;
+        let payload = size_of::<Vec<u8>>() + 2 * size_of::<usize>() + 4096;
+        assert!(total > payload);
+        drop(frozen);
+        assert_eq!(budget.stats().unwrap().used, total);
+        drop(alias);
+        assert_eq!(budget.stats().unwrap().used, payload);
+        assert_eq!(byte_consumer[0], 7);
+        drop(byte_consumer);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn frozen_source_phase_rejects_before_io_and_cancel_refunds() {
+        let path = PathBuf::from("/never-open-this-unavailable-model.glb");
+        let small = crate::cpu_budget::CpuBudget::new(1);
+        let error = freeze_model(path.clone(), &small, &|| false).unwrap_err();
+        assert!(error.contains("预算不足"), "{error}");
+        assert_eq!(small.stats().unwrap().used, 0);
+        let budget = crate::cpu_budget::CpuBudget::new(asset_prep::MANAGED_PHASE_BYTES);
+        let error = freeze_model(path, &budget, &|| true).unwrap_err();
+        assert!(error.contains("cancelled"), "{error}");
+        assert_eq!(budget.stats().unwrap().used, 0);
+        assert_eq!(
+            budget.stats().unwrap().peak,
+            asset_prep::MANAGED_PHASE_BYTES
+        );
+    }
     #[test]
     fn loader_none_omits_original_hdr_and_retains_derived_charge() {
         let mut base = crate::samples::cornell_box();

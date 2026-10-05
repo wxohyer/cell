@@ -123,9 +123,14 @@ GUI与headless加载共用进程内2GiB CPU账本：派生场景先按最终顶�
 释放。取消／失败只退本次临时额度，旧结果仍占用。HDR文件冻结后若增长则拒绝，
 避免Vec隐式扩容。见[本段验证](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/loading-results.json)。
 
-这是已接线阶段的managed layout限额，尚未覆盖原始模型／规范资源／来源元数据、
+这是已接线阶段的managed layout限额，尚未覆盖原始场景／规范资源／来源元数据、
 图像回读／降噪／导出／上传副本。解码库工作集、allocator、stack、GPU与进程RSS
 也不在该计数中；整体Host峰值准入继续实施。
+
+File/Dialog来源预处理增加144MiB阶段额度，覆盖原始／转换GLB的两份64MiB缓冲与
+有界诊断、Host路径metadata。冻结GLB的Arc<Vec>移动原buffer，bytes与容器分别登记，
+单独保留bytes的consumer也继续收费。源日志最多4096行、每行4096字节，追加一条摘要；
+错误只转换有界尾部，不复制完整lossy日志。[来源证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/frozen-results.json)。
 
 无窗口 QA 可加 `--capture-npy DIR`，输出降噪前的线性 RGBA 与 albedo/normal 引导。
 这是标准 NumPy NPY 交换数据，用于固定 seed 的逐元素对照，不是 Cell 作者资源或项目协议。

@@ -251,3 +251,23 @@ wasm lib、格式与文档检查通过；wasm保留11项既有样例dead-code警
 本段不包含新的GUI／视觉验收。原始模型、规范资源与来源元数据、图像回读／降噪／
 导出／上传副本尚未记入，不能据此声明整个Host或RSS在2GiB以内。
 Native三模式／分屏、舞台规范共同派生及上述所有者记账继续实施。
+
+## RT2c 第八段：冻结GLB来源阶段
+
+基线`e17df706`。File/Dialog来源预处理在新数组分配前预留144MiB：源文件与
+输出各≤64MiB，诊断文本总payload≤1MiB，复制期间两份文本并存；路径／key／
+临时文件metadata先限制到1MiB。cache key精确预留，固定metadata文件读取拒绝增长。
+
+冻结GLB改为Host的Arc<Vec<u8>>，移动buffer，避免Vec→Arc<[u8]>整份复制。
+bytes Arc与FrozenModel容器分件登记；容器、Choices／Finished别名或单独bytes
+consumer的释放均遵循真实所有权。原文件仍只读，没有作者格式变化。
+
+12项Native CPU／调用方回归通过，包括2项新冻结所有权／拒绝前IO、3项源读取／
+诊断／错误tail回归、原场景选择／相机／规范证明回归。Native all-targets与两bin
+构建通过；真实Rover Metal四个PNG／NPY文件与上一段逐字节相同。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/frozen-results.json)和
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/frozen-equivalence.json)。Native专用
+代码没有新增wasm范围，本段未重复GUI／浏览器／RSS验收。
+
+规范导入、原始TraceScene、来源元数据及图像所有者仍继续接线。
+Node／解码器内部工作集不计入Host managed layout；没有宣称整体作业峰值已完成。

@@ -110,3 +110,18 @@ filtered forecast数量后通过。这些失败原文均保留在结果中。
 当前接线仅包括派生输入、准备typed／packed输出，以及HDR的Host数组阶段。
 原始模型／规范资源／来源元数据、图像副本尚未接线；解码器内部工作集、
 allocator／stack、GPU与RSS均不属于managed layout计数。
+
+## 冻结GLB来源阶段
+
+基线`e17df706`。[原始结果](frozen-results.json)记录Native来源阶段与所有权回归，
+[固定seed Rover输出](frozen-equivalence.json)四文件逐字节相同。没有新的GUI、
+浏览器或RSS测量；Node、解码器内部工作集及尚未接线的canonical/base/image排除。
+
+两份GLB最多128MiB，诊断输入／行String副本合计≤2MiB，追加槽精确预留。
+源日志最多4096行（追加摘要后最多4097条）、每行4096字节，总文件≤1MiB。
+key与读取数组精确预留；文件增长不触发容量翻倍。错误只转换末尾有界raw slice，
+对1MiB非法UTF8日志及Unicode尾部回归保持最后6000个标量与原规则一致。
+
+只读审查指出成功UTF8转换复用Vec、line总payload不能按每行上限相乘；
+错误lossy字符串可能增长，已改为先截有界尾部。Frozen container与byte Arc
+分别登记；buffer地址保持不变，容器释放后独立byte owner仍保持收费。

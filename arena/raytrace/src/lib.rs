@@ -10,6 +10,7 @@ pub mod capture;
 pub mod catalog;
 pub mod cpu_budget;
 pub mod cpu_prepare;
+mod cpu_resources;
 pub mod cpu_scene;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod denoise;

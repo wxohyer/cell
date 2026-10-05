@@ -271,3 +271,29 @@ consumer的释放均遵循真实所有权。原文件仍只读，没有作者格
 
 规范导入、原始TraceScene、来源元数据及图像所有者仍继续接线。
 Node／解码器内部工作集不计入Host managed layout；没有宣称整体作业峰值已完成。
+
+
+## RT2c 第九段：规范资源输出准入与子件所有权
+
+基线`980aebb4`。生产loader调用预算入口，在规范块复制、resolve正式描述深副本、
+ModelProjection输出、VerifiedPrimitive／DecodedPrimitive及完整mip输出分配之前预留。
+块由Arc<Vec<u8>>移动buffer；proof父对象与geometry／各mip子Arc分别登记，独立consumer
+继续计费。五张FrozenResources BTree的内联K/V采用锁定Rust B=6的保守节点上界，
+并计入所有descriptor／LocalId／String／Vec实际capacity；Model共享别名只登记一次。
+
+新增cell_3d纯布局getter不改变作者格式或decoder证明。模型复制预测包括灯光、stream
+chunks及UV槽；投影按实例展开draw数，预留中间draw／light数组。mip转换允许原Vec槽复用，
+UV与材质的fallible collect按保守容量计数。登记失败／取消保留已登记数据费用，随后由
+账本按真实最后owner回收；不以reservation退款冒充释放已逃逸的Arc。
+
+Native loader八项CPU回归通过，覆盖三个新增canonical预算／容量回归；cell_3d全量
+87项CPU测试通过，另两项原有ignored。Metal冷规范光栅上传另行实际通过。
+Native all-targets／两bin及wasm lib编译通过；wasm保留11条既有dead-code warning。
+固定seed Rover实际Metal PNG／三份NPY与冻结阶段相同，非性能基准。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/owners-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/owners-equivalence.json)。
+
+本段只覆盖上述managed输出。导入JSON／ImportDraft、验证／遍历map、proof指纹JSON
+scratch、SourceViewMetadata、原始TraceScene副本、图像回读／降噪／导出／上传继续实施；
+allocator、stack、Node／解码库工作集、GPU及RSS未计数。没有新增GUI／浏览器视觉验收，
+也没有宣称整个Host峰值完成。

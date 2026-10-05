@@ -110,7 +110,7 @@ MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不�
 | --- | --- |
 | [正式 input](../../render/src/pathtrace/input.rs)、[adapters.rs](src/adapters.rs) | 冻结CPU输入、规范Cell资源与已有导入器适配 |
 | [catalog.rs](src/catalog.rs)、[asset_prep.rs](src/asset_prep.rs)、[loader.rs](src/loader.rs) | 只读目录、缓存转换、可取消CPU加载 |
-| [cpu_budget.rs](src/cpu_budget.rs)、[cpu_scene.rs](src/cpu_scene.rs)、[cpu_prepare.rs](src/cpu_prepare.rs) | Host派生输入／准备结果的分配前准入与所有权记账 |
+| [cpu_budget.rs](src/cpu_budget.rs)、[cpu_scene.rs](src/cpu_scene.rs)、[cpu_prepare.rs](src/cpu_prepare.rs)、[cpu_resources.rs](src/cpu_resources.rs) | Host规范资源／派生输入／准备结果的分配前准入与所有权记账 |
 | [stage.rs](src/stage.rs)、[正式 prepare](../../render/src/pathtrace/prepare.rs) | 临时舞台/灯组、有界BVH与GPU数据准备 |
 | [正式 tracer](../../render/src/pathtrace/tracer.rs)、[job.rs](src/job.rs) | 设备资源、采样、完整帧发布、预算、回读、取消 |
 | [denoise.rs](src/denoise.rs)、[app.rs](src/app.rs) | Native降噪worker、EUI组合与临时参数 |
@@ -186,6 +186,14 @@ cargo run --locked --bin headless -- --glb model.glb --source-scene 0 --camera 1
 
 `cpu_scene`按实际capacity报告Tracing输入布局，并在复制前计算精确请求容量。
 复制包含所有几何属性、纹理、名字、诊断和HDR，逐chunk可取消；替换环境时可跳过
-原HDR复制。它们目前是已验证基础API，生产loader尚未采用，不能据此宣称整个作业
-CPU预算已生效。输入／旧新快照、解码、图像及输出路径后续统一接入；allocator、stack、
-ledger bookkeeping和Node子进程RSS不属于managed layout统计。
+原HDR复制。生产loader已接入派生场景／HDR输出／PreparedScene与冻结来源的准入。
+规范块复制、正式Model／Material／Texture描述副本、投影输出、完整proof／decoded／mip
+也在分配前预留，并分别跟踪共享子件。BTree节点采用锁定Rust实现的保守布局上界，
+String／Vec采用实际capacity；它不把共享child payload重复计入父容器。
+
+尚未覆盖导入器JSON／ImportDraft、验证／投影遍历map、指纹序列化scratch、
+SourceViewMetadata、原始TraceScene深副本与图像／输出数组。allocator、stack、ledger
+bookkeeping、Node／解码库工作集及GPU也不计入；不能宣称整个Host或RSS在2GiB以内。
+
+规范资源准入回归验证独立Model／geometry／mip consumer、旧快照拒绝新分配、取消退款，
+以及64实例／共享灯／四UV容量预测；证据见[规范所有权结果](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/owners-results.json)。

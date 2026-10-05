@@ -1,5 +1,9 @@
 //! Read-only canonical Cell resources and bounded self-contained source adapters.
 use crate::input::*;
+use crate::{
+    cpu_budget::{CpuBudget, CpuReservation},
+    cpu_resources as layout,
+};
 use cell_3d::{asset::*, projection::*};
 use cell_3d_tools::{
     BlobSink, DependencyRequest, ImportControl, ImportError, ImportFuture, ImportOptions,
@@ -23,10 +27,26 @@ impl SourceResolver for NoExternal {
         })
     }
 }
-#[derive(Default)]
 struct MemorySink {
-    blocks: BTreeMap<BlobId, Arc<[u8]>>,
+    blocks: BTreeMap<BlobId, Arc<Vec<u8>>>,
     bytes: usize,
+    budget: Option<CpuBudget>,
+    containers: Option<CpuReservation>,
+}
+impl MemorySink {
+    fn new(budget: Option<&CpuBudget>) -> TraceResult<Self> {
+        Ok(Self {
+            blocks: BTreeMap::new(),
+            bytes: 0,
+            budget: budget.cloned(),
+            containers: budget
+                .map(|b| {
+                    b.reserve(std::mem::size_of::<FrozenResources>() + layout::ARC_HEADER)
+                        .map_err(|e| e.to_string())
+                })
+                .transpose()?,
+        })
+    }
 }
 impl BlobSink for MemorySink {
     fn emit<'a>(&'a mut self, bytes: &'a [u8]) -> ImportFuture<'a, BlobId> {
@@ -40,8 +60,42 @@ impl BlobSink for MemorySink {
                 {
                     return Err(ImportError::Budget("in-memory GLB blocks"));
                 }
+                let mut phase = self
+                    .budget
+                    .as_ref()
+                    .map(|b| {
+                        let payload = layout::add(
+                            bytes.len(),
+                            std::mem::size_of::<Vec<u8>>() + layout::ARC_HEADER,
+                        )?;
+                        let nodes =
+                            layout::inserted_node::<BlobId, Arc<Vec<u8>>>(self.blocks.len())?;
+                        b.reserve(layout::add(payload, nodes)?)
+                            .map_err(|e| e.to_string())
+                    })
+                    .transpose()
+                    .map_err(ImportError::Unsupported)?;
+                let mut copy = Vec::new();
+                copy.try_reserve_exact(bytes.len())
+                    .map_err(|_| ImportError::Budget("frozen block allocation"))?;
+                copy.extend_from_slice(bytes);
+                let copy = Arc::new(copy);
+                if let Some(p) = &mut phase {
+                    p.bind_arc(
+                        &copy,
+                        std::mem::size_of::<Vec<u8>>() + layout::ARC_HEADER + copy.capacity(),
+                    )
+                    .map_err(|e| ImportError::Unsupported(e.to_string()))?;
+                }
                 self.bytes += bytes.len();
-                self.blocks.insert(id, Arc::from(bytes));
+                self.blocks.insert(id, copy);
+                if let Some(p) = phase {
+                    self.containers
+                        .as_mut()
+                        .unwrap()
+                        .merge(p)
+                        .map_err(|e| ImportError::Unsupported(e.to_string()))?;
+                }
             }
             Ok(id)
         })
@@ -51,7 +105,7 @@ impl BlobSink for MemorySink {
 pub struct FrozenResources {
     assets: BTreeMap<AssetId, (AssetRevisionId, AssetData)>,
     models: BTreeMap<AssetId, Arc<Versioned<ModelAsset>>>,
-    blocks: BTreeMap<BlobId, Arc<[u8]>>,
+    blocks: BTreeMap<BlobId, Arc<Vec<u8>>>,
     primitives: BTreeMap<PrimitiveKey, Arc<VerifiedPrimitive>>,
     mips: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
     /// Unique blob and verified decoded allocations; excludes canonical metadata/Arc headers.
@@ -60,6 +114,35 @@ pub struct FrozenResources {
 impl FrozenResources {
     pub fn payload_bytes(&self) -> u64 {
         self.payload_bytes
+    }
+    /// Direct fields and conservative BTree node bounds. Shared Arc payloads
+    /// are registered independently so consumers can retain children alone.
+    fn direct_layout_bytes(&self) -> TraceResult<usize> {
+        let mut n = std::mem::size_of::<Self>() + layout::ARC_HEADER;
+        n = layout::add(
+            n,
+            layout::tree::<AssetId, (AssetRevisionId, AssetData)>(self.assets.len())?,
+        )?;
+        n = layout::add(
+            n,
+            layout::tree::<AssetId, Arc<Versioned<ModelAsset>>>(self.models.len())?,
+        )?;
+        n = layout::add(n, layout::tree::<BlobId, Arc<Vec<u8>>>(self.blocks.len())?)?;
+        n = layout::add(
+            n,
+            layout::tree::<PrimitiveKey, Arc<VerifiedPrimitive>>(self.primitives.len())?,
+        )?;
+        n = layout::add(
+            n,
+            layout::tree::<ResourceVersion, Arc<VerifiedTextureMips>>(self.mips.len())?,
+        )?;
+        for (_, asset) in self.assets.values() {
+            n = layout::add(n, layout::asset_heap(asset)?)?;
+        }
+        for key in self.primitives.keys() {
+            n = layout::add(n, key.primitive.heap_capacity_bytes())?;
+        }
+        Ok(n)
     }
 }
 impl SceneRenderSource for FrozenResources {
@@ -101,13 +184,15 @@ impl SceneRenderSource for FrozenResources {
         }
     }
     fn block(&self, b: &DataBlock) -> Option<&[u8]> {
-        self.blocks.get(&b.blob).map(AsRef::as_ref)
+        self.blocks.get(&b.blob).map(|bytes| bytes.as_slice())
     }
 }
 fn prepare_verified_resources(
     source: &mut FrozenResources,
     model: &Versioned<ModelAsset>,
     projection: &ModelProjection,
+    budget: Option<&CpuBudget>,
+    containers: &mut Option<CpuReservation>,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<()> {
     let mut decoded_bytes = 0u64;
@@ -128,6 +213,20 @@ fn prepare_verified_resources(
                 .primitive_output_bytes(&draw.geometry.primitive)
                 .map_err(|e| e.to_string())?;
             admit(decoded_bytes, bytes)?;
+            let mut phase = budget
+                .map(|b| {
+                    let output =
+                        layout::primitive_output_layout(&model.document, &draw.geometry.primitive)?;
+                    let node = layout::inserted_node::<PrimitiveKey, Arc<VerifiedPrimitive>>(
+                        source.primitives.len(),
+                    )?;
+                    b.reserve(layout::add(
+                        layout::add(output, node)?,
+                        draw.geometry.primitive.as_str().len(),
+                    )?)
+                    .map_err(|e| e.to_string())
+                })
+                .transpose()?;
             let proof = Arc::new(
                 model
                     .document
@@ -135,7 +234,17 @@ fn prepare_verified_resources(
                     .map_err(|e| e.to_string())?,
             );
             decoded_bytes = admit(decoded_bytes, proof.retained_bytes())?;
+            if let Some(p) = &mut phase {
+                layout::register_primitive(&proof, p)?;
+            }
             source.primitives.insert(draw.geometry.clone(), proof);
+            if let Some(p) = phase {
+                containers
+                    .as_mut()
+                    .unwrap()
+                    .merge(p)
+                    .map_err(|e| e.to_string())?;
+            }
         }
         if let Some(reference) = draw.material {
             let version = resolve(source, reference)?;
@@ -155,13 +264,34 @@ fn prepare_verified_resources(
         let texture = source.texture(version).ok_or("missing frozen Texture")?;
         let bytes = texture.mip_output_bytes().map_err(|e| e.to_string())?;
         admit(decoded_bytes, bytes)?;
+        let mut phase = budget
+            .map(|b| {
+                b.reserve(layout::add(
+                    layout::mip_output_peak(texture)?,
+                    layout::inserted_node::<ResourceVersion, Arc<VerifiedTextureMips>>(
+                        source.mips.len(),
+                    )?,
+                )?)
+                .map_err(|e| e.to_string())
+            })
+            .transpose()?;
         let proof = Arc::new(
             texture
                 .decode_verified_mips(bytes, |b| source.block(b))
                 .map_err(|e| e.to_string())?,
         );
         decoded_bytes = admit(decoded_bytes, proof.retained_bytes())?;
+        if let Some(p) = &mut phase {
+            layout::register_mips(&proof, p)?;
+        }
         source.mips.insert(version, proof);
+        if let Some(p) = phase {
+            containers
+                .as_mut()
+                .unwrap()
+                .merge(p)
+                .map_err(|e| e.to_string())?;
+        }
     }
     if cancelled() {
         return Err("canonical preview preparation cancelled".into());
@@ -222,6 +352,24 @@ pub async fn import_preview(
     selected_scene: Option<u32>,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<ImportedPreview> {
+    import_preview_impl(bytes, selected_scene, cancelled, None).await
+}
+/// Accounts immutable canonical output before its allocation. Importer/parser,
+/// validation scratch, source cameras and adapted TraceScene are not yet covered.
+pub async fn import_preview_with_budget(
+    bytes: &[u8],
+    selected_scene: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+    budget: &CpuBudget,
+) -> TraceResult<ImportedPreview> {
+    import_preview_impl(bytes, selected_scene, cancelled, Some(budget)).await
+}
+async fn import_preview_impl(
+    bytes: &[u8],
+    selected_scene: Option<u32>,
+    cancelled: &dyn Fn() -> bool,
+    budget: Option<&CpuBudget>,
+) -> TraceResult<ImportedPreview> {
     if bytes.len() > MAX_INPUT_BYTES || bytes.get(..4) != Some(b"glTF".as_slice()) {
         return Err("expected a self-contained GLB up to 64 MiB".into());
     }
@@ -239,7 +387,7 @@ pub async fn import_preview(
     options.limits.max_objects = 4096;
     options.limits.max_image_dimension = 4096;
     options.limits.max_image_pixels = 4_194_304;
-    let mut sink = MemorySink::default();
+    let mut sink = MemorySink::new(budget)?;
     let mut ids = SystemIdGenerator;
     let draft = cell_3d_tools::import_static_gltf(
         bytes,
@@ -276,6 +424,9 @@ pub async fn import_preview(
             )
         })
         .collect();
+    // Locals drop in reverse declaration order: failed/cancelled imports must
+    // destroy direct container metadata before refunding its reservation.
+    let mut containers = sink.containers;
     let mut source = FrozenResources {
         assets: BTreeMap::new(),
         models: BTreeMap::new(),
@@ -289,6 +440,26 @@ pub async fn import_preview(
         if cancelled() {
             return Err("GLB import cancelled".into());
         }
+        let is_model = matches!(asset.document.data, ResourceDraftData::Model(_));
+        let mut phase = budget
+            .map(|b| {
+                let heap = layout::resolved_heap_upper(&asset.document.data)?;
+                let direct = if is_model {
+                    layout::add(
+                        std::mem::size_of::<Versioned<ModelAsset>>() + layout::ARC_HEADER,
+                        layout::inserted_node::<AssetId, Arc<Versioned<ModelAsset>>>(
+                            source.models.len(),
+                        )?,
+                    )?
+                } else {
+                    layout::inserted_node::<AssetId, (AssetRevisionId, AssetData)>(
+                        source.assets.len(),
+                    )?
+                };
+                b.reserve(layout::add(heap, direct)?)
+                    .map_err(|e| e.to_string())
+            })
+            .transpose()?;
         let bindings = asset
             .bindings
             .iter()
@@ -322,18 +493,33 @@ pub async fn import_preview(
             });
         }
         if let AssetData::Model(model) = doc.data {
-            source.models.insert(
-                id,
-                Arc::new(Versioned {
-                    version: ResourceVersion {
-                        asset: id,
-                        revision,
-                    },
-                    document: model,
-                }),
-            );
+            let model = Arc::new(Versioned {
+                version: ResourceVersion {
+                    asset: id,
+                    revision,
+                },
+                document: model,
+            });
+            if let Some(p) = &mut phase {
+                p.bind_arc(
+                    &model,
+                    layout::add(
+                        std::mem::size_of::<Versioned<ModelAsset>>() + layout::ARC_HEADER,
+                        layout::model_heap(&model.document)?,
+                    )?,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            source.models.insert(id, model);
         } else {
             source.assets.insert(id, (revision, doc.data));
+        }
+        if let Some(p) = phase {
+            containers
+                .as_mut()
+                .unwrap()
+                .merge(p)
+                .map_err(|e| e.to_string())?;
         }
     }
     let version = model_id.ok_or("GLB produced no Model")?;
@@ -348,11 +534,29 @@ pub async fn import_preview(
             "skinned models require explicit frozen-pose geometry; first version is static".into(),
         );
     }
+    let mut projection_phase = budget
+        .map(|b| {
+            b.reserve(layout::projection_output_peak(&model.document)?)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
     let projection = Arc::new(
         project_static_model(&model, ProjectionLimits::default(), cancelled)
             .map_err(|e| e.to_string())?,
     );
-    prepare_verified_resources(&mut source, &model, &projection, cancelled)?;
+    if let Some(p) = &mut projection_phase {
+        p.bind_arc(&projection, layout::projection_layout(&projection)?)
+            .map_err(|e| e.to_string())?;
+    }
+    drop(projection_phase);
+    prepare_verified_resources(
+        &mut source,
+        &model,
+        &projection,
+        budget,
+        &mut containers,
+        cancelled,
+    )?;
     let mut result = trace_from_projection(&model, &projection, &source, cancelled)?;
     result.name = draft.prefab.name;
     for warning in draft.warnings {
@@ -365,14 +569,34 @@ pub async fn import_preview(
             .diagnostics
             .push(format!("{}: {}", loss.feature, loss.description));
     }
+    let resources = Arc::new(source);
+    if let Some(p) = &mut containers {
+        p.bind_arc(&resources, resources.direct_layout_bytes()?)
+            .map_err(|e| e.to_string())?;
+    }
+    drop(containers);
+    let mut preview_phase = budget
+        .map(|b| {
+            b.reserve(std::mem::size_of::<CanonicalPreview>() + layout::ARC_HEADER)
+                .map_err(|e| e.to_string())
+        })
+        .transpose()?;
+    let canonical = Arc::new(CanonicalPreview {
+        resources,
+        model,
+        projection,
+    });
+    if let Some(p) = &mut preview_phase {
+        p.bind_arc(
+            &canonical,
+            std::mem::size_of::<CanonicalPreview>() + layout::ARC_HEADER,
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(ImportedPreview {
         scene: result,
         source: metadata,
-        canonical: Arc::new(CanonicalPreview {
-            resources: Arc::new(source),
-            model,
-            projection,
-        }),
+        canonical,
     })
 }
 

@@ -306,10 +306,11 @@ fn load_frozen_model(
         model.clone(),
         crate::source_camera::scene_choices(&model.bytes, cancelled)?,
     );
-    let imported = pollster::block_on(adapters::import_preview(
+    let imported = pollster::block_on(adapters::import_preview_with_budget(
         &model.bytes,
         selected_scene,
         cancelled,
+        host_cpu_budget(),
     ))?;
     check_cancel(cancelled)?;
     let mut scene = imported.scene;
@@ -638,6 +639,189 @@ mod tests {
                 .diagnostics
                 .iter()
                 .any(|d| d.starts_with("Occlusion texture intentionally omitted"))
+        );
+    }
+    #[test]
+    fn canonical_budget_tracks_independent_model_geometry_and_mip_owners() {
+        use crate::{cpu_budget::CpuBudget, cpu_resources as layout};
+        use render::three_d::SceneRenderSource;
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let imported = pollster::block_on(adapters::import_preview_with_budget(
+            &candidate_with_texture(true).bytes,
+            Some(0),
+            &|| false,
+            &budget,
+        ))
+        .unwrap();
+        let canonical = imported.canonical.clone();
+        let source = canonical.resources();
+        let draw = &canonical.projection().draws[0];
+        let model = source.model_owner(canonical.model().version).unwrap();
+        let model_bytes = std::mem::size_of::<
+            cell_3d::projection::Versioned<cell_3d::asset::ModelAsset>,
+        >() + layout::ARC_HEADER
+            + layout::model_heap(model.model()).unwrap();
+        let proof = source.decoded_primitive(&draw.geometry).unwrap();
+        let decoded = proof.decoded_arc();
+        let decoded_bytes = std::mem::size_of::<cell_3d::asset::DecodedPrimitive>()
+            + layout::ARC_HEADER
+            + crate::cpu_scene::geometry_bytes(&decoded, true, &|| false).unwrap();
+        let material = source
+            .material(source.resolve(&draw.material.unwrap()).unwrap())
+            .unwrap();
+        let mips = source
+            .decoded_mips(source.resolve(&material.textures[0].texture).unwrap())
+            .unwrap();
+        let mip = mips[0].clone();
+        let mip_bytes = std::mem::size_of::<cell_3d::asset::DecodedTextureMip>()
+            + layout::ARC_HEADER
+            + mip.rgba8.capacity();
+        assert!(budget.stats().unwrap().tracked_allocations >= 8);
+        drop(mips);
+        drop(proof);
+        drop(imported);
+        drop(canonical);
+        assert_eq!(
+            budget.stats().unwrap().used,
+            model_bytes + decoded_bytes + mip_bytes
+        );
+        assert_eq!(budget.stats().unwrap().tracked_allocations, 3);
+        drop(model);
+        assert_eq!(budget.stats().unwrap().used, decoded_bytes + mip_bytes);
+        assert_eq!(decoded.positions.len(), 3);
+        assert_eq!(mip.rgba8, [128, 64, 32, 255]);
+        drop(decoded);
+        assert_eq!(budget.stats().unwrap().used, mip_bytes);
+        drop(mip);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn canonical_admission_rejects_with_old_owners_and_refunds_cancelled_import() {
+        use crate::cpu_budget::CpuBudget;
+        let frozen = candidate_with_texture(true);
+        let measure = CpuBudget::new(16 * 1024 * 1024);
+        let measured = pollster::block_on(adapters::import_preview_with_budget(
+            &frozen.bytes,
+            Some(0),
+            &|| false,
+            &measure,
+        ))
+        .unwrap();
+        let peak = measure.stats().unwrap().peak;
+        drop(measured);
+        assert_eq!(measure.stats().unwrap().used, 0);
+        let budget = CpuBudget::new(peak);
+        let old = pollster::block_on(adapters::import_preview_with_budget(
+            &frozen.bytes,
+            Some(0),
+            &|| false,
+            &budget,
+        ))
+        .unwrap();
+        let retained = budget.stats().unwrap().used;
+        assert!(
+            pollster::block_on(adapters::import_preview_with_budget(
+                &frozen.bytes,
+                Some(0),
+                &|| false,
+                &budget
+            ))
+            .is_err()
+        );
+        assert_eq!(budget.stats().unwrap().used, retained);
+        assert_eq!(old.scene.meshes[0].geometry.positions.len(), 3);
+        drop(old);
+        assert_eq!(budget.stats().unwrap().used, 0);
+        let cancelled = || measure.stats().unwrap().tracked_allocations > 0;
+        assert!(
+            pollster::block_on(adapters::import_preview_with_budget(
+                &frozen.bytes,
+                Some(0),
+                &cancelled,
+                &measure
+            ))
+            .is_err()
+        );
+        assert!(measure.stats().unwrap().peak > 0);
+        assert_eq!(measure.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn canonical_layout_forecasts_cover_instancing_lights_and_four_uv_sets() {
+        use crate::cpu_resources as layout;
+        use cell_3d::{asset::*, light::*, projection::*};
+        use render::three_d::SceneRenderSource;
+        let imported = pollster::block_on(adapters::import_preview(
+            &candidate_with_texture(true).bytes,
+            Some(0),
+            &|| false,
+        ))
+        .unwrap();
+        let mut model = imported.canonical.model().clone();
+        let mut node = model
+            .document
+            .nodes
+            .iter()
+            .find(|n| n.mesh.is_some())
+            .unwrap()
+            .clone();
+        node.parent = None;
+        model.document.nodes.clear();
+        model.document.nodes.reserve_exact(128);
+        let mut bindings = Vec::with_capacity(128);
+        for i in 0..64 {
+            let mut id = String::with_capacity(256);
+            id.push_str(&format!("instance-{i}"));
+            node.id = LocalId::new(id).unwrap();
+            node.name = String::with_capacity(512);
+            node.name.push_str("instance");
+            bindings.push(ModelLightBinding {
+                node: node.id.clone(),
+                light: LocalId::new("one-light").unwrap(),
+            });
+            model.document.nodes.push(node.clone());
+        }
+        let mut name = String::with_capacity(512);
+        name.push_str("point");
+        model.document.lighting = Some(ModelLighting {
+            lights: vec![ModelLight {
+                id: LocalId::new("one-light").unwrap(),
+                name,
+                light: PunctualLight::Point {
+                    color_linear: [1.; 3],
+                    intensity_candela: 1.,
+                    range_meters: None,
+                },
+            }],
+            bindings,
+        });
+        let primitive = &mut model.document.meshes[0].primitives[0];
+        primitive.texcoords = vec![primitive.texcoords[0].clone(); 4];
+        let id = primitive.id.clone();
+        let output_upper = layout::primitive_output_layout(&model.document, &id).unwrap();
+        let proof = Arc::new(
+            model
+                .document
+                .decode_verified_primitive(&id, 1024 * 1024, |b| {
+                    imported.canonical.resources().block(b)
+                })
+                .unwrap(),
+        );
+        let budget = crate::cpu_budget::CpuBudget::new(output_upper);
+        let mut phase = budget.reserve(output_upper).unwrap();
+        layout::register_primitive(&proof, &mut phase).unwrap();
+        assert_eq!(proof.texcoords.len(), 4);
+        drop(phase);
+        drop(proof);
+        assert_eq!(budget.stats().unwrap().used, 0);
+        let peak = layout::projection_output_peak(&model.document).unwrap();
+        let projection = project_static_model(&model, Default::default(), &|| false).unwrap();
+        assert_eq!(projection.draws.len(), 64);
+        assert!(layout::projection_layout(&projection).unwrap() <= peak);
+        assert!(
+            layout::model_heap(&model.document).unwrap()
+                >= 128 * std::mem::size_of::<ModelNode>()
+                    + 128 * std::mem::size_of::<ModelLightBinding>()
+                    + 512
         );
     }
     #[test]

@@ -65,6 +65,8 @@ lighting、Spot、skinning 和 typed streams 的完整能力；能力不同不�
 `VerifiedPrimitive` / `VerifiedTextureMips` 只能由规范 decoder 构造不可变证明；不能从数组
 伪造。`validated()` 创建只读借用，并索引每个 Blob role 的全部使用方，逐块验证不跳过
 重复的 typed 用途。借用不能跨作者修改持久复用。块读取和权限由调用方提供。
+`LocalId::heap_capacity_bytes`与`VerifiedTextureMips::direct_layout_bytes`只报告临时布局，
+供Host分别统计直接分配与共享mip子件；不改变身份、证明、序列化或作者协议。
 
 `PrefabImportDraft` 用真实绑定生成当前 Prefab；`ResourceImportDraft` 固定输出当前完整描述。
 `provenance` 定义 SourceMap/ImportReport；`import_record` 定义留存来源与固定 baseline，

@@ -146,9 +146,14 @@ impl VerifiedTextureMips {
     pub fn fingerprint(&self) -> BlobId {
         self.fingerprint
     }
-    pub fn retained_bytes(&self) -> u64 {
+    /// This proof's direct layout, excluding shared decoded mip allocations,
+    /// allocator bookkeeping and the Arc control header.
+    pub fn direct_layout_bytes(&self) -> u64 {
         std::mem::size_of::<Self>() as u64
             + self.decoded.capacity() as u64 * std::mem::size_of::<Arc<DecodedTextureMip>>() as u64
+    }
+    pub fn retained_bytes(&self) -> u64 {
+        self.direct_layout_bytes()
             + self
                 .decoded
                 .iter()
@@ -250,6 +255,35 @@ impl TextureAsset {
 #[cfg(test)]
 mod generated_origin_tests {
     use super::*;
+    #[test]
+    fn direct_layout_keeps_spare_capacity_and_excludes_shared_mips() {
+        let mut text = String::with_capacity(256);
+        text.push_str("node");
+        let id = LocalId::new(text).unwrap();
+        assert_eq!(id.heap_capacity_bytes(), 256);
+        assert_eq!(serde_json::to_string(&id).unwrap(), "\"node\"");
+        let mut decoded = Vec::with_capacity(8);
+        let mut rgba8 = Vec::with_capacity(128);
+        rgba8.extend_from_slice(&[0; 4]);
+        decoded.push(Arc::new(DecodedTextureMip {
+            width: 1,
+            height: 1,
+            rgba8,
+        }));
+        let proof = VerifiedTextureMips {
+            fingerprint: BlobId::for_bytes(b"layout"),
+            decoded,
+        };
+        assert_eq!(
+            proof.direct_layout_bytes(),
+            (std::mem::size_of::<VerifiedTextureMips>()
+                + 8 * std::mem::size_of::<Arc<DecodedTextureMip>>()) as u64
+        );
+        assert_eq!(
+            proof.retained_bytes(),
+            proof.direct_layout_bytes() + std::mem::size_of::<DecodedTextureMip>() as u64 + 128
+        );
+    }
     #[test]
     fn a_model_decoder_seal_cannot_be_used_as_generated_origin_proof() {
         let mesh = crate::parametric::generate_mesh(

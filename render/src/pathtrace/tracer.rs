@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
+    pub sampling: cell_3d::render_recipe::RecipeSampling,
     pub shadow_catcher: Option<cell_3d::render_recipe::ShadowCatcher>,
     pub grounded_background: Option<cell_3d::render_recipe::GroundedBackground>,
     pub seed: u32,
@@ -35,6 +36,7 @@ pub struct TraceSettings {
 impl Default for TraceSettings {
     fn default() -> Self {
         Self {
+            sampling: cell_3d::render_recipe::RecipeSampling::CounterHash,
             seed: 1,
             shadow_catcher: None,
             grounded_background: None,
@@ -520,6 +522,7 @@ struct TraceUniform {
     grounded_center: [f32; 4],
     catcher: [f32; 4],
     light_power: [f32; 4],
+    sampling: [u32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -1566,6 +1569,15 @@ impl PathTracer {
                 self.scene.light_power[1],
                 settings.environment_intensity,
                 0.,
+            ],
+            sampling: [
+                match settings.sampling {
+                    cell_3d::render_recipe::RecipeSampling::CounterHash => 0,
+                    cell_3d::render_recipe::RecipeSampling::Sobol4 => 1,
+                },
+                0,
+                0,
+                0,
             ],
             catcher: settings
                 .shadow_catcher

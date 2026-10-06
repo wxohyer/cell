@@ -18,7 +18,7 @@ const HARNESS: &str = r#"
     var pair_error=0.0;var area_error=0.0;var max_radiance=0.0;
     let probability=environment_probability();let light=load_light(0u);
     for(var i=0u;i<p.image.x;i++) {
-        let sample=sample_light(p.origin.xyz,&rng);var paired=0.0;
+        let sample=sample_light(p.origin.xyz,vec4<f32>(random(&rng),random(&rng),random(&rng),random(&rng)));var paired=0.0;
         if sample.distance>FAR*0.5 {
             env_count+=1.0;
             paired=probability*environment_pdf(sample.direction);
@@ -186,8 +186,8 @@ impl Harness {
         back: bool,
         seed: u32,
     ) -> Vec<[f32; 4]> {
-        // Fifteen actual vec4 ABI blocks; no synthetic record/material/texel table.
-        let mut parameters = [[0u32; 4]; 15];
+        // Sixteen actual vec4 ABI blocks; no synthetic record/material/texel table.
+        let mut parameters = [[0u32; 4]; 16];
         parameters[0] = [0., 0., if back { -2f32 } else { 2f32 }, 0.].map(f32::to_bits);
         parameters[4] = [SAMPLES, 0, 0, 0];
         parameters[6] = [
@@ -217,7 +217,7 @@ impl Harness {
         parameters[9] = [0, prefix, SEEDS, seed];
         parameters[10] = scene.record_offsets;
         parameters[14] = [scene.light_power[0], scene.light_power[1], scale, 0.].map(f32::to_bits);
-        assert_eq!(std::mem::size_of_val(&parameters), 240);
+        assert_eq!(std::mem::size_of_val(&parameters), 256);
         let make = |label, contents: &[u8], usage| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {

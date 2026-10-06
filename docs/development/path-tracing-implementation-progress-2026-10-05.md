@@ -573,3 +573,18 @@ Raw默认64SPP，SDK可用只启用派生处理，保持Raw与目标SPP。
 GUI实际导出Cornell768²64SPP raw和冻结配方，CLI回放PNG与重导出JSON逐字节相同。
 单次启动／UI操作耗时不代表p95；2.5GiB物理footprint未完整归属，512MiB布局不是RSS上限。
 本段关闭上述Mac故障，不能替代完整Native/Web门禁；RT3采样／输出及RT4–RT9继续。
+
+## RT3g 第二十五段：固定地址与渐进低差异档案
+
+基线`8c563cdf`。pixel XY／sample index／seed、固定每bounce16维；相机、选光、BSDF与
+roulette地址不随分支改变。六个独立用途域，alpha始终counter并追加候选身份。
+counter与四维shuffled／scrambled Sobol共用GUI／CLI／严格必填版本，目标SPP增加保留前缀。
+512字节shader方向数、Parameters256字节；仍Compact4，无每像素样本表，原预算未提高。
+
+[数值与真实Native证据](evidence/pathtrace-rt3g-2026-10-06/README.md)：262084地址GPU整数对照、
+幂次prefix网格、Job暂停／tile／receiver／16→64逐bit一致，以及320个解析白炉／Blend运行通过。
+150次三算法Raw对照：Sobol相对counter的Rover16／64／256方差-24%／-35%／-48%，
+Cornell64／256约-22%／-32%，16SPP+14.5%退化保留，默认counter不变。
+Cornell256均值差约2.8SEM，有限样本不作无偏结论；解析正入射测量另报告边界。
+Native实际切换、导出Rover256²64SPP Sobol，CLI PNG／配方重导出逐字节相同，旧快照无输出拒绝。
+参数／CPU／Metal／Native／feature-off／wasm与原始错误分列，输出与RT4–RT9继续。

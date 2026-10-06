@@ -327,6 +327,7 @@ impl RaytraceApp {
         );
     }
     fn sync_view_controls(&mut self) {
+        self.select("sampling", None, self.settings.sampling.key());
         self.select("resolution", None, &self.resolution.to_string());
         self.select("texture-quality", None, &self.texture_edge.to_string());
         self.select("stage", None, self.stage.stage.key());
@@ -1189,6 +1190,7 @@ impl RaytraceApp {
             "lighting",
             "background",
             "samples",
+            "sampling",
             "resolution",
             "texture-quality",
             "frame-budget",
@@ -1358,6 +1360,14 @@ impl RaytraceApp {
                     self.target_spp = v.parse().unwrap_or(64);
                     if let Some(j) = &mut self.job {
                         j.target_spp = self.target_spp;
+                    }
+                }
+                Some("sampling") => {
+                    if let Some(sampling) = cell_3d::render_recipe::RecipeSampling::from_key(&v) {
+                        if sampling != self.settings.sampling {
+                            self.settings.sampling = sampling;
+                            self.reset_job();
+                        }
                     }
                 }
                 Some("texture-quality") => {
@@ -1800,6 +1810,62 @@ impl Drop for RaytraceApp {
 #[cfg(test)]
 mod denoise_controls_tests {
     use super::*;
+    #[test]
+    fn sampling_selection_changes_only_trace_profile_and_retires_derived_state() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            false,
+        );
+        let before = app.settings;
+        let camera = app.camera;
+        let source_generation = app.generation;
+        let derived_revision = app.denoise_options_revision;
+        app.adjust(
+            &UiAction::new(
+                app.ui.output().id("sampling").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                index: 1,
+                key: Some(UiSelectionKey::Text(
+                    cell_3d::render_recipe::RecipeSampling::Sobol4.key().into(),
+                )),
+            }),
+        );
+        assert_eq!(
+            app.settings,
+            TraceSettings {
+                sampling: cell_3d::render_recipe::RecipeSampling::Sobol4,
+                ..before
+            }
+        );
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.generation, source_generation);
+        assert!(app.denoise_options_revision > derived_revision);
+        let revision = app.denoise_options_revision;
+        app.adjust(
+            &UiAction::new(
+                app.ui.output().id("sampling").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                index: 1,
+                key: Some(UiSelectionKey::Text("unknown-profile".into())),
+            }),
+        );
+        assert_eq!(
+            app.settings.sampling,
+            cell_3d::render_recipe::RecipeSampling::Sobol4
+        );
+        assert_eq!(app.denoise_options_revision, revision);
+    }
     #[test]
     fn auxiliary_prefilter_action_retires_work_without_changing_trace_or_camera() {
         let mut app = RaytraceApp::with_catalog(

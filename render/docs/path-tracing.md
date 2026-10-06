@@ -83,6 +83,26 @@ NEE、续射的环境和发光命中使用同一个类别概率。有效 HDR 乘
 Parameters 现在为 15 个 vec4（240 字节），仍使用四个 storage binding；没有增加纹理或整图数组。
 功率临时数组复用既有 `lights × f64` 布局预算；Prepared／Renderer 档案随算法更新。
 
+## 固定采样地址
+
+采样键为 pixel XY、该像素当前 sample index、用户 seed；不包含目标 SPP、epoch、tile、
+窗口宽度或墙钟。相机维度0–1，第b次反弹从8+16b开始：0–3选光、4–6 BSDF、8 roulette，
+其它维度保留。解析点光、面光和环境的不同分支不再改变之后的随机量。
+
+`counter-hash-v1` 是固定地址的独立随机对照；`sobol4-shuffled-scrambled-v1` 使用四维组，
+同组先对 index 做 nested shuffle，再分别 scramble四个值。组seed不含sample index，
+不使用依赖最终SPP的排列，因此提高目标继续原前缀；任意SPP仍可停止，不强制凑幂次。
+32×vec4方向数共512字节shader常量，不增加每像素／每样本表；Parameters16×vec4=256字节，
+上传按实际size收费，仍为Compact4。明确profile进入TraceSettings、GUI、CLI与严格快照。
+
+primary／NEE shadow／continuation alpha、receiver及其shadow使用独立地址域；alpha保持
+counter hash并追加候选instance／triangle身份，不依赖可变消费数。域分离不证明统计独立；
+32位hash可能相关或碰撞。输出用整数高24位，严格在[0,1)。
+
+数学构造见[Burley 2020](https://jcgt.org/published/0009/04/01/paper.pdf)；实现自行用WGSL编写，
+方向数核对作者补充资料。hash-based scramble的伪随机性、四维组间相关和有限SPP误差仍需实测；
+不直接套用理想随机Owen的无偏／收敛保证。默认保持counter对照，不以数学名称宣称通用画质收益。
+
 ## OIDN、档案与工作准入
 
 Native 可选 `pathtrace-denoise-oidn` 开启 OidnBackend／线程内 OidnWorker。Host 显式给出库路径，

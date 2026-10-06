@@ -10,6 +10,11 @@ Native 目录发现与下载环境缓存检查在独立后台执行，取消／�
 实际启动、三模式视口及 GUI→CLI 配方回放证据见
 [Native 补验收](../../docs/development/evidence/pathtrace-native-startup-2026-10-06/README.md)。
 
+输出页可选“独立随机”与“低差异 · Sobol”；档案改变重置采样，增加目标SPP继续同一前缀。
+CLI用`--sampling counter-hash-v1|sobol4-shuffled-scrambled-v1`，严格配方保存明确版本且不允许覆盖。
+默认保留独立随机，低SPP与不同场景收益／退化见
+[采样证据](../../docs/development/evidence/pathtrace-rt3g-2026-10-06/README.md)。
+
 - [设计](design.md) · [上游源码参考](source-analysis.md)
 - [工作台交互原型](../../design/products/raytrace-workbench/README.md) · [升级实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
 - [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)

@@ -321,6 +321,13 @@
                         <Option value="1048576" label="1,048,576 · 吞吐优先" />
                       </Select>
                     </HBox>
+                    <HBox class="parameter-row">
+                      <Label class="field-label" text="采样方式" />
+                      <Select id="sampling" class="field-select" value="counter-hash-v1">
+                        <Option value="counter-hash-v1" label="独立随机" />
+                        <Option value="sobol4-shuffled-scrambled-v1" label="低差异 · Sobol" />
+                      </Select>
+                    </HBox>
                     <Checkbox id="denoise" class="field-checkbox" text="OIDN 降噪 · 停止操作后" checked="true" />
                     <Checkbox id="denoise-prefilter" class="field-checkbox" text="预滤波辅助图 · 增加耗时" checked="false" />
                     <HBox class="parameter-row">

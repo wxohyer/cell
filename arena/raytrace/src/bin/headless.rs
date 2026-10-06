@@ -32,6 +32,7 @@ async fn run() -> anyhow::Result<()> {
   --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
   --texture-edge 512|1024|2048|0  Derived GLB texture quality; 0 preserves original
   --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
+  --sampling counter-hash-v1|sobol4-shuffled-scrambled-v1  Progressive fixed-address profile
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
@@ -54,6 +55,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                 "--spp",
                 "--tile",
                 "--seed",
+                "--sampling",
                 "--bounces",
                 "--exposure",
                 "--debug",
@@ -242,6 +244,14 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         .map_err(anyhow::Error::msg)?
         .unwrap_or(raytrace::tracer::TraceSettings {
             seed,
+            sampling: options
+                .get("--sampling")
+                .map(|v| {
+                    cell_3d::render_recipe::RecipeSampling::from_key(v)
+                        .ok_or_else(|| anyhow::anyhow!("Unknown sampling profile: {v}"))
+                })
+                .transpose()?
+                .unwrap_or(cell_3d::render_recipe::RecipeSampling::CounterHash),
             max_bounces: bounces,
             diffuse_bounces: bounces,
             glossy_bounces: bounces,

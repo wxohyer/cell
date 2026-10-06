@@ -14,6 +14,7 @@ struct Parameters {
     image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,
     environment:vec4<f32>, state:vec4<u32>, record_offsets:vec4<u32>,
     grounded_dome:vec4<f32>, grounded_center:vec4<f32>, catcher:vec4<f32>, light_power:vec4<f32>,
+    sampling:vec4<u32>,
 }
 @group(0) @binding(0) var<uniform> p:Parameters;
 @group(0) @binding(1) var<storage,read> triangles:array<Triangle>;
@@ -97,6 +98,8 @@ struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:
 struct PathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
 
 fn hash(v:u32)->u32 { var x=v; x^=x>>16u; x*=0x7feb352du; x^=x>>15u; x*=0x846ca68bu; return x^(x>>16u); }
+// Independent MC regression harnesses use this helper. trace_main uses fixed
+// SampleKey addresses exclusively; no path decision consumes this mutable stream.
 fn random(state:ptr<function,u32>)->f32 { *state=hash(*state+0x9e3779b9u); return f32(*state>>8u)*(1.0/16777216.0); }
 fn luminance(c:vec3<f32>)->f32 { return dot(c,vec3<f32>(0.2126,0.7152,0.0722)); }
 fn safe_normalize(v:vec3<f32>)->vec3<f32> {
@@ -378,14 +381,14 @@ fn environment_probability()->f32 {
     let competitor=p.light_power.y/max(p.light_power.z,1e-30);
     return clamp(p.light_power.x/max(p.light_power.x+competitor,1e-30),0.02,0.98);
 }
-fn sample_environment(rng:ptr<function,u32>)->LightSample {
-    let value=random(rng);var lo=0u;var hi=p.env.y*p.env.z;
+fn sample_environment(u:vec3<f32>)->LightSample {
+    let value=u.x;var lo=0u;var hi=p.env.y*p.env.z;
     loop {if lo>=hi {break;}let mid=lo+(hi-lo)/2u;if texels[p.env.x+mid].w<=value {lo=mid+1u;}else{hi=mid;}}
     let index=min(lo,p.env.y*p.env.z-1u);let x=index%p.env.y;let y=index/p.env.y;
-    let phi=2.0*PI*((f32(x)+random(rng))/f32(p.env.y)-0.5);
+    let phi=2.0*PI*((f32(x)+u.y)/f32(p.env.y)-0.5);
     let cap_row=min(y,p.env.z-1u-y);let step=PI/f32(p.env.z);
     let a=sin(0.5*f32(cap_row)*step);
-    let q=2.0*a*a+random(rng)*2.0*sin((f32(cap_row)+0.5)*step)*sin(0.5*step);
+    let q=2.0*a*a+u.z*2.0*sin((f32(cap_row)+0.5)*step)*sin(0.5*step);
     // Store the small 1-cos(theta) complement; y itself may round to +/-1 in f32.
     let cos_theta=select(1.0-q,q-1.0,y>=(p.env.z+1u)/2u);
     let sin_theta=sqrt(max(0.0,q*(2.0-q)));
@@ -396,9 +399,9 @@ fn light_probability(index:u32)->f32 {
     var before=0.0;if index>0u {before=bitcast<f32>(load_light(index-1u).header.w);}
     return max(0.0,bitcast<f32>(load_light(index).header.w)-before)*(1.0-environment_probability());
 }
-fn sample_light(position:vec3<f32>,rng:ptr<function,u32>)->LightSample {
-    if random(rng)<environment_probability() {return sample_environment(rng);}
-    let value=random(rng);var lo=0u;var hi=p.misc.z;
+fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
+    if u.x<environment_probability() {return sample_environment(u.yzw);}
+    let value=u.y;var lo=0u;var hi=p.misc.z;
     loop {if lo>=hi {break;}let mid=lo+(hi-lo)/2u;if bitcast<f32>(load_light(mid).header.w)<=value {lo=mid+1u;}else{hi=mid;}}
     let index=min(lo,p.misc.z-1u);let light=load_light(index);let choose_pdf=light_probability(index);
     if light.header.x==1u {return LightSample(-safe_normalize(light.p1.xyz),light.emission.xyz,FAR,choose_pdf,1u);}
@@ -409,9 +412,9 @@ fn sample_light(position:vec3<f32>,rng:ptr<function,u32>)->LightSample {
         return LightSample(direction,light.emission.xyz*attenuation,distance,choose_pdf,1u);
     }
     var light_position:vec3<f32>;var emission=light.emission.xyz;var normal:vec3<f32>;var double_sided=false;
-    if light.header.x==3u {light_position=light.p0.xyz+light.p1.xyz*random(rng)+light.p2.xyz*random(rng);normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));}
+    if light.header.x==3u {light_position=light.p0.xyz+light.p1.xyz*u.z+light.p2.xyz*u.w;normal=safe_normalize(cross(light.p1.xyz,light.p2.xyz));}
     else {
-        let root=sqrt(random(rng));let bary=vec2<f32>(1.0-root,random(rng)*root);
+        let root=sqrt(u.z);let bary=vec2<f32>(1.0-root,u.w*root);
         light_position=light.p0.xyz*(1.0-bary.x-bary.y)+light.p1.xyz*bary.x+light.p2.xyz*bary.y;
         let tri=triangles[light.header.z];let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
         normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
@@ -469,7 +472,7 @@ fn primary_maximum(direction:vec3<f32>)->f32 {
     if p.up.w==0.0 {return FAR;}
     return min(FAR,(p.up.w-p.right.w)/max(dot(direction,p.forward.xyz),1e-20));
 }
-fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
+fn integrate(initial:Ray,key:SampleKey)->PathSample {
     var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;var previous_delta=false;
     var diffuse_depth=0u;var glossy_depth=0u;
     var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
@@ -500,40 +503,41 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
         let allow_diffuse=diffuse_depth<p.settings.z;let allow_glossy=glossy_depth<p.settings.w;
         if !allow_diffuse && !allow_glossy {break;}
         let bsdf_state=prepare_bsdf(s,wo,allow_diffuse,allow_glossy);
-        let direct=sample_light(s.position,rng);
+        let group=2u+4u*depth;
+        let direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));
         if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
             let b=evaluate_prepared_bsdf(s,bsdf_state,wo,direct.direction,allow_diffuse,allow_glossy);
             if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
                 let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,hash(*rng^hash(depth)^0xa511e9b3u));
+                let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
                 let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
                 if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
             }
         }
         if depth+1u>=p.settings.y {break;}
-        let lobe=random(rng);let u=vec2<f32>(random(rng),random(rng));
+        let bsdf_sample=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);
+        let lobe=bsdf_sample.x;let u=bsdf_sample.yz;
         let b=sample_prepared_bsdf(s,bsdf_state,wo,allow_diffuse,allow_glossy,lobe,u);let wi=b.direction;
         if b.pdf<=0.0 {break;}
         if b.glossy {glossy_depth++;} else {diffuse_depth++;}
         throughput*=b.weight;previous_pdf=b.pdf;previous_delta=b.delta;
         if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return PathSample(vec4<f32>(-1.0),albedo,normal);}
-        if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if random(rng)>=probability {break;}throughput/=probability;}
+        if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if sample_1d(key,SAMPLE_BEAUTY,(group+2u)*4u,p.sampling.x)>=probability {break;}throughput/=probability;}
         let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-        ray=point_ray(s.position+s.geometric*epsilon,safe_normalize(wi),hash(*rng^hash(depth)^0x63d83595u));
+        ray=point_ray(s.position+s.geometric*epsilon,safe_normalize(wi),sample_seed(key,SAMPLE_CONTINUATION_ALPHA,depth));
     }
     return PathSample(vec4<f32>(radiance,1.0),albedo,normal);
 }
 // A directly illuminated neutral receiver: two irradiance estimators and coverage.
 // Single light sampling has no BSDF counterpart, so its MIS weight is exactly one.
 // The independent domain never advances beauty RNG or changes Blend coverage.
-fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
+fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     if p.catcher.y==0.0 || ray.direction.y>=-1e-12 || ray.origin.y<p.catcher.x {return vec4<f32>(0.0);}
     let distance=(p.catcher.x-ray.origin.y)/ray.direction.y;
     if distance<=0.0 || distance>=primary_maximum(ray.direction) {return vec4<f32>(0.0);}
     let position=ray.origin+distance*ray.direction;
     if any((bitcast<vec3<u32>>(position)&vec3<u32>(0x7f800000u))==vec3<u32>(0x7f800000u)) {return vec4<f32>(0.0,0.0,0.0,1.0);}
-    var rng=hash(seed^0xfbc7a163u);
-    let direct=sample_light(position,&rng);
+    let direct=sample_light(position,sample_group(key,SAMPLE_RECEIVER,0u,p.sampling.x));
     var result=vec4<f32>(0.0,0.0,1.0,0.0);
     if (bitcast<u32>(direct.pdf)&0x7f800000u)==0x7f800000u || direct.pdf<0.0
         || any((bitcast<vec3<u32>>(direct.direction)&vec3<u32>(0x7f800000u))==vec3<u32>(0x7f800000u)) {return vec4<f32>(0.0,0.0,0.0,1.0);}
@@ -541,7 +545,7 @@ fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
     let weight=luminance(direct.radiance)*direct.direction.y/(PI*direct.pdf);
     if !(weight>=0.0 && weight<1e25) {return vec4<f32>(0.0,0.0,0.0,1.0);}
     let epsilon=max(p.environment.w,max(max(abs(position.x),abs(position.y)),abs(position.z))*2e-6);
-    let shadow=point_ray(position+vec3<f32>(0.0,epsilon,0.0),direct.direction,hash(rng^0xb5297a4du));
+    let shadow=point_ray(position+vec3<f32>(0.0,epsilon,0.0),direct.direction,sample_seed(key,SAMPLE_RECEIVER_SHADOW,0u));
     result.x=weight;
     if shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {result.y=weight;}
     return result;
@@ -552,13 +556,15 @@ fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
     var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
     if pixel.count.x>=16777216u {return;}
-    var rng=hash(index^hash(pixel.count.x)^hash(p.settings.x));
-    let xy=vec2<f32>(f32(index%p.image.x)+random(&rng),f32(index/p.image.x)+random(&rng));
+    let pixel_xy=vec2<u32>(index%p.image.x,index/p.image.x);
+    let key=SampleKey(pixel_xy,pixel.count.x,p.settings.x);
+    let jitter=sample_group(key,SAMPLE_BEAUTY,0u,p.sampling.x).xy;
+    let xy=vec2<f32>(pixel_xy)+jitter;
     let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
-    // Derive coverage seeds without consuming the opaque path's sampling sequence.
-    let ray=primary_ray(screen,hash(rng^0x9e3779b9u));let direction=ray.direction;var value:vec4<f32>;
+    // Candidate coverage uses an independent counter domain; it never consumes beauty dimensions.
+    let ray=primary_ray(screen,sample_seed(key,SAMPLE_PRIMARY_ALPHA,0u));let direction=ray.direction;var value:vec4<f32>;
     var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
-    if p.state.z==0u {let sample=integrate(ray,&rng);value=sample.value;albedo=sample.albedo;normal=sample.normal;}
+    if p.state.z==0u {let sample=integrate(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;}
     else {
         let hit=trace_scene(ray,primary_maximum(ray.direction),false);value=vec4<f32>(0.0,0.0,0.0,1.0);
         if hit.kind!=0u {
@@ -573,7 +579,7 @@ fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
         && all(abs(normal.xyz)<=vec3<f32>(1.000001)) {
         pixel.sum+=value;pixel.albedo+=albedo;pixel.normal+=normal;
         if p.state.z==0u && value.w==0.0 && p.catcher.y!=0.0 {
-            let receiver=receiver_statistics(ray,ray.alpha_seed);
+            let receiver=receiver_statistics(ray,key);
             pixel.catcher+=vec4<f32>(receiver.xyz,0.0);
             if receiver.w!=0.0 {
                 pixel.count.z=min(pixel.count.z+1u,255u);

@@ -12,6 +12,7 @@ pub mod tracer;
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),
     include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl")
 );
 

@@ -29,7 +29,7 @@ use std::{
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub const RENDERER_PROFILE: &str =
-    "cell-pathtrace-ggx-ms-power-lighting-primary-mips-float-guides-compact4-v1";
+    "cell-pathtrace-ggx-ms-power-fixed-sampling-primary-mips-float-guides-compact4-v1";
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
 /// payloads have independent owners; neither is charged to this phase.
@@ -928,6 +928,7 @@ pub fn trace_settings_at(
 pub fn trace_settings(parameters: &RenderRecipeParameters) -> TraceSettings {
     let t = &parameters.trace;
     TraceSettings {
+        sampling: t.sampling,
         grounded_background: t.grounded_background,
         shadow_catcher: t.shadow_catcher,
         seed: t.seed,
@@ -1019,6 +1020,7 @@ pub fn parameters(
             far: camera.far,
         },
         trace: RecipeTrace {
+            sampling: settings.sampling,
             grounded_background: settings.grounded_background,
             shadow_catcher: settings.shadow_catcher,
             seed: settings.seed,

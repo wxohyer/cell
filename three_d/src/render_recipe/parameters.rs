@@ -91,9 +91,36 @@ pub enum RecipeDenoise {
     Oidn,
     OidnPrefiltered,
 }
+/// Versioned progressive sampling. Changing targets never reorders the prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecipeSampling {
+    #[serde(rename = "counter-hash-v1")]
+    CounterHash,
+    #[serde(rename = "sobol4-shuffled-scrambled-v1")]
+    Sobol4,
+}
+impl RecipeSampling {
+    pub const ALL: &'static [Self] = &[Self::CounterHash, Self::Sobol4];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::CounterHash => "counter-hash-v1",
+            Self::Sobol4 => "sobol4-shuffled-scrambled-v1",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CounterHash => "独立随机",
+            Self::Sobol4 => "低差异 · Sobol",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|v| v.key() == key)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeTrace {
+    pub sampling: RecipeSampling,
     #[serde(deserialize_with = "required_optional")]
     pub shadow_catcher: Option<ShadowCatcher>,
     #[serde(deserialize_with = "required_optional")]
@@ -262,6 +289,7 @@ mod tests {
                 far: Some(100.),
             },
             trace: RecipeTrace {
+                sampling: RecipeSampling::CounterHash,
                 shadow_catcher: None,
                 grounded_background: Some(GroundedBackground {
                     capture_height: 3.1,
@@ -297,6 +325,23 @@ mod tests {
                 metallic: 0.2,
                 roughness: 0.7,
             }],
+        }
+    }
+    #[test]
+    fn versioned_sampling_roundtrips_and_rejects_missing_or_unknown_profiles() {
+        for sampling in RecipeSampling::ALL {
+            let mut p = parameters();
+            p.trace.sampling = *sampling;
+            p.validate().unwrap();
+            let bytes = serde_json::to_vec(&p).unwrap();
+            let decoded: RenderRecipeParameters = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(decoded, p);
+            let mut json = serde_json::to_value(&p).unwrap();
+            json["trace"]["sampling"] = serde_json::json!("unknown-sampling-profile");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
+            let mut json = serde_json::to_value(&p).unwrap();
+            json["trace"].as_object_mut().unwrap().remove("sampling");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
         }
     }
     #[test]

@@ -63,6 +63,13 @@ pub struct TraceTile {
     pub count: u32,
 }
 
+/// Host-owned output view and its display attachment layout. Resolving only borrows the target.
+pub struct TraceResolveTarget<'a> {
+    pub view: &'a wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
+    pub size: (u32, u32),
+}
+
 #[derive(Clone, Debug)]
 pub struct TraceImage {
     pub width: u32,
@@ -390,7 +397,7 @@ impl ReadbackTicket {
                 None
             };
             let mut invalid_samples = 0;
-            for bytes in view.chunks_exact(std::mem::size_of::<Pixel>()) {
+            for bytes in view.as_chunks::<{ std::mem::size_of::<Pixel>() }>().0 {
                 let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
                 let count = if p.count[1] == self.epoch {
                     p.count[0]
@@ -658,7 +665,7 @@ impl PathTracer {
             .checked_mul(height as u64)
             .and_then(|v| v.checked_mul(std::mem::size_of::<Pixel>() as u64))
             .ok_or("Image size overflow")?;
-        if pixel_bytes > limits.max_storage_buffer_binding_size as u64 {
+        if pixel_bytes > limits.max_storage_buffer_binding_size {
             return Err(
                 "Accumulation exceeds device storage binding limit; reduce resolution".into(),
             );
@@ -678,8 +685,7 @@ impl PathTracer {
         for i in 0..3 {
             let bytes = scene_bytes(&scene, i);
             let size = bytes.len().max([288, 16, 16][i]) as u64;
-            if size > limits.max_storage_buffer_binding_size as u64 || size > limits.max_buffer_size
-            {
+            if size > limits.max_storage_buffer_binding_size || size > limits.max_buffer_size {
                 return Err(format!("Scene buffer {i} exceeds device limits"));
             }
             upload_total += bytes.len() as u64;
@@ -828,7 +834,7 @@ impl PathTracer {
                 .domain
                 .device()
                 .limits()
-                .max_storage_buffer_binding_size as u64
+                .max_storage_buffer_binding_size
         {
             return Err(
                 "Accumulation exceeds device storage binding limit; reduce resolution".into(),
@@ -1682,9 +1688,7 @@ impl PathTracer {
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-        output_size: (u32, u32),
+        target: TraceResolveTarget<'_>,
         exposure: f32,
     ) -> Result<(), String> {
         self.encode_resolve_profile(
@@ -1692,8 +1696,6 @@ impl PathTracer {
             pins,
             budget,
             target,
-            format,
-            output_size,
             exposure,
             RecipeDisplayProfile::default(),
         )
@@ -1704,12 +1706,15 @@ impl PathTracer {
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-        output_size: (u32, u32),
+        target: TraceResolveTarget<'_>,
         exposure: f32,
         profile: RecipeDisplayProfile,
     ) -> Result<(), String> {
+        let TraceResolveTarget {
+            view: target,
+            format,
+            size: output_size,
+        } = target;
         let gain = crate::display::exposure_gain(exposure)?;
         if output_size.0 == 0 || output_size.1 == 0 {
             return Err("Display target dimensions must be nonzero".into());

@@ -115,10 +115,15 @@ fn point(rows:array<vec4<f32>,3>,v:vec3<f32>)->vec3<f32> { let q=vec4<f32>(v,1.0
 fn vector(rows:array<vec4<f32>,3>,v:vec3<f32>)->vec3<f32> { return vec3<f32>(dot(rows[0].xyz,v),dot(rows[1].xyz,v),dot(rows[2].xyz,v)); }
 fn miss(distance:f32)->Hit { return Hit(distance,vec2<f32>(0.0),0u,0u,NONE,0u); }
 fn power_heuristic(a:f32,b:f32)->f32 { let maximum=max(a,b); if maximum<=0.0 { return 0.0; } let x=a/maximum; let y=b/maximum; return x*x/(x*x+y*y); }
+fn interpolate_uv(a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,w:vec3<f32>)->vec4<f32> {
+    // Retain the weighted form for small varying endpoints, but preserve their
+    // convex range: constant UVs must stay exact even when the weights round.
+    return clamp(a*w.x+b*w.y+c*w.z,min(a,min(b,c)),max(a,max(b,c)));
+}
 fn uv_of(t:Triangle,bary:vec2<f32>,uv_set:u32)->vec2<f32> {
     let w=vec3<f32>(1.0-bary.x-bary.y,bary.x,bary.y);
-    if uv_set<2u { let q=t.uv01[0]*w.x+t.uv01[1]*w.y+t.uv01[2]*w.z; if uv_set==0u {return q.xy;} return q.zw; }
-    let q=t.uv23[0]*w.x+t.uv23[1]*w.y+t.uv23[2]*w.z; if uv_set==2u {return q.xy;} return q.zw;
+    if uv_set<2u { let q=interpolate_uv(t.uv01[0],t.uv01[1],t.uv01[2],w); if uv_set==0u {return q.xy;} return q.zw; }
+    let q=interpolate_uv(t.uv23[0],t.uv23[1],t.uv23[2],w); if uv_set==2u {return q.xy;} return q.zw;
 }
 fn uv_derivative(t:Triangle,d:vec2<f32>,uv_set:u32)->vec2<f32> {
     let base=uv_of(t,vec2<f32>(0.0),uv_set);

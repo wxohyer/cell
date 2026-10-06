@@ -188,9 +188,11 @@ impl RaytraceApp {
                 frame.encoder,
                 frame.pins,
                 frame.resources,
-                target.view(),
-                target.format(),
-                target.size(),
+                render::pathtrace::tracer::TraceResolveTarget {
+                    view: target.view(),
+                    format: target.format(),
+                    size: target.size(),
+                },
                 self.exposure,
                 self.display_profile,
             )

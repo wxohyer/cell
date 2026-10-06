@@ -473,7 +473,7 @@ pub fn prepare_with_cancel(
         let start = out.triangles.len();
         let mut items = memory::reserved(g.indices.len() / 3)?;
         let mut skipped_degenerate = 0usize;
-        for (i, ix) in g.indices.chunks_exact(3).enumerate() {
+        for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
             if i % 1024 == 0 {
                 check()?;
             }
@@ -591,8 +591,8 @@ pub fn prepare_with_cancel(
             }
         }
         let mut world = instance.world;
-        for i in 0..3 {
-            world[3][i] -= out.origin[i];
+        for (coordinate, origin) in world[3][..3].iter_mut().zip(out.origin) {
+            *coordinate -= origin;
         }
         let (inverse, det) = inverse_affine(world)?;
         let normal = std::array::from_fn(|r| {
@@ -733,9 +733,9 @@ impl Bounds {
         }
     }
     fn add(&mut self, p: [f32; 3]) {
-        for i in 0..3 {
-            self.min[i] = self.min[i].min(p[i]);
-            self.max[i] = self.max[i].max(p[i]);
+        for (i, value) in p.into_iter().enumerate() {
+            self.min[i] = self.min[i].min(value);
+            self.max[i] = self.max[i].max(value);
         }
     }
     fn union(mut self, other: Self) -> Self {

@@ -350,6 +350,7 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                 parameters.camera.target = camera.target;
                 parameters.camera.up = camera.up;
                 parameters.trace.grounded_background = settings.grounded_background;
+                parameters.trace.shadow_catcher = settings.shadow_catcher;
                 parameters
             } else {
                 snapshot::parameters(

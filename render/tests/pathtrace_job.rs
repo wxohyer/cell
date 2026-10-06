@@ -342,7 +342,7 @@ fn denoised_chunk_rejection_keeps_pending_owner_and_can_retry() {
     let mut budget = FrameResourceBudget::default();
     let result =
         job.encode_next_with_image_admission(&mut encoder, &mut pins, &mut budget, |bytes| {
-            assert_eq!(bytes, 48 * 1024 + std::mem::size_of::<Vec<u8>>());
+            assert_eq!(bytes, 80 * 1024 + std::mem::size_of::<Vec<u8>>());
             Err::<(), _>("upload rejected".into())
         });
     assert!(matches!(result, Err(ref error) if error == "upload rejected"));
@@ -763,6 +763,8 @@ fn receiver_resolve_matches_cpu_and_filters_statistics_before_ratio() {
         until(&mut job, &admission, RenderJob::is_complete);
         let mut image = (**job.image.as_ref().unwrap()).clone();
         image.pixels.fill([0.2, 0.1, 0.05, 0.25]);
+        image.albedo = None;
+        image.normals = None;
         image.shadow_catcher = Some(vec![[2., 1., 0.75]; 1024]);
         let cpu = image.tone_mapped_rgba8(0.);
         job.tracer
@@ -822,5 +824,239 @@ fn receiver_resolve_matches_cpu_and_filters_statistics_before_ratio() {
             );
         }
     }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+fn guide_quad(name: &str, left: f32, right: f32, z: f32, normal: [f32; 3]) -> TraceMesh {
+    TraceMesh {
+        name: name.into(),
+        geometry: DecodedPrimitive {
+            positions: vec![
+                [left, -4., z],
+                [right, -4., z],
+                [right, 4., z],
+                [left, 4., z],
+            ],
+            normals: Some(vec![normal; 4]),
+            tangents: None,
+            texcoords: vec![],
+            colors: None,
+            joints: None,
+            weights: None,
+            indices: vec![0, 1, 2, 0, 2, 3],
+        },
+    }
+}
+
+#[test]
+fn actual_primary_float_guides_match_aa_blend_and_preserve_mixed_normal_length() {
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let camera = TraceCamera {
+        position: [0., 0., 3.],
+        target: [0.; 3],
+        projection: TraceProjection::Orthographic { half_height: 2. },
+        ..Default::default()
+    };
+    let settings = pathtrace::tracer::TraceSettings {
+        background_mode: 4,
+        max_bounces: 1,
+        ..Default::default()
+    };
+    // The foreground edge includes box-filtered partial pixels and stochastic Blend.
+    for alpha in [1., 0.5] {
+        let mut input = scene_input();
+        input.environment.intensity = 0.;
+        let base = [0.312345, 0.271828, 0.456789];
+        input.materials[0].base_color = [base[0], base[1], base[2], alpha];
+        input.materials[0].alpha_blend = alpha != 1.;
+        let scene = Arc::new(prepare::prepare(&input).unwrap());
+        let mut job = RenderJob::new(domain.clone(), scene, camera, 32, 32, 64).unwrap();
+        job.set_view(camera, settings, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let image = job.image.as_ref().unwrap();
+        assert_eq!(image.invalid_samples, 0);
+        assert!(image.pixels.iter().any(|p| p[3] > 0. && p[3] < 1.));
+        for (index, p) in image.pixels.iter().enumerate() {
+            let a = image.albedo.as_ref().unwrap()[index];
+            let n = image.normals.as_ref().unwrap()[index];
+            for channel in 0..3 {
+                assert!(
+                    (a[channel] - base[channel] * p[3]).abs() < 2e-6,
+                    "guide must use actual accepted beauty samples"
+                );
+            }
+            assert_eq!(n[0], 0.);
+            assert_eq!(n[1], 0.);
+            assert!((n[2] - p[3]).abs() < 1e-6);
+        }
+    }
+    // Two overlapping Blend layers: first accepted visible surface owns the guide.
+    let mut input = TraceScene::default();
+    input.environment.intensity = 0.;
+    input.meshes = vec![
+        guide_quad("front", -4., 4., 0., [0., 0., 1.]),
+        guide_quad("back", -4., 4., -0.25, [0., 0., 1.]),
+    ];
+    input.instances = vec![
+        TraceInstance {
+            mesh: 0,
+            material: 0,
+            world: IDENTITY,
+        },
+        TraceInstance {
+            mesh: 1,
+            material: 1,
+            world: IDENTITY,
+        },
+    ];
+    input.materials = vec![
+        TraceMaterial {
+            base_color: [1., 0., 0., 0.5],
+            alpha_blend: true,
+            ..Default::default()
+        },
+        TraceMaterial {
+            base_color: [0., 1., 0., 0.5],
+            alpha_blend: true,
+            ..Default::default()
+        },
+    ];
+    let scene = Arc::new(prepare::prepare(&input).unwrap());
+    let mut red = 0.;
+    let mut green = 0.;
+    for seed in 81..89 {
+        let mut job = RenderJob::new(domain.clone(), scene.clone(), camera, 32, 32, 32).unwrap();
+        job.set_view(
+            camera,
+            pathtrace::tracer::TraceSettings { seed, ..settings },
+            (32, 32),
+        );
+        until(&mut job, &admission, RenderJob::is_complete);
+        let image = job.image.as_ref().unwrap();
+        assert_eq!(image.invalid_samples, 0);
+        for (index, p) in image.pixels.iter().enumerate() {
+            let a = image.albedo.as_ref().unwrap()[index];
+            let n = image.normals.as_ref().unwrap()[index];
+            assert_eq!(a[2], 0.);
+            assert_eq!(a[0] + a[1], p[3]);
+            assert_eq!(n[2], p[3]);
+            red += a[0] as f64;
+            green += a[1] as f64;
+        }
+    }
+    assert!((red / (8. * 1024.) - 0.5).abs() < 0.006);
+    assert!((green / (8. * 1024.) - 0.25).abs() < 0.006);
+    // The split lies at the middle of a pixel. Opposing tangential normals average
+    // to a short vector, preserving reconstruction information instead of renormalizing.
+    input.meshes = vec![
+        guide_quad("left", -4., 0.0625, 0., [0.8, 0., 0.6]),
+        guide_quad("right", 0.0625, 4., 0., [-0.8, 0., 0.6]),
+    ];
+    input.materials = vec![TraceMaterial::default(), TraceMaterial::default()];
+    let scene = Arc::new(prepare::prepare(&input).unwrap());
+    let mut job = RenderJob::new(domain.clone(), scene, camera, 32, 32, 64).unwrap();
+    job.set_view(camera, settings, (32, 32));
+    until(&mut job, &admission, RenderJob::is_complete);
+    let n = job.image.as_ref().unwrap().normals.as_ref().unwrap()[16 * 32 + 16];
+    assert!((n[2] - 0.6).abs() < 1e-5);
+    assert!(
+        n.iter().map(|v| v * v).sum::<f32>().sqrt() < 0.85,
+        "mean normal must remain short: {n:?}"
+    );
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn float_guides_zero_background_and_invalid_beauty_then_reset_without_residue() {
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let camera = TraceCamera {
+        position: [0., 0., 3.],
+        target: [0.; 3],
+        projection: TraceProjection::Orthographic { half_height: 2. },
+        ..Default::default()
+    };
+    let scene = Arc::new(prepare::prepare(&scene_input()).unwrap());
+    let mut job = RenderJob::new(domain.clone(), scene, camera, 32, 32, 4).unwrap();
+    let settings = pathtrace::tracer::TraceSettings::default();
+    job.set_view(camera, settings, (32, 32));
+    until(&mut job, &admission, RenderJob::is_complete);
+    let image = job.image.as_ref().unwrap();
+    assert!(image.pixels.iter().all(|p| p[3] == 1.));
+    let albedo = image.albedo.as_ref().unwrap();
+    let normals = image.normals.as_ref().unwrap();
+    assert!(
+        albedo
+            .iter()
+            .zip(normals)
+            .any(|(a, n)| *a == [0.; 3] && *n == [0.; 3])
+    );
+    assert!(albedo.iter().any(|a| a[0] > 0.));
+    job.set_view(
+        TraceCamera {
+            far: Some(2.),
+            ..camera
+        },
+        pathtrace::tracer::TraceSettings {
+            background_mode: 4,
+            ..settings
+        },
+        (16, 16),
+    );
+    until(&mut job, &admission, RenderJob::is_complete);
+    let image = job.image.as_ref().unwrap();
+    assert_eq!((image.width, image.height), (16, 16));
+    assert!(
+        image
+            .albedo
+            .as_ref()
+            .unwrap()
+            .iter()
+            .chain(image.normals.as_ref().unwrap())
+            .all(|v| *v == [0.; 3])
+    );
+    let mut input = scene_input();
+    input.meshes[0] = guide_quad("invalid beauty", -4., 4., 0., [0., 0., 1.]);
+    input.environment.intensity = 0.;
+    input.lights = vec![TraceLight::Directional {
+        direction: [0., 0., -1.],
+        radiance: [1e30; 3],
+    }];
+    let scene = Arc::new(prepare::prepare(&input).unwrap());
+    let mut job = RenderJob::new(domain.clone(), scene, camera, 32, 32, 1).unwrap();
+    job.set_view(
+        camera,
+        pathtrace::tracer::TraceSettings {
+            background_mode: 4,
+            max_bounces: 1,
+            ..settings
+        },
+        (32, 32),
+    );
+    until(&mut job, &admission, RenderJob::is_complete);
+    let image = job.image.as_ref().unwrap();
+    assert_eq!(image.invalid_samples, 1024);
+    assert!(image.pixels.iter().all(|p| *p == [0.; 4]));
+    assert!(
+        image
+            .albedo
+            .as_ref()
+            .unwrap()
+            .iter()
+            .chain(image.normals.as_ref().unwrap())
+            .all(|v| *v == [0.; 3]),
+        "invalid radiance cannot leave partial guides"
+    );
     assert!(pollster::block_on(scope.pop()).is_none());
 }

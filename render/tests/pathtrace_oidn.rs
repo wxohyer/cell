@@ -17,16 +17,16 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
         height: 16,
         epoch: 41,
         pixels: vec![[0.8, 0.4, 0.2, 0.5]; 512],
-        albedo: Some(vec![[0.8, 0.4, 0.2]; 512]),
-        normals: Some(vec![[0., 0., 1.]; 512]),
+        albedo: Some(vec![[0.4, 0.2, 0.1]; 512]),
+        normals: Some(vec![[0., 0., 0.5]; 512]),
         samples: vec![4; 512],
         invalid_samples: 0,
         debug_mode: 0,
         background_mode: 4,
     };
     for guided in [true, false, true] {
-        image.albedo = guided.then(|| vec![[0.8, 0.4, 0.2]; 512]);
-        image.normals = guided.then(|| vec![[0., 0., 1.]; 512]);
+        image.albedo = guided.then(|| vec![[0.4, 0.2, 0.1]; 512]);
+        image.normals = guided.then(|| vec![[0., 0., 0.5]; 512]);
         let forecast = worker.forecast_buffer_bytes(&image).unwrap();
         let result = worker.denoise(&image, &AtomicBool::new(false)).unwrap();
         assert_eq!(worker.retained_buffer_bytes().unwrap(), forecast);
@@ -50,6 +50,44 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
     assert_eq!(worker.forecast_buffer_bytes(&image).unwrap(), retained);
     worker.denoise(&image, &AtomicBool::new(false)).unwrap();
     assert_eq!(worker.retained_buffer_bytes().unwrap(), retained);
+    for coverage in [0., 1e-8, 1.] {
+        image
+            .pixels
+            .fill([0.8 * coverage, 0.4 * coverage, 0.2 * coverage, coverage]);
+        image
+            .albedo
+            .as_mut()
+            .unwrap()
+            .fill([0.8 * coverage, 0.4 * coverage, 0.2 * coverage]);
+        image.normals.as_mut().unwrap().fill([0., 0., coverage]);
+        let receiver = (1. - coverage) * 0.5;
+        image
+            .shadow_catcher
+            .as_mut()
+            .unwrap()
+            .fill(if receiver == 0. {
+                [0.; 3]
+            } else {
+                [1., 0.5, receiver]
+            });
+        let output = worker.denoise(&image, &AtomicBool::new(false)).unwrap();
+        assert_eq!(output.albedo, image.albedo);
+        assert_eq!(output.normals, image.normals);
+        assert_eq!(output.shadow_catcher, image.shadow_catcher);
+        assert!(
+            output
+                .pixels
+                .iter()
+                .all(|p| p[3] == coverage && p.iter().all(|v| v.is_finite()))
+        );
+        if coverage == 0. {
+            assert!(output.pixels.iter().all(|p| p[..3] == [0.; 3]));
+        }
+    }
+    image.pixels.fill([0.8, 0.4, 0.2, 0.5]);
+    image.albedo.as_mut().unwrap().fill([0.4, 0.2, 0.1]);
+    image.normals.as_mut().unwrap().fill([0., 0., 0.5]);
+    image.shadow_catcher.as_mut().unwrap().fill([1., 0.5, 0.5]);
     assert!(worker.denoise(&image, &AtomicBool::new(true)).is_err());
     image.pixels[0][3] = 2.;
     assert!(worker.denoise(&image, &AtomicBool::new(false)).is_err());

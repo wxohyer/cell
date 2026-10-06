@@ -64,7 +64,8 @@ pub struct TraceImage {
     pub epoch: u32,
     /// Linear HDR averages, before exposure or display mapping; w is camera coverage.
     pub pixels: Vec<[f32; 4]>,
-    /// First-sample, unjittered camera guides. Missing/background normals are [0, 0, 0].
+    /// Actual beauty primary-sample box means, including zero for background.
+    /// Albedo is linear [0,1]; shading normals are signed and NOT renormalized.
     pub albedo: Option<Vec<[f32; 3]>>,
     /// Means [unoccluded irradiance, blocked irradiance, receiver coverage].
     /// The ratio of the first two is a consistent finite-sample ratio estimator.
@@ -233,6 +234,27 @@ impl TraceImage {
     }
 }
 
+/// Validate actual primary box-filtered guide means without normalizing away
+/// subpixel mixing. A small tolerance covers independent floating summations.
+pub(super) fn validate_guide_mean(
+    albedo: [f32; 3],
+    normal: [f32; 3],
+    coverage: f32,
+) -> Result<(), &'static str> {
+    if !coverage.is_finite()
+        || !(0. ..=1.000001).contains(&coverage)
+        || albedo
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0. || *v > coverage + 1e-6)
+        || normal
+            .iter()
+            .any(|v| !v.is_finite() || v.abs() > coverage + 1e-6)
+    {
+        return Err("invalid primary guide mean or coverage");
+    }
+    Ok(())
+}
+
 /// Validate raw receiver means before upload, compositing, or capture.
 pub fn validate_catcher_mean(c: [f32; 3], object_coverage: f32) -> Result<(), &'static str> {
     if c.iter().any(|v| !v.is_finite() || *v < 0.)
@@ -259,6 +281,8 @@ struct Pixel {
     sum: [f32; 4],
     count: [u32; 4],
     catcher: [f32; 4],
+    albedo: [f32; 4],
+    normal: [f32; 4],
 }
 
 pub struct ReadbackTicket {
@@ -369,26 +393,24 @@ impl ReadbackTicket {
                     validate_catcher_mean(mean, p.sum[3] * scale)?;
                     catcher.push(mean);
                 }
-                if let Some(albedo) = &mut albedo {
-                    albedo.push(if count > 0 {
-                        [
-                            (p.count[2] & 255) as f32 / 255.0,
-                            ((p.count[2] >> 8) & 255) as f32 / 255.0,
-                            ((p.count[2] >> 16) & 255) as f32 / 255.0,
-                        ]
-                    } else {
-                        [0.0; 3]
-                    });
-                }
-                if let Some(normals) = &mut normals {
-                    normals.push(if count > 0 {
-                        decode_guide_normal(p.count[3])
-                    } else {
-                        [0.0; 3]
-                    });
+                if self.debug_mode == 0 {
+                    let guide_albedo: [f32; 3] = p.albedo[..3].try_into().unwrap();
+                    let guide_normal: [f32; 3] = p.normal[..3].try_into().unwrap();
+                    let guide_albedo = guide_albedo.map(|v: f32| v * scale);
+                    let guide_normal = guide_normal.map(|v: f32| v * scale);
+                    let coverage = p.albedo[3] * scale;
+                    validate_guide_mean(guide_albedo, guide_normal, coverage)?;
+                    if self.background_mode != 0 && (coverage - p.sum[3] * scale).abs() > 1e-6 {
+                        return Err("primary guide coverage differs from beauty".into());
+                    }
+                    albedo.as_mut().unwrap().push(guide_albedo);
+                    normals.as_mut().unwrap().push(guide_normal);
                 }
                 if p.count[1] == self.epoch {
-                    invalid_samples += (p.count[2] >> 24) as u64;
+                    if p.count[2] > 255 {
+                        return Err("invalid shader sample counter layout".into());
+                    }
+                    invalid_samples += p.count[2] as u64;
                 }
             }
             Ok((
@@ -428,31 +450,6 @@ impl ReadbackTicket {
         }
         Some(result)
     }
-}
-/// Matches WGSL's octahedral encoding with each axis in 1..=65535. Zero remains an
-/// unambiguous missing-normal sentinel; the folded lower hemisphere retains negative z.
-fn decode_guide_normal(packed: u32) -> [f32; 3] {
-    if packed == 0 {
-        return [0.0; 3];
-    }
-    let qx = packed & 0xffff;
-    let qy = packed >> 16;
-    if qx == 0 || qy == 0 {
-        return [0.0; 3];
-    }
-    let x = ((qx - 1) as f32 / 65534.0) * 2.0 - 1.0;
-    let y = ((qy - 1) as f32 / 65534.0) * 2.0 - 1.0;
-    let z = 1.0 - x.abs() - y.abs();
-    let normal = if z < 0.0 {
-        [
-            (1.0 - y.abs()) * if x < 0.0 { -1.0 } else { 1.0 },
-            (1.0 - x.abs()) * if y < 0.0 { -1.0 } else { 1.0 },
-            z,
-        ]
-    } else {
-        [x, y, z]
-    };
-    unit(normal).unwrap_or([0.0; 3])
 }
 struct MapGuard {
     result: Arc<Mutex<Option<Result<(), String>>>>,
@@ -990,6 +987,8 @@ impl PathTracer {
                 .shadow_catcher
                 .as_ref()
                 .is_some_and(|v| v.len() != count)
+            || image.albedo.as_ref().is_some_and(|v| v.len() != count)
+            || image.normals.as_ref().is_some_and(|v| v.len() != count)
             || image.pixels.len() != count
             || image.samples.len() != count
             || image.invalid_samples != 0
@@ -1131,7 +1130,34 @@ impl PathTracer {
                 self.retire_denoise();
                 return Err("shadow receiver accumulation overflow".into());
             }
+            let albedo = image.albedo.as_ref().map_or([0.; 3], |v| v[index]);
+            let normal = image.normals.as_ref().map_or([0.; 3], |v| v[index]);
+            // Presentation uploads preserve raw guide means; the exact object-only
+            // guide coverage remains in working accumulation, which owns readback.
+            let guide_coverage = if image.background_mode == 0 {
+                1.
+            } else {
+                mean[3].min(1.)
+            };
+            if let Err(error) = validate_guide_mean(albedo, normal, guide_coverage) {
+                self.retire_denoise();
+                return Err(error.into());
+            }
+            let albedo = [
+                albedo[0] * samples as f32,
+                albedo[1] * samples as f32,
+                albedo[2] * samples as f32,
+                guide_coverage * samples as f32,
+            ];
+            let normal = [
+                normal[0] * samples as f32,
+                normal[1] * samples as f32,
+                normal[2] * samples as f32,
+                0.,
+            ];
             packed.push(Pixel {
+                albedo,
+                normal,
                 catcher,
                 sum,
                 count: [samples, self.epoch, 0, 0],
@@ -1812,8 +1838,4 @@ fn buffer_layout(
         },
         count: None,
     }
-}
-fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
-    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    (l.is_finite() && l > 1e-10).then(|| v.map(|x| x / l))
 }

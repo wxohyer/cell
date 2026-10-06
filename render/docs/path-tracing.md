@@ -132,9 +132,29 @@ PNG用联合alpha将O转straight后sRGB编码；不以联合alpha重新tonemap�
 GPU缩放先插值U/D/C及beauty means，再取比值。OIDN只修改beauty RGB，保留原覆盖率与
 接收统计；当前阴影统计本身不降噪。
 
-GPU Pixel现在48字节：beauty／count各16字节，receiver16字节；guides仍为原packed中心样本。
+GPU Pixel现在80字节：beauty／count／receiver各16字节，float albedo／normal各16字节。
+guide albedo.w在工作累积中记录对象命中次数；count.z为饱和8位invalid，count.w保留。
 实际分配、完整帧发布、resize、上传及staging读回均按此stride。CPU beauty读回每像素44字节，
 启用receiver额外12字节；debug仍20字节，此外加TraceImage直接结构。
-默认128MiB storage binding与512MiB consumer保持；2048² accumulation需192MiB，因设备
+默认128MiB storage binding与512MiB consumer保持；2048² accumulation需320MiB，因设备
 档案明确拒绝，CLI上限不是实际GPU承诺。Host可见能力与真实Metal证据见
 [RT2f记录](../../docs/development/evidence/pathtrace-rt2f-2026-10-06/README.md)。
+
+
+## 实际样本浮点guides
+
+积分器返回beauty与实际首次表面guides，同一抖动射线、同一Mask／Blend选择，不再次求交或
+消耗随机数。每个valid beauty样本同时累积clamped linear base albedo与单位world shading normal，
+miss为0；无效beauty不留guide。按总SPP读回原始box均值，保留混合法线缩短的长度，
+不再次normalize。非环境背景的guide coverage须等于beauty coverage；环境miss的beauty可为1，
+guide仍0。GPU float字段取代旧RGB8／oct center样本，但CPU仍为两个RGB数组，布局44B/pixel不变。
+
+OIDN保留既有前景条件颜色兼容策略：纯色／透明时beauty RGB和原始guides都除相同对象coverage，
+0时都置0；环境背景不除。Raw NPY依旧是box平均值，worker条件均值不冒充完整像素重建。
+没有运行aux prefilter，`cleanAux=false`；元数据、alpha、原始guides与receiver统计保留。
+这与[OIDN官方guides说明](https://www.openimagedenoise.org/documentation.html#albedos)中每样本累积、
+法线不需最终单位化的约定一致；透明条件化仍需单独量化，不能承诺所有细线／轮廓都无伪影。
+
+[RT3a证据](../../docs/development/evidence/pathtrace-rt3a-2026-10-06/README.md)记录解析层覆盖、
+混合短法线、背景／invalid／resize、OIDN和Rover多个seed对照。原始beauty不变；这个数据集上
+降噪误差改善，但固定镜头seed方差增加；不证明普遍画质、闪烁改善或能量无偏。mip／footprint及BSDF修正仍在后续子阶段。

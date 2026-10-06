@@ -1,0 +1,16 @@
+{
+  "baseline": "aa32e9ec",
+  "command": [
+    "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+    "--recipe",
+    "/private/tmp/cell-raytrace-ca75-captures-20261006/rt2f-catcher-enabled/rover-baseline.json",
+    "--out",
+    "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-rebase-reexport/old-profile.png",
+    "--timeout",
+    "90"
+  ],
+  "exit_code": 1,
+  "stdout": "",
+  "stderr": "Error: render snapshot requires a different renderer/shader/input profile\n",
+  "output_absent": true
+}

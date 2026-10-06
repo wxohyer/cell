@@ -8,7 +8,7 @@ struct Instance { world:array<vec4<f32>,3>, inverse:array<vec4<f32>,3>, normal:a
 struct TextureBinding { image:vec4<u32>, transform:vec4<f32>, rotation:vec4<f32>, sampling:vec4<u32> }
 struct Material { base_color:vec4<f32>, emission:vec4<f32>, factors:vec4<f32>, flags:vec4<u32>, maps:array<TextureBinding,4> }
 struct Light { header:vec4<u32>, p0:vec4<f32>, p1:vec4<f32>, p2:vec4<f32>, emission:vec4<f32> }
-struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32> }
+struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
 struct Parameters {
     origin:vec4<f32>, right:vec4<f32>, up:vec4<f32>, forward:vec4<f32>,
     image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,
@@ -59,6 +59,7 @@ struct Hit { distance:f32, bary:vec2<f32>, triangle:u32, instance:u32, light:u32
 struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32 }
 struct Bsdf { value:vec3<f32>, pdf:f32 }
 struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:f32, delta:u32 }
+struct PathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
 
 fn hash(v:u32)->u32 { var x=v; x^=x>>16u; x*=0x7feb352du; x^=x>>15u; x*=0x846ca68bu; return x^(x>>16u); }
 fn random(state:ptr<function,u32>)->f32 { *state=hash(*state+0x9e3779b9u); return f32(*state>>8u)*(1.0/16777216.0); }
@@ -424,15 +425,16 @@ fn primary_maximum(direction:vec3<f32>)->f32 {
     if p.up.w==0.0 {return FAR;}
     return min(FAR,(p.up.w-p.right.w)/max(dot(direction,p.forward.xyz),1e-20));
 }
-fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
+fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
     var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;
     var diffuse_depth=0u;var glossy_depth=0u;
+    var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
     for(var depth=0u;depth<p.settings.y;depth++) {
         var maximum=FAR;if depth==0u {maximum=primary_maximum(ray.direction);}
         let hit=trace_scene(ray,maximum,depth>0u);
         if hit.kind==0u {
             // Display background only affects camera visibility; all secondary rays retain HDR lighting.
-            if depth==0u && p.state.w!=0u {return vec4<f32>(0.0);}
+            if depth==0u && p.state.w!=0u {return PathSample(vec4<f32>(0.0),albedo,normal);}
             var weight=1.0;if depth>0u {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
             var visible_direction=ray.direction;
             if depth==0u {visible_direction=grounded_background_direction(ray.origin,ray.direction,p.grounded_dome,p.grounded_center);}
@@ -445,6 +447,11 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
             }break;
         }
         let s=surface(hit,ray);let wo=-ray.direction;
+        // Identical accepted primary hit, jitter and alpha domain as beauty; no second trace.
+        if depth==0u {
+            albedo=vec4<f32>(clamp(s.base,vec3<f32>(0.0),vec3<f32>(1.0)),1.0);
+            normal=vec4<f32>(s.normal,0.0);
+        }
         if any(s.emission>vec3<f32>(0.0)) {var emission_weight=1.0;if depth>0u {emission_weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}radiance+=throughput*s.emission*emission_weight;}
         let allow_diffuse=diffuse_depth<p.settings.z;let allow_glossy=glossy_depth<p.settings.w;
         if !allow_diffuse && !allow_glossy {break;}
@@ -467,12 +474,12 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
         let b=evaluate_bsdf(s,wo,wi,allow_diffuse,allow_glossy);
         if b.pdf<=0.0 {break;}
         throughput*=b.value*(max(dot(s.normal,wi),0.0)/b.pdf);previous_pdf=b.pdf;
-        if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return vec4<f32>(-1.0);}
+        if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return PathSample(vec4<f32>(-1.0),albedo,normal);}
         if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if random(rng)>=probability {break;}throughput/=probability;}
         let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
         ray=Ray(s.position+s.geometric*epsilon,safe_normalize(wi),hash(*rng^hash(depth)^0x63d83595u));
     }
-    return vec4<f32>(radiance,1.0);
+    return PathSample(vec4<f32>(radiance,1.0),albedo,normal);
 }
 // A directly illuminated neutral receiver: two irradiance estimators and coverage.
 // Single light sampling has no BSDF counterpart, so its MIS weight is exactly one.
@@ -497,45 +504,19 @@ fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
     if shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {result.y=weight;}
     return result;
 }
-// Auxiliary denoising data shares the two previously unused count words. It never
-// participates in radiance estimation: count.z = invalid:u8 | linear albedo RGB8,
-// count.w = octahedral normal (two u16 in 1..65535), with zero reserved for no surface.
-fn pack_guide_normal(value:vec3<f32>)->u32 {
-    let n=safe_normalize(value);let l1=abs(n.x)+abs(n.y)+abs(n.z);
-    if l1==0.0 {return 0u;}
-    var oct=n.xy/l1;
-    if n.z<0.0 {
-        let signs=select(vec2<f32>(1.0),vec2<f32>(-1.0),oct<vec2<f32>(0.0));
-        oct=(vec2<f32>(1.0)-abs(oct.yx))*signs;
-    }
-    let q=vec2<u32>(round(clamp(oct*0.5+vec2<f32>(0.5),vec2<f32>(0.0),vec2<f32>(1.0))*65534.0))+vec2<u32>(1u);
-    return q.x|(q.y<<16u);
-}
-fn primary_guides(index:u32,seed:u32)->vec2<u32> {
-    let xy=vec2<f32>(f32(index%p.image.x)+0.5,f32(index/p.image.x)+0.5);
-    let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
-    // A distinct domain gives Blend layers stable coverage without advancing path RNG.
-    let ray=primary_ray(screen,hash(seed^0x8da6b343u));
-    let hit=trace_scene(ray,primary_maximum(ray.direction),false);
-    if hit.kind!=1u {return vec2<u32>(0u);}
-    let s=surface(hit,ray);
-    let albedo=vec3<u32>(round(clamp(s.base,vec3<f32>(0.0),vec3<f32>(1.0))*255.0));
-    return vec2<u32>(albedo.x|(albedo.y<<8u)|(albedo.z<<16u),pack_guide_normal(s.normal));
-}
+// Float guides are accumulated only with valid beauty samples. Normal sums retain
+// length lost to subpixel mixing; do not re-normalize the pixel mean.
 @compute @workgroup_size(64) fn trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
-    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0));}
+    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
     if pixel.count.x>=16777216u {return;}
     var rng=hash(index^hash(pixel.count.x)^hash(p.settings.x));
-    if pixel.count.x==0u && p.state.z==0u {
-        let guides=primary_guides(index,rng);
-        pixel.count.z=guides.x;pixel.count.w=guides.y;
-    }
     let xy=vec2<f32>(f32(index%p.image.x)+random(&rng),f32(index/p.image.x)+random(&rng));
     let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
     // Derive coverage seeds without consuming the opaque path's sampling sequence.
     let ray=primary_ray(screen,hash(rng^0x9e3779b9u));let direction=ray.direction;var value:vec4<f32>;
-    if p.state.z==0u {value=integrate(ray,&rng);}
+    var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
+    if p.state.z==0u {let sample=integrate(ray,&rng);value=sample.value;albedo=sample.albedo;normal=sample.normal;}
     else {
         let hit=trace_scene(ray,primary_maximum(ray.direction),false);value=vec4<f32>(0.0,0.0,0.0,1.0);
         if hit.kind!=0u {
@@ -545,19 +526,19 @@ fn primary_guides(index:u32,seed:u32)->vec2<u32> {
             } else {value=vec4<f32>(vec3<f32>(1.0-exp(-hit.distance/p.forward.w)),1.0);}
         }
     }
-    if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25)) {
-        pixel.sum+=value;
+    if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25))
+        && all(albedo>=vec4<f32>(0.0)) && all(albedo<=vec4<f32>(1.0))
+        && all(abs(normal.xyz)<=vec3<f32>(1.000001)) {
+        pixel.sum+=value;pixel.albedo+=albedo;pixel.normal+=normal;
         if p.state.z==0u && value.w==0.0 && p.catcher.y!=0.0 {
             let receiver=receiver_statistics(ray,ray.alpha_seed);
             pixel.catcher+=vec4<f32>(receiver.xyz,0.0);
             if receiver.w!=0.0 {
-                let invalid=min((pixel.count.z>>24u)+1u,255u);
-                pixel.count.z=(pixel.count.z&0x00ffffffu)|(invalid<<24u);
+                pixel.count.z=min(pixel.count.z+1u,255u);
             }
         }
     }else{
-        let invalid=min((pixel.count.z>>24u)+1u,255u);
-        pixel.count.z=(pixel.count.z&0x00ffffffu)|(invalid<<24u);
+        pixel.count.z=min(pixel.count.z+1u,255u);
     }
     pixel.count.x++;pixels[index]=pixel;
 }

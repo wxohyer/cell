@@ -51,6 +51,53 @@ impl OidnWorker {
     }
 }
 
+/// Raw guides remain box means in TraceImage. Transparent worker inputs use the
+/// same foreground conditioning as beauty; this is a compatibility policy, not a
+/// claim that OIDN sees unmodified full-pixel reconstruction at alpha boundaries.
+fn condition_guide(
+    value: [f32; 3],
+    coverage: f32,
+    minimum: f32,
+    maximum: f32,
+) -> Result<[f32; 3], String> {
+    if !coverage.is_finite()
+        || !(0. ..=1.).contains(&coverage)
+        || value.iter().any(|v| {
+            !v.is_finite() || *v < minimum * coverage - 1e-6 || *v > maximum * coverage + 1e-6
+        })
+    {
+        return Err("OIDN auxiliary guide differs from foreground coverage".into());
+    }
+    if coverage == 0. {
+        return Ok([0.; 3]);
+    }
+    let result = value.map(|v| v / coverage);
+    if result.iter().any(|v| !v.is_finite()) {
+        return Err("OIDN conditional guide exceeds finite range".into());
+    }
+    Ok(result.map(|v| v.clamp(minimum, maximum)))
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+    #[test]
+    fn conditioning_keeps_mean_length_and_handles_zero_and_tiny_coverage() {
+        assert_eq!(
+            condition_guide([0.2, 0.1, 0.05], 0.25, 0., 1.).unwrap(),
+            [0.8, 0.4, 0.2]
+        );
+        assert_eq!(
+            condition_guide([0., 0., 0.1], 0.5, -1., 1.).unwrap(),
+            [0., 0., 0.2]
+        );
+        assert_eq!(condition_guide([0.; 3], 0., -1., 1.).unwrap(), [0.; 3]);
+        assert_eq!(condition_guide([1e-30; 3], 1e-30, 0., 1.).unwrap(), [1.; 3]);
+        assert!(condition_guide([0.8; 3], 0.5, 0., 1.).is_err());
+        assert!(condition_guide([f32::NAN; 3], 1., -1., 1.).is_err());
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::*;
@@ -209,10 +256,9 @@ mod native {
             unsafe {
                 (session.api.set_bool)(session.filter, c"hdr".as_ptr(), true);
                 (session.api.set_bool)(session.filter, c"srgb".as_ptr(), false);
-                // The current guides use one deterministic center ray while beauty
-                // uses jittered box samples. They have no Monte Carlo noise but are
-                // aliased at boundaries, so do not promise fully clean auxiliary data.
-                // OIDN recommends matching reconstruction filters for all features.
+                // Actual jittered primary guides have Monte Carlo noise. No auxiliary
+                // prefilter has run, and conditional transparent inputs are not claimed
+                // to be clean; retain the SDK's noisy-auxiliary model.
                 (session.api.set_bool)(session.filter, c"cleanAux".as_ptr(), false);
             }
             session.api.check(device, "configure HDR filter")?;
@@ -300,7 +346,7 @@ mod native {
                     if source
                         .iter()
                         .flatten()
-                        .any(|v| !v.is_finite() || *v < minimum || *v > maximum)
+                        .any(|v| !v.is_finite() || *v < minimum - 1e-6 || *v > maximum + 1e-6)
                     {
                         return Err(format!(
                             "OIDN {name} guide contains non-finite or out-of-range values"
@@ -310,7 +356,14 @@ mod native {
                     // filter call, independent of the caller's image lifetime.
                     grow(owned, count, &mut self.bindings_dirty)?;
                     owned.resize(count, [0.0; 3]);
-                    owned.copy_from_slice(source);
+                    for (index, (value, target)) in source.iter().zip(owned).enumerate() {
+                        let coverage = if image.background_mode != 0 {
+                            image.pixels[index][3]
+                        } else {
+                            1.
+                        };
+                        *target = condition_guide(*value, coverage, minimum, maximum)?;
+                    }
                 }
             }
             let premultiplied = image.background_mode != 0;

@@ -12,7 +12,8 @@
 | RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f 已实现资源／相机、EXR、8 灯组／8 展示、同镜头分屏、严格快照、接地背景与直接光透明接收层 | Native锁屏后的真实GUI验收、复杂室内与接收层反射／间接光仍未完成 |
-| RT3–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有新版 guide、SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
+| RT3 质量 | RT3a实际primary浮点guides与透明条件化已实现并量化 | mip／footprint、BSDF／选光／采样档案、其余输出质量仍在实施 |
+| RT4–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
 
 ## RT0／RT1 已完成的实现
 
@@ -459,3 +460,29 @@ Native／default／wasm、格式／文档／依赖与磁盘失败记录见
 相机背景，不删除来源已有地面。没有提高128MiB binding或512MiB consumer以掩盖新增成本。
 本任务增量缓存导致临时盘NoSpace，原始错误保留；仅删除本任务/private/tmp增量缓存，随后
 改回无debuginfo／无incremental配置。Native桌面点击仍待解锁，不能标RT2完整GUI验收。
+
+
+## RT3a 第十八段：实际样本guides与降噪量化
+
+基线 `aa32e9ec`。积分器同一primary hit输出float albedo／normal，valid样本同时累积，
+背景与invalid清零；不再使用额外中心射线、RGB8或oct。保留平均法线长度。Pixel80的实际
+分配、上传、展示和读回一起迁移，CPU两RGB数组布局未扩大；原限制未提高。
+透明／纯色OIDN沿用RGB/Ao兼容处理并使guides相同条件化，0 coverage同置0，cleanAux=false。
+原始导出是box平均，不把条件化输入当作完整像素重建。OIDN保留alpha／guides／UDC。
+
+实际GPU Job12、图像3、shader1、条件化CPU1和实际OIDN2通过；Arena80包含5项无Window
+Native通过。多层Blend8seed概率、常量表面边缘、混合短法线、环境miss、invalid原子更新和
+resize均有回归。三例原始6份PNG／beauty与RT2f相同，12份当前输出重放相同。非零origin
+的实际CLI重导出／再次回放验证补齐遗漏的shadow height更新，旧renderer profile无输出拒绝。
+
+固定Rover256²、16／64／256SPP各8seed：24/24原始HDR逐字节相同。相对自身1024SPP原始
+参照，降噪display PSNR均值+1.04／1.39／1.49dB；透明边缘也改善。官方OIDN CPU CLI按同输入
+重现全部48张PNG到1byte内、99%以上字节相同，再取得线性HDR降噪误差，不用PNG反推HDR。
+所有命令、算法／输入摘要、分析程序、原始失败和统计见
+[RT3a记录](evidence/pathtrace-rt3a-2026-10-06/README.md)。
+
+这是该数据集与自身高SPP的误差对照，不能分离真实系统偏差；固定镜头seed方差增加约
+16%／13%／4%，raw variance不变。它不代替独立白炉／能量检查，也不证明闪烁或通用细节改善。
+临时对照构建仅stash8个本任务文件，恢复逐字节校验后移除任务stash；现有用户数据未改变。
+Native／default／wasm及格式／文档／依赖分别记录；RT3a QA未在受限桌面下启动。
+后续进入用途正确mip、footprint和质量档，保持每项前后对照，不合并宣称RT3完成。

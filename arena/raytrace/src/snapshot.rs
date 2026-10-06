@@ -28,7 +28,8 @@ use std::{
 
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
-pub const RENDERER_PROFILE: &str = "cell-pathtrace-lambert-ggx-vndf-lod0-compact4-v1";
+pub const RENDERER_PROFILE: &str =
+    "cell-pathtrace-lambert-ggx-vndf-lod0-primary-float-guides-compact4-v1";
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
 /// payloads have independent owners; neither is charged to this phase.
@@ -1265,6 +1266,29 @@ mod tests {
         let poor = CpuBudget::new(1);
         assert!(snapshot.encode(&poor).is_err());
         assert_eq!(poor.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn receiver_and_dome_settings_follow_the_frozen_camera_frame() {
+        let loaded = loaded();
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let mut snapshot = capture(&loaded, &budget).freeze(&budget).unwrap();
+        snapshot.parameters.stage = RecipeStage::None;
+        snapshot.parameters.trace.background = RecipeBackground::Transparent;
+        snapshot.parameters.trace.shadow_catcher = Some(ShadowCatcher { ground_height: 2. });
+        snapshot.parameters.trace.grounded_background = Some(GroundedBackground {
+            ground_height: 2.,
+            ..Default::default()
+        });
+        let old_origin = snapshot.parameters.camera.origin;
+        let new_origin = [
+            old_origin[0] + 10.,
+            old_origin[1] + 30.,
+            old_origin[2] - 20.,
+        ];
+        let settings = trace_settings_at(&snapshot.parameters, new_origin).unwrap();
+        assert_eq!(settings.shadow_catcher.unwrap().ground_height, -28.);
+        assert_eq!(settings.grounded_background.unwrap().ground_height, -28.);
+        assert_eq!(settings.grounded_background.unwrap().center, [-10., 20.]);
     }
     #[test]
     fn origin_frame_is_exact_and_replay_never_refits_a_custom_camera() {

@@ -94,7 +94,7 @@ Host已分别登记规范输出、原始TraceScene深副本、来源元数据与
 - 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
 - 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
 - 4个storage buffer，兼容当前EUI设备限制，无硬件ray-query、bindless或浮点原子前提。
-- OIDN辅助albedo/normal放入count保留位；独立receiver使Pixel为48字节，分配按实际stride；无效样本计数为每像素8位饱和计数。
+- OIDN辅助albedo/normal来自实际primary样本的float累积；含receiver的Pixel为80字节，分配按实际stride；无效样本计数为每像素8位饱和计数。
 
 来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成
 MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不会修改材质Alpha模式来规避不支持项。
@@ -148,7 +148,7 @@ File/Dialog来源预处理增加144MiB阶段额度，覆盖原始／转换GLB的
 
 明确限制：Native/Metal优先；wasm仅核心编译，未接入浏览器宿主。外部glTF/动画/蒙皮、玻璃与
 复杂材质扩展、烘焙、正式Project预览服务、wavefront优化尚未接入。当前目录选择器会排除已知不支持格式。
-纹理只采LOD0；预览缩图会损失纹理细节。OIDN中心射线guides与beauty抖动AA并非完全相同滤波，
+纹理只采LOD0；预览缩图会损失纹理细节。OIDN原始guides与beauty共用实际抖动样本；透明worker采用相同coverage条件化，
 使用 `cleanAux=false`，复杂细边/透明覆盖仍需更多对照，不能宣称与参考渲染器完全等价。
 
 预算仍明确生效：GLB64MiB、20万输入三角形、65536实例、4096材质、累计8388608 texture/HDR texel、
@@ -275,3 +275,19 @@ CLI：`--shadow-catcher ground_y --stage none --background transparent`（也支
 实际Metal beauty／guides不变、Opaque／Mask／Blend与透视／正交、透明合成、CPU/GPU输出、OIDN保留、
 controller冻结与重放及旧发布帧能力门禁。79项Arena（含5项无Window硬件用例）通过；
 共享Native／wasm与格式／依赖检查分别记录。桌面锁屏仍阻止实际Native点击与重开验收。
+
+
+### RT3a 浮点实际样本guides
+
+GUIDEs从实际beauty首次命中产生，原始线性NPY含同SPP box平均albedo／signed world normal，
+背景为0且不normalize法线均值。移除中心单样本与量化路径，不改变颜色RNG。GPU Pixel80，
+CPU数组仍44B/pixel，开启receiver再加12B；设备与consumer限制保持。
+快照renderer profile带 `primary-float-guides`，旧算法快照明确拒绝；重导出将receiver高度更新
+到实际重基帧，避免再次回放改变世界接收面。
+
+[RT3a量化与真实图片](../../docs/development/evidence/pathtrace-rt3a-2026-10-06/README.md)：
+Rover固定源／镜头／灯光，16／64／256SPP各8个seed的24组raw beauty逐字节相同；相对自身
+1024SPP参照，guided输出平均PSNR分别提高约1.04／1.39／1.49dB，固定镜头seed方差却增加
+约16%／13%／4%。范围仅此数据集，未证明
+所有材质／细线或独立能量无偏；纹理仍LOD0，完整RT3继续。实际OIDN只降RGB且保留alpha、
+原始guides和接收统计，aux未经预滤波，不宣称clean。Native桌面交互仍未验收。

@@ -5,6 +5,8 @@ edition = "2024"
 default-run = "cell_editor_desktop"
 
 [features]
+pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]
+pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
 scene-demo = []
 audio-demo = []
 three-d-acceptance = []

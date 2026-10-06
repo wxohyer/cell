@@ -1,0 +1,26 @@
+{
+  "raw16": {
+    "mean_pose_full_frame_hdr_rgb_mse": 0.00019052641104962088,
+    "mean_pose_full_frame_coverage_mse": 0.00017257814114499424,
+    "mean_transition_full_frame_residual_rgb_mse": 0.0001237779071462005,
+    "mean_transition_full_frame_residual_coverage_mse": 2.779454371193424e-05
+  },
+  "raw64": {
+    "mean_pose_full_frame_hdr_rgb_mse": 5.038749716260887e-05,
+    "mean_pose_full_frame_coverage_mse": 4.056865064841178e-05,
+    "mean_transition_full_frame_residual_rgb_mse": 3.1423959801001474e-05,
+    "mean_transition_full_frame_residual_coverage_mse": 6.922557076904923e-06
+  },
+  "oidn64": {
+    "mean_pose_full_frame_hdr_rgb_mse": 4.544690095694314e-05,
+    "mean_pose_full_frame_coverage_mse": 4.056865064841178e-05,
+    "mean_transition_full_frame_residual_rgb_mse": 4.077594159083279e-05,
+    "mean_transition_full_frame_residual_coverage_mse": 6.922557076904923e-06
+  },
+  "oidn64-prefilter": {
+    "mean_pose_full_frame_hdr_rgb_mse": 4.280502977550981e-05,
+    "mean_pose_full_frame_coverage_mse": 4.056865064841178e-05,
+    "mean_transition_full_frame_residual_rgb_mse": 3.7022410981172446e-05,
+    "mean_transition_full_frame_residual_coverage_mse": 6.922557076904923e-06
+  }
+}

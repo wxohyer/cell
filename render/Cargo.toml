@@ -3,6 +3,11 @@ name = "render"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+pathtrace = []
+pathtrace-denoise-oidn = ["pathtrace", "dep:libloading"]
+
 [dependencies]
 cell_graphics = { workspace = true }
 cell_core = { workspace = true }
@@ -51,3 +56,6 @@ pollster = { workspace = true }
 [[bench]]
 name = "ui_offscreen"
 harness = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libloading = { workspace = true, optional = true }

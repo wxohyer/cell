@@ -1,6 +1,7 @@
+use super::preview_lighting::LightSlice;
 use super::{StaticCamera, StaticRenderError};
 use bytemuck::{Pod, Zeroable};
-use cell_3d::{light::PunctualLight, projection::ProjectedLight};
+use cell_3d::light::PunctualLight;
 use math::core::{Mat4, Vec4};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,19 +44,33 @@ pub(super) struct CameraUniform {
     forward: [f32; 4],
     settings: [f32; 4],
     studio: [f32; 4],
+    pub(super) display_background: [f32; 4],
+    pub(super) content_rect: [f32; 4],
+    pub(super) grounded_dome: [f32; 4],
+    pub(super) grounded_center: [f32; 4],
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
+}
+impl CameraUniform {
+    pub(super) fn apply_display_profile(
+        &mut self,
+        profile: cell_3d::render_recipe::RecipeDisplayProfile,
+    ) {
+        if self.settings[3] > 0. {
+            self.settings[3] = (crate::display::profile_index(profile) + 1) as f32;
+        }
+    }
 }
 pub(super) const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
 pub(super) fn camera_uniform(
     camera: StaticCamera,
     settings: ShadingSettings,
-    lights: &[ProjectedLight],
+    lights: LightSlice<'_>,
     studio: Option<super::StudioEnvironment>,
     preview_light_intensity: f32,
 ) -> Result<CameraUniform, StaticRenderError> {
     if !settings.exposure.is_finite()
         || settings.exposure <= 0.
-        || settings.exposure > 1e6
+        || settings.exposure > crate::display::MAX_EXPOSURE_GAIN
         || lights.len() > super::area_lighting::MAX_RENDER_LIGHTS
     {
         return Err(StaticRenderError::NonFinite);
@@ -84,6 +99,10 @@ pub(super) fn camera_uniform(
     let mut result = CameraUniform {
         matrix: camera.view_projection,
         inverse: inverse.to_cols_array_2d(),
+        display_background: [0., 0., 0., -1.],
+        content_rect: [0., 0., -1., -1.],
+        grounded_dome: [0.; 4],
+        grounded_center: [0.; 4],
         eye,
         forward: [
             camera.forward[0] as f32,
@@ -131,7 +150,7 @@ pub(super) fn camera_uniform(
         result.lights[1].color_intensity[3] *= preview_light_intensity;
     } else {
         result.settings[2] = lights.len() as f32;
-        for (out, projected) in result.lights.iter_mut().zip(lights) {
+        for (out, projected) in result.lights.iter_mut().zip(lights.iter()) {
             projected.light.validate()?;
             let color = projected.light.color();
             out.color_intensity = [
@@ -153,7 +172,7 @@ pub(super) fn camera_uniform(
                 0.,
             ];
             if let PunctualLight::Point { range_meters, .. }
-            | PunctualLight::Spot { range_meters, .. } = projected.light
+            | PunctualLight::Spot { range_meters, .. } = *projected.light
             {
                 out.position_kind = [
                     (position[0] - camera.origin[0]) as f32,
@@ -171,7 +190,7 @@ pub(super) fn camera_uniform(
                 inner_cone_angle_rad,
                 outer_cone_angle_rad,
                 ..
-            } = projected.light
+            } = *projected.light
             {
                 out.cone = [
                     inner_cone_angle_rad.cos() as f32,

@@ -9,6 +9,7 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
 mod platform;
+mod ui_preparation_retry;
 
 pub use platform::{
     AccessibilitySupport, AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities,
@@ -28,7 +29,7 @@ pub use render::core::frame_resources::{
 use render::core::upload_scheduler::UploadScheduler;
 use render::{
     ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, UiRenderStats,
-    core::bootstrap::{RenderBootstrap, initialize, resize_surface},
+    core::bootstrap::{RenderBootstrap, initialize_with_requirements, resize_surface},
     frame_time_seconds, surface_error_action,
 };
 pub use render::{FramePolicy, UiDebugMode};
@@ -302,6 +303,11 @@ pub trait EuiApplication: 'static {
 
     fn runtime_mut(&mut self) -> &mut UiRuntime;
 
+    /// Aggregate registered renderer preferences before requesting the window device.
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        Default::default()
+    }
+
     fn input_config() -> InputConfig {
         InputConfig::default()
     }
@@ -326,6 +332,10 @@ pub trait EuiApplication: 'static {
     fn service_host_work(&mut self) -> bool {
         false
     }
+
+    /// Release queued surface-only GPU admission while drawing is unavailable.
+    /// Submitted work and window-independent jobs continue to retire/advance normally.
+    fn gpu_surface_unavailable(&mut self) {}
 
     /// Encodes application-owned GPU images before the UI pass. Called only
     /// after successfully acquiring a drawable surface texture.
@@ -575,7 +585,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     #[allow(deprecated)]
     event_loop.run(move |event, target| match event {
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
-            if request_redraw_on_resume(scheduler.handle_window_event(&event), || {
+            let activity = scheduler.handle_window_event(&event);
+            if activity == ActivityTransition::Paused { state.app.gpu_surface_unavailable(); }
+            if request_redraw_on_resume(activity, || {
                 window.request_redraw()
             }) {
                 state.reset_frame_clock();
@@ -622,6 +634,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
         }
         Event::Suspended => {
+            state.app.gpu_surface_unavailable();
             scheduler.set_suspended(true);
         }
         Event::Resumed => {
@@ -771,7 +784,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             let mut requests = Vec::new();
             let mut close_auxiliary = false;
             if let Some(host) = windows.get_mut(&window_id) {
-                if request_redraw_on_resume(host.scheduler.handle_window_event(&event), || {
+                let activity = host.scheduler.handle_window_event(&event);
+                if activity == ActivityTransition::Paused { host.state.app.gpu_surface_unavailable(); }
+                if request_redraw_on_resume(activity, || {
                     host.state.window.request_redraw()
                 }) {
                     host.state.reset_frame_clock();
@@ -887,6 +902,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         Event::Suspended => {
             for host in windows.values_mut() {
+                host.state.app.gpu_surface_unavailable();
                 host.scheduler.set_suspended(true);
             }
         }
@@ -1055,6 +1071,9 @@ struct WebMultiWindowApplication<U: MultiWindowEuiApplication> {
 
 #[cfg(target_arch = "wasm32")]
 impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<U> {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        U::gpu_requirements()
+    }
     fn init() -> Self {
         Self { app: U::init() }
     }
@@ -1089,6 +1108,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn service_host_work(&mut self) -> bool {
         self.app.service_host_work()
+    }
+
+    fn gpu_surface_unavailable(&mut self) {
+        self.app.gpu_surface_unavailable();
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
@@ -1397,6 +1420,9 @@ mod web {
         }
 
         fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+            if let Some(state) = self.state.borrow_mut().as_mut() {
+                state.app.gpu_surface_unavailable();
+            }
             self.scheduler.set_suspended(true);
         }
 
@@ -1414,9 +1440,11 @@ mod web {
                 return;
             }
 
-            if request_redraw_on_resume(self.scheduler.handle_window_event(&event), || {
-                state.window.request_redraw()
-            }) {
+            let activity = self.scheduler.handle_window_event(&event);
+            if activity == ActivityTransition::Paused {
+                state.app.gpu_surface_unavailable();
+            }
+            if request_redraw_on_resume(activity, || state.window.request_redraw()) {
                 state.reset_frame_clock();
             }
             trace_window_event(&state.window, &event, &self.scheduler);
@@ -1886,6 +1914,7 @@ struct HostState<'a, U: EuiApplication> {
     has_uploaded_mesh: bool,
     animations_active: bool,
     gpu_submission_deferred: bool,
+    ui_preparation_retry: ui_preparation_retry::UiPreparationRetry,
     uploads: Arc<UploadScheduler>,
     resource_ready_pending: bool,
     resource_upload_waiting_for_slot: bool,
@@ -1931,10 +1960,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         } else {
             None
         };
-        let bootstrap = match initialize(Arc::clone(&window)).await {
-            Ok(bootstrap) => bootstrap,
-            Err(error) => return Err((error.into(), app)),
-        };
+        let bootstrap =
+            match initialize_with_requirements(Arc::clone(&window), U::gpu_requirements()).await {
+                Ok(bootstrap) => bootstrap,
+                Err(error) => return Err((error.into(), app)),
+            };
         if bootstrap
             .context
             .device_resources()
@@ -2042,6 +2072,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             has_uploaded_mesh: false,
             animations_active: false,
             gpu_submission_deferred: false,
+            ui_preparation_retry: Default::default(),
             upload_completion_generation: uploads.completion_generation(),
             readback_generation: None,
             readback_was_pending: false,
@@ -2224,6 +2255,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.renderer.begin_frame();
 
         let mesh = (output.mesh_changed || !self.has_uploaded_mesh).then_some(output.mesh.as_ref());
+        let had_pending_frames = self
+            .bootstrap
+            .context
+            .device_resources()
+            .has_pending_frames();
         match self.renderer.prepare_frame(
             &self.bootstrap.context,
             &self.app.runtime().font_atlas(),
@@ -2232,11 +2268,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         ) {
             Ok(()) => {
                 self.has_uploaded_mesh = true;
+                self.ui_preparation_retry.prepared();
             }
             Err(error) => {
                 // Retain the previous coherent atlas/mesh frame. The next UI evaluation retries
                 // even if its author-independent paint mesh has not changed again.
                 self.has_uploaded_mesh = false;
+                self.ui_preparation_retry
+                    .rejected(error, had_pending_frames);
                 if cfg!(target_arch = "wasm32")
                     && matches!(
                         error,
@@ -2277,6 +2316,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            self.app.gpu_surface_unavailable();
+        }
         if let Some(config) = resize_surface(&mut self.bootstrap, size) {
             self.physical_size = size;
             let scale = self.window.scale_factor() as f32;
@@ -2386,6 +2428,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         let needs_completion = self.uploads.work_status().inflight_batches > 0
+            || (self.ui_preparation_retry.pending()
+                && self
+                    .bootstrap
+                    .context
+                    .device_resources()
+                    .has_pending_frames())
             || (self.resource_upload_waiting_for_slot
                 && self
                     .bootstrap
@@ -2416,10 +2464,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
     fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
         let resources = self.bootstrap.context.device_resources();
-        if !resources.budget().is_valid() {
+        let budget_valid = resources.budget().is_valid();
+        let frames_pending = resources.has_pending_frames();
+        let ui_ready =
+            self.ui_preparation_retry
+                .take_ready(drawing_allowed, budget_valid, frames_pending);
+        if !budget_valid {
             self.gpu_submission_deferred = false;
-        } else if drawing_allowed && !resources.has_pending_frames() && self.gpu_submission_deferred
-        {
+        } else if drawing_allowed && !frames_pending && (self.gpu_submission_deferred || ui_ready) {
             // This is the one frame that was rejected, not a redraw for every pending fence.
             self.gpu_submission_deferred = false;
             self.window.request_redraw();
@@ -2444,6 +2496,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             | CurrentSurfaceTexture::Suboptimal(texture) => texture,
             error => {
                 log::debug!(target: "cell_host_trace", "window={:?} acquire result={:?}", self.window.id(), error);
+                self.app.gpu_surface_unavailable();
                 return Err(HostRenderError::Surface(error));
             }
         };
@@ -2550,8 +2603,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || report.completed_batches > 0
             || fairness_retry
             || resource_budget.should_continue(demand, queued_can_advance);
-        #[cfg(target_arch = "wasm32")]
-        self.arm_resource_completion_wake();
         // A producer can discover a new error/status while encoding. Schedule its UI update
         // even when the pre-encode UI frame had no animation or pending host work.
         self.animations_active |= self.app.needs_continuous_redraw();
@@ -2582,6 +2633,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
             return Err(HostRenderError::Resources(error));
         }
+        // Include the coherent UI submission itself in the retirement boundary.
+        // Registering before submit can wake while that old UI frame is still
+        // in flight, making an idle preparation retry observe its own pressure.
+        #[cfg(target_arch = "wasm32")]
+        self.arm_resource_completion_wake();
         // Bind notifications only to maps belonging to this successfully submitted encoder.
         // A completed-before-subscribe map still wakes once. Callbacks own no GPU handles.
         for signal in resource_budget.take_readback_signals() {
@@ -2693,6 +2749,9 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
         CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ui_preparation_retry_gpu_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {

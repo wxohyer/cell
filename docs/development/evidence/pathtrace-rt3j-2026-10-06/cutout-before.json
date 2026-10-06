@@ -1,0 +1,106 @@
+{
+  "base_prepared_input_sha256": "171be61efb00888a6d1b38ca62dc217cb15ca9ff5da93caa1d0d7cf11b64e559",
+  "camera_selection": {
+    "key": "98a2c01c853f380e21a05176322edf59b46c10189dd254036307d35bc1082f39:scene/0/node/1",
+    "kind": "source",
+    "node": 1
+  },
+  "environment": {
+    "decode_profile": "cell-hdr-exr-rgb32f-equirect-image-0.25.10-v1",
+    "kind": "file",
+    "locator": "/Volumes/App/worktrees/ca75/Cell/target/qa/rt3j/black.hdr",
+    "source_bytes": 49,
+    "source_sha256": "2966eafd55dd91aab8e18ce24504288898da1b9eeee3a63351b281945febcd67"
+  },
+  "format_generation": "cell-baseline-1",
+  "model": {
+    "import_snapshot_sha256": "b1b2318eed4b4fb7c0e075123dddcd3edccc948587d4ccd2f2074231016e5ab5",
+    "kind": "glb",
+    "locator": "/Volumes/App/worktrees/ca75/Cell/target/qa/rt3j/cutout.glb",
+    "preparation_profile": "gltf-prep-v2;usage-box=linear-color-data;maxtri=200000;full-mip-texels=6291456;decoded=134217728",
+    "prepared_glb_sha256": "98a2c01c853f380e21a05176322edf59b46c10189dd254036307d35bc1082f39",
+    "selected_scene": 0,
+    "source_bytes": 1564,
+    "source_dependencies": [],
+    "source_sha256": "7f37d11258f1ca63d28d4e7b8dc23c38560932b1bf88aa7acadb8d2b465d3e23",
+    "texture_edge": 0,
+    "tool_sha256": [
+      "ae7ee142742222830e657f6807c739bf0470db94e511fd54b4f08d53d5d65bcd",
+      "03fa332b5fc9b14998ce18f9ce2fb06320a1681f6cb311b82d1d356f83e34e58",
+      "c05737abaca1dfea4cb7a87c75b0dbf2a8e657ea3124a6ca1fc08b247ae7ac63"
+    ]
+  },
+  "parameters": {
+    "camera": {
+      "aspect_ratio": 1.0,
+      "far": 10.0,
+      "fov_y_degrees": 45.0,
+      "near": 0.10000000149011612,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "0000000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        0.0,
+        0.0,
+        2.0
+      ],
+      "projection": {
+        "half_height": 1.0,
+        "kind": "orthographic"
+      },
+      "target": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "none"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "linear-clamp-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 64,
+      "size": [
+        128,
+        128
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 1,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 1,
+      "grounded_background": null,
+      "max_bounces": 1,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 17,
+      "shadow_catcher": null
+    }
+  },
+  "renderer": {
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-energy-power-input-v1",
+    "profile": "cell-pathtrace-ggx-ms-power-fixed-sampling-display-normal-filter-v1-primary-mips-float-guides-compact4-v1",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "169253c56ab5923018989d5d9dda1efcbbc65a18e42271887292cc242cdfc0e1"
+  },
+  "schema_id": "cell.render_job_snapshot",
+  "schema_version": 1
+}

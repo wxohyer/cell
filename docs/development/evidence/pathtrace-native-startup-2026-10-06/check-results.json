@@ -1,0 +1,151 @@
+{
+  "baseline": "10d7d0ca",
+  "platform": "Apple M4 / Metal",
+  "files": [
+    {
+      "path": "rt24-all-final.log",
+      "sha256": "487f0764f71e513a07786e9b5f03be0791725a0a13799b6837abb8a3053cc082",
+      "bytes": 9658
+    },
+    {
+      "path": "rt24-capabilities-final.log",
+      "sha256": "0ad66e7ab447972c1d55e0bbdeac90fe69804df9348b6da6a8cb1c52de257f40",
+      "bytes": 9658
+    },
+    {
+      "path": "rt24-catalog-controls.log",
+      "sha256": "cf55ef9f0ed6ece5b8fe89d2cbd58f5659ef9ecb8a3b10332aa63e9ef16ac358",
+      "bytes": 1779
+    },
+    {
+      "path": "rt24-catalog-final.log",
+      "sha256": "e49725f88d422daad59fdcb625725cbf26dd2ffbf1cdd245adec221149e0198c",
+      "bytes": 9419
+    },
+    {
+      "path": "rt24-catalog-first.log",
+      "sha256": "4d3c0b7142ab1b61d58b5a589dd52a056dba2b7cde22afbf4be4742771d63c69",
+      "bytes": 9166
+    },
+    {
+      "path": "rt24-deferred-probe-build.log",
+      "sha256": "b6195133ccffffed596fd0630d385ad3cd86b089bccb32789899b220607d943d",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-deferred-probe-test.log",
+      "sha256": "384452797085e4706244c67ee6ec9965c18c8377c7438d4eebdf53ca9660c1a6",
+      "bytes": 9880
+    },
+    {
+      "path": "rt24-dependencies.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "path": "rt24-docs-final.log",
+      "sha256": "900b2845d284c46366339d515c4782b592657485c5bb1ae822a5794d347005f4",
+      "bytes": 50
+    },
+    {
+      "path": "rt24-docs.log",
+      "sha256": "900b2845d284c46366339d515c4782b592657485c5bb1ae822a5794d347005f4",
+      "bytes": 50
+    },
+    {
+      "path": "rt24-final-bundle-build.log",
+      "sha256": "2dc19ea20f5df96ac406fcdd210e91141c30bfaf3f3c38d216b388abd2e1e69a",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-format-baseline.log",
+      "sha256": "14ee5770a4b4b0ec3a0aaef74d571f6af96e65afe93795c42ea416f1e2b4d798",
+      "bytes": 153
+    },
+    {
+      "path": "rt24-gui-cli-replay.log",
+      "sha256": "c9d4603db79dee8bd8d3ee02712f722b3c1c1ed65facced0edd869a053495902",
+      "bytes": 402
+    },
+    {
+      "path": "rt24-native-build.log",
+      "sha256": "ead33248a0a5c731ff2ba4c4d5a32a6fd9429e4288374f659c95ffc7961b0470",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-native-capabilities-build.log",
+      "sha256": "ab5013e706e912e91319e09e7c1bf5fee65833a337060a563219ebb4735ed05d",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-native-final-build.log",
+      "sha256": "33ba4c67b63310b9aa62a2cc4358dd04ec677b2c2dd23119c75a515094013705",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-native-final-sample-command.log",
+      "sha256": "5341d0ba293a2d61bf059d6f8898acf8e96fb71cd45647929d2a0ea79efbe40b",
+      "bytes": 216
+    },
+    {
+      "path": "rt24-native-final-sample.txt",
+      "sha256": "317f722d7425aba2531e0048ec77ae34e9414df7f267064f2be7f94214579a21",
+      "bytes": 139980
+    },
+    {
+      "path": "rt24-native-first-sample.txt",
+      "sha256": "d5e32bbd753d6e69411fe350a1e5c589800b786a388d09c2efda11f473ac96bd",
+      "bytes": 135232
+    },
+    {
+      "path": "rt24-native-layout-build.log",
+      "sha256": "9ed9bd7be6ba2c0d3fbea3a4f22066ecf2759e6760dcf04258470a02bb51bbb6",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-native-sample-command.log",
+      "sha256": "3871d41ddcf87a34fbbc39ff9d9e6e162abff7b2ae823fc59aa2d60807cce551",
+      "bytes": 216
+    },
+    {
+      "path": "rt24-native-second-sample-command.log",
+      "sha256": "4aa3d489bfb966053e92f833cf5cb6de791c8be7848b9263e8434639f0b3d50f",
+      "bytes": 217
+    },
+    {
+      "path": "rt24-native-second-sample.txt",
+      "sha256": "20f97d3ebe1fe5b16737ef239e54b6e11f7fde9afcf09039b8e524e8ed43d06a",
+      "bytes": 300207
+    },
+    {
+      "path": "rt24-native-tests.log",
+      "sha256": "8b2c4e76b5b2ee6e00a9e2cafa52e50f0a8bfaba7d779ae7a2dac87fa8d759ea",
+      "bytes": 811
+    },
+    {
+      "path": "rt24-tests-final.log",
+      "sha256": "f27cbba30ec3c7773d1a2e4e7918ba8d5ee56ddb89867191fb65ed8ef2a0db78",
+      "bytes": 9764
+    },
+    {
+      "path": "rt24-viewport-build.log",
+      "sha256": "297513cc6eab77cd637e887bf9b8871b80a948f8b420ccc669eb9a39140e7a53",
+      "bytes": 138
+    },
+    {
+      "path": "rt24-viewport-layout-test.log",
+      "sha256": "b5724e5fe0c708250c67fe74445f07d106df06d913e4660148a83ce2ede7e6c1",
+      "bytes": 470
+    },
+    {
+      "path": "rt24-wasm.log",
+      "sha256": "839a49143b3dcbe215a12575a26e3d1ae5845990b99d3d16dab0b1c43dc65279",
+      "bytes": 58
+    }
+  ],
+  "cpu_tests": 88,
+  "native_explicit_tests": 5,
+  "gui_cli_png_recipe_byte_equal": true,
+  "final_startup": "Computer Use returned initial responsive window in 2.05s while resource discovery was pending; one observation, not SLA",
+  "scope": "Host startup and actual UI layout only; no integrator change"
+}

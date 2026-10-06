@@ -1,0 +1,1 @@
+Common source comparison and schema-v2 receiver export passed.

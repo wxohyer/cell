@@ -1,0 +1,20 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0308]: mismatched types
+   --> render/tests/pathtrace_area_sampling.rs:489:50
+    |
+489 |     let data: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
+    |                             -------------------- ^^^^^^^ expected `&[_]`, found `&Result<BufferView, MapRangeError>`
+    |                             |
+    |                             arguments to this function are incorrect
+    |
+    = note: expected reference `&[_]`
+               found reference `&std::result::Result<BufferView, MapRangeError>`
+note: function defined here
+   --> /Users/wcr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2/src/lib.rs:412:8
+    |
+412 | pub fn cast_slice<A: NoUninit, B: AnyBitPattern>(a: &[A]) -> &[B] {
+    |        ^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `render` (test "pathtrace_area_sampling") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

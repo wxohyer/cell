@@ -72,6 +72,21 @@ Scene 直接光包含 Directional、Point 和 Spot。Spot 使用局部 -Z 方向
 来自完整世界变换，退化世界面积拒绝。该近似无遮挡采样和软阴影，不应用于宣称
 真实面积阴影。GPU 实际像素回归比较正反朝向照明。
 
+### 不带作者身份的临时灯组
+
+`PreparedPreviewLights::prepare(&[PreviewLight])` 提供 Host 私有的冻结灯组；
+`StaticSceneView::set_preview_lights` 只替换该视图，None 恢复 renderer 的已接受灯光。
+它与 editor `set_transient_lights` 互斥，不生成作者 Scene／Component 身份，不读文件或
+写入项目。所有参数、非零方向、面积和 packed 数量在发布前校验；失败候选保留旧灯组。
+
+Punctual 使用正式 `PunctualLight` 与世界变换；Rectangle 接受 corner、两个边向量及线性
+radiance，朝向 cross(u,v)。每面固定4×4个Spot采样，每样本强度为radiance×世界面积/16；
+Spot 的余弦衰减实现单面 Lambert 近似。复用96槽camera ABI，最多6面且无其它灯，
+因此旧五面 light-box 也可表示；超过packed额度显式拒绝，不静默删灯或加入补光。
+没有面积阴影、遮挡采样或间接自发光；主方向光仍使用同一阴影入口。作者灯光的原ID
+tie排序保留，临时灯组使用输入顺序。实际Metal回归覆盖朝向、五面灯、方向阴影、失败
+候选和恢复，见[RT2c证据](../../docs/development/evidence/pathtrace-rt2c-2026-10-05/README.md)。
+
 `OrbitCamera` 提供无持久状态的编辑器观察相机：以 f64 观察中心重基，支持旋转、平移、
 滚轮缩放和双轴视野取景。取景保留实际场景包围球中心，因此平移后再旋转不会将仍在
 视野内的原场景错误地裁到远平面外。它不读取 Widget 或修改 Scene；逻辑像素输入由应用提供。
@@ -147,6 +162,28 @@ CPU packed 缓存另为 274,416 字节。关闭某视图的 IBL 保留 renderer 
 回归 `studio_ibl_changes_material_without_background_and_restores_legacy_native` 覆盖不画背景时的
 真实材料照明、镜面粗糙度、金属与非金属、旋转/强度、背景遮挡、非法设置原子性、复用、None
 和 BaseColor 兼容；Native/WebGPU wrappers 使用同一测试体。测试定义不表示全部平台已执行。
+
+### 外部 HDR 的只读 IBL 入口
+
+Host 在 CPU worker 上调用 `PreparedEnvironment::prepare`，提供冻结的线性 Rec.709 RGB32
+等距柱状图和取消回调。默认最多 8192 单边、4194304 像素、48 MiB 输入；输入借用不复制，
+结果仅保留 274416 字节 packed cube。尺寸、有限非负值、长度及输出预算先检查；每 1024
+输入像素及每 cube 行检查取消。内容 key 覆盖尺寸、每个 RGB 位及固定卷积 profile，不能由
+调用者伪造。使用与内置工作室相同的 64/16 cube、GGX/余弦卷积和 64 样本。
+
+半浮点转换保留可表示的低亮度子正规数，采用 nearest-even；超过 60000 的来源明确返回
+Unsupported，避免旧内置转换的高亮 clamp 或 RGBA16F 溢出。固定 cube 和 split-sum 是
+实时近似，不宣称与路径追踪同像素或所有 HDR 来源都可用。
+
+`set_environment_image_with_budget` 在上传 pump 前接入正式共享设备／consumer／frame
+预算：miss 消耗 packed 字节，hit 不上传；剩余额度不足返回 false，单帧上限不足返回错误。
+失败保留旧 view。旧环境的未提交编码租约在 `view.pin_frame` 中保活，已提交的旧图继续
+由 FramePins 保活。自定义图按视图持有，关闭或替换后可被 `clear_unused_environment_images`
+回收；`environment_image_bytes` 报告整个设备池，内置查询仍只报告内置图。
+
+同一 `StudioEnvironment` 参数控制强度、旋转、背景。`None` 恢复既有 ambient，调用
+`set_studio_environment` 会正确从自定义切回内置。此 API 没有路径、格式解码、下载或
+Project 写入。Arena 的资源快照、工作台模式／分屏接线仍需后续完成。
 
 ## 临时编辑覆盖与 Gizmo
 

@@ -1,0 +1,7 @@
+{
+  "binary_sha256": "1691cf9ba7e248558288219e3c72e461f0cade545551e5920889560b1a405d61",
+  "four_fixture_png_and_npy_equal_previous": true,
+  "strict_recipe_png_npy_json_identical": true,
+  "old_recipe_and_unknown_profile_rejected_without_output": true,
+  "metadata_manifests_valid": true
+}

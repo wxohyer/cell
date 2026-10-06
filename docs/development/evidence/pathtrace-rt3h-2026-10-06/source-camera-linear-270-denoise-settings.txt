@@ -1,0 +1,3 @@
+Browser tab: 1849940741, Title: "DropMesh Studio", URL: "https://www.dropmesh.app/editor".
+There has been no change in the accessibility tree.
+The focused UI element is 32 button (expanded) 降噪模型与状态, Secondary Actions: Collapse

@@ -144,6 +144,11 @@ impl DeviceResources {
     ) -> Result<wgpu::SubmissionIndex, ResourceBudgetError> {
         self.allocation_transaction().submit_tracked(command, pins)
     }
+    /// Bounded offscreen producers need one free tracked slot, not a globally idle device.
+    pub fn has_submission_capacity(&self) -> bool {
+        self.budget.is_valid()
+            && self.budget.stats().submitted_frames < self.budget.limits().max_inflight_frames
+    }
     pub fn has_pending_frames(&self) -> bool {
         self.budget.stats().submitted_frames != 0
     }

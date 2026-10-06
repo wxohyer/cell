@@ -1,0 +1,197 @@
+{
+  "actual_output": {
+    "height": 256,
+    "invalid_samples": 0,
+    "max_spp": 16,
+    "mean_spp": 16.0,
+    "min_spp": 16,
+    "png": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/output.png",
+    "target_spp": 16,
+    "width": 256
+  },
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M4",
+    "vendor": 0
+  },
+  "argv": [
+    "--glb",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/inputs/shared-icosphere-100.glb",
+    "--source-scene",
+    "0",
+    "--texture-edge",
+    "512",
+    "--camera",
+    "100",
+    "--hdr",
+    "/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr",
+    "--lighting",
+    "light-box",
+    "--size",
+    "256",
+    "--spp",
+    "16",
+    "--seed",
+    "81",
+    "--sampling",
+    "counter-hash-v1",
+    "--denoise",
+    "false",
+    "--denoise-prefilter",
+    "false",
+    "--bounces",
+    "6",
+    "--tile",
+    "262144",
+    "--stage",
+    "none",
+    "--background",
+    "transparent",
+    "--display-profile",
+    "narkowicz-fit-srgb-v1",
+    "--exposure",
+    "0",
+    "--normal-filter",
+    "renormalize-v1",
+    "--mask-filter",
+    "mip-threshold-v1",
+    "--timeout",
+    "900",
+    "--out",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/output.png",
+    "--capture-npy",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/raw",
+    "--write-recipe",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/recipe.json",
+    "--performance-report",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/jobs/instances-source-01/performance.json"
+  ],
+  "complete": true,
+  "frozen_parameters": {
+    "camera": {
+      "aspect_ratio": 1.0,
+      "far": 1000.0,
+      "fov_y_degrees": 40.0,
+      "near": 0.009999999776482582,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "0000000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        21.0,
+        24.0,
+        33.0
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        20.542396545410156,
+        23.47702407836914,
+        32.280906677246094
+      ],
+      "up": [
+        -0.28077319264411926,
+        0.852347195148468,
+        -0.44121500849723816
+      ]
+    },
+    "lighting": {
+      "kind": "light_box"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 16,
+      "size": [
+        256,
+        256
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 6,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 6,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 81,
+      "shadow_catcher": null
+    }
+  },
+  "geometry": {
+    "instances": 100,
+    "referenced_blas": 1,
+    "retained_cpu_layout_bytes": 9164676,
+    "triangles": 1280
+  },
+  "identity": {
+    "base_prepared_input_sha256": "cc97dc444a28a7830f585c05dd4f5f46537654b1415a11001619a4bcfacbd5e9",
+    "executable_path": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/bin/headless-report-m33",
+    "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+    "frozen_recipe_sha256": "695bce58e56e0513f68d981b56e46fc84142735fbf02805417022878a82971e8",
+    "input_recipe_path": null,
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1",
+    "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "c42ef50ee5cc4fc1873adb9fbc4e94313e4c77d8955ba8c9de40a11acaac6827"
+  },
+  "limitations": [
+    "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
+    "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
+    "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
+    "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+    "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
+    "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file"
+  ],
+  "profile": "wall-clock-stages-v1",
+  "report_limits": {
+    "argv_count": 128,
+    "argv_utf8_bytes": 65536,
+    "cpu_phase_bytes": 16777216,
+    "output_bytes": 393216
+  },
+  "schema_id": "cell.raytrace_headless_performance",
+  "schema_version": 1,
+  "stage_scope": {
+    "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
+    "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
+    "render_job_new_host_call": "Whole RenderJob::new_with_priority call: GPU allocation, pipeline construction and queued buffer uploads; not GPU-completed upload time",
+    "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
+    "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time"
+  },
+  "wall_seconds": {
+    "adapter_device_setup": 0.027881333,
+    "completion_validation_wait": 6.916e-6,
+    "display_transform_and_rgba8": 0.001945875,
+    "filtered_npy_capture": null,
+    "final_readback_separate": null,
+    "oidn": null,
+    "other_setup_and_bookkeeping": 0.0010149179999998648,
+    "pipeline_validation_wait": 2.209e-6,
+    "png_encode_and_publish": 0.010503375,
+    "raw_npy_capture": 0.055970209,
+    "render_job_new_host_call": 0.018269708,
+    "run_entry_to_png_publication": 0.991419292,
+    "sampling_to_target_and_final_readback": 0.404129625,
+    "snapshot_freeze_and_optional_recipe_write": 0.018756541,
+    "source_load_and_prepare": 0.452938583
+  }
+}

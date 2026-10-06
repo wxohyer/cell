@@ -1,0 +1,24 @@
+{
+  "beauty-rgba.npy": {
+    "before": "e539fb0380d6abce8dded5dd46556489c978df0ec646d5c1c9ee332f66756129",
+    "after": "e539fb0380d6abce8dded5dd46556489c978df0ec646d5c1c9ee332f66756129",
+    "equal": true
+  },
+  "normal-rgb.npy": {
+    "before": "80cd562116bd67518dc66e0246bb13264efd71f8fd581d4ac0dd380eae96e26d",
+    "after": "80cd562116bd67518dc66e0246bb13264efd71f8fd581d4ac0dd380eae96e26d",
+    "equal": true
+  },
+  "albedo-rgb.npy": {
+    "before": "6556c6595aadd4fe0f664e62e5917985543ca03885e9c88aec9a8f2c732ce112",
+    "after": "6556c6595aadd4fe0f664e62e5917985543ca03885e9c88aec9a8f2c732ce112",
+    "equal": true
+  },
+  "samples.npy": {
+    "before": "1dd1d7d4c20ede64b4523a4bc6d676fac0158789e6a1c67de6160b0450602052",
+    "after": "1dd1d7d4c20ede64b4523a4bc6d676fac0158789e6a1c67de6160b0450602052",
+    "equal": true
+  },
+  "png_equal": true,
+  "note": "M26 tested binary versus M27 default renormalize; identical numeric fixture request and camera, different prepared/renderer profiles."
+}

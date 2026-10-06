@@ -1,0 +1,41 @@
+{
+  "baseline": "aae153f2",
+  "scope": "Host CPU accounting primitives and fallible input copy only; production loader is not yet connected",
+  "results": [
+    {
+      "name": "CPU unit tests",
+      "cwd": "arena/raytrace",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --lib cpu_",
+      "exit_code": 0,
+      "stdout_stderr": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 8.31s\n     Running unittests src/lib.rs (target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 10 tests\ntest cpu_budget::tests::failed_admission_and_cancel_return_only_temporary_space ... ok\ntest cpu_budget::tests::tracked_parent_and_child_reclaim_to_a_fixed_point ... ok\ntest cpu_budget::tests::tracked_arc_aliases_and_queued_results_charge_once_without_lease_changes ... ok\ntest cpu_budget::tests::dropping_last_arc_refunds_only_after_payload_destructor_finishes ... ok\ntest cpu_budget::tests::late_result_and_job_aliases_keep_one_charge_until_last_owner_drops ... ok\ntest cpu_budget::tests::concurrent_phases_cannot_overbook ... ok\ntest cpu_budget::tests::tracked_reclamation_keeps_charge_during_a_blocked_destructor ... ok\ntest cpu_budget::tests::tracked_destructor_can_reenter_without_deadlock_and_panics_stop_admission ... ok\ntest cpu_scene::tests::fallible_copy_preserves_values_and_forecast_matches_requested_capacities ... ok\ntest cpu_scene::tests::copying_can_cancel_inside_an_attribute_without_modifying_source ... ok\n\ntest result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "name": "Native all-targets",
+      "cwd": "arena/raytrace",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo check --locked --all-targets",
+      "exit_code": 0,
+      "stdout_stderr": "    Blocking waiting for file lock on build directory\n    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)\n    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)\n    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 13.33s\n"
+    },
+    {
+      "name": "wasm library",
+      "cwd": "arena/raytrace",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo check --locked --lib --target wasm32-unknown-unknown",
+      "exit_code": 0,
+      "stdout_stderr": "    Blocking waiting for file lock on build directory\n    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)\n    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)\n    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\nwarning: function `geometry` is never used\n --> src/samples.rs:5:4\n  |\n5 | fn geometry() -> DecodedPrimitive {\n  |    ^^^^^^^^\n  |\n  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default\n\nwarning: function `quad` is never used\n  --> src/samples.rs:17:4\n   |\n17 | fn quad(scene: &mut TraceScene, name: &str, p: [[f32; 3]; 4], material: usize) {\n   |    ^^^^\n\nwarning: function `sphere_mesh` is never used\n  --> src/samples.rs:37:4\n   |\n37 | fn sphere_mesh() -> TraceMesh {\n   |    ^^^^^^^^^^^\n\nwarning: function `placed` is never used\n  --> src/samples.rs:76:4\n   |\n76 | fn placed(mesh: usize, material: usize, p: [f64; 3], scale: f64) -> TraceInstance {\n   |    ^^^^^^\n\nwarning: function `cornell_box` is never used\n  --> src/samples.rs:88:15\n   |\n88 | pub(super) fn cornell_box() -> TraceScene {\n   |               ^^^^^^^^^^^\n\nwarning: function `material_spheres` is never used\n   --> src/samples.rs:189:15\n    |\n189 | pub(super) fn material_spheres() -> TraceScene {\n    |               ^^^^^^^^^^^^^^^^\n\nwarning: function `studio_environment` is never used\n   --> src/samples.rs:235:4\n    |\n235 | fn studio_environment() -> TraceEnvironment {\n    |    ^^^^^^^^^^^^^^^^^^\n\nwarning: function `sub` is never used\n   --> src/samples.rs:277:4\n    |\n277 | fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {\n    |    ^^^\n\nwarning: function `cross` is never used\n   --> src/samples.rs:280:4\n    |\n280 | fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {\n    |    ^^^^^\n\nwarning: function `len` is never used\n   --> src/samples.rs:287:4\n    |\n287 | fn len(v: [f32; 3]) -> f32 {\n    |    ^^^\n\nwarning: function `unit` is never used\n   --> src/samples.rs:290:4\n    |\n290 | fn unit(v: [f32; 3]) -> [f32; 3] {\n    |    ^^^^\n\nwarning: `raytrace` (lib) generated 11 warnings\n    Finished `dev` profile [optimized] target(s) in 10.19s\n"
+    },
+    {
+      "name": "fmt",
+      "cwd": "workspace root",
+      "command": "cargo fmt --manifest-path arena/raytrace/Cargo.toml --all -- --check",
+      "exit_code": 0,
+      "stdout_stderr": ""
+    },
+    {
+      "name": "docs",
+      "cwd": "workspace root",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "stdout_stderr": "Documentation checks passed (430 Markdown files).\n"
+    }
+  ]
+}

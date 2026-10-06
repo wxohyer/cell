@@ -1,0 +1,160 @@
+{
+  "baseline": "aa32e9ec",
+  "scope": "Actual primary float guide correctness plus optional bounded worker conditioning; no Project author changes",
+  "checks": [
+    {
+      "name": "core",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-core.log",
+      "output": "   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\nwarning: function `unit` is never used\n    --> render/src/pathtrace/tracer.rs:1845:4\n     |\n1845 | fn unit(v: [f32; 3]) -> Option<[f32; 3]> {\n     |    ^^^^\n     |\n     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `render` (lib) generated 1 warning\n    Finished `test` profile [unoptimized] target(s) in 4.58s\n     Running tests/pathtrace_image.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/pathtrace_image-3fa3641389d589e9)\n\nrunning 3 tests\ntest receiver_composition_keeps_foreground_tone_map_separate_and_checks_statistics ... ok\ntest tone_map_admission_rejection_and_guard_lifetime ... ok\ntest layout_distinguishes_readback_clone_and_retained_capacities ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n     Running tests/pathtrace_job.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/pathtrace_job-b2ab61fe8a78e01f)\n\nrunning 10 tests\ntest dropping_an_encoded_batch_without_submission_cannot_leave_job_pending ... ok\ntest invalidated_device_retires_job_without_retrying_or_claiming_completion ... ok\ntest denoised_chunk_rejection_keeps_pending_owner_and_can_retry ... ok\ntest readback_admission_and_registration_failure_preserve_previous_image ... ok\ntest no_surface_cancel_pause_resize_and_late_readback ... ok\ntest two_jobs_share_one_device_and_both_finish_with_fair_admission ... ok\ntest primary_orthographic_and_clip_planes_use_the_real_gpu_projection ... ok\ntest receiver_resolve_matches_cpu_and_filters_statistics_before_ratio ... ok\ntest grounded_background_changes_only_primary_misses_and_retains_published_settings ... ok\ntest independent_receiver_preserves_beauty_and_guides_with_blend_and_both_projections ... ok\n\ntest result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s\n\n     Running tests/shader_validation.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/shader_validation-a2ce0bd46a6c041f)\n\nrunning 1 test\ntest production_shaders_pass_backend_validation ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s\n\n",
+      "status": "passed"
+    },
+    {
+      "name": "guides-gpu",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-guides-gpu.log",
+      "output": "warning: function `unit` is never used\n    --> render/src/pathtrace/tracer.rs:1845:4\n     |\n1845 | fn unit(v: [f32; 3]) -> Option<[f32; 3]> {\n     |    ^^^^\n     |\n     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `render` (lib) generated 1 warning\n   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Finished `test` profile [unoptimized] target(s) in 1.62s\n     Running tests/pathtrace_job.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/pathtrace_job-b2ab61fe8a78e01f)\n\nrunning 12 tests\ntest invalidated_device_retires_job_without_retrying_or_claiming_completion ... ok\ntest dropping_an_encoded_batch_without_submission_cannot_leave_job_pending ... ok\ntest readback_admission_and_registration_failure_preserve_previous_image ... ok\ntest denoised_chunk_rejection_keeps_pending_owner_and_can_retry ... ok\ntest float_guides_zero_background_and_invalid_beauty_then_reset_without_residue ... ok\ntest no_surface_cancel_pause_resize_and_late_readback ... ok\ntest primary_orthographic_and_clip_planes_use_the_real_gpu_projection ... ok\ntest receiver_resolve_matches_cpu_and_filters_statistics_before_ratio ... ok\ntest two_jobs_share_one_device_and_both_finish_with_fair_admission ... ok\ntest grounded_background_changes_only_primary_misses_and_retains_published_settings ... ok\ntest independent_receiver_preserves_beauty_and_guides_with_blend_and_both_projections ... ok\ntest actual_primary_float_guides_match_aa_blend_and_preserve_mixed_normal_length ... ok\n\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s\n\n",
+      "status": "passed"
+    },
+    {
+      "name": "oidn",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-oidn.log",
+      "output": "warning: function `unit` is never used\n    --> render/src/pathtrace/tracer.rs:1845:4\n     |\n1845 | fn unit(v: [f32; 3]) -> Option<[f32; 3]> {\n     |    ^^^^\n     |\n     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `render` (lib) generated 1 warning\n   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\nwarning: `render` (lib test) generated 1 warning (1 duplicate)\n    Finished `test` profile [unoptimized] target(s) in 3.75s\n     Running unittests src/lib.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/render-0ea99a973a309654)\n\nrunning 1 test\ntest pathtrace::denoise_oidn::guide_tests::conditioning_keeps_mean_length_and_handles_zero_and_tiny_coverage ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 163 filtered out; finished in 0.00s\n\n     Running tests/pathtrace_oidn.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/pathtrace_oidn-df525976aaa59602)\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s\n\n",
+      "status": "passed"
+    },
+    {
+      "name": "oidn2",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-oidn2.log",
+      "output": "    Blocking waiting for file lock on build directory\n   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Finished `test` profile [unoptimized] target(s) in 18.85s\n     Running tests/pathtrace_oidn.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/pathtrace_oidn-df525976aaa59602)\n\nrunning 2 tests\ntest missing_library_is_an_explicit_optional_backend_failure ... ok\ntest native_worker_reuses_storage_preserves_coverage_and_checks_cancellation ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n\n",
+      "status": "passed"
+    },
+    {
+      "name": "arena",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-arena.log",
+      "output": "   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 17.75s\n     Running unittests src/lib.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/raytrace-b671860f8e37256c)\n\nrunning 79 tests\ntest app::recipe_controls::tests::confirmed_lock_survives_rollback_without_publishing_pending_geometry ... ok\ntest app::snapshot_controls::tests::recipe_export_button_uses_the_existing_semantic_command_entry ... ok\ntest app::source_views::tests::cancelling_a_finished_ambiguous_candidate_restores_applied_scene_labels ... ok\ntest app::catcher_controls::tests::receiver_semantic_controls_preserve_valid_draft_and_explicit_capabilities ... ok\ntest app::grounded_controls::tests::grounded_semantic_controls_preserve_camera_lighting_and_valid_draft ... ok\ntest app::source_views::tests::orthographic_zoom_and_top_camera_pan_change_the_visible_projection ... ok\ntest app::raster_controls::tests::unrelated_material_control_keeps_the_published_source_generation ... ok\ntest app::raster_controls::tests::modes_change_only_view_visibility_and_preserve_shared_camera ... ok\ntest capture::tests::invalid_samples_do_not_create_a_capture ... ok\ntest asset_prep::tests::bounded_read_uses_declared_capacity_and_rejects_growth_before_extend ... ok\ntest app::recipe_controls::tests::three_inspector_pages_construct_with_retained_recipe_controls ... ok\ntest asset_prep::tests::diagnostic_lists_and_each_string_have_bounded_exact_append_capacity ... ok\ntest capture::tests::receiver_statistics_are_linear_named_data_and_invalid_stats_create_nothing ... ok\ntest capture::tests::numpy_header_and_little_endian_values_match_the_interchange_format ... ok\ntest cpu_budget::tests::concurrent_phases_cannot_overbook ... ok\ntest cpu_budget::tests::failed_admission_and_cancel_return_only_temporary_space ... ok\ntest cpu_budget::tests::late_result_and_job_aliases_keep_one_charge_until_last_owner_drops ... ok\ntest cpu_budget::tests::merging_admitted_phases_keeps_charge_and_rejects_another_ledger ... ok\ntest capture::tests::reuse_is_rejected_so_absent_guides_cannot_mix_generations ... ok\ntest cpu_budget::tests::mutable_owner_recharges_after_growth_without_a_refund_gap ... ok\ntest cpu_budget::tests::owned_panicking_destructor_stops_admission_and_failed_own_drops_value ... ok\ntest cpu_budget::tests::dropping_last_arc_refunds_only_after_payload_destructor_finishes ... ok\ntest cpu_budget::tests::tracked_destructor_can_reenter_without_deadlock_and_panics_stop_admission ... ok\ntest cpu_budget::tests::tracked_arc_aliases_and_queued_results_charge_once_without_lease_changes ... ok\ntest cpu_budget::tests::tracked_parent_and_child_reclaim_to_a_fixed_point ... ok\ntest cpu_image::tests::immutable_image_channels_and_exports_share_one_registered_charge ... ok\ntest cpu_image::tests::tone_mapping_admits_before_copy_and_retains_through_encoding ... ok\ntest cpu_json::tests::rejection_cancel_and_malformed_json_refund_before_output ... ok\ntest cpu_budget::tests::tracked_reclamation_keeps_charge_during_a_blocked_destructor ... ok\ntest cpu_json::tests::reserved_raw_value_keys_are_rejected_before_hidden_tree_expansion ... ok\ntest cpu_prepare::tests::cancelled_preparation_and_invalid_source_refund_reservations ... ok\ntest cpu_scene::tests::copying_can_cancel_inside_an_attribute_without_modifying_source ... ok\ntest asset_prep::tests::error_tail_preserves_last_scalars_without_converting_the_entire_log ... ok\ntest cpu_scene::tests::fallible_copy_preserves_values_and_forecast_matches_requested_capacities ... ok\ntest environment_decode::tests::exr_retains_float_range_and_rejects_invalid_radiance ... ok\ntest environment_decode::tests::exr_header_budgets_precede_pixel_allocation ... ok\ntest app::source_views::tests::source_fov_outside_the_old_slider_range_is_displayed_without_clamping ... ok\ntest app::source_views::tests::pending_scene_and_preset_do_not_reuse_an_unrelated_candidate ... ok\ntest loader::tests::builtin_admission_precedes_generation_and_aliases_refund_after_last_owner ... ok\ntest loader::tests::base_and_source_metadata_arcs_keep_exact_charges_and_copy_notes_once ... ok\ntest cpu_prepare::tests::old_prepared_arc_blocks_new_admission_until_every_owner_drops ... ok\ntest loader::tests::canonical_budget_tracks_independent_model_geometry_and_mip_owners ... ok\ntest loader::tests::frozen_byte_owner_moves_buffer_and_outlives_container_charge ... ok\ntest loader::tests::frozen_source_phase_rejects_before_io_and_cancel_refunds ... ok\ntest loader::tests::canonical_layout_forecasts_cover_instancing_lights_and_four_uv_sets ... ok\ntest loader::tests::canonical_proofs_include_all_material_textures_and_preserve_base_mip ... ok\ntest loader::tests::canonical_admission_rejects_with_old_owners_and_refunds_cancelled_import ... ok\ntest cpu_json::tests::lexical_upper_covers_nested_small_objects_arrays_escapes_and_duplicates ... ok\ntest raster_source::tests::independent_environment_lights_projection_and_primitive_consumers_keep_charges ... ok\ntest loader::tests::loader_none_omits_original_hdr_and_retains_derived_charge ... ok\ntest raster_source::tests::builtin_snapshot_uses_real_model_blobs_proofs_and_exact_instance_poses ... ok\ntest raster_source::tests::material_variant_keeps_geometry_and_original_pinned_revision_immutable ... ok\ntest raster_source::tests::temporary_model_node_limit_keeps_unique_real_nodes_and_global_f64_poses ... ok\ntest loader::tests::ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path ... ok\ntest denoise::tests::native_storage_growth_and_image_aliases_keep_admitted_charges ... ok\ntest source_camera::tests::preview_entry_rejects_reserved_json_before_any_import_output ... ok\ntest source_camera::tests::scene_choice_messages_and_applied_metadata_aliases_keep_their_owner ... ok\ntest source_camera::tests::source_camera_budget_cancel_and_snapshot_identity ... ok\ntest source_camera::tests::source_camera_instances_keep_complete_projections ... ok\ntest source_camera::tests::source_camera_matrix_and_trs_match_canonical_import ... ok\ntest source_camera::tests::source_camera_rejects_bad_projection_and_oversized_json ... ok\ntest source_camera::tests::source_camera_retains_f64_ancestors_and_ignores_basis_scale ... ok\ntest snapshot::tests::foreign_missing_duplicate_and_unbounded_snapshot_inputs_refund_without_replacement ... ok\ntest source_camera::tests::source_camera_shear_reflection_and_degenerate_pose_are_unavailable ... ok\ntest source_camera::tests::source_camera_scene_selection_uses_imported_node_mappings ... ok\ntest raster_source::tests::raster_admission_cancel_and_invalid_light_refund_without_replacing_old_source ... ok\ntest stage::tests::cancellation_after_admission_releases_all_composition_bytes ... ok\ntest stage::tests::custom_parts_and_source_lights_survive_recomposition ... ok\ntest snapshot::tests::new_file_publication_reopens_and_does_not_overwrite_source_or_existing_snapshot ... ok\ntest stage::tests::omitted_hdr_and_failed_composition_keep_old_source_and_charge ... ok\ntest stage::tests::composition_forecasts_cover_presets_and_legacy_capacity ... ok\ntest snapshot::tests::origin_frame_is_exact_and_replay_never_refits_a_custom_camera ... ok\ntest source_camera::tests::source_metadata_output_bound_covers_maximum_utf8_labels_and_camera_slots ... ok\ntest stage::tests::every_recipe_prepares_without_mutating_frozen_source ... ok\ntest snapshot::tests::strict_envelope_roundtrip_preserves_pose_settings_and_material_qualification ... ok\ntest loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ok\ntest app::catcher_controls::gpu_tests::published_receiver_blocks_split_until_compatible_frame_and_replays_controller_capture ... ok\ntest app::snapshot_controls::gpu_tests::accepted_controller_capture_matches_reopened_custom_recipe_gpu ... ok\ntest raster::tests::native_raster_eight_stages_and_eight_rigs_share_host_device_without_surface ... ok\n\ntest result: ok. 79 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.94s\n\n",
+      "status": "passed"
+    },
+    {
+      "name": "arena-final",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-arena-final.log",
+      "output": "    Blocking waiting for file lock on build directory\n   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 19.22s\n     Running unittests src/lib.rs (/private/tmp/cell-raytrace-rt2e-check-target/debug/deps/raytrace-b671860f8e37256c)\n\nrunning 80 tests\ntest app::recipe_controls::tests::confirmed_lock_survives_rollback_without_publishing_pending_geometry ... ok\ntest app::raster_controls::tests::modes_change_only_view_visibility_and_preserve_shared_camera ... ok\ntest app::snapshot_controls::tests::recipe_export_button_uses_the_existing_semantic_command_entry ... ok\ntest app::source_views::tests::orthographic_zoom_and_top_camera_pan_change_the_visible_projection ... ok\ntest app::source_views::tests::cancelling_a_finished_ambiguous_candidate_restores_applied_scene_labels ... ok\ntest app::raster_controls::tests::unrelated_material_control_keeps_the_published_source_generation ... ok\ntest app::recipe_controls::tests::three_inspector_pages_construct_with_retained_recipe_controls ... ok\ntest app::grounded_controls::tests::grounded_semantic_controls_preserve_camera_lighting_and_valid_draft ... ok\ntest app::catcher_controls::tests::receiver_semantic_controls_preserve_valid_draft_and_explicit_capabilities ... ok\ntest capture::tests::invalid_samples_do_not_create_a_capture ... ok\ntest asset_prep::tests::bounded_read_uses_declared_capacity_and_rejects_growth_before_extend ... ok\ntest asset_prep::tests::diagnostic_lists_and_each_string_have_bounded_exact_append_capacity ... ok\ntest cpu_budget::tests::concurrent_phases_cannot_overbook ... ok\ntest capture::tests::numpy_header_and_little_endian_values_match_the_interchange_format ... ok\ntest capture::tests::reuse_is_rejected_so_absent_guides_cannot_mix_generations ... ok\ntest cpu_budget::tests::failed_admission_and_cancel_return_only_temporary_space ... ok\ntest cpu_budget::tests::dropping_last_arc_refunds_only_after_payload_destructor_finishes ... ok\ntest cpu_budget::tests::late_result_and_job_aliases_keep_one_charge_until_last_owner_drops ... ok\ntest cpu_budget::tests::merging_admitted_phases_keeps_charge_and_rejects_another_ledger ... ok\ntest cpu_budget::tests::mutable_owner_recharges_after_growth_without_a_refund_gap ... ok\ntest cpu_budget::tests::tracked_arc_aliases_and_queued_results_charge_once_without_lease_changes ... ok\ntest cpu_budget::tests::tracked_parent_and_child_reclaim_to_a_fixed_point ... ok\ntest capture::tests::receiver_statistics_are_linear_named_data_and_invalid_stats_create_nothing ... ok\ntest cpu_budget::tests::owned_panicking_destructor_stops_admission_and_failed_own_drops_value ... ok\ntest cpu_image::tests::tone_mapping_admits_before_copy_and_retains_through_encoding ... ok\ntest cpu_image::tests::immutable_image_channels_and_exports_share_one_registered_charge ... ok\ntest cpu_budget::tests::tracked_reclamation_keeps_charge_during_a_blocked_destructor ... ok\ntest cpu_budget::tests::tracked_destructor_can_reenter_without_deadlock_and_panics_stop_admission ... ok\ntest cpu_json::tests::rejection_cancel_and_malformed_json_refund_before_output ... ok\ntest cpu_prepare::tests::cancelled_preparation_and_invalid_source_refund_reservations ... ok\ntest cpu_scene::tests::copying_can_cancel_inside_an_attribute_without_modifying_source ... ok\ntest cpu_json::tests::reserved_raw_value_keys_are_rejected_before_hidden_tree_expansion ... ok\ntest cpu_scene::tests::fallible_copy_preserves_values_and_forecast_matches_requested_capacities ... ok\ntest environment_decode::tests::exr_header_budgets_precede_pixel_allocation ... ok\ntest environment_decode::tests::exr_retains_float_range_and_rejects_invalid_radiance ... ok\ntest cpu_prepare::tests::old_prepared_arc_blocks_new_admission_until_every_owner_drops ... ok\ntest loader::tests::base_and_source_metadata_arcs_keep_exact_charges_and_copy_notes_once ... ok\ntest loader::tests::builtin_admission_precedes_generation_and_aliases_refund_after_last_owner ... ok\ntest asset_prep::tests::error_tail_preserves_last_scalars_without_converting_the_entire_log ... ok\ntest loader::tests::canonical_budget_tracks_independent_model_geometry_and_mip_owners ... ok\ntest loader::tests::canonical_admission_rejects_with_old_owners_and_refunds_cancelled_import ... ok\ntest loader::tests::frozen_byte_owner_moves_buffer_and_outlives_container_charge ... ok\ntest loader::tests::canonical_layout_forecasts_cover_instancing_lights_and_four_uv_sets ... ok\ntest loader::tests::canonical_proofs_include_all_material_textures_and_preserve_base_mip ... ok\ntest loader::tests::frozen_source_phase_rejects_before_io_and_cancel_refunds ... ok\ntest cpu_json::tests::lexical_upper_covers_nested_small_objects_arrays_escapes_and_duplicates ... ok\ntest app::source_views::tests::source_fov_outside_the_old_slider_range_is_displayed_without_clamping ... ok\ntest app::source_views::tests::pending_scene_and_preset_do_not_reuse_an_unrelated_candidate ... ok\ntest loader::tests::loader_none_omits_original_hdr_and_retains_derived_charge ... ok\ntest raster_source::tests::material_variant_keeps_geometry_and_original_pinned_revision_immutable ... ok\ntest raster_source::tests::independent_environment_lights_projection_and_primitive_consumers_keep_charges ... ok\ntest raster_source::tests::builtin_snapshot_uses_real_model_blobs_proofs_and_exact_instance_poses ... ok\ntest denoise::tests::native_storage_growth_and_image_aliases_keep_admitted_charges ... ok\ntest loader::tests::ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path ... ok\ntest raster_source::tests::temporary_model_node_limit_keeps_unique_real_nodes_and_global_f64_poses ... ok\ntest snapshot::tests::origin_frame_is_exact_and_replay_never_refits_a_custom_camera ... ok\ntest source_camera::tests::preview_entry_rejects_reserved_json_before_any_import_output ... ok\ntest source_camera::tests::scene_choice_messages_and_applied_metadata_aliases_keep_their_owner ... ok\ntest source_camera::tests::source_camera_budget_cancel_and_snapshot_identity ... ok\ntest snapshot::tests::foreign_missing_duplicate_and_unbounded_snapshot_inputs_refund_without_replacement ... ok\ntest source_camera::tests::source_camera_instances_keep_complete_projections ... ok\ntest source_camera::tests::source_camera_rejects_bad_projection_and_oversized_json ... ok\ntest source_camera::tests::source_camera_matrix_and_trs_match_canonical_import ... ok\ntest source_camera::tests::source_camera_retains_f64_ancestors_and_ignores_basis_scale ... ok\ntest source_camera::tests::source_camera_shear_reflection_and_degenerate_pose_are_unavailable ... ok\ntest source_camera::tests::source_camera_scene_selection_uses_imported_node_mappings ... ok\ntest stage::tests::cancellation_after_admission_releases_all_composition_bytes ... ok\ntest snapshot::tests::new_file_publication_reopens_and_does_not_overwrite_source_or_existing_snapshot ... ok\ntest raster_source::tests::raster_admission_cancel_and_invalid_light_refund_without_replacing_old_source ... ok\ntest stage::tests::custom_parts_and_source_lights_survive_recomposition ... ok\ntest stage::tests::omitted_hdr_and_failed_composition_keep_old_source_and_charge ... ok\ntest stage::tests::composition_forecasts_cover_presets_and_legacy_capacity ... ok\ntest snapshot::tests::receiver_and_dome_settings_follow_the_frozen_camera_frame ... ok\ntest source_camera::tests::source_metadata_output_bound_covers_maximum_utf8_labels_and_camera_slots ... ok\ntest stage::tests::every_recipe_prepares_without_mutating_frozen_source ... ok\ntest snapshot::tests::strict_envelope_roundtrip_preserves_pose_settings_and_material_qualification ... ok\ntest loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ok\ntest app::snapshot_controls::gpu_tests::accepted_controller_capture_matches_reopened_custom_recipe_gpu ... ok\ntest app::catcher_controls::gpu_tests::published_receiver_blocks_split_until_compatible_frame_and_replays_controller_capture ... ok\ntest raster::tests::native_raster_eight_stages_and_eight_rigs_share_host_device_without_surface ... ok\n\ntest result: ok. 80 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s\n\n",
+      "status": "passed"
+    },
+    {
+      "name": "build",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-build.log",
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 8.02s\n",
+      "status": "passed"
+    },
+    {
+      "name": "build-final",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-build-final.log",
+      "output": "   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 14.35s\n",
+      "status": "passed"
+    },
+    {
+      "name": "baseline-build",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-baseline-build.log",
+      "output": "   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 14.42s\n",
+      "status": "passed"
+    },
+    {
+      "name": "core-wasm",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-core-wasm.log",
+      "output": "    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Finished `dev` profile [unoptimized] target(s) in 2.56s\n",
+      "status": "passed"
+    },
+    {
+      "name": "arena-wasm",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-arena-wasm.log",
+      "output": "    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 3.04s\n",
+      "status": "passed"
+    },
+    {
+      "name": "default-check",
+      "log_path": "/private/tmp/cell-raytrace-rt3a-default-check.log",
+      "output": "    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Finished `dev` profile [unoptimized] target(s) in 0.51s\n",
+      "status": "passed"
+    },
+    {
+      "name": "docs-initial",
+      "exit_code": 1,
+      "output": "Documentation checks failed: broken link docs/development/evidence/pathtrace-rt3a-2026-10-06/README.md:24: guide-results.json; generated result file had not yet been written."
+    },
+    {
+      "name": "fmt-root",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "name": "fmt-arena",
+      "command": [
+        "cargo",
+        "fmt",
+        "--manifest-path",
+        "arena/raytrace/Cargo.toml",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "name": "format",
+      "command": [
+        "python3",
+        "scripts/check_format_baseline.py",
+        "--check",
+        "--self-test"
+      ],
+      "exit_code": 0,
+      "output": "Registry negative checks passed: missing generation, foreign family, unknown version, wrong wire field, fake constant, registered Arena header and serialization.\nCurrent Cell baseline verified: 59 format families, 69 envelope/codec header types; explicit generation, current version and automation inventory agree.\n"
+    },
+    {
+      "name": "dependencies",
+      "command": [
+        "python3",
+        "scripts/workspace_dependencies.py",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "name": "docs-final",
+      "command": [
+        "python3",
+        "scripts/check_docs.py"
+      ],
+      "exit_code": 0,
+      "output": "Documentation checks passed (436 Markdown files).\n"
+    },
+    {
+      "name": "diff",
+      "command": [
+        "git",
+        "-c",
+        "core.fsmonitor=false",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    }
+  ],
+  "native_gui_verified": false,
+  "normal_last_mean_renormalized": false,
+  "gpu_pixel_bytes": 80,
+  "cpu_beauty_payload_bytes_per_pixel": 44,
+  "additional_cpu_catcher_bytes_per_pixel": 12,
+  "variance_general_improvement_claimed": false,
+  "mip_implemented": false,
+  "bsdf_or_colour_rng_changed": false,
+  "read_only_audit": "denoise_feasibility reviewed source paths and reported no new P1/P2; independent tests remain separate."
+}

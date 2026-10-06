@@ -1,5 +1,6 @@
 #[path = "view_graph.rs"]
 mod view_graph;
+use super::preview_lighting::LightSlice;
 use crate::core::resource_budget::{
     ConsumerId, FramePins, PhysicalKey, Reservation, ResourceBudgetError, ResourceClass,
     ResourceInfo, ResourceLease,
@@ -7,7 +8,7 @@ use crate::core::resource_budget::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use view_graph::{Features, Stage, ViewGraph};
 
-struct Charged<T> {
+pub(super) struct Charged<T> {
     value: T,
     lease: ResourceLease,
 }
@@ -119,8 +120,8 @@ pub struct StaticSceneView {
     device: Arc<wgpu::Device>,
     owner: ConsumerId,
     limits: StaticViewLimits,
-    uniform: Arc<Charged<wgpu::Buffer>>,
-    bind_group: wgpu::BindGroup,
+    pub(super) uniform: Arc<Charged<wgpu::Buffer>>,
+    pub(super) bind_group: wgpu::BindGroup,
     environment_uniform: Arc<Charged<wgpu::Buffer>>,
     environment_binding: wgpu::BindGroup,
     instances: Option<Arc<Charged<wgpu::Buffer>>>,
@@ -141,15 +142,18 @@ pub struct StaticSceneView {
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
     graph: Option<ViewGraph>,
     imported_target: Option<ResourceLease>,
-    pending_frame_leases: Vec<ResourceLease>,
-    frame_unpinned: bool,
+    pub(super) pending_frame_leases: Vec<ResourceLease>,
+    pub(super) frame_unpinned: bool,
     shadow_settings: Option<DirectionalShadowSettings>,
     shadow_status: DirectionalShadowStatus,
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
+    preview_display: super::PreviewDisplay,
     pub(super) scene_lights_enabled: bool,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
-    studio: Option<StudioEnvironment>,
+    preview_lights: Option<PreparedPreviewLights>,
+    pub(super) studio: Option<StudioEnvironment>,
+    pub(super) environment_image: Option<super::environment_image::EnvironmentImageBinding>,
     preview_light_intensity: f32,
     stats: StaticViewStats,
 }
@@ -234,9 +238,12 @@ impl StaticSceneView {
             shadow_status: DirectionalShadowStatus::Disabled,
             shadow: None,
             shading: ShadingSettings::default(),
+            preview_display: Default::default(),
             scene_lights_enabled: true,
             transient_lights: None,
+            preview_lights: None,
             studio: None,
+            environment_image: None,
             preview_light_intensity: 1.,
             stats: StaticViewStats::default(),
         })
@@ -257,6 +264,7 @@ impl StaticSceneView {
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
             self.imported_target.as_ref(),
+            self.environment_image.as_ref().map(|v| &v.lease),
         ]
         .into_iter()
         .flatten()
@@ -274,7 +282,10 @@ impl StaticSceneView {
     pub fn owner_consumer(&self) -> ConsumerId {
         self.owner
     }
-    fn validate_renderer(&self, renderer: &StaticSceneRenderer) -> Result<(), StaticRenderError> {
+    pub(super) fn validate_renderer(
+        &self,
+        renderer: &StaticSceneRenderer,
+    ) -> Result<(), StaticRenderError> {
         if !Arc::ptr_eq(&self.device, &renderer.device) {
             return Err(StaticRenderError::WrongDevice);
         }
@@ -318,6 +329,7 @@ impl StaticSceneView {
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
             self.imported_target.as_ref(),
+            self.environment_image.as_ref().map(|v| &v.lease),
         ]
         .into_iter()
         .flatten()
@@ -330,6 +342,14 @@ impl StaticSceneView {
     }
     pub fn set_shading(&mut self, settings: ShadingSettings) {
         self.shading = settings;
+    }
+    pub fn set_preview_display(
+        &mut self,
+        display: super::PreviewDisplay,
+    ) -> Result<(), StaticRenderError> {
+        display.validate()?;
+        self.preview_display = display;
+        Ok(())
     }
     /// One frame's unpublished editor candidate; None restores the accepted renderer rig.
     pub fn set_transient_lights(
@@ -348,13 +368,31 @@ impl StaticSceneView {
             }
         }
         self.transient_lights = lights;
+        self.preview_lights = None;
         Ok(())
+    }
+    /// Replace only this view's temporary rig. None restores the accepted renderer lights.
+    /// Prepared inputs are immutable and bounded; this operation does not upload or write a document.
+    pub fn set_preview_lights(&mut self, lights: Option<PreparedPreviewLights>) {
+        self.preview_lights = lights;
+        self.transient_lights = None;
+    }
+    fn lights<'a>(&'a self, accepted: &'a [cell_3d::projection::ProjectedLight]) -> LightSlice<'a> {
+        self.preview_lights.as_ref().map_or_else(
+            || LightSlice::Author(self.transient_lights.as_deref().unwrap_or(accepted)),
+            LightSlice::Preview,
+        )
     }
     pub fn shading(&self) -> ShadingSettings {
         self.shading
     }
     pub fn studio_environment(&self) -> Option<StudioEnvironment> {
         self.studio
+    }
+    pub fn environment_image_digest(&self) -> Option<[u8; 32]> {
+        self.environment_image
+            .as_ref()
+            .map(|v| v.resource.key().digest)
     }
     /// Scale only the MaterialPreview profile's fixed pair of lights; zero disables them.
     /// Scene-projected author lights remain unchanged.
@@ -426,7 +464,7 @@ impl StaticSceneRenderer {
     ) -> Result<bool, StaticRenderError> {
         self.set_studio_environment_inner(view, settings, Some(budget))
     }
-    fn set_studio_environment_inner(
+    pub(super) fn set_studio_environment_inner(
         &self,
         view: &mut StaticSceneView,
         settings: Option<StudioEnvironment>,
@@ -437,10 +475,10 @@ impl StaticSceneRenderer {
             settings.validate()?;
         }
         super::auxiliary::initialization_fits(budget.as_deref(), 0)?;
-        if view.studio == settings {
+        if view.studio == settings && view.environment_image.is_none() {
             return Ok(true);
         }
-        if view.studio.is_some() != settings.is_some() {
+        if view.studio.is_some() != settings.is_some() || view.environment_image.is_some() {
             view.bind_group = if settings.is_some() {
                 let Some(textures) = self.studio_textures(budget)? else {
                     return Ok(false);
@@ -452,13 +490,19 @@ impl StaticSceneRenderer {
                     .binding(&self.device, &self.view_layout, &view.uniform)
             };
         }
+        view.retire_environment_image();
         view.studio = settings;
         Ok(true)
     }
     /// Logical resident studio texels; excludes the always-bound 96-byte black fallback,
     /// driver allocation overhead and upload staging. CPU packed texels share one process cache.
     pub fn studio_environment_bytes(&self) -> u64 {
-        if self.auxiliary.studio.stats().resources != 0 {
+        if self
+            .auxiliary
+            .studio
+            .peek(super::auxiliary::key(10, 0))
+            .is_some()
+        {
             super::studio_environment::IMAGE_BYTES
         } else {
             0
@@ -671,6 +715,20 @@ impl StaticSceneRenderer {
         if target.format() != wgpu::TextureFormat::Rgba8UnormSrgb {
             return Err(StaticRenderError::TargetFormat);
         }
+        if view.preview_display.content_size.is_some()
+            && (overlay.is_some()
+                || linear_overlay.is_some()
+                || environment.is_some_and(|v| v.grid))
+        {
+            return Err(StaticRenderError::Unsupported(
+                "fitted preview with editor/grid/effect overlay",
+            ));
+        }
+        if view.preview_display.background.is_some() && clear[3] != 0. {
+            return Err(StaticRenderError::Unsupported(
+                "display background requires transparent HDR clear",
+            ));
+        }
         let required = match view.shading.mode {
             ShadingMode::FlatColor => cell_3d::display::ResourceDemand::FLAT,
             ShadingMode::BaseColor => cell_3d::display::ResourceDemand {
@@ -685,17 +743,28 @@ impl StaticSceneRenderer {
             ));
         }
         camera.validate()?;
-        let camera_data = camera_uniform(
+        let mut camera_data = camera_uniform(
             camera,
             view.shading,
             if view.scene_lights_enabled {
-                view.transient_lights.as_deref().unwrap_or(&self.lights)
+                view.lights(&self.lights)
             } else {
-                &[]
+                LightSlice::Author(&[])
             },
             view.studio,
             view.preview_light_intensity,
         )?;
+        view.preview_display.validate()?;
+        camera_data.apply_display_profile(view.preview_display.display_profile);
+        let content_rect = view.preview_display.rect(target.size());
+        camera_data.display_background = view.preview_display.background_uniform();
+        let dome = view
+            .preview_display
+            .grounded_environment
+            .map_or([[0.; 4]; 2], |d| d.uniforms());
+        camera_data.grounded_dome = dome[0];
+        camera_data.grounded_center = dome[1];
+        camera_data.content_rect = content_rect.unwrap_or([0., 0., -1., -1.]);
         if !clear
             .iter()
             .all(|v| v.is_finite() && (0. ..=1.).contains(v))
@@ -873,7 +942,7 @@ impl StaticSceneRenderer {
             None => (None, DirectionalShadowStatus::Disabled),
             Some(settings) => match super::shadow::prepare(
                 self,
-                view.transient_lights.as_deref().unwrap_or(&self.lights),
+                view.lights(&self.lights),
                 camera,
                 settings,
                 view.shading.mode,
@@ -1208,7 +1277,7 @@ impl StaticSceneRenderer {
                     forward: plan.direction,
                 },
                 view.shading,
-                &[],
+                LightSlice::Author(&[]),
                 None,
                 0.,
             )?;
@@ -1464,6 +1533,9 @@ impl StaticSceneRenderer {
                     });
                     match stage {
                         Stage::Background => {
+                            if let Some([x, y, width, height]) = content_rect {
+                                pass.set_viewport(x, y, width, height, 0., 1.);
+                            }
                             if let Some(pipeline) = &studio_background {
                                 pass.set_pipeline(&pipeline.0);
                                 pass.set_bind_group(0, &view.bind_group, &[]);
@@ -1481,6 +1553,9 @@ impl StaticSceneRenderer {
                             stats.environment_draw_calls += 1;
                         }
                         Stage::Opaque | Stage::Transparent => {
+                            if let Some([x, y, width, height]) = content_rect {
+                                pass.set_viewport(x, y, width, height, 0., 1.);
+                            }
                             pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
                             let range = if stage == Stage::Opaque {
                                 0..opaque_batches
@@ -1674,14 +1749,7 @@ pub(super) fn tonemap_pipeline(
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.tonemap.shader"),
-        source: wgpu::ShaderSource::Wgsl(
-            format!(
-                "{}\n{}",
-                include_str!("view_types.wgsl"),
-                include_str!("tonemap.wgsl")
-            )
-            .into(),
-        ),
+        source: wgpu::ShaderSource::Wgsl(super::tonemap_shader_source().into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("render.three_d.tonemap.layout"),

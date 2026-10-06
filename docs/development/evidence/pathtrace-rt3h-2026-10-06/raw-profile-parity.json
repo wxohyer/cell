@@ -1,0 +1,28 @@
+{
+  "beauty-rgba.npy": {
+    "fitted": "85a25496d6f888db147121d9b011d412a2b7a797601d2f3f35ee28e7b7742223",
+    "linear": "85a25496d6f888db147121d9b011d412a2b7a797601d2f3f35ee28e7b7742223",
+    "replay": "85a25496d6f888db147121d9b011d412a2b7a797601d2f3f35ee28e7b7742223",
+    "equal": true
+  },
+  "albedo-rgb.npy": {
+    "fitted": "f6b4646a3a6eceefb677e15e3328106965187e218b010b39662f95218899378e",
+    "linear": "f6b4646a3a6eceefb677e15e3328106965187e218b010b39662f95218899378e",
+    "replay": "f6b4646a3a6eceefb677e15e3328106965187e218b010b39662f95218899378e",
+    "equal": true
+  },
+  "normal-rgb.npy": {
+    "fitted": "8f960909da75f0660b1d6cf58741f4d81374b8e3f0f4ff279390672c7d183344",
+    "linear": "8f960909da75f0660b1d6cf58741f4d81374b8e3f0f4ff279390672c7d183344",
+    "replay": "8f960909da75f0660b1d6cf58741f4d81374b8e3f0f4ff279390672c7d183344",
+    "equal": true
+  },
+  "samples.npy": {
+    "fitted": "636d2f8bcc0d653173a5a31850f99e3875b62fe0d0177cee11fc752b70c9da7f",
+    "linear": "636d2f8bcc0d653173a5a31850f99e3875b62fe0d0177cee11fc752b70c9da7f",
+    "replay": "636d2f8bcc0d653173a5a31850f99e3875b62fe0d0177cee11fc752b70c9da7f",
+    "equal": true
+  },
+  "png_replay_equal": true,
+  "recipe_replay_equal": true
+}

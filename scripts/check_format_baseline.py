@@ -72,13 +72,22 @@ def check(root=ROOT, registry_path=REGISTRY):
         require(re.search(r'\bstruct\s+'+typ+r'\b', (root/owner).read_text()) is not None, f'stale non-envelope review: {owner}::{typ}')
     audit={(v['owner'],v['format']) for v in registry.get('codec_entrypoint_audit', [])}
     for row in formats: require((row['owner'],row['schema_id']) in audit, f'missing serialization-boundary review: {row["schema_id"]}')
+    # Arena experiments remain excluded except explicit registered format owners
+    # and codec helpers. Their new current envelopes receive the same checks;
+    # unrelated experiment/report serializers do not become production formats.
+    registered_codecs = {path for row in formats for path in [row['owner'], *row.get('codec_sources', [])]}
+    def production_codec(rel, path):
+        parts = Path(rel).parts
+        return (path.is_file() and 'tests' not in parts and 'tests' not in path.name
+                and 'examples' not in parts and not rel.startswith('examples/')
+                and (not rel.startswith('arena/') or rel in registered_codecs))
     # Cover every production generation-bearing Rust envelope, including read-only projections of
     # an existing format. Tests and examples are consumers, never independent authority schemas.
     result = subprocess.run(['git','ls-files','-z','--cached','--others','--exclude-standard','--','*.rs'], cwd=root, capture_output=True, check=True)
     for raw in result.stdout.split(b'\0'):
         if not raw: continue
         rel = raw.decode(); path = root/rel
-        if not path.is_file() or 'tests' in Path(rel).parts or 'tests' in path.name or 'examples' in Path(rel).parts or rel.startswith(('arena/','examples/')): continue
+        if not production_codec(rel, path): continue
         text=path.read_text()
         for typ in current_structs(path): require((rel,typ) in covered, f'unregistered current envelope: {rel}::{typ}')
         for m in STRUCT.finditer(text):
@@ -89,7 +98,7 @@ def check(root=ROOT, registry_path=REGISTRY):
     for raw in result.stdout.split(b'\0'):
         if not raw: continue
         rel=raw.decode();path=root/rel
-        if not path.is_file() or 'tests' in Path(rel).parts or 'tests' in path.name or 'examples' in Path(rel).parts or rel.startswith(('arena/','examples/')): continue
+        if not production_codec(rel, path): continue
         text=path.read_text().split('#[cfg(test)]')[0]
         functions=list(re.finditer(r'\bfn\s+(\w+)',text))
         for m in re.finditer(r'\b(serde_json|ron)::(from_slice|from_str|from_value|to_vec|to_vec_pretty|to_string|to_string_pretty|to_value|to_writer|to_writer_pretty)\b',text):
@@ -116,14 +125,16 @@ def negative_checks():
            ('wrong family',lambda d:d.update(schema_id='cell.scene')),
            ('unknown version',lambda d:d['formats'][0].update(schema_version=2)),
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),
-           ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL'))]
+           ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL')),
+           ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),
+           ('registered Arena serialization',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if v['owner']!='arena/raytrace/src/snapshot.rs']))]
     for label,mutate in cases:
         changed=json.loads(json.dumps(current));mutate(changed)
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory)/'registry.json';path.write_text(json.dumps(changed))
             errors,_,_=check(registry_path=path)
             if not errors: raise AssertionError(f'registry negative check accepted {label}')
-    print('Registry negative checks passed: missing generation, foreign family, unknown version, wrong wire field and fake constant.')
+    print('Registry negative checks passed: missing generation, foreign family, unknown version, wrong wire field, fake constant, registered Arena header and serialization.')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');parser.add_argument('--self-test',action='store_true');args=parser.parse_args()

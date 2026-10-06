@@ -2965,10 +2965,17 @@ impl CellEditor {
 }
 
 impl EuiApplication for CellEditor {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        #[cfg(feature = "pathtrace")]
+        return render::pathtrace::gpu_requirements(false);
+        #[cfg(not(feature = "pathtrace"))]
+        Default::default()
+    }
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
         self.blueprint_navigation
             .tasks
             .set_completion_waker(Some(wake.clone()));
+        self.asset_thumbnail_host.set_host_waker(wake.clone());
         self.shared_event_navigation
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -4310,6 +4317,10 @@ impl EuiApplication for CellEditor {
             .unwrap_or_default()
     }
 
+    fn gpu_surface_unavailable(&mut self) {
+        self.asset_thumbnail_host.suspend_background_work();
+    }
+
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
@@ -4334,6 +4345,8 @@ impl EuiApplication for CellEditor {
             if let Err(error) = self.asset_thumbnail_host.encode_pending(frame) {
                 log::warn!("thumbnail preparation deferred: {error}");
             }
+        } else {
+            self.asset_thumbnail_host.suspend_background_work();
         }
     }
 }

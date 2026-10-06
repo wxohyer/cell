@@ -1,6 +1,227 @@
 //! Bounded, deterministic HDR studio image based lighting. No resource or project IO.
 use super::StaticRenderError;
+use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
+
+/// Worker-side preparation limits, separate from per-view color targets and device residency.
+#[derive(Clone, Copy, Debug)]
+pub struct EnvironmentPrepareLimits {
+    pub max_dimension: u32,
+    pub max_pixels: u64,
+    pub max_source_bytes: u64,
+    pub max_packed_bytes: u64,
+}
+impl Default for EnvironmentPrepareLimits {
+    fn default() -> Self {
+        Self {
+            max_dimension: 8192,
+            max_pixels: 4_194_304,
+            max_source_bytes: 48 * 1024 * 1024,
+            max_packed_bytes: IMAGE_BYTES,
+        }
+    }
+}
+
+/// Immutable linear Rec.709 equirectangular environment, convolved before GPU admission.
+/// No source IO or caller-supplied identity. The digest includes dimensions and every RGB bit.
+/// The fixed profile is 64px/7 radiance mips, 16px diffuse, 64 samples per texel.
+pub struct PreparedEnvironment {
+    digest: [u8; 32],
+    images: StudioImages,
+    source_bytes: u64,
+}
+impl std::fmt::Debug for PreparedEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedEnvironment")
+            .field("digest", &self.digest)
+            .field("source_bytes", &self.source_bytes)
+            .field("packed_bytes", &IMAGE_BYTES)
+            .finish()
+    }
+}
+impl PreparedEnvironment {
+    /// Fixed profile output and Arc header, before any cube allocation. Source
+    /// RGB remains borrowed; convolution has no input-sized temporary arrays.
+    pub fn managed_peak_bytes() -> usize {
+        std::mem::size_of::<Self>()
+            + 2 * std::mem::size_of::<usize>()
+            + LEVELS as usize * std::mem::size_of::<Vec<u16>>()
+            + IMAGE_BYTES as usize
+    }
+    /// Direct Rust value/vector capacities, excluding Arc and allocator headers.
+    pub fn retained_layout_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.images.radiance.capacity() * std::mem::size_of::<Vec<u16>>()
+            + self
+                .images
+                .radiance
+                .iter()
+                .map(|v| v.capacity() * 2)
+                .sum::<usize>()
+            + self.images.diffuse.capacity() * 2
+    }
+    /// Cancellation is checked before allocation, while validating/hashing, and at every cube row.
+    /// Source remains borrowed; only packed output is retained. A failed candidate is discarded.
+    pub fn prepare(
+        width: u32,
+        height: u32,
+        rgb: &[[f32; 3]],
+        limits: EnvironmentPrepareLimits,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self, StaticRenderError> {
+        let check = || {
+            if cancelled() {
+                Err(StaticRenderError::Cancelled)
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        let count = u64::from(width) * u64::from(height);
+        let source_bytes = count
+            .checked_mul(12)
+            .ok_or(StaticRenderError::Budget("environment source"))?;
+        if width == 0
+            || height == 0
+            || width > limits.max_dimension
+            || height > limits.max_dimension
+            || count > limits.max_pixels
+            || source_bytes > limits.max_source_bytes
+            || IMAGE_BYTES > limits.max_packed_bytes
+        {
+            return Err(StaticRenderError::Budget("environment preparation"));
+        }
+        if count != rgb.len() as u64 {
+            return Err(StaticRenderError::Missing("environment RGB dimensions"));
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"cell.static.equirect.rgb32.v1");
+        hash.update(width.to_le_bytes());
+        hash.update(height.to_le_bytes());
+        for (index, pixel) in rgb.iter().enumerate() {
+            if index % 1024 == 0 {
+                check()?;
+            }
+            for value in pixel {
+                if !value.is_finite() || *value < 0. {
+                    return Err(StaticRenderError::NonFinite);
+                }
+                // Keep the existing half-float prefilter's proven finite range. Do not silently
+                // clamp HDR highlights, or accept a source that becomes Infinity in RGBA16F.
+                if *value > 60000. {
+                    return Err(StaticRenderError::Unsupported(
+                        "environment radiance exceeds finite half-float preview range (60000)",
+                    ));
+                }
+                hash.update(value.to_bits().to_le_bytes());
+            }
+        }
+        let sample = |n: V| equirectangular(width, height, rgb, n);
+        let mut radiance = Vec::with_capacity(LEVELS as usize);
+        for level in 0..LEVELS {
+            let roughness = level as f32 / (LEVELS - 1) as f32;
+            radiance.push(cube_cancelled(
+                EDGE >> level,
+                |n| {
+                    if level == 0 {
+                        sample(n)
+                    } else {
+                        convolve(n, roughness, false, sample)
+                    }
+                },
+                cancelled,
+            )?);
+        }
+        let diffuse = cube_cancelled(DIFFUSE_EDGE, |n| convolve(n, 1., true, sample), cancelled)?;
+        check()?;
+        Ok(Self {
+            digest: hash.finalize().into(),
+            images: StudioImages { radiance, diffuse },
+            source_bytes,
+        })
+    }
+    pub fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+    pub fn packed_bytes(&self) -> u64 {
+        IMAGE_BYTES
+    }
+    pub fn source_bytes(&self) -> u64 {
+        self.source_bytes
+    }
+    pub(super) fn key(&self) -> crate::core::resource_budget::PhysicalKey {
+        let mut representation = [0; 32];
+        let tag = b"cell.env.cube64.diff16.s64.v1";
+        representation[..tag.len()].copy_from_slice(tag);
+        crate::core::resource_budget::PhysicalKey {
+            digest: self.digest,
+            representation,
+        }
+    }
+}
+
+fn equirectangular(width: u32, height: u32, rgb: &[[f32; 3]], n: V) -> V {
+    // Same world direction convention as the path tracer: atan2(z,x), +Y at image top.
+    let x = (n[2].atan2(n[0]) / std::f32::consts::TAU + 0.5) * width as f32 - 0.5;
+    let y = ((n[0] * n[0] + n[2] * n[2]).sqrt().atan2(n[1]) / std::f32::consts::PI) * height as f32
+        - 0.5;
+    let ix = x.floor() as i64;
+    let iy = y.floor() as i64;
+    let fx = x - x.floor();
+    let fy = y - y.floor();
+    let pixel = |x: i64, y: i64| {
+        rgb[(y.clamp(0, i64::from(height) - 1) as u32 * width
+            + x.rem_euclid(i64::from(width)) as u32) as usize]
+    };
+    let a = pixel(ix, iy);
+    let b = pixel(ix + 1, iy);
+    let c = pixel(ix, iy + 1);
+    let d = pixel(ix + 1, iy + 1);
+    std::array::from_fn(|i| {
+        (a[i] * (1. - fx) + b[i] * fx) * (1. - fy) + (c[i] * (1. - fx) + d[i] * fx) * fy
+    })
+}
+fn cube_cancelled(
+    edge: u32,
+    sample: impl Fn(V) -> V,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u16>, StaticRenderError> {
+    let mut pixels = Vec::with_capacity((edge * edge * 6 * 4) as usize);
+    for face in 0..6 {
+        for y in 0..edge {
+            if cancelled() {
+                return Err(StaticRenderError::Cancelled);
+            }
+            for x in 0..edge {
+                let n = direction(
+                    face,
+                    2. * (x as f32 + 0.5) / edge as f32 - 1.,
+                    2. * (y as f32 + 0.5) / edge as f32 - 1.,
+                );
+                pixels.extend(sample(n).map(linear_half));
+                pixels.push(0x3c00);
+            }
+        }
+    }
+    Ok(pixels)
+}
+
+// Round finite nonnegative values to nearest-even, including half subnormals. External HDR
+// may contain meaningful radiance below the built-in studio's minimum normal brightness.
+fn linear_half(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let exponent = ((bits >> 23) & 0xff) as i32 - 127;
+    if exponent < -25 {
+        return 0;
+    }
+    if exponent < -14 {
+        let mantissa = (bits & 0x7fffff) | 0x800000;
+        let shift = (13 + (-14 - exponent)) as u32;
+        let rounded = (mantissa + ((1u32 << (shift - 1)) - 1) + ((mantissa >> shift) & 1)) >> shift;
+        return rounded as u16;
+    }
+    (((bits + 0xfff + ((bits >> 13) & 1)) >> 13) - (112 << 10)) as u16
+}
 
 /// View-only lighting. The same Y rotation and intensity drive reflection and background.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +289,21 @@ impl StudioTextures {
         } else {
             &black
         };
+        Self::upload(
+            device,
+            queue,
+            if enabled { EDGE } else { 1 },
+            if enabled { DIFFUSE_EDGE } else { 1 },
+            images,
+        )
+    }
+    fn upload(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        edge: u32,
+        diffuse_edge: u32,
+        images: &StudioImages,
+    ) -> Self {
         let upload = |edge, mips: &[Vec<u16>]| {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("render.three_d.studio.hdr-cube"),
@@ -111,11 +347,8 @@ impl StudioTextures {
             });
             (texture, view)
         };
-        let (_radiance, radiance) = upload(if enabled { EDGE } else { 1 }, &images.radiance);
-        let (_diffuse, diffuse) = upload(
-            if enabled { DIFFUSE_EDGE } else { 1 },
-            std::slice::from_ref(&images.diffuse),
-        );
+        let (_radiance, radiance) = upload(edge, &images.radiance);
+        let (_diffuse, diffuse) = upload(diffuse_edge, std::slice::from_ref(&images.diffuse));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render.three_d.studio.trilinear"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -193,8 +426,9 @@ pub(super) fn background_pipeline(
         label: Some("render.three_d.studio.background"),
         source: wgpu::ShaderSource::Wgsl(
             format!(
-                "{}\n{}",
+                "{}\n{}\n{}",
                 include_str!("view_types.wgsl"),
+                include_str!("grounded_background.wgsl"),
                 include_str!("studio_environment.wgsl")
             )
             .into(),
@@ -238,9 +472,18 @@ pub(super) fn background_pipeline(
     })
 }
 
-struct StudioImages {
+pub(super) struct StudioImages {
     radiance: Vec<Vec<u16>>,
     diffuse: Vec<u16>,
+}
+impl StudioTextures {
+    pub(super) fn from_prepared(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        prepared: &PreparedEnvironment,
+    ) -> Self {
+        Self::upload(device, queue, EDGE, DIFFUSE_EDGE, &prepared.images)
+    }
 }
 impl StudioImages {
     fn generate() -> Self {
@@ -385,6 +628,114 @@ fn convolve(n: V, roughness: f32, diffuse: bool, sample: impl Fn(V) -> V) -> V {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn external_environment_constant_hdr_is_bounded_and_content_keyed() {
+        let prepare = |color| {
+            PreparedEnvironment::prepare(4, 2, &[color; 8], Default::default(), &|| false).unwrap()
+        };
+        let a = prepare([2., 3., 4.]);
+        let b = prepare([2., 3., 4.]);
+        assert_eq!(a.key(), b.key());
+        assert_ne!(a.key(), prepare([2., 3., 5.]).key());
+        assert_eq!(a.source_bytes(), 96);
+        assert_eq!(a.packed_bytes(), IMAGE_BYTES);
+        for pixels in a
+            .images
+            .radiance
+            .iter()
+            .chain(std::iter::once(&a.images.diffuse))
+        {
+            for pixel in pixels.chunks_exact(4) {
+                assert_eq!(pixel, &[0x4000, 0x4200, 0x4400, 0x3c00]);
+            }
+        }
+    }
+    #[test]
+    fn external_environment_preserves_half_subnormal_radiance() {
+        let image =
+            PreparedEnvironment::prepare(1, 1, &[[1e-5, 1e-6, 6e-8]], Default::default(), &|| {
+                false
+            })
+            .unwrap();
+        for pixels in image
+            .images
+            .radiance
+            .iter()
+            .chain(std::iter::once(&image.images.diffuse))
+        {
+            for pixel in pixels.chunks_exact(4) {
+                assert_eq!(pixel, &[0x00a8, 0x0011, 0x0001, 0x3c00]);
+            }
+        }
+        assert_eq!(linear_half(0.), 0);
+        assert_eq!(linear_half(2f32.powi(-25)), 0); // ties to even
+        assert_eq!(linear_half(3. * 2f32.powi(-25)), 2);
+        assert_eq!(linear_half(2f32.powi(-14)), 0x0400);
+        assert_eq!(linear_half(65504.), 0x7bff);
+    }
+    #[test]
+    fn external_environment_preflight_and_mid_convolution_cancellation() {
+        let prepare = |width, rgb: &[[f32; 3]], limits| {
+            PreparedEnvironment::prepare(width, 1, rgb, limits, &|| false)
+        };
+        assert!(matches!(
+            prepare(0, &[], Default::default()),
+            Err(StaticRenderError::Budget(_))
+        ));
+        assert!(matches!(
+            prepare(2, &[[1.; 3]], Default::default()),
+            Err(StaticRenderError::Missing(_))
+        ));
+        assert!(matches!(
+            prepare(
+                1,
+                &[[1.; 3]],
+                EnvironmentPrepareLimits {
+                    max_packed_bytes: IMAGE_BYTES - 1,
+                    ..Default::default()
+                }
+            ),
+            Err(StaticRenderError::Budget(_))
+        ));
+        for value in [-1., f32::NAN, f32::INFINITY] {
+            assert!(matches!(
+                prepare(1, &[[value; 3]], Default::default()),
+                Err(StaticRenderError::NonFinite)
+            ));
+        }
+        assert!(matches!(
+            prepare(1, &[[60001.; 3]], Default::default()),
+            Err(StaticRenderError::Unsupported(_))
+        ));
+        let checks = std::cell::Cell::new(0);
+        assert!(matches!(
+            PreparedEnvironment::prepare(1, 1, &[[1.; 3]], Default::default(), &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > 12
+            }),
+            Err(StaticRenderError::Cancelled)
+        ));
+        assert_eq!(checks.get(), 13);
+    }
+    #[test]
+    fn equirectangular_sampling_has_trace_orientation_wrap_and_pole_clamp() {
+        let rgb = [
+            [1., 0., 0.],
+            [2., 0., 0.],
+            [3., 0., 0.],
+            [4., 0., 0.],
+            [10., 0., 0.],
+            [20., 0., 0.],
+            [30., 0., 0.],
+            [40., 0., 0.],
+        ];
+        assert_eq!(equirectangular(4, 2, &rgb, [0., 1., 0.]), [2.5, 0., 0.]);
+        assert_eq!(equirectangular(4, 2, &rgb, [0., -1., 0.]), [25., 0., 0.]);
+        let a = equirectangular(4, 2, &rgb, [-1., 0., 0.]);
+        let b = equirectangular(4, 2, &rgb, [-1., 0., -0.]);
+        assert!((a[0] - b[0]).abs() < 1e-5);
+        assert_eq!(a, [13.75, 0., 0.]);
+    }
     #[test]
     fn studio_convolution_preserves_constant_radiance_and_hdr_bounds() {
         for n in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], unit([1., 2., 3.])] {

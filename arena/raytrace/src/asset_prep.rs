@@ -10,16 +10,71 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Source/output may coexist. Direct Host buffers, bounded diagnostics and log
+/// conversion fit within this phase. Child Node RSS and OS/allocator overhead
+/// are separate; this is not a process-memory cap.
+pub(crate) const MANAGED_PHASE_BYTES: usize = 144 * 1024 * 1024;
+const MAX_DIAGNOSTICS: usize = 4096;
+const MAX_DIAGNOSTIC_BYTES: usize = 4096;
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(120);
-const POLICY: &str = "gltf-prep-v1;maxtri=200000;texture-budget=6291456;decoded=134217728";
+pub const MODEL_PREPARATION_PROFILE: &str = "gltf-prep-v2;usage-box=linear-color-data;maxtri=200000;full-mip-texels=6291456;decoded=134217728";
 static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreparationReceipt {
+    pub source_sha256: db::BlobId,
+    pub source_bytes: u64,
+    pub prepared_sha256: db::BlobId,
+    pub profile: &'static str,
+    pub texture_edge: u32,
+    /// convert.mjs, package-lock.json, package.json, in that fixed order.
+    pub tools: [db::BlobId; 3],
+}
+impl PreparationReceipt {
+    #[cfg(test)]
+    pub(crate) fn fixture(bytes: &[u8]) -> Self {
+        let digest = db::BlobId::for_bytes(bytes);
+        Self {
+            source_sha256: digest,
+            source_bytes: bytes.len() as u64,
+            prepared_sha256: digest,
+            profile: MODEL_PREPARATION_PROFILE,
+            texture_edge: 512,
+            tools: [digest; 3],
+        }
+    }
+}
+
+/// Current converter receipt, checked before snapshot replay. Each bounded file
+/// buffer has its own phase; source data is never copied here.
+pub(crate) fn tool_digests_with_budget(
+    budget: &crate::cpu_budget::CpuBudget,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<[db::BlobId; 3], String> {
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("tools/gltf-prep");
+    let mut output = [db::BlobId::for_bytes(&[]); 3];
+    for (slot, name) in output
+        .iter_mut()
+        .zip(["convert.mjs", "package-lock.json", "package.json"])
+    {
+        let mut phase = budget
+            .reserve(MAX_LOG_BYTES as usize + std::mem::size_of::<Vec<u8>>())
+            .map_err(|e| e.to_string())?;
+        let bytes = read_bounded(&tool.join(name), MAX_LOG_BYTES, cancelled)?;
+        let retained = std::mem::size_of::<Vec<u8>>() + bytes.capacity();
+        let bytes = phase.own(bytes, retained).map_err(|e| e.to_string())?;
+        *slot = db::BlobId::for_bytes(&bytes);
+    }
+    Ok(output)
+}
 
 pub struct PreparedModel {
     pub bytes: Vec<u8>,
     pub diagnostics: Vec<String>,
+    pub receipt: PreparationReceipt,
 }
 
 /// Prepares a static self-contained GLB at the 512-pixel preview texture policy.
@@ -29,37 +84,67 @@ pub fn prepare_model(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Prepar
     prepare_model_with_texture_limit(path, cancelled, 512)
 }
 
+pub fn valid_texture_edge(edge: u32) -> bool {
+    matches!(edge, 0 | 512 | 1024 | 2048)
+}
+
 /// `max_texture_edge == 0` preserves original resolution, subject to the same
-/// aggregate texture budget. A nonzero edge must be in 64..=2048.
+/// aggregate texture budget. A nonzero edge must be 512, 1024 or 2048.
 pub fn prepare_model_with_texture_limit(
     path: &Path,
     cancelled: &dyn Fn() -> bool,
     max_texture_edge: u32,
 ) -> Result<PreparedModel, String> {
     check_cancel(cancelled)?;
-    if max_texture_edge != 0 && !(64..=2048).contains(&max_texture_edge) {
-        return Err("texture edge must be 0 (original), or 64..=2048".into());
+    if !valid_texture_edge(max_texture_edge) {
+        return Err("texture edge must be 512, 1024, 2048 or 0 (original)".into());
     }
     let path = path
         .canonicalize()
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let source = read_bounded(&path, MAX_BYTES, cancelled)?;
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Bound path/key/temp-name metadata separately from the two GLB buffers.
+    // Current control flow holds fewer than 64 such strings at once.
+    let _path_metadata_upper = path
+        .as_os_str()
+        .as_encoded_bytes()
+        .len()
+        .checked_add(base.as_os_str().as_encoded_bytes().len())
+        .and_then(|n| n.checked_add(512))
+        .and_then(|n| n.checked_mul(64))
+        .filter(|n| *n <= 1024 * 1024)
+        .ok_or("GLB Host path metadata exceeds 1 MiB")?;
+    let source = read_bounded(&path, MAX_BYTES, cancelled)?;
     let tool = base.join("tools/gltf-prep");
     let script = tool.join("convert.mjs");
     let lock = tool.join("package-lock.json");
     let package = tool.join("package.json");
-    let mut key = Vec::new();
-    key.extend_from_slice(POLICY.as_bytes());
+    let source_digest = db::BlobId::for_bytes(&source);
+    let source_bytes = source.len() as u64;
+    let key_bytes = MODEL_PREPARATION_PROFILE
+        .len()
+        .checked_add(4 + 1 + 4 * 32)
+        .and_then(|n| n.checked_add(path.as_os_str().as_encoded_bytes().len()))
+        .ok_or("GLB cache key layout overflow")?;
+    let mut key = crate::cpu_scene::reserve(key_bytes)?;
+    key.extend_from_slice(MODEL_PREPARATION_PROFILE.as_bytes());
     key.extend_from_slice(&max_texture_edge.to_le_bytes());
     key.extend_from_slice(path.as_os_str().as_encoded_bytes());
     key.push(0);
-    key.extend_from_slice(db::BlobId::for_bytes(&source).as_bytes());
-    for file in [&script, &lock, &package] {
-        key.extend_from_slice(
-            db::BlobId::for_bytes(&read_bounded(file, MAX_LOG_BYTES, cancelled)?).as_bytes(),
-        );
+    key.extend_from_slice(source_digest.as_bytes());
+    let mut tools = [source_digest; 3];
+    for (slot, file) in tools.iter_mut().zip([&script, &lock, &package]) {
+        *slot = db::BlobId::for_bytes(&read_bounded(file, MAX_LOG_BYTES, cancelled)?);
+        key.extend_from_slice(slot.as_bytes());
     }
+    let receipt = |bytes: &[u8]| PreparationReceipt {
+        source_sha256: source_digest,
+        source_bytes,
+        prepared_sha256: db::BlobId::for_bytes(bytes),
+        profile: MODEL_PREPARATION_PROFILE,
+        texture_edge: max_texture_edge,
+        tools,
+    };
     let cache = base.join("target/asset-cache");
     fs::create_dir_all(&cache).map_err(|e| format!("create asset cache: {e}"))?;
     let key = db::BlobId::for_bytes(&key).hex();
@@ -73,7 +158,11 @@ pub fn prepare_model_with_texture_limit(
             let mut diagnostics = read_diagnostics(&diagnostic, cancelled)?;
             diagnostics
                 .push("Derived preview cache hit; original source remains unchanged.".into());
-            return Ok(PreparedModel { bytes, diagnostics });
+            return Ok(PreparedModel {
+                receipt: receipt(&bytes),
+                bytes,
+                diagnostics,
+            });
         }
     }
     if !tool
@@ -158,17 +247,9 @@ pub fn prepare_model_with_texture_limit(
         if let Some(status) = status {
             process.0.take(); // try_wait reaped the process.
             if !status.success() {
-                let log = read_bounded(&log_path, MAX_LOG_BYTES, &|| false)
-                    .map(|b| String::from_utf8_lossy(&b).into_owned())
+                let tail = read_bounded(&log_path, MAX_LOG_BYTES, &|| false)
+                    .map(|b| error_tail(&b))
                     .unwrap_or_else(|e| e);
-                let tail: String = log
-                    .chars()
-                    .rev()
-                    .take(6000)
-                    .collect::<String>()
-                    .chars()
-                    .rev()
-                    .collect();
                 return Err(format!(
                     "GLB converter exited {status}; log: {}\n{tail}",
                     log_path.display()
@@ -192,7 +273,26 @@ pub fn prepare_model_with_texture_limit(
         started.elapsed().as_secs_f64(),
         log_path.display()
     ));
-    Ok(PreparedModel { bytes, diagnostics })
+    Ok(PreparedModel {
+        receipt: receipt(&bytes),
+        bytes,
+        diagnostics,
+    })
+}
+
+fn error_tail(bytes: &[u8]) -> String {
+    // A Unicode scalar occupies at most four bytes. Three additional bytes
+    // preserve the first scalar even when the start falls inside its encoding.
+    let start = bytes.len().saturating_sub(6000 * 4 + 3);
+    let bounded = String::from_utf8_lossy(&bytes[start..]);
+    bounded
+        .chars()
+        .rev()
+        .take(6000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect()
 }
 
 fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
@@ -212,7 +312,7 @@ fn read_bounded(path: &Path, limit: u64, cancelled: &dyn Fn() -> bool) -> Result
             path.display()
         ));
     }
-    let mut result = Vec::with_capacity(metadata.len() as usize);
+    let mut result = crate::cpu_scene::reserve(metadata.len() as usize)?;
     let mut chunk = [0u8; 65536];
     loop {
         check_cancel(cancelled)?;
@@ -222,8 +322,11 @@ fn read_bounded(path: &Path, limit: u64, cancelled: &dyn Fn() -> bool) -> Result
         if count == 0 {
             break;
         }
-        if result.len() as u64 + count as u64 > limit {
-            return Err(format!("{} grew beyond {limit} bytes", path.display()));
+        if result.len() as u64 + count as u64 > metadata.len() {
+            return Err(format!(
+                "{} grew while freezing its declared file size",
+                path.display()
+            ));
         }
         result.extend_from_slice(&chunk[..count]);
     }
@@ -232,7 +335,24 @@ fn read_bounded(path: &Path, limit: u64, cancelled: &dyn Fn() -> bool) -> Result
 fn read_diagnostics(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Vec<String>, String> {
     let bytes = read_bounded(path, MAX_LOG_BYTES, cancelled)?;
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    Ok(text.lines().map(str::to_owned).collect())
+    let count = text.lines().count();
+    if count > MAX_DIAGNOSTICS {
+        return Err("GLB diagnostics exceed 4096 entries".into());
+    }
+    // The caller appends exactly one cache/conversion summary after parsing.
+    let mut diagnostics = crate::cpu_scene::reserve(count + 1)?;
+    for (index, line) in text.lines().enumerate() {
+        if index % 64 == 0 {
+            check_cancel(cancelled)?;
+        }
+        if line.len() > MAX_DIAGNOSTIC_BYTES {
+            return Err("GLB diagnostic exceeds 4096 bytes".into());
+        }
+        let mut encoded = crate::cpu_scene::reserve(line.len())?;
+        encoded.extend_from_slice(line.as_bytes());
+        diagnostics.push(String::from_utf8(encoded).map_err(|e| e.to_string())?);
+    }
+    Ok(diagnostics)
 }
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     OpenOptions::new()
@@ -276,5 +396,87 @@ impl ProcessGuard {
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(bytes: &[u8]) -> (PathBuf, TemporaryFiles) {
+        let path = std::env::temp_dir().join(format!(
+            "cell-frozen-read-{}-{}.bin",
+            std::process::id(),
+            REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        write_new(&path, bytes).unwrap();
+        let cleanup = TemporaryFiles(vec![path.clone()]);
+        (path, cleanup)
+    }
+    #[test]
+    fn bounded_read_uses_declared_capacity_and_rejects_growth_before_extend() {
+        let (path, _cleanup) = file(&[1u8; 17]);
+        let bytes = read_bounded(&path, 1024, &|| false).unwrap();
+        assert_eq!(bytes.len(), 17);
+        assert_eq!(bytes.capacity(), 17);
+        let checks = AtomicU64::new(0);
+        let error = read_bounded(&path, 1024, &|| {
+            if checks.fetch_add(1, Ordering::Relaxed) == 1 {
+                OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .unwrap()
+                    .write_all(&[2u8; 32])
+                    .unwrap();
+            }
+            false
+        })
+        .unwrap_err();
+        assert!(error.contains("grew while freezing"), "{error}");
+    }
+    #[test]
+    fn diagnostic_lists_and_each_string_have_bounded_exact_append_capacity() {
+        let (path, _cleanup) = file("第一条\nsecond\n".as_bytes());
+        let mut lines = read_diagnostics(&path, &|| false).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines.capacity(), 3);
+        for line in &lines {
+            assert_eq!(line.capacity(), line.len());
+        }
+        lines.push("summary".into());
+        assert_eq!(lines.capacity(), 3);
+        let (many, _cleanup_many) = file(&vec![b'\n'; MAX_DIAGNOSTICS + 1]);
+        assert!(
+            read_diagnostics(&many, &|| false)
+                .unwrap_err()
+                .contains("4096 entries")
+        );
+        let (long, _cleanup_long) = file(&vec![b'x'; MAX_DIAGNOSTIC_BYTES + 1]);
+        assert!(
+            read_diagnostics(&long, &|| false)
+                .unwrap_err()
+                .contains("4096 bytes")
+        );
+        assert!(read_diagnostics(&path, &|| true).is_err());
+    }
+    #[test]
+    fn error_tail_preserves_last_scalars_without_converting_the_entire_log() {
+        for bytes in [
+            vec![255u8; MAX_LOG_BYTES as usize],
+            "😀中文xyz".repeat(20_000).into_bytes(),
+        ] {
+            let full = String::from_utf8_lossy(&bytes);
+            let expected = full
+                .chars()
+                .rev()
+                .take(6000)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>();
+            let tail = error_tail(&bytes);
+            assert_eq!(tail, expected);
+            assert_eq!(tail.chars().count(), 6000);
+            assert!(tail.len() <= 6000 * 4);
+        }
     }
 }

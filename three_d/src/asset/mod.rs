@@ -53,6 +53,11 @@ impl LocalId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+    /// Directly owned string capacity for Host allocation accounting. This is
+    /// transient layout information, never part of identity or serialization.
+    pub fn heap_capacity_bytes(&self) -> usize {
+        self.0.capacity()
+    }
 }
 impl<'de> Deserialize<'de> for LocalId {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

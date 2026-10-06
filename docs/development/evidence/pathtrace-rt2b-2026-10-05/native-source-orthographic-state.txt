@@ -1,0 +1,42 @@
+Window: "Cell · Raytrace", App: Cell-Raytrace-RT2b-QA.
+0 standard window Cell · Raytrace, Secondary Actions: Raise
+	1 container
+		2 text (settable) Cell · 光追实验室
+		3 button 打开 GLB
+		4 button 暂停
+		5 button 重置
+		6 button 取消
+		7 button 导出 PNG
+		8 text (settable) 渲染完成 · 可导出 PNG
+		9 tab group (settable) 输出
+			10 tab (settable, boolean) 对象, Value: off
+			11 tab (settable, boolean) 场景, Value: off
+			12 tab (settable, boolean) 输出, Value: on
+			13 container
+				14 text (settable) 目标采样
+				15 pop up button (settable) 16 SPP · 降噪预览
+				16 text (settable) 分辨率
+				17 pop up button (settable) 768 × 768
+				18 text (settable) 反弹次数
+				19 stepper (settable) 6
+				20 text (settable) 批次预算
+				21 pop up button (settable) 262,144 · 均衡
+				22 checkbox (settable, boolean) OIDN 降噪 · 停止操作后, Value: on
+				23 text (settable) 显示模式
+				24 pop up button (settable) 完整渲染
+				25 text (settable) 已完成
+				26 text (settable) 16 / 16 SPP
+				27 text (settable) 768 × 512 · 0.7 秒
+			28 text (settable) 曝光 EV
+			29 slider (settable) 0
+			30 text (settable) 显示曝光
+			31 text (settable) 0 EV
+			32 text (settable) PNG 为显示变换后的直通 Alpha；当前不保存到项目。
+		33 text (settable) Models · Perseverance
+		34 text (settable) 左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样
+	35 close button
+	36 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	37 minimize button
+	38 text Cell · Raytrace
+39 menu bar
+	40 Cell Raytrace RT2b QA

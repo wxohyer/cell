@@ -1,0 +1,2 @@
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)
+    Finished `dev` profile [unoptimized] target(s) in 1.13s

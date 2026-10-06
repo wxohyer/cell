@@ -395,17 +395,29 @@ async fn read_pixels(
     view: &mut StaticSceneView,
     output: &ExternalImageTarget,
 ) -> Vec<u8> {
+    read_pixels_with_camera(ctx, renderer, view, output, camera(), [0., 0., 0., 1.]).await
+}
+async fn read_pixels_with_camera(
+    ctx: &RenderContext<'_>,
+    renderer: &StaticSceneRenderer,
+    view: &mut StaticSceneView,
+    output: &ExternalImageTarget,
+    camera: StaticCamera,
+    clear: [f64; 4],
+) -> Vec<u8> {
     let mut encoder = ctx
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("material-preview GPU acceptance"),
         });
     renderer
-        .encode(view, &mut encoder, output, camera(), [0., 0., 0., 1.])
+        .encode(view, &mut encoder, output, camera, clear)
         .unwrap();
+    let (width, height) = output.size();
+    let row_bytes = (width * 4).div_ceil(256) * 256;
     let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("material-preview RGBA readback"),
-        size: u64::from(EDGE * EDGE * 4),
+        size: u64::from(row_bytes * height),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -420,17 +432,23 @@ async fn read_pixels(
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(EDGE * 4),
-                rows_per_image: Some(EDGE),
+                bytes_per_row: Some(row_bytes),
+                rows_per_image: Some(height),
             },
         },
         wgpu::Extent3d {
-            width: EDGE,
-            height: EDGE,
+            width,
+            height,
             depth_or_array_layers: 1,
         },
     );
-    ctx.queue().submit(Some(encoder.finish()));
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
+    view.pin_frame(&mut pins).unwrap();
+    output.pin_frame(&mut pins).unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (tx, rx) = flume::bounded(1);
     buffer
         .slice(..)
@@ -448,16 +466,23 @@ async fn read_pixels(
         .await
         .expect("GPU map callback dropped")
         .expect("GPU map failed");
-    let rgba = buffer
-        .slice(..)
-        .get_mapped_range()
-        .expect("GPU readback range must be mapped")
-        .to_vec();
+    let rgba = {
+        let mapped = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped");
+        mapped
+            .chunks_exact(row_bytes as usize)
+            .flat_map(|row| row[..width as usize * 4].iter().copied())
+            .collect::<Vec<_>>()
+    };
     buffer.unmap();
-    assert!(
-        rgba.chunks_exact(4).all(|p| p[3] == 255),
-        "thumbnail output must stay opaque"
-    );
+    if clear[3] == 1. {
+        assert!(
+            rgba.chunks_exact(4).all(|p| p[3] == 255),
+            "thumbnail output must stay opaque"
+        );
+    }
     rgba
 }
 fn same_pixels(actual: &[u8], expected: &[u8], label: &str, tolerance: u8) {
@@ -1288,6 +1313,38 @@ async fn studio_ibl_changes_material_without_background_and_restores_legacy() {
     );
     assert_ne!(pixel(&background, 0, 0), pixel(&smooth, 0, 0));
     assert_eq!(view.stats().environment_draw_calls, 1);
+    view.set_preview_display(PreviewDisplay {
+        grounded_environment: Some(cell_3d::render_recipe::GroundedBackground {
+            capture_height: 2.,
+            radius: 20.,
+            ground_height: -10.,
+            center: [3., 0.],
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    let grounded = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &grounded,
+        &background,
+        "grounded dome changes visible environment",
+    );
+    assert_eq!(
+        pixel(&grounded, 32, 32),
+        pixel(&background, 32, 32),
+        "grounding cannot modify material reflection"
+    );
+    renderer
+        .set_studio_environment(&mut view, Some(settings))
+        .unwrap();
+    let hidden_grounded = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    same_pixels(
+        &hidden_grounded,
+        &smooth,
+        "hidden dome retains complete IBL and reflection",
+        0,
+    );
+    view.set_preview_display(PreviewDisplay::default()).unwrap();
     renderer
         .set_studio_environment(
             &mut view,
@@ -1447,4 +1504,542 @@ async fn independent_models_share_one_budget_and_reject_wrong_identity_atomicall
 #[test]
 fn independent_models_share_one_budget_and_reject_wrong_identity_atomically_native() {
     pollster::block_on(independent_models_share_one_budget_and_reject_wrong_identity_atomically());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn external_hdr_environment_shares_and_swaps_atomically() {
+    use render::core::frame_resources::{FrameResourceBudget, FrameResourceLimits};
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let other = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let mut other_view = StaticSceneView::new(&other, StaticViewLimits::default());
+    preview(&mut view);
+    view.set_preview_light_intensity(0.).unwrap();
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    fixture.material(pbr());
+    let legacy = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    let image =
+        PreparedEnvironment::prepare(4, 2, &[[2., 1., 0.5]; 8], Default::default(), &|| false)
+            .unwrap();
+    let different =
+        PreparedEnvironment::prepare(4, 2, &[[0.1, 0.5, 3.]; 8], Default::default(), &|| false)
+            .unwrap();
+    let settings = StudioEnvironment {
+        intensity: 0.3,
+        ..Default::default()
+    };
+    let mut tiny = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: image.packed_bytes() - 1,
+        ..Default::default()
+    });
+    assert!(matches!(
+        renderer.set_environment_image_with_budget(&mut view, Some((&image, settings)), &mut tiny),
+        Err(StaticRenderError::InitializationBudgetExceeded { .. })
+    ));
+    assert_eq!(view.environment_image_digest(), None);
+    assert_eq!(renderer.environment_image_bytes(), 0);
+    let mut deferred = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: image.packed_bytes(),
+        ..Default::default()
+    });
+    deferred.reserve_dynamic_upload(1).unwrap();
+    assert!(
+        !renderer
+            .set_environment_image_with_budget(&mut view, Some((&image, settings)), &mut deferred)
+            .unwrap()
+    );
+    assert_eq!(view.studio_environment(), None);
+    assert_eq!(renderer.environment_image_bytes(), 0);
+    let mut budget = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: image.packed_bytes(),
+        ..Default::default()
+    });
+    assert!(
+        renderer
+            .set_environment_image_with_budget(&mut view, Some((&image, settings)), &mut budget)
+            .unwrap()
+    );
+    assert_eq!(
+        budget.stats().dynamic_upload_reserved_bytes,
+        image.packed_bytes()
+    );
+    let lit = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &legacy,
+        &lit,
+        "external HDR lights materials with background disabled",
+    );
+    assert_eq!(pixel(&lit, 0, 0), pixel(&legacy, 0, 0));
+    let uploads = renderer.shared_auxiliary_stats().studio_uploads;
+    let mut zero = FrameResourceBudget::new(FrameResourceLimits {
+        upload_bytes: 0,
+        ..Default::default()
+    });
+    assert!(
+        other
+            .set_environment_image_with_budget(&mut other_view, Some((&image, settings)), &mut zero)
+            .unwrap()
+    );
+    assert_eq!(other.shared_auxiliary_stats().studio_uploads, uploads);
+    assert_eq!(zero.stats().dynamic_upload_reserved_bytes, 0);
+    assert!(matches!(
+        renderer.set_environment_image(
+            &mut view,
+            Some((
+                &different,
+                StudioEnvironment {
+                    intensity: f32::NAN,
+                    ..settings
+                }
+            ))
+        ),
+        Err(StaticRenderError::NonFinite)
+    ));
+    assert_eq!(view.environment_image_digest(), Some(image.digest()));
+    assert_eq!(read_pixels(&ctx, &renderer, &mut view, &output).await, lit);
+    // Same settings on switching custom -> builtin must actually replace the texture binding.
+    renderer
+        .set_studio_environment(&mut view, Some(settings))
+        .unwrap();
+    assert_eq!(view.environment_image_digest(), None);
+    let builtin = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &lit,
+        &builtin,
+        "custom and built-in share uniforms but different textures",
+    );
+    renderer
+        .set_environment_image(&mut view, Some((&different, settings)))
+        .unwrap();
+    let blue = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(&lit, &blue, "source replacement affects IBL");
+    renderer.set_environment_image(&mut view, None).unwrap();
+    assert_eq!(
+        read_pixels(&ctx, &renderer, &mut view, &output).await,
+        legacy
+    );
+    other.set_environment_image(&mut other_view, None).unwrap();
+    // Built-in stays renderer-cached; custom images have only view/frame leases and are reclaimable.
+    assert!(renderer.clear_unused_environment_images() >= 2);
+    assert_eq!(
+        renderer.environment_image_bytes(),
+        renderer.studio_environment_bytes()
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn external_hdr_environment_shares_and_swaps_atomically_native() {
+    pollster::block_on(external_hdr_environment_shares_and_swaps_atomically());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn identity_free_preview_rig_uses_area_orientation_and_restores_accepted_lights() {
+    use cell_3d::light::PunctualLight;
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::Scene,
+        exposure: 1.,
+        tone_mapping: false,
+    });
+    view.set_directional_shadows(Some(DirectionalShadowSettings {
+        resolution: 64,
+        ..Default::default()
+    }))
+    .unwrap();
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    fixture.material(pbr());
+    let accepted = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    let rectangle = |reverse: bool| PreviewLight::Rectangle {
+        corner: [-1., if reverse { -1. } else { 1. }, 2.],
+        u: [2., 0., 0.],
+        v: [0., if reverse { 2. } else { -2. }, 0.],
+        radiance: [0.6, 0.2, 0.1],
+    };
+    // The legacy five-sided light-box fits the existing 96-slot camera ABI.
+    let five = PreparedPreviewLights::prepare(&vec![rectangle(false); 5]).unwrap();
+    assert_eq!(five.packed_light_count(), 80);
+    view.set_preview_lights(Some(five));
+    let front = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &accepted,
+        &front,
+        "temporary rectangles light the accepted model",
+    );
+    assert_eq!(
+        view.shadow_status(),
+        DirectionalShadowStatus::NoDirectionalLight
+    );
+    view.set_preview_lights(Some(
+        PreparedPreviewLights::prepare(&vec![rectangle(true); 5]).unwrap(),
+    ));
+    let back = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    assert_eq!(back, accepted, "one-sided reverse emitters add no light");
+    let directional = PreviewLight::Punctual {
+        light: PunctualLight::Directional {
+            color_linear: [1.; 3],
+            illuminance_lux: 2.,
+        },
+        world: Affine3d::IDENTITY,
+    };
+    view.set_preview_lights(Some(
+        PreparedPreviewLights::prepare(&[directional]).unwrap(),
+    ));
+    let lit = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &accepted,
+        &lit,
+        "preview directional uses shared shading and shadow",
+    );
+    assert!(matches!(
+        view.shadow_status(),
+        DirectionalShadowStatus::Active { resolution: 64 }
+    ));
+    assert!(
+        PreparedPreviewLights::prepare(&[PreviewLight::Punctual {
+            light: PunctualLight::Directional {
+                color_linear: [1.; 3],
+                illuminance_lux: 1.
+            },
+            world: Affine3d::from_columns([[1., 0., 0.], [0., 1., 0.], [0.; 3], [0.; 3]]),
+        }])
+        .is_err()
+    );
+    assert_eq!(read_pixels(&ctx, &renderer, &mut view, &output).await, lit);
+    view.set_preview_lights(None);
+    assert_eq!(
+        read_pixels(&ctx, &renderer, &mut view, &output).await,
+        accepted
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn identity_free_preview_rig_uses_area_orientation_and_restores_accepted_lights_native() {
+    pollster::block_on(
+        identity_free_preview_rig_uses_area_orientation_and_restores_accepted_lights(),
+    );
+}
+
+async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    let fixture = Fixture::new();
+    renderer
+        .update_model(&fixture.projection, &fixture.source)
+        .unwrap();
+    let output = UiMeshRenderer::new_with_format(&ctx, FORMAT)
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), 64, 96, FORMAT)
+        .unwrap();
+    view.set_preview_display(PreviewDisplay {
+        content_size: Some((256, 256)),
+        background: Some(PreviewBackground::Transparent),
+        grounded_environment: None,
+        display_profile: Default::default(),
+    })
+    .unwrap();
+    let transparent =
+        read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4]).await;
+    let pixel =
+        |data: &[u8], x: usize, y: usize| data[(y * 64 + x) * 4..(y * 64 + x + 1) * 4].to_vec();
+    assert_eq!(pixel(&transparent, 0, 0)[3], 255, "fitted margin is opaque");
+    assert_eq!(
+        pixel(&transparent, 0, 16),
+        [0, 0, 0, 0],
+        "empty transparent content"
+    );
+    assert_eq!(
+        pixel(&transparent, 32, 48)[3],
+        255,
+        "triangle still covers the centered fitted view"
+    );
+    view.set_preview_display(PreviewDisplay {
+        content_size: Some((256, 256)),
+        background: Some(PreviewBackground::Opaque([1.; 3])),
+        grounded_environment: None,
+        display_profile: Default::default(),
+    })
+    .unwrap();
+    let white =
+        read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4]).await;
+    assert_eq!(pixel(&white, 0, 16), [255; 4]);
+    assert_eq!(
+        pixel(&white, 0, 0),
+        pixel(&transparent, 0, 0),
+        "margin is independent of content background"
+    );
+    assert_eq!(pixel(&white, 32, 48), pixel(&transparent, 32, 48));
+    assert!(white.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(
+        view.set_preview_display(PreviewDisplay {
+            content_size: Some((0, 256)),
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert_eq!(
+        read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4]).await,
+        white
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fitted_preview_preserves_camera_aspect_and_display_background_coverage_native() {
+    pollster::block_on(fitted_preview_preserves_camera_aspect_and_display_background_coverage());
+}
+
+#[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
+#[test]
+fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
+    use render::core::{
+        frame_resources::FrameResourceBudget,
+        gpu_work::{GpuWorkPriority, GpuWorkScheduler},
+    };
+    use render::pathtrace::{CameraSnapshot, input::*, job::RenderJob, prepare};
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        let output = target(&ctx);
+        let mut fixture = Fixture::new();
+        let world_origin = [1e12, -2e12, 3e12];
+        fixture.projection.draws[0].world =
+            Affine3d::from_columns([[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], world_origin]);
+        fixture.projection.bounds = None;
+        renderer
+            .update_model(&fixture.projection, &fixture.source)
+            .unwrap();
+        let mut world = IDENTITY;
+        world[3] = [world_origin[0], world_origin[1], world_origin[2], 1.];
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "same triangle".into(),
+                geometry: DecodedPrimitive {
+                    positions: vec![[-0.8, -0.8, 0.5], [0.8, -0.8, 0.5], [0., 0.8, 0.5]],
+                    indices: vec![0, 1, 2],
+                    normals: None,
+                    tangents: None,
+                    texcoords: vec![],
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                },
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world,
+            }],
+            materials: vec![TraceMaterial::default()],
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare::prepare(&scene).unwrap());
+        let origin = prepared.origin();
+        let position = std::array::from_fn(|i| {
+            ((world_origin[i] - origin[i]) + if i == 2 { 3. } else { 0. }) as f32
+        });
+        let target_position = std::array::from_fn(|i| (world_origin[i] - origin[i]) as f32);
+        let base = TraceCamera {
+            position,
+            target: target_position,
+            fov_y: 60.,
+            aspect_ratio: Some(1.5),
+            ..Default::default()
+        };
+        let domain = ctx.device_resources().clone();
+        let admission = domain
+            .shared(GpuWorkScheduler::default)
+            .register(GpuWorkPriority::Background);
+        let mut job =
+            RenderJob::new(domain.clone(), prepared.clone(), base, EDGE, EDGE, 4).unwrap();
+        for camera in [
+            base,
+            TraceCamera {
+                projection: TraceProjection::Orthographic { half_height: 1.5 },
+                ..base
+            },
+            TraceCamera {
+                far: Some(2.),
+                ..base
+            },
+            TraceCamera {
+                near: 2.7,
+                far: Some(10.),
+                ..base
+            },
+        ] {
+            let snapshot =
+                CameraSnapshot::new(camera, origin, prepared.bounds(), (EDGE, EDGE)).unwrap();
+            job.set_view(
+                snapshot.trace_camera(),
+                render::pathtrace::tracer::TraceSettings {
+                    background_mode: 4,
+                    ..Default::default()
+                },
+                snapshot.output_size(),
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !job.is_complete() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "camera trace job timed out"
+                );
+                domain.device().poll(wgpu::PollType::Poll).unwrap();
+                job.retire_completed().unwrap();
+                if job.needs_encode() {
+                    if let Some(permit) = admission.try_acquire() {
+                        let mut encoder =
+                            domain.device().create_command_encoder(&Default::default());
+                        let mut pins = domain.new_frame().unwrap();
+                        if let Some(batch) = job
+                            .encode_next(
+                                &mut encoder,
+                                &mut pins,
+                                &mut FrameResourceBudget::default(),
+                            )
+                            .unwrap()
+                        {
+                            domain.submit_tracked(encoder.finish(), pins).unwrap();
+                            let complete = batch.into_completion();
+                            domain.queue().on_submitted_work_done(move || {
+                                complete();
+                                drop(permit);
+                            });
+                        }
+                    }
+                } else {
+                    admission.withdraw();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            admission.withdraw();
+            let raster = read_pixels_with_camera(
+                &ctx,
+                &renderer,
+                &mut view,
+                &output,
+                snapshot.raster_camera(),
+                [0.; 4],
+            )
+            .await;
+            let trace = job.image.as_ref().unwrap();
+            let disagreement = raster
+                .chunks_exact(4)
+                .zip(&trace.pixels)
+                .filter(|(a, b)| (a[3] >= 128) != (b[3] >= 0.5))
+                .count();
+            assert!(
+                disagreement < 50,
+                "{camera:?}: {disagreement} coverage pixels disagree"
+            );
+            let coverage = raster.chunks_exact(4).filter(|p| p[3] > 0).count();
+            eprintln!(
+                "shared camera {:?}, clip {}..{:?}: raster coverage {coverage}, disagreements {disagreement}",
+                camera.projection,
+                snapshot.trace_camera().near,
+                snapshot.trace_camera().far
+            );
+            if camera.near > 2.5 || camera.far.is_some() {
+                assert_eq!(coverage, 0);
+            } else {
+                assert!(coverage > 300);
+            }
+        }
+        validation(scope).await;
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shared_display_profile_maps_raster_emission_and_preserves_alpha_without_reprepare_native() {
+    use cell_3d::render_recipe::RecipeDisplayProfile;
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+        let mut view = StaticSceneView::new(&renderer, Default::default());
+        let mut fixture = Fixture::new();
+        let emission = [2., 0.18, 0.01];
+        let mut material = pbr();
+        material.alpha = AlphaMode::Blend;
+        if let MaterialModel::Pbr {
+            base_color,
+            metallic,
+            emissive,
+            ..
+        } = &mut material.model
+        {
+            *base_color = [0., 0., 0., 0.5];
+            *metallic = 1.;
+            *emissive = emission;
+        }
+        fixture.material(material);
+        renderer
+            .update_model(&fixture.projection, &fixture.source)
+            .unwrap();
+        let reads = fixture.source.reads.get();
+        let stats = renderer.stats();
+        let output = target(&ctx);
+        let encode = |v: f32| {
+            if v <= 0.0031308 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1. / 2.4) - 0.055
+            }
+        };
+        for &profile in RecipeDisplayProfile::ALL {
+            view.set_preview_display(PreviewDisplay {
+                display_profile: profile,
+                background: Some(PreviewBackground::Transparent),
+                ..Default::default()
+            })
+            .unwrap();
+            for ev in [-20., 0., 20.] {
+                let gain = render::display::exposure_gain(ev).unwrap();
+                view.set_shading(ShadingSettings {
+                    mode: ShadingMode::MaterialPreview,
+                    exposure: gain,
+                    tone_mapping: true,
+                });
+                let bytes =
+                    read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4])
+                        .await;
+                let pixel = &bytes[(32 * 64 + 32) * 4..(32 * 64 + 33) * 4];
+                assert_eq!(pixel[3], 128);
+                for c in 0..3 {
+                    let expected = (encode(
+                        render::display::map_channel(emission[c] as f32 * gain, profile) * 0.5,
+                    ) * 255.
+                        + 0.5) as i32;
+                    assert!(
+                        (i32::from(pixel[c]) - expected).abs() <= 2,
+                        "raster {profile:?}/{ev}/c{c}: {pixel:?} != {expected}"
+                    );
+                }
+                assert_eq!(
+                    fixture.source.reads.get(),
+                    reads,
+                    "display policy must not read author blocks again"
+                );
+                assert_eq!(
+                    renderer.stats(),
+                    stats,
+                    "display policy must not reprepare source geometry/materials"
+                );
+            }
+        }
+        validation(scope).await;
+    });
 }

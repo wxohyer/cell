@@ -1,0 +1,11 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 2.06s
+     Running tests/pathtrace_sampling_job.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_sampling_job-37ddbf102564dde0)
+
+running 3 tests
+test both_sampling_profiles_isolate_receiver_from_beauty_and_guides_for_gray_and_transparent ... ok
+test both_sampling_profiles_pause_mid_sweep_and_change_tile_quantum_without_changing_bytes ... ok
+test both_sampling_profiles_preserve_16_to_64_prefix_and_repeat_exactly ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.60s
+

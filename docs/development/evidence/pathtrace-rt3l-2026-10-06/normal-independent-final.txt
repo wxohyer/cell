@@ -1,0 +1,16 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 3.09s
+     Running tests/pathtrace_shading_normal.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_shading_normal-d385a9075420e50c)
+
+running 1 test
+test production_fixed_shading_normal_bsdf_preserves_pdf_weight_and_null_event_contracts ... fixed shading-normal adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+smooth-limit independent f64 maximum absolute error: 1.813849793e-8
+fixed ns tilt=0: cosine nulls=0/18370, expected=0
+fixed ns tilt=15: cosine nulls=243/14908, expected=0.017037086855465844
+fixed ns tilt=45: cosine nulls=2257/15429, expected=0.1464466094067262
+fixed ns tilt=75: cosine nulls=5539/14963, expected=0.37059047744873963
+fixed ns 312 cases: max reciprocity/pdf/weight/proposal errors=[6.447377e-7, 0.0, 0.0, 3.4826508e-7]; delta-valid/delta-null/continuous-valid/continuous-null=[17874.0, 10676.0, 101296.0, 29898.0]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+

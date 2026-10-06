@@ -1,0 +1,12 @@
+{
+  "png": {
+    "native_sha256": "7be92f770513ca503e7ff41ab60f16f76ae8ca2a3cf989ebd3e488b2d8a045b0",
+    "cli_sha256": "7be92f770513ca503e7ff41ab60f16f76ae8ca2a3cf989ebd3e488b2d8a045b0",
+    "equal": true
+  },
+  "recipe": {
+    "native_sha256": "0d366f77b0dd6f5c22315fb4f4c5ff8465e65540710b15dedfc96c17f7b86f33",
+    "cli_sha256": "0d366f77b0dd6f5c22315fb4f4c5ff8465e65540710b15dedfc96c17f7b86f33",
+    "equal": true
+  }
+}

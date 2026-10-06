@@ -1,0 +1,13 @@
+{
+  "note": "Archived manifests only. NPY payloads remain in these complete local directories, not in this evidence folder.",
+  "directories": {
+    "fitted-metadata.json": "/Volumes/App/Cell-RT3h-QA/fitted",
+    "linear-metadata.json": "/Volumes/App/Cell-RT3h-QA/linear",
+    "linear-replay-metadata.json": "/Volumes/App/Cell-RT3h-QA/linear-replay",
+    "filtered-metadata.json": "/Volumes/App/Cell-RT3h-QA/filtered",
+    "filtered-hdr-metadata.json": "/Volumes/App/Cell-RT3h-QA/filtered-hdr",
+    "linear-270-metadata.json": "/Volumes/App/Cell-RT3h-QA/linear-270",
+    "linear-270-oidn-metadata.json": "/Volumes/App/Cell-RT3h-QA/linear-270-oidn",
+    "linear-270-filtered-metadata.json": "/Volumes/App/Cell-RT3h-QA/linear-270-filtered"
+  }
+}

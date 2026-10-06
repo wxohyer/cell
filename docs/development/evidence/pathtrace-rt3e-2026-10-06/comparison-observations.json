@@ -1,0 +1,46 @@
+{
+  "dropmesh-common-260-raw-aces.png": {
+    "alpha_area": 53003.35294117647,
+    "centroid": [
+      256.002625065155,
+      272.6644932932471
+    ],
+    "opaque_pixels": 53004
+  },
+  "dropmesh-common-260-denoised-aces.png": {
+    "alpha_area": 53002.85098039215,
+    "centroid": [
+      256.0025724106443,
+      272.6649896080322
+    ],
+    "opaque_pixels": 53004
+  },
+  "cell-common-260-raw.png": {
+    "alpha_area": 53003.262745098036,
+    "centroid": [
+      255.49892674013708,
+      273.1686929816825
+    ],
+    "opaque_pixels": 53005
+  },
+  "cell-common-260-denoised.png": {
+    "alpha_area": 53003.262745098036,
+    "centroid": [
+      255.49892674013708,
+      273.1686929816825
+    ],
+    "opaque_pixels": 53005
+  },
+  "raw_mask_iou": 0.990069271058214,
+  "alpha_preservation": {
+    "dropmesh": {
+      "changed_pixels": 300,
+      "max_delta_u8": 5
+    },
+    "cell": {
+      "changed_pixels": 0,
+      "max_delta_u8": 0
+    }
+  },
+  "scope": "PNG/alpha observations only; different display mappings and denoiser modes; no radiance energy, bias, accuracy or throughput conclusion."
+}

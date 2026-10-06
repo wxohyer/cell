@@ -83,6 +83,8 @@ pub enum ExternalImageError {
     WrongDevice,
     #[error("external image size or capacity arithmetic overflow")]
     SizeOverflow,
+    #[error("external image atomic replacement contains a duplicate identity")]
+    DuplicateIdentity,
 }
 
 /// A single-layer, single-mip, single-sample renderable and filterable 2D texture.
@@ -282,6 +284,33 @@ impl ExternalImageRegistry {
         format: wgpu::TextureFormat,
         encoding: ExternalImageEncoding,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        self.create_target_inner(Some(id), width, height, format, encoding)
+    }
+    /// Allocate a detached candidate, charged to the physical device budget.
+    /// Registered-image limits apply at register/register_pair publication;
+    /// allocating or dropping a candidate leaves all current registrations intact.
+    pub fn create_target_candidate(
+        &mut self,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        self.create_target_inner(
+            None,
+            width,
+            height,
+            format,
+            ExternalImageEncoding::LinearPremultiplied,
+        )
+    }
+    fn create_target_inner(
+        &mut self,
+        id: Option<ExternalImageId>,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        encoding: ExternalImageEncoding,
+    ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
         if encoding == ExternalImageEncoding::SrgbEncodedOpaque
             && !matches!(
                 format,
@@ -291,7 +320,9 @@ impl ExternalImageRegistry {
             return Err(ExternalImageError::UnsupportedFormat(format));
         }
         let estimated_bytes = checked_size(width, height, format, self.limits.max_dimension)?;
-        let stats = self.preflight(id, estimated_bytes)?;
+        let stats = id
+            .map(|id| self.preflight(id, estimated_bytes))
+            .transpose()?;
         let allocation = self
             .scope
             .as_ref()
@@ -325,7 +356,9 @@ impl ExternalImageRegistry {
             estimated_bytes,
             allocation,
         });
-        self.insert(id, Arc::clone(&target), stats)?;
+        if let Some(id) = id {
+            self.insert(id, Arc::clone(&target), stats.expect("publish admission"))?;
+        }
         Ok(target)
     }
 
@@ -348,6 +381,42 @@ impl ExternalImageRegistry {
         )?;
         let stats = self.preflight(id, bytes)?;
         self.insert(id, target, stats)?;
+        Ok(())
+    }
+    /// Validate and prepare both bindings before mutating either registration.
+    /// Device/size/budget errors preserve the complete previous comparison.
+    pub fn register_pair(
+        &mut self,
+        first: (ExternalImageId, Arc<ExternalImageTarget>),
+        second: (ExternalImageId, Arc<ExternalImageTarget>),
+    ) -> Result<(), ExternalImageError> {
+        if first.0 == second.0 {
+            return Err(ExternalImageError::DuplicateIdentity);
+        }
+        let mut stats = self.stats;
+        for id in [first.0, second.0] {
+            if let Some(old) = self.images.get(&id) {
+                stats.images -= 1;
+                stats.bytes -= old.target.estimated_bytes;
+            }
+        }
+        for (_, target) in [&first, &second] {
+            if !Arc::ptr_eq(&target.device, &self.device) {
+                return Err(ExternalImageError::WrongDevice);
+            }
+            let bytes = checked_size(
+                target.size.0,
+                target.size.1,
+                target.format,
+                self.limits.max_dimension,
+            )?;
+            stats = checked_budget(stats, None, bytes, self.limits)?;
+        }
+        let first_image = self.prepare_registration(first.1)?;
+        let second_image = self.prepare_registration(second.1)?;
+        self.images.insert(first.0, first_image);
+        self.images.insert(second.0, second_image);
+        self.stats = stats;
         Ok(())
     }
 
@@ -391,6 +460,15 @@ impl ExternalImageRegistry {
         target: Arc<ExternalImageTarget>,
         stats: ExternalImageStats,
     ) -> Result<(), ExternalImageError> {
+        let image = self.prepare_registration(target)?;
+        self.images.insert(id, image);
+        self.stats = stats;
+        Ok(())
+    }
+    fn prepare_registration(
+        &self,
+        target: Arc<ExternalImageTarget>,
+    ) -> Result<RegisteredImage, ExternalImageError> {
         let binding = match (&self.scope, &target.allocation) {
             (Some(scope), Some(lease)) => Some(
                 scope
@@ -417,16 +495,11 @@ impl ExternalImageRegistry {
                 },
             ],
         });
-        self.images.insert(
-            id,
-            RegisteredImage {
-                target,
-                bind_group,
-                binding,
-            },
-        );
-        self.stats = stats;
-        Ok(())
+        Ok(RegisteredImage {
+            target,
+            bind_group,
+            binding,
+        })
     }
 }
 

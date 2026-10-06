@@ -1,0 +1,7 @@
+{
+  "baseline": "2b875a58",
+  "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt3m/Cell-Raytrace-M31.app",
+  "assets": "/Volumes/App/codex/Cell-raytrace-qa/rt3m/native-assets",
+  "binary_sha256": "4c23b2e00a8e54cd5f3d069af9c1975c0c60fdc8bff9db576fb65ad65f0fe338",
+  "launcher": "direct Mach-O; Info.plist LSEnvironment requested; verify actual catalog in UI"
+}

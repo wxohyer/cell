@@ -9,12 +9,15 @@
 mod area_lighting;
 mod auxiliary;
 mod environment;
+mod environment_image;
 mod gizmo;
 mod lighting;
 mod lines;
 mod orbit;
 mod outline;
 mod policy;
+mod preview_display;
+mod preview_lighting;
 mod scene;
 mod shader_source;
 mod shadow;
@@ -36,14 +39,16 @@ pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use policy::{
     RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason, ResolvedRenderPlan,
 };
+pub use preview_display::{PreviewBackground, PreviewDisplay};
+pub use preview_lighting::{PreparedPreviewLights, PreviewLight, PreviewLightPayload};
 pub use scene::{
     PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
     StreamedResourceError, StreamedResourceStatus,
 };
-pub use shader_source::static_preview_shader_source;
+pub use shader_source::{static_preview_shader_source, tonemap_shader_source};
 pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};
 pub use shared_resources::StaticPreparationStats;
-pub use studio_environment::StudioEnvironment;
+pub use studio_environment::{EnvironmentPrepareLimits, PreparedEnvironment, StudioEnvironment};
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
 
 use cell_3d::{
@@ -144,6 +149,8 @@ impl Default for StaticSceneLimits {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StaticRenderError {
+    #[error("static preview preparation cancelled")]
+    Cancelled,
     #[error(transparent)]
     FrameResource(#[from] crate::core::frame_resources::FrameResourceError),
     #[error(

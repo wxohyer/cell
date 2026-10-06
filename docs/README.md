@@ -45,6 +45,7 @@
 - [图标管理与二维图形系统（总体提案）](architecture/icon-and-graphics-system.md)
 - [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
 - [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
+- [可选光追与渲染工作台升级设计（实施中）](architecture/path-tracing-upgrade-design.md)
 - [课件特效系统精简架构（已实施）](architecture/courseware-effects-system.md)
 - [Effect v1 文件与第三方交换规格（草案）](architecture/courseware-effect-format-v1.md)
 - [课件特效、气流、火焰与流体系统（早期总体提案，后续参考）](architecture/three-d-effects-system.md)
@@ -62,6 +63,8 @@
 
 ## 开发
 
+- [光追升级实施记录](development/path-tracing-implementation-progress-2026-10-05.md)
+- [光追升级编码实施计划（实施中，2026-10-05）](development/path-tracing-implementation-plan-2026-10-05.md)
 - [场景参数化 Mesh 与 Curve 实施计划（待评审）](development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
 - [蓝图走查修正实施计划（已批准，实施中，2026-09-30）](development/blueprint-correction-implementation-plan-2026-09-30.md)
 - [蓝图走查修正实施记录](development/blueprint-correction-implementation-progress-2026-09-30.md)

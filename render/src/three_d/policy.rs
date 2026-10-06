@@ -70,7 +70,7 @@ impl ResolvedRenderPlan {
             || !(0. ..=16.).contains(&request.environment_intensity)
             || !request.environment_rotation_radians.is_finite()
             || !request.exposure.is_finite()
-            || !(0. ..=1e6).contains(&request.exposure)
+            || !(0. ..=crate::display::MAX_EXPOSURE_GAIN).contains(&request.exposure)
             || request.exposure == 0.
             || caps.max_dimension == 0
             || budget.max_dimension == 0
@@ -162,7 +162,7 @@ impl ResolvedRenderPlan {
         budget: Option<&mut crate::core::frame_resources::FrameResourceBudget>,
     ) -> Result<bool, StaticRenderError> {
         if !self.actual.exposure.is_finite()
-            || !(0. ..=1e6).contains(&self.actual.exposure)
+            || !(0. ..=crate::display::MAX_EXPOSURE_GAIN).contains(&self.actual.exposure)
             || self.actual.exposure == 0.
         {
             return Err(StaticRenderError::NonFinite);
@@ -324,6 +324,19 @@ mod tests {
                 .contains(&RenderPolicyReason::StudioUnavailable)
         );
         request.exposure = f32::NAN;
+        assert!(
+            ResolvedRenderPlan::resolve(request, Default::default(), Default::default()).is_err()
+        );
+    }
+    #[test]
+    fn output_exposure_accepts_ev20_gain_and_rejects_above_the_contract() {
+        let mut request =
+            DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::MaterialPreview);
+        request.exposure = crate::display::exposure_gain(20.).unwrap();
+        let plan =
+            ResolvedRenderPlan::resolve(request, Default::default(), Default::default()).unwrap();
+        assert_eq!(plan.actual.exposure, 1_048_576.);
+        request.exposure = 1_048_577.;
         assert!(
             ResolvedRenderPlan::resolve(request, Default::default(), Default::default()).is_err()
         );

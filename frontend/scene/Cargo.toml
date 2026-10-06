@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Scene editor presentation registration"
 
+[features]
+pathtrace = ["render/pathtrace", "scene_view/pathtrace"]
+pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
+
 [dependencies]
 editor_ui_shared = { path = "../shared" }
 cell_3d = { workspace = true }

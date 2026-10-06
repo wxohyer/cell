@@ -1,0 +1,10 @@
+{
+  "common-raw": {
+    "sha256": "e97a8aa884b635bdc25331bbd305e4718c739fedc6b992f22f9fab29ae0a9ac8",
+    "png_identical_m26": true
+  },
+  "common-oidn": {
+    "sha256": "adc8e103227ec210a0860a2759991a84764ae0aa6645b3db9b4220a2ddd52510",
+    "png_identical_m26": false
+  }
+}

@@ -11,19 +11,20 @@ resolver = "3"
 [workspace.dependencies]
 anyhow = "=1.0.104"
 bytemuck = { version = "=1.25.2", features = ["derive"] }
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "hdr"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "hdr", "exr"] }
 wgpu = { version = "=30.0.1", features = ["wgsl"] }
 pollster = "=0.4.0"
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 env_logger = "=0.11.11"
 serde_json = "=1.0.151"
-libloading = "=0.8.9"
+sha2 = "=0.10.9"
+serde = { version = "=1.0.229", features = ["derive"] }
 cell_3d = { path = "../../three_d" }
 cell_3d_tools = { path = "../../three_d_tools" }
 cell_id = { path = "../../id" }
 db = { path = "../../db" }
 math = { path = "../../math" }
-render = { path = "../../render" }
+render = { path = "../../render", features = ["pathtrace", "pathtrace-denoise-oidn"] }
 cell_graphics = { path = "../../graphics" }
 eui = { path = "../../eui" }
 eui_components = { path = "../../eui_components" }
@@ -32,6 +33,8 @@ eui_winit = { path = "../../eui_winit" }
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+serde.workspace = true
 bytemuck.workspace = true
 image.workspace = true
 wgpu.workspace = true
@@ -50,7 +53,6 @@ eui_winit.workspace = true
 pollster.workspace = true
 rfd.workspace = true
 env_logger.workspace = true
-libloading.workspace = true
 
 [profile.dev]
 opt-level = 1

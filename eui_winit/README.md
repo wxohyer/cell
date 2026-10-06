@@ -28,6 +28,12 @@ GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功
 当所有遮挡/挂起原因解除时，单窗口、多窗口与 Web 宿主显式请求一次重绘，使已进入
 Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不会清除仍有效的遮挡原因。
 
+CPU界面改动已消费但GPU preparation因既有在途帧造成槽拒绝／Busy时，Host独立保留恢复需求。
+旧完整界面提交成功仍保留该需求；资源退役后活动窗口只请求一次重绘，准备成功回到空闲。
+遮挡期间保留需求，设备失效清除；没有在途释放来源的固定错误不自动循环重绘。
+真实GPU交错、像素与调度回归见
+[UI preparation恢复](../docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
+
 可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
 网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
 
@@ -210,3 +216,12 @@ EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标
 `can_close_host_window` 默认允许退出。应用可在已接受作者任务尚未完成时拒绝关闭并显示原因；
 Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁。
 该机制不承诺拦截系统强制结束进程，作者持久性继续由 ProjectSession 发布 / 恢复合同保证。
+
+## 可选计算档案与离屏任务
+
+`EuiApplication::gpu_requirements` 在请求设备前汇总必需和偏好的 compute storage binding 额度；
+默认不改变普通光栅启动。Host 单窗、多窗与 Web 走相同协商，运行中切换预览不另建 Device。
+
+`gpu_surface_unavailable` 在窗口遮挡／挂起、零尺寸或 surface 获取失败时通知上层撤回只依赖
+surface 的等待准入。已提交任务仍退休；无窗口依赖的 job 使用 service_host_work 与 HostWaker
+继续编码有限批次。实际光追迁移与验收见[实施记录](../docs/development/path-tracing-implementation-progress-2026-10-05.md)。

@@ -80,6 +80,7 @@ pub struct Select {
     available_bounds: Option<Rect>,
     style: SelectStyle,
     options: Vec<SelectOption>,
+    option_semantic_ids: Vec<WidgetId>,
     selected: Option<usize>,
     open: bool,
     enabled: bool,
@@ -95,6 +96,42 @@ pub struct Select {
     declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
+}
+
+// Retain an ID only when a key has exactly one previous and one current owner.
+// Duplicate keys have no reliable identity mapping. A changed list receives fresh IDs for
+// those rows, so an old queued assistive action cannot activate a different occurrence.
+fn option_semantic_ids(
+    owner: WidgetId,
+    options: &[SelectOption],
+    previous: Option<(&[SelectOption], &[WidgetId])>,
+) -> Vec<WidgetId> {
+    if let Some((old, ids)) = previous {
+        if old == options {
+            return ids.to_vec();
+        }
+    }
+    let mut old = std::collections::BTreeMap::<&str, Vec<WidgetId>>::new();
+    if let Some((options, ids)) = previous {
+        for (o, id) in options.iter().zip(ids) {
+            old.entry(&o.value).or_default().push(*id);
+        }
+    }
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for o in options {
+        *counts.entry(&o.value).or_default() += 1;
+    }
+    options
+        .iter()
+        .map(|o| {
+            if counts[o.value.as_str()] == 1 {
+                if let Some(ids) = old.get(o.value.as_str()).filter(|ids| ids.len() == 1) {
+                    return ids[0];
+                }
+            }
+            crate::virtual_semantics_id(owner, &format!("option:{}", Uuid::new_v4()))
+        })
+        .collect()
 }
 
 impl Default for Select {
@@ -123,8 +160,10 @@ impl Select {
 
     fn themed(options: Vec<SelectOption>, style: SelectStyle, theme_managed: bool) -> Self {
         let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        let id = Uuid::new_v4();
+        let option_semantic_ids = option_semantic_ids(id, &options, None);
         Self {
-            id: Uuid::new_v4(),
+            id,
             field_bounds: zero,
             popup_bounds: zero,
             clear_bounds: zero,
@@ -132,6 +171,7 @@ impl Select {
             available_bounds: None,
             style,
             options,
+            option_semantic_ids,
             selected: None,
             open: false,
             enabled: true,
@@ -160,7 +200,13 @@ impl Select {
 
     pub fn set_option_items(&mut self, options: Vec<SelectOption>) {
         let selected_value = self.value().map(str::to_owned);
+        let ids = option_semantic_ids(
+            self.id,
+            &options,
+            Some((&self.options, &self.option_semantic_ids)),
+        );
         self.options = options;
+        self.option_semantic_ids = ids;
         self.selected = selected_value.as_deref().and_then(|value| {
             self.options
                 .iter()
@@ -559,6 +605,24 @@ impl Select {
             (&self.style.placeholder, self.style.placeholder_color)
         }
     }
+
+    fn event_update(&self, event: SelectEvent) -> WidgetUpdate {
+        let action = match event {
+            SelectEvent::None => return WidgetUpdate::default(),
+            SelectEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
+            SelectEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
+            SelectEvent::Changed(index) => {
+                let key = self
+                    .options
+                    .get(index)
+                    .map(|option| UiSelectionKey::Text(option.value.clone()));
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Selection { index, key })
+            }
+            SelectEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
+        };
+        WidgetUpdate::default().with_action(action)
+    }
 }
 
 impl Widget for Select {
@@ -582,8 +646,124 @@ impl Widget for Select {
                 .and_then(|index| self.options.get(index))
                 .map(|option| option.label.clone()),
             expanded: Some(self.open),
+            actions: if self.enabled {
+                vec![
+                    crate::SemanticsActionKind::Activate,
+                    crate::SemanticsActionKind::Expand,
+                    crate::SemanticsActionKind::Collapse,
+                    crate::SemanticsActionKind::SetValue,
+                ]
+            } else {
+                Vec::new()
+            },
             ..WidgetSemantics::default()
         }
+    }
+
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        if !self.open {
+            return Vec::new();
+        }
+        self.option_bounds
+            .iter()
+            .map(|(index, bounds)| {
+                let option = &self.options[*index];
+                crate::SemanticsNode {
+                    id: self.option_semantic_ids[*index],
+                    owner: self.id,
+                    clips_children: false,
+                    bounds: *bounds,
+                    enabled: self.enabled && !option.disabled,
+                    focused: self.focused && self.highlighted == Some(*index),
+                    semantics: WidgetSemantics {
+                        role: SemanticsRole::RadioButton,
+                        label: Some(option.label.clone()),
+                        checked: Some(if self.selected == Some(*index) {
+                            super::widget::CheckedState::True
+                        } else {
+                            super::widget::CheckedState::False
+                        }),
+                        actions: if self.enabled && !option.disabled {
+                            vec![
+                                crate::SemanticsActionKind::Focus,
+                                crate::SemanticsActionKind::Activate,
+                            ]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
+                    children: Vec::new(),
+                }
+            })
+            .collect()
+    }
+
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        use crate::SemanticsAction as A;
+        if !self.enabled {
+            return Some(WidgetUpdate::default());
+        }
+        let event = if target == self.id {
+            match action {
+                A::Activate => {
+                    let open = !self.open;
+                    self.set_open(open);
+                    if open {
+                        SelectEvent::Opened
+                    } else {
+                        SelectEvent::Closed
+                    }
+                }
+                A::Expand if !self.open => {
+                    self.set_open(true);
+                    SelectEvent::Opened
+                }
+                A::Collapse if self.open => {
+                    self.set_open(false);
+                    SelectEvent::Closed
+                }
+                // Values are stable option keys, never translated display labels.
+                A::SetValue(key) => {
+                    let mut matching = self
+                        .options
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, o)| o.value == *key);
+                    let (index, option) = matching.next()?;
+                    if option.disabled || matching.next().is_some() {
+                        return None;
+                    }
+                    self.commit(index)
+                }
+                _ => return None,
+            }
+        } else {
+            let index = self
+                .option_bounds
+                .iter()
+                .map(|(i, _)| *i)
+                .find(|i| self.option_semantic_ids[*i] == target)?;
+            if !self.open || self.options[index].disabled {
+                return Some(WidgetUpdate::default());
+            }
+            match action {
+                A::Focus => {
+                    self.highlighted = Some(index);
+                    self.dirty = true;
+                    SelectEvent::None
+                }
+                A::Activate => self.commit(index),
+                _ => return None,
+            }
+        };
+        let mut update = self.event_update(event);
+        update.focus_requested = true;
+        Some(update)
     }
 
     fn apply_event_state(
@@ -593,21 +773,7 @@ impl Widget for Select {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = Select::update_interaction(self, interaction);
-        let action = match event {
-            SelectEvent::None => return WidgetUpdate::default(),
-            SelectEvent::Opened => UiAction::new(self.id, UiActionKind::Opened),
-            SelectEvent::Closed => UiAction::new(self.id, UiActionKind::Closed),
-            SelectEvent::Changed(index) => {
-                let key = self
-                    .options
-                    .get(index)
-                    .map(|option| UiSelectionKey::Text(option.value.clone()));
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Selection { index, key })
-            }
-            SelectEvent::Cleared => UiAction::new(self.id, UiActionKind::Cleared),
-        };
-        WidgetUpdate::default().with_action(action)
+        self.event_update(event)
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -997,6 +1163,149 @@ impl Select {
 mod tests {
     use super::*;
     use crate::widgets::widget::PointerState;
+
+    #[test]
+    fn select_assistive_actions_use_the_same_selection_event_and_stable_option_keys() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("a", "same label"),
+            SelectOption::new("b", "same label"),
+            SelectOption::new("off", "Disabled").with_disabled(true),
+        ]);
+        select.layout(Vec2::ZERO, Vec2::new(200., 28.));
+        let id = select.id();
+        let opened = select
+            .perform_semantics_action(id, &crate::SemanticsAction::Expand)
+            .unwrap();
+        assert_eq!(opened.actions[0].kind, UiActionKind::Opened);
+        let children = select.semantics_children();
+        let b = children[1].id;
+        let disabled = children[2].id;
+        assert_eq!(children.len(), 3);
+        assert!(!children[2].enabled);
+        assert!(
+            select
+                .perform_semantics_action(disabled, &crate::SemanticsAction::Activate)
+                .unwrap()
+                .actions
+                .is_empty()
+        );
+        assert_eq!(select.value(), None);
+        select.set_option_items(vec![
+            SelectOption::new("b", "translated"),
+            SelectOption::new("a", "same label"),
+        ]);
+        assert_eq!(select.semantics_children()[0].id, b);
+        let changed = select
+            .perform_semantics_action(b, &crate::SemanticsAction::Activate)
+            .unwrap();
+        assert_eq!(changed.actions.len(), 1);
+        assert_eq!(changed.actions[0].kind, UiActionKind::SelectionChanged);
+        assert_eq!(
+            changed.actions[0].value,
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("b".into()))
+            }
+        );
+        assert_eq!(select.value(), Some("b"));
+        assert!(select.semantics_children().is_empty());
+        assert!(
+            select
+                .perform_semantics_action(b, &crate::SemanticsAction::Activate)
+                .is_none()
+        );
+        assert!(
+            select
+                .perform_semantics_action(
+                    id,
+                    &crate::SemanticsAction::SetValue("translated".into())
+                )
+                .is_none()
+        );
+        let update = select
+            .perform_semantics_action(id, &crate::SemanticsAction::SetValue("a".into()))
+            .unwrap();
+        assert_eq!(update.actions[0].kind, UiActionKind::SelectionChanged);
+        assert_eq!(select.value(), Some("a"));
+    }
+    #[test]
+    fn duplicate_option_values_do_not_duplicate_virtual_identity() {
+        let mut select = Select::new(vec!["same".into(), "same".into()]);
+        select.layout(Vec2::ZERO, Vec2::new(200., 28.));
+        select.set_open(true);
+        let nodes = select.semantics_children();
+        assert_ne!(nodes[0].id, nodes[1].id);
+        assert!(
+            select
+                .perform_semantics_action(
+                    select.id(),
+                    &crate::SemanticsAction::SetValue("same".into())
+                )
+                .is_none()
+        );
+        select.set_option_items(vec![SelectOption::new("same", "remaining row")]);
+        let remaining = select.semantics_children()[0].id;
+        assert!(!nodes.iter().any(|n| n.id == remaining));
+        for old in nodes {
+            assert!(
+                select
+                    .perform_semantics_action(old.id, &crate::SemanticsAction::Activate)
+                    .is_none()
+            );
+        }
+        assert_eq!(select.value(), None);
+    }
+    #[test]
+    fn select_semantics_operate_through_runtime_without_window_input() {
+        let select = Select::from_options(vec![
+            SelectOption::new("a", "First"),
+            SelectOption::new("b", "Second"),
+        ]);
+        let id = select.id();
+        let mut runtime = crate::UiRuntime::new(crate::UiScene::new(select));
+        let size = Vec2::new(240., 200.);
+        runtime.update(size);
+        runtime.perform_semantics_action(crate::SemanticsActionRequest {
+            target: id,
+            action: crate::SemanticsAction::Activate,
+        });
+        let frame = runtime.update(size);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::Opened)
+                .count(),
+            1
+        );
+        let tree = runtime.scene().semantics_tree().unwrap();
+        let second = tree.find(id).unwrap().children[1].id;
+        runtime.perform_semantics_action(crate::SemanticsActionRequest {
+            target: second,
+            action: crate::SemanticsAction::Activate,
+        });
+        let frame = runtime.update(size);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter(|a| a.kind == UiActionKind::SelectionChanged)
+                .count(),
+            1
+        );
+        assert_eq!(
+            runtime
+                .scene()
+                .semantics_tree()
+                .unwrap()
+                .find(id)
+                .unwrap()
+                .semantics
+                .value
+                .as_deref(),
+            Some("Second")
+        );
+    }
 
     #[test]
     fn long_selected_label_stays_on_one_line_inside_its_text_slot() {

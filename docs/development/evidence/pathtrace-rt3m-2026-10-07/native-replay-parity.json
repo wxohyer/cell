@@ -1,0 +1,21 @@
+{
+  "native-image-m31.png": {
+    "sha256": "6402f45a447e54f4baebf84804a54f84bb282ad6f79d163b4ee860740a49fce5",
+    "size": [
+      256,
+      256
+    ]
+  },
+  "native-replay-m31.png": {
+    "sha256": "6402f45a447e54f4baebf84804a54f84bb282ad6f79d163b4ee860740a49fce5",
+    "size": [
+      256,
+      256
+    ]
+  },
+  "png_bytes_equal": true,
+  "pixel_values_equal": true,
+  "maximum_code_value_difference": 0,
+  "changed_pixels": 0,
+  "recipe_bytes_equal": true
+}

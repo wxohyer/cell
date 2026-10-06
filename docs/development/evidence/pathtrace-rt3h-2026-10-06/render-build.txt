@@ -1,0 +1,18 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0616]: field `settings` of struct `CameraUniform` is private
+   --> render/src/three_d/view.rs:758:24
+    |
+758 |         if camera_data.settings[3] > 0. {
+    |                        ^^^^^^^^ private field
+
+error[E0616]: field `settings` of struct `CameraUniform` is private
+   --> render/src/three_d/view.rs:759:25
+    |
+759 |             camera_data.settings[3] =
+    |                         ^^^^^^^^ private field
+
+For more information about this error, try `rustc --explain E0616`.
+error: could not compile `render` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...

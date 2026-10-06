@@ -1,0 +1,54 @@
+Window: "Cell · Raytrace", App: Cell Raytrace Startup QA.
+0 standard window Cell · Raytrace, Secondary Actions: Raise
+	1 container
+		2 text (settable) Cell · 光追实验室
+		3 button 打开 GLB
+		4 button 暂停
+		5 button 重置
+		6 button 取消
+		7 button 导出 PNG
+		8 text (settable) 已导出：/Volumes/App/Cell-RT3g-QA/native-sobol-raw.png
+		9 text (settable) 资源目录：22 模型 · 70 环境 · 77 不可选
+		10 tab group (settable) 输出
+			11 tab (settable, boolean) 对象, Value: off
+			12 tab (settable, boolean) 场景, Value: off
+			13 tab (settable, boolean) 输出, Value: on
+			14 container
+				15 text (settable) 目标采样
+				16 pop up button (settable) 64 SPP · 快速
+				17 text (settable) 分辨率
+				18 pop up button (settable) 256 × 256
+				19 text (settable) 纹理质量
+				20 pop up button (settable) 512 · 预览
+				21 text (settable) 反弹次数
+				22 stepper (settable) 6
+				23 text (settable) 批次预算
+				24 pop up button (settable) 262,144 · 均衡
+				25 text (settable) 采样方式
+				26 pop up button (settable) 低差异 · Sobol
+				27 checkbox (settable, boolean) OIDN 降噪 · 停止操作后, Value: off
+				28 checkbox (disabled, settable, boolean) 预滤波辅助图 · 增加耗时, Value: off
+				29 text (settable) 显示模式
+				30 pop up button (settable) 完整渲染
+				31 text (settable) 已完成
+				32 text (settable) 64 / 64 SPP
+				33 text (settable) 256 × 256 · 132.9 秒
+			34 text (settable) 曝光 EV
+			35 slider (settable) 0
+			36 text (settable) 显示曝光
+			37 text (settable) 0 EV
+			38 text (settable) PNG 为显示变换后的直通 Alpha；当前不保存到项目。
+			39 button 导出配方快照
+			40 text (settable) 冻结当前参数供 CLI 回放；回放会核对来源文件，不保存到项目。
+		41 text (settable) NASA Perseverance Rover
+		42 pop up button (settable) 光追
+		43 text (settable) 光追 · 完整帧发布；调整视角时保留上一完整图
+		44 text (settable) 左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样
+	45 close button
+	46 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	47 minimize button
+	48 text Cell · Raytrace
+49 menu bar
+	50 Cell Raytrace Startup QA
+
+The focused UI element is 7 button 导出 PNG

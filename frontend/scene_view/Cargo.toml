@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Reusable Scene and Prefab preview presentation"
 
+[features]
+pathtrace = ["render/pathtrace"]
+pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
+
 [dependencies]
 cell_3d = { workspace = true }
 cell_graphics = { workspace = true }

@@ -1,0 +1,39 @@
+Window: "Cell · Raytrace", App: Cell-Raytrace-RT2b-QA.
+0 standard window Cell · Raytrace, Secondary Actions: Raise
+	1 container
+		2 text (settable) Cell · 光追实验室
+		3 button 打开 GLB
+		4 button 暂停
+		5 button 重置
+		6 button 取消
+		7 button 导出 PNG
+		8 text (settable) 渲染完成 · 可导出 PNG
+		9 tab group (settable) 场景
+			10 tab (settable, boolean) 对象, Value: off
+			11 tab (settable, boolean) 场景, Value: on
+			12 tab (settable, boolean) 输出, Value: off
+			13 tab group (settable) 环境
+				14 tab (settable, boolean) 环境, Value: on
+				15 tab (settable, boolean) 工作室, Value: off
+				16 tab (settable, boolean) 展示, Value: off
+				17 text (settable) Environment · 环境贴图
+				18 pop up button (settable)  · aristea qa studio
+					19 text field (settable) 搜索环境名称…, Value:  · aristea qa studio
+				20 text (settable) 输入名称搜索资源 · Enter 选择
+				21 text (settable) 背景
+				22 pop up button (settable) 白色
+				23 text (settable) 环境强度
+				24 slider (settable) 1
+				25 text (settable) 环境旋转
+				26 slider (settable) 0
+				27 button 加载 HDR / EXR 环境…
+		28 text (settable) Models · Perseverance
+		29 text (settable) 左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样
+	30 close button
+	31 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	32 minimize button
+	33 text Cell · Raytrace
+34 menu bar
+	35 Cell Raytrace RT2b QA
+
+The focused UI element is 19 text field (settable) 搜索环境名称…, Value:  · aristea qa studio

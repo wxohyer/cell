@@ -1,0 +1,8 @@
+{
+  "beauty-rgba.npy": true,
+  "albedo-rgb.npy": true,
+  "normal-rgb.npy": true,
+  "samples.npy": true,
+  "png_equal": true,
+  "recipe_equal": true
+}

@@ -1,0 +1,163 @@
+{
+  "baseline": "89b037cb",
+  "scope": "Own small multiscene/camera GLB and HDR; real Metal source-camera replay and rejection, no user asset edits.",
+  "runs": [
+    {
+      "name": "direct",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--glb",
+        "../../../../../private/tmp/cell-raytrace-rt2d-source-replay/source.glb",
+        "--hdr",
+        "../../../../../private/tmp/cell-raytrace-rt2d-source-replay/environment.hdr",
+        "--source-scene",
+        "1",
+        "--camera",
+        "2",
+        "--size",
+        "128",
+        "--spp",
+        "8",
+        "--seed",
+        "29",
+        "--lighting",
+        "softbox",
+        "--stage",
+        "none",
+        "--denoise",
+        "false",
+        "--background",
+        "transparent",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/direct2.png",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/direct2-linear",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/jobs/source2.json"
+      ],
+      "exit_code": 0,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-rt2d-source-replay/jobs/source2.json\nSaved /private/tmp/cell-raytrace-rt2d-source-replay/direct2.png · min/mean SPP 8/8.00 · 0.086s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: unselected_source_retained: Only the selected scene was converted; unselected source objects remain in the retained package snapshot.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: scene_selection: Scene was not selected; its original source is retained.\nScene: scene_selection: Node is outside the selected hierarchy; its original source is retained.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG, 0 resized, 0 texels; material slots retain sRGB/base-color and linear/data semantics.\nScene: Preview policy: max edge 512; material alpha modes and PBR factors are unchanged.\nScene: Prepared 1 triangles, 1 materials, 1084 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：经典三点柔光。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: 临时环境：/private/tmp/cell-raytrace-rt2d-source-replay/environment.hdr；1×1 线性 HDR/EXR，源文件只读。\nScene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · Imported Prefab · 128×64 · 8 SPP\n1/8 SPP · 0.07s\n8/8 SPP · 0.08s\n"
+    },
+    {
+      "name": "replay",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/jobs/source2.json",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/replay2.png",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/replay2-linear",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/source2-reexport.json"
+      ],
+      "exit_code": 0,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-rt2d-source-replay/source2-reexport.json\nSaved /private/tmp/cell-raytrace-rt2d-source-replay/replay2.png · min/mean SPP 8/8.00 · 0.067s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: unselected_source_retained: Only the selected scene was converted; unselected source objects remain in the retained package snapshot.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: scene_selection: Scene was not selected; its original source is retained.\nScene: scene_selection: Node is outside the selected hierarchy; its original source is retained.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG, 0 resized, 0 texels; material slots retain sRGB/base-color and linear/data semantics.\nScene: Preview policy: max edge 512; material alpha modes and PBR factors are unchanged.\nScene: Prepared 1 triangles, 1 materials, 1084 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：经典三点柔光。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: 临时环境：/private/tmp/cell-raytrace-rt2d-source-replay/environment.hdr；1×1 线性 HDR/EXR，源文件只读。\nScene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · Imported Prefab · 128×64 · 8 SPP\n1/8 SPP · 0.05s\n8/8 SPP · 0.06s\n"
+    },
+    {
+      "name": "changed own original GLB refused",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/jobs/source2.json",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/must-not-exist.png"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "Error: snapshot locator bytes changed; source reload required\n"
+    },
+    {
+      "name": "mixed current flags refused",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/jobs/source2.json",
+        "--seed",
+        "2",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/must-not-exist-override.png"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "Error: A snapshot replay cannot mix current rendering flags with frozen parameters\n"
+    },
+    {
+      "name": "generation mismatch refused",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/generation-invalid.json",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/generation-must-not-exist.png"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "Error: unsupported render snapshot generation, identity or version\n"
+    },
+    {
+      "name": "shader mismatch refused",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/shader-invalid.json",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/shader-must-not-exist.png"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "Error: render snapshot requires a different renderer/shader/input profile\n"
+    },
+    {
+      "name": "environment mismatch refused",
+      "command": [
+        "/private/tmp/cell-raytrace-ca75-debug-20261005/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/environment-invalid.json",
+        "--out",
+        "/private/tmp/cell-raytrace-rt2d-source-replay/environment-must-not-exist.png"
+      ],
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "Error: snapshot locator bytes changed; source reload required\n"
+    }
+  ],
+  "initial_script_failure": "First direct/replay both exit 0; result collector used normals-rgb.npy instead of capture normal-rgb.npy. Corrected collector and reran fresh outputs.",
+  "source_locator_absolute": true,
+  "environment_locator_absolute": true,
+  "output_size": [
+    128,
+    64
+  ],
+  "source_scene": 1,
+  "camera_selection": {
+    "key": "8535fdbec8c4f49ba13a280f451f6923840b937371aa679787c034c0804de91a:scene/1/node/2",
+    "kind": "source",
+    "node": 2
+  },
+  "reexport_identical": true,
+  "files": [
+    {
+      "name": "direct2.png",
+      "identical": true,
+      "sha256": "c85e9337b64d5866ea6b39ca301288f8e60cf2e33ec162249bcc63b6a8eadf63"
+    },
+    {
+      "name": "direct2-linear/beauty-rgba.npy",
+      "identical": true,
+      "sha256": "e4b82134203ca3a0fee65b596848085e73097f11ba00058c746aa891670a334f"
+    },
+    {
+      "name": "direct2-linear/albedo-rgb.npy",
+      "identical": true,
+      "sha256": "62f8e5ab6e3ce2783471a72adad0adf5eef986408bb14a8416d73e40a2badce1"
+    },
+    {
+      "name": "direct2-linear/normal-rgb.npy",
+      "identical": true,
+      "sha256": "73e7d2e9cdd8e6292e8acf5d610232a5a42a90e9c518e61ccecba3c9a5b417fb"
+    }
+  ]
+}

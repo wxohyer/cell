@@ -26,6 +26,8 @@
 - `ContextMenu` 的 `MenuItem::with_children` 提供级联子菜单；悬停或 Enter/右方向键展开，左方向键返回，子项沿根菜单 ID 发出稳定选择。跨父项边缘 padding 保持展开，递归命中实际子面板；
   只有释放在真实条目内才选择，子面板包围框的空白区域不会吞掉祖先条目。整组菜单复用一个 Overlay，按场景视口向左翻转或夹紧位置，外部点击和 Escape 一并关闭。
 - `Breadcrumb` 提供通用路径导航，按稳定 key 报告激活，支持静态声明式条目、禁用状态和键盘导航；
+- `Select` 辅助技术可展开／关闭，并激活当前弹层的稳定选项；与鼠标选择发出相同
+  `SelectionChanged`。`SetValue` 使用 option key，禁用、隐藏／已关闭选项不接受激活。
 - Button 可通过 `set_semantics_label` 给纯图标操作设置独立辅助功能名称，不添加可见文字。
 - Menu 支持按稳定 key 动态更新叶子项的 enabled/extra，供菜单灰态和快捷键提示与应用命令状态同步；
 - `TabView` 支持应用稳定 key、`selected-key` 与隐藏页签栏，可作为外部导航控件驱动的保状态页面宿主；

@@ -1,4 +1,14 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod catalog_controls;
+mod catcher_controls;
+mod grounded_controls;
+mod raster_controls;
+mod recipe_controls;
+mod sampling_clock;
+mod snapshot_controls;
+mod source_views;
+mod startup_capabilities;
+
 use crate::{
     catalog::{self, AssetCatalog},
     input::{TraceCamera, TraceScene},
@@ -7,6 +17,10 @@ use crate::{
     prepare::PreparedScene,
     stage::{LightingPreset, StageKind, StageOptions},
     tracer::{TraceImage, TraceSettings},
+};
+use cell_3d::render_recipe::{
+    RecipeDisplayProfile, RecipeMaskFilter, RecipeNormalFilter, StageRecipe, StudioLight,
+    StudioRecipe,
 };
 use eui::{
     DeclarativeUi, FontAtlas, ThemeDefinition, UiAction, UiActionKind, UiActionValue, UiFrame,
@@ -17,6 +31,7 @@ use eui_components::{
 };
 use eui_winit::{EuiApplication, FrameOutput, HostWaker, UiGpuFrame};
 use math::{Vec2, Vec3};
+use sampling_clock::SamplingClock;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -30,12 +45,21 @@ use std::{
 
 #[derive(Clone)]
 struct AppliedChoices {
+    texture_edge: u32,
     model: String,
     environment: String,
     stage: StageOptions,
+    selected_scene: Option<u32>,
+}
+enum LoadEvent {
+    Choices(
+        Arc<crate::loader::FrozenModel>,
+        Arc<Vec<crate::source_camera::SourceSceneChoice>>,
+    ),
+    Finished(Result<LoadedScene, String>),
 }
 struct Loading {
-    receiver: Receiver<(u64, Result<LoadedScene, String>)>,
+    receiver: Receiver<(u64, LoadEvent)>,
     cancel: Arc<AtomicBool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,24 +67,33 @@ struct DenoiseTag {
     generation: u64,
     epoch: u32,
     snapshot: u64,
+    prefilter: bool,
+    options_revision: u64,
 }
 struct DenoiseWork {
     tag: DenoiseTag,
-    receiver: Receiver<Result<TraceImage, String>>,
+    receiver: Receiver<Result<Arc<TraceImage>, String>>,
     cancel: Arc<AtomicBool>,
 }
 
 struct DenoiseRequest {
-    image: TraceImage,
+    image: Arc<TraceImage>,
     cancel: Arc<AtomicBool>,
-    response: mpsc::Sender<Result<TraceImage, String>>,
+    response: mpsc::Sender<Result<Arc<TraceImage>, String>>,
     wake: Option<HostWaker>,
+    prefilter: bool,
 }
 fn denoise_worker() -> mpsc::SyncSender<DenoiseRequest> {
     let (send, receive) = mpsc::sync_channel::<DenoiseRequest>(1);
     std::thread::spawn(move || {
         while let Ok(request) = receive.recv() {
-            let result = crate::denoise::denoise(&request.image, &request.cancel);
+            let result = crate::denoise::denoise_with_options(
+                &request.image,
+                &request.cancel,
+                render::pathtrace::denoise_oidn::OidnOptions {
+                    prefilter_auxiliary: request.prefilter,
+                },
+            );
             let _ = request.response.send(result);
             if let Some(w) = request.wake {
                 w();
@@ -73,12 +106,23 @@ fn denoise_worker() -> mpsc::SyncSender<DenoiseRequest> {
 pub struct RaytraceApp {
     ui: DeclarativeUi,
     viewport: WidgetId,
+    raster_viewport: WidgetId,
+    grounded_parameters: cell_3d::render_recipe::GroundedBackground,
+    catcher_parameters: cell_3d::render_recipe::ShadowCatcher,
+    render_mode: raster_controls::RenderMode,
+    raster_host: Option<crate::raster::RasterHost>,
+    material_generation: u64,
+    comparison_source: Option<(u64, Arc<crate::raster_source::RasterPreview>)>,
+    raster_back: Option<Arc<render::ui::external_image::ExternalImageTarget>>,
+    trace_back: Option<Arc<render::ui::external_image::ExternalImageTarget>>,
     pending_ui: bool,
     catalog: AssetCatalog,
+    catalog_started: bool,
+    catalog_work: Option<catalog_controls::CatalogWork>,
     applied_choices: Option<AppliedChoices>,
     material_controls_dirty: bool,
     base: Option<Arc<TraceScene>>,
-    source: Option<TraceScene>,
+    source: Option<crate::cpu_budget::CpuOwned<TraceScene>>,
     prepared: Option<Arc<PreparedScene>>,
     selected_model: String,
     loaded_model: String,
@@ -86,6 +130,19 @@ pub struct RaytraceApp {
     custom_model: Option<PathBuf>,
     custom_environment: Option<PathBuf>,
     stage: StageOptions,
+    selected_part: usize,
+    selected_light: usize,
+    selected_scene: Option<u32>,
+    scene_choices: crate::source_camera::SceneChoices,
+    source_views: Option<Arc<crate::source_camera::SourceViewMetadata>>,
+    selected_camera: String,
+    frozen_model: Option<Arc<crate::loader::FrozenModel>>,
+    canonical: Option<Arc<crate::adapters::CanonicalPreview>>,
+    raster_preview: Option<Arc<crate::raster_source::RasterPreview>>,
+    raster_error: Option<String>,
+    environment_receipt: Option<crate::loader::EnvironmentReceipt>,
+    pending_model: Option<Arc<crate::loader::FrozenModel>>,
+    requested_model: Option<ModelSource>,
     next_source: Option<LoadRequest>,
     loading: Option<Loading>,
     generation: u64,
@@ -94,19 +151,26 @@ pub struct RaytraceApp {
     camera: TraceCamera,
     settings: TraceSettings,
     resolution: u32,
+    texture_edge: u32,
     target_spp: u32,
     frame_budget: u32,
     exposure: f32,
+    display_profile: RecipeDisplayProfile,
     material_parameters: [f32; 2],
     material_overrides: Vec<(usize, f32, f32)>,
     paused: bool,
     wake: Option<HostWaker>,
-    started: Instant,
+    sampling_clock: SamplingClock,
     last_navigation: Option<Instant>,
     export_requested: Option<(u64, u64)>,
     export_result: Option<Receiver<Result<String, String>>>,
     fatal: bool,
     denoise_enabled: bool,
+    denoise_touched: bool,
+    denoise_probe_started: bool,
+    denoise_probe: Option<startup_capabilities::DenoiseProbe>,
+    denoise_prefilter: bool,
+    denoise_options_revision: u64,
     denoise_sender: mpsc::SyncSender<DenoiseRequest>,
     denoise_work: Option<DenoiseWork>,
     denoised: Option<(DenoiseTag, Arc<TraceImage>)>,
@@ -142,7 +206,13 @@ impl RaytraceApp {
                                 .into_iter()
                                 .map(|o| {
                                     eui::AutoCompleteOption::new(o.value(), o.label())
-                                        .with_secondary(if name == "model" { "GLB" } else { "HDR" })
+                                        .with_secondary(if name == "model" {
+                                            "GLB"
+                                        } else if o.value().to_ascii_lowercase().ends_with(".exr") {
+                                            "EXR"
+                                        } else {
+                                            "HDR"
+                                        })
                                 })
                                 .collect(),
                         );
@@ -198,7 +268,16 @@ impl RaytraceApp {
                         select.set_options(
                             options
                                 .into_iter()
-                                .map(|(key, label)| eui::AutoCompleteOption::new(key, label))
+                                .map(|(key, label)| {
+                                    let format = if name == "model" {
+                                        "GLB"
+                                    } else if key.to_ascii_lowercase().ends_with(".exr") {
+                                        "EXR"
+                                    } else {
+                                        "HDR"
+                                    };
+                                    eui::AutoCompleteOption::new(key, label).with_secondary(format)
+                                })
                                 .collect(),
                         );
                         select.set_open(true);
@@ -254,7 +333,34 @@ impl RaytraceApp {
         );
     }
     fn sync_view_controls(&mut self) {
+        self.select(
+            "display-profile",
+            Some(
+                RecipeDisplayProfile::ALL
+                    .iter()
+                    .map(|profile| eui::SelectOption::new(profile.key(), profile.label()))
+                    .collect(),
+            ),
+            self.display_profile.key(),
+        );
+        let support = self
+            .prepared
+            .as_ref()
+            .map(|scene| scene.normal_filter_binding_counts());
+        self.set_text(
+            "lab.normal-filter-support",
+            match support {
+                Some((supported, total)) => {
+                    format!("实验可用 {supported}/{total} 个法线绑定；其余回退")
+                }
+                None => "实验滤波适用范围将在模型加载后显示".into(),
+            },
+        );
+        self.select("sampling", None, self.settings.sampling.key());
+        self.select("normal-filter", None, self.settings.normal_filter.key());
+        self.select("mask-filter", None, self.settings.mask_filter.key());
         self.select("resolution", None, &self.resolution.to_string());
+        self.select("texture-quality", None, &self.texture_edge.to_string());
         self.select("stage", None, self.stage.stage.key());
         self.select(
             "lighting",
@@ -281,8 +387,8 @@ impl RaytraceApp {
             self.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
-                    if let Some(s) = w.as_any_mut().downcast_mut::<eui::Slider>() {
-                        s.set_value(fov);
+                    if let Some(s) = w.as_any_mut().downcast_mut::<eui::InputNumber>() {
+                        s.set_value(fov as f64);
                     }
                 });
         }
@@ -296,13 +402,48 @@ impl RaytraceApp {
                     }
                 });
         }
+        self.sync_recipe_controls();
+        self.check_control(
+            "denoise-prefilter",
+            self.denoise_prefilter,
+            self.denoise_enabled,
+        );
+        self.sync_grounded_controls();
+        self.sync_catcher_controls();
         self.pending_ui = true;
     }
     fn model_source(&self) -> Result<ModelSource, String> {
-        if self.loaded_model == self.selected_model {
+        if let Some(model) = &self.requested_model {
+            if let ModelSource::Frozen(frozen) = model {
+                if frozen.receipt.texture_edge != self.texture_edge {
+                    return Ok(ModelSource::File(frozen.path.clone()));
+                }
+            }
+            return Ok(model.clone());
+        }
+        let quality_matches = self
+            .frozen_model
+            .as_ref()
+            .is_none_or(|m| m.receipt.texture_edge == self.texture_edge);
+        if quality_matches
+            && self.loaded_model == self.selected_model
+            && self.selected_scene == self.source_views.as_ref().map(|s| s.selected_scene)
+        {
             if let Some(base) = &self.base {
                 return Ok(ModelSource::Existing(base.clone()));
             }
+        }
+        if let Some(model) = self
+            .pending_model
+            .as_ref()
+            .filter(|m| m.receipt.texture_edge == self.texture_edge)
+            .or_else(|| {
+                (quality_matches && self.loaded_model == self.selected_model)
+                    .then_some(self.frozen_model.as_ref())
+                    .flatten()
+            })
+        {
+            return Ok(ModelSource::Frozen(model.clone()));
         }
         match self.selected_model.as_str() {
             "cornell" => Ok(ModelSource::Cornell),
@@ -342,14 +483,23 @@ impl RaytraceApp {
     fn reload_scene(&mut self) {
         match (self.model_source(), self.environment_source()) {
             (Ok(model), Ok(environment)) => self.queue_source(LoadRequest {
+                texture_edge: self.texture_edge,
                 model,
                 environment,
-                stage: self.stage,
+                stage: self.stage.clone(),
+                selected_scene: self.selected_scene,
+                source_views: self.source_views.clone(),
+                frozen_model: self.frozen_model.clone(),
+                canonical: self.canonical.clone(),
             }),
             (Err(e), _) | (_, Err(e)) => self.status(e),
         }
     }
     fn retire_denoise(&mut self) {
+        self.denoise_options_revision = self
+            .denoise_options_revision
+            .checked_add(1)
+            .expect("denoise option revision exhausted");
         if let Some(w) = &self.denoise_work {
             w.cancel.store(true, Ordering::Release);
         }
@@ -357,6 +507,14 @@ impl RaytraceApp {
         self.denoise_failed = None;
     }
     fn queue_source(&mut self, request: LoadRequest) {
+        if !matches!(&request.model, ModelSource::Existing(_)) {
+            self.requested_model = Some(request.model.clone());
+            if !matches!(&request.model, ModelSource::Frozen(_)) {
+                self.pending_model = None;
+                self.scene_choices.clear();
+                self.sync_source_views();
+            }
+        }
         self.retire_denoise();
         self.export_requested = None;
         self.generation += 1;
@@ -369,6 +527,7 @@ impl RaytraceApp {
         if let Some(job) = &mut self.job {
             job.paused = true;
         }
+        self.sampling_clock.set_running_at(Instant::now(), false);
         self.next_source = Some(request);
         self.status("正在准备模型与环境…");
         self.fatal = false;
@@ -387,8 +546,17 @@ impl RaytraceApp {
         let stop = cancel.clone();
         let wake = self.wake.clone();
         std::thread::spawn(move || {
-            let result = crate::loader::load(request, &|| stop.load(Ordering::Acquire));
-            let _ = tx.send((generation, result));
+            let result = crate::loader::load_with_scene_choices(
+                request,
+                &|| stop.load(Ordering::Acquire),
+                &|model, choices| {
+                    let _ = tx.send((generation, LoadEvent::Choices(model, choices)));
+                    if let Some(w) = &wake {
+                        w();
+                    }
+                },
+            );
+            let _ = tx.send((generation, LoadEvent::Finished(result)));
             if let Some(w) = wake {
                 w();
             }
@@ -404,18 +572,58 @@ impl RaytraceApp {
                 Err(mpsc::TryRecvError::Empty) => None,
                 Err(mpsc::TryRecvError::Disconnected) => Some((
                     self.generation,
-                    Err("场景 worker 意外退出，请重新加载".into()),
+                    LoadEvent::Finished(Err("场景 worker 意外退出，请重新加载".into())),
                 )),
             });
-        if let Some((generation, result)) = loaded {
+        if let Some((generation, event)) = loaded {
+            let result = match event {
+                LoadEvent::Choices(model, choices) => {
+                    if generation == self.generation {
+                        self.requested_model = Some(ModelSource::Frozen(model.clone()));
+                        self.pending_model = Some(model);
+                        self.scene_choices = crate::source_camera::SceneChoices::Pending(choices);
+                        self.sync_source_views();
+                    }
+                    return;
+                }
+                LoadEvent::Finished(result) => result,
+            };
             self.loading = None;
             if generation == self.generation {
                 match result {
                     Ok(loaded) => {
                         if loaded.keep_camera {
-                            if let Some(old) = &self.prepared {
+                            if let Some(old_origin) = self.prepared.as_ref().map(|old| old.origin())
+                            {
+                                let delta = std::array::from_fn(|i| {
+                                    old_origin[i] - loaded.prepared.origin()[i]
+                                });
+                                match self.catcher_parameters.rebase(delta[1]) {
+                                    Ok(catcher) => {
+                                        self.catcher_parameters = catcher;
+                                        if self.settings.shadow_catcher.is_some() {
+                                            self.settings.shadow_catcher = Some(catcher);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        self.settings.shadow_catcher = None;
+                                        self.status(error);
+                                    }
+                                }
+                                match self.grounded_parameters.rebase(delta) {
+                                    Ok(dome) => {
+                                        self.grounded_parameters = dome;
+                                        if self.settings.grounded_background.is_some() {
+                                            self.settings.grounded_background = Some(dome);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        self.settings.grounded_background = None;
+                                        self.status(error);
+                                    }
+                                }
                                 for i in 0..3 {
-                                    let delta = old.origin[i] - loaded.prepared.origin[i];
+                                    let delta = old_origin[i] - loaded.prepared.origin()[i];
                                     self.camera.position[i] =
                                         (self.camera.position[i] as f64 + delta) as f32;
                                     self.camera.target[i] =
@@ -423,7 +631,41 @@ impl RaytraceApp {
                                 }
                             }
                         } else {
-                            self.camera = loaded.prepared.default_camera;
+                            self.camera = loaded.prepared.default_camera();
+                            self.selected_camera = "fit".into();
+                        }
+                        if loaded.keep_camera {
+                            self.requalify_camera_selection(
+                                loaded.source_views.as_deref(),
+                                loaded.frozen_model.as_deref(),
+                            );
+                        }
+                        self.source_views = loaded.source_views;
+                        self.frozen_model = loaded.frozen_model;
+                        self.canonical = loaded.canonical;
+                        self.environment_receipt = loaded.environment_receipt;
+                        self.comparison_source = None;
+                        match loaded.raster {
+                            Ok(preview) => {
+                                self.raster_preview = Some(preview);
+                                self.raster_error = None;
+                            }
+                            Err(error) => {
+                                self.raster_preview = None;
+                                self.raster_error = Some(error);
+                                self.render_mode = raster_controls::RenderMode::Trace;
+                                self.sync_render_mode();
+                            }
+                        }
+                        self.pending_model = None;
+                        self.requested_model = None;
+                        if let Some(views) = &self.source_views {
+                            self.selected_scene = Some(views.selected_scene);
+                            self.scene_choices =
+                                crate::source_camera::SceneChoices::Applied(views.clone());
+                        } else {
+                            self.selected_scene = None;
+                            self.scene_choices.clear();
                         }
                         if let Some(path) = loaded.model_path {
                             self.custom_model = Some(path);
@@ -447,20 +689,34 @@ impl RaytraceApp {
                             format!(
                                 "{} 网格 · {} 三角形",
                                 loaded.scene.meshes.len(),
-                                loaded.prepared.triangles.len()
+                                loaded.prepared.triangle_count()
                             ),
                         );
-                        for note in &loaded.prepared.diagnostics {
+                        for note in loaded.prepared.diagnostics() {
                             eprintln!("Raytrace: {note}");
                         }
                         self.base = Some(loaded.base);
                         self.source = Some(loaded.scene);
                         self.prepared = Some(loaded.prepared);
+                        if !loaded.keep_camera {
+                            self.grounded_parameters = self.fit_grounded_parameters();
+                            self.catcher_parameters.ground_height =
+                                self.grounded_parameters.ground_height;
+                            if self.settings.shadow_catcher.is_some() {
+                                self.settings.shadow_catcher = Some(self.catcher_parameters);
+                            }
+                            if self.settings.grounded_background.is_some() {
+                                self.settings.grounded_background = Some(self.grounded_parameters);
+                            }
+                        }
                         self.loaded_model = self.selected_model.clone();
+                        self.sync_source_views();
                         self.applied_choices = Some(AppliedChoices {
+                            texture_edge: self.texture_edge,
                             model: self.selected_model.clone(),
                             environment: self.selected_environment.clone(),
-                            stage: self.stage,
+                            stage: self.stage.clone(),
+                            selected_scene: self.selected_scene,
                         });
                         if self.material_controls_dirty {
                             self.material_overrides.clear();
@@ -480,21 +736,19 @@ impl RaytraceApp {
                             self.material_controls_dirty = false;
                         }
                         self.job = None;
+                        self.material_generation = self.material_generation.saturating_add(1);
                         self.last_navigation = None;
-                        self.started = Instant::now();
+                        self.sampling_clock.reset_at(Instant::now());
                         self.paused = false;
                         self.populate_catalog();
                         self.sync_view_controls();
                         self.status("场景已准备 · 正在渲染首帧");
                     }
                     Err(e) => {
-                        if let Some(applied) = self.applied_choices.clone() {
-                            self.selected_model = applied.model;
-                            self.selected_environment = applied.environment;
-                            self.stage = applied.stage;
-                            self.populate_catalog();
-                            self.sync_view_controls();
+                        if !e.contains("no unambiguous default scene") {
+                            self.rollback_source_choices();
                         }
+                        self.sync_source_views();
                         self.status(e);
                         if let Some(j) = &mut self.job {
                             j.paused = self.paused;
@@ -512,6 +766,8 @@ impl RaytraceApp {
             generation: self.generation,
             epoch: image.epoch,
             snapshot: job.snapshot_serial,
+            prefilter: self.denoise_prefilter,
+            options_revision: self.denoise_options_revision,
         })
     }
     fn pump_denoise(&mut self) {
@@ -535,10 +791,9 @@ impl RaytraceApp {
             if self.denoise_enabled && Some(tag) == self.current_tag() {
                 match result {
                     Ok(image) => {
-                        let image = Arc::new(image);
                         if let Some(job) = &mut self.job {
                             match if !job.active() {
-                                job.tracer.queue_denoised_image(image.clone())
+                                job.present_denoised(image.clone())
                             } else {
                                 Ok(())
                             } {
@@ -595,6 +850,7 @@ impl RaytraceApp {
                 cancel: cancel.clone(),
                 response: tx,
                 wake: self.wake.clone(),
+                prefilter: self.denoise_prefilter,
             })
             .is_err()
         {
@@ -610,6 +866,19 @@ impl RaytraceApp {
         self.status("正在降噪 · 可继续调整视角");
     }
     fn pump(&mut self) {
+        // AppKit finishLaunching initializes accessibility via dlopen. An SDK
+        // load even on another thread can hold dyld's global loader lock, so
+        // wait for an actual preview after the event loop has begun.
+        if self.wake.is_some()
+            && self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.tracer.presented_view().is_some())
+        {
+            self.start_denoise_probe();
+        }
+        self.pump_denoise_probe();
+        self.pump_catalog();
         self.pump_load();
         let navigating = self
             .last_navigation
@@ -634,17 +903,21 @@ impl RaytraceApp {
                     domain.clone(),
                     prepared.clone(),
                     self.camera,
-                    render_size,
-                    render_size,
+                    self.camera.output_extent(render_size).0,
+                    self.camera.output_extent(render_size).1,
                     self.target_spp,
                 ) {
                     Ok(mut j) => {
                         j.settings = settings;
+                        j.tracer.set_host_view_tag(self.material_generation);
                         j.paused = self.paused;
                         j.tile_pixels = self.frame_budget;
                         j.set_waker(self.wake.clone());
                         if !self.material_overrides.is_empty() {
-                            if let Err(e) = j.set_material_factors(&self.material_overrides) {
+                            if let Err(e) = j.set_material_factors_tagged(
+                                &self.material_overrides,
+                                self.material_generation,
+                            ) {
                                 self.status(e);
                             }
                         }
@@ -659,17 +932,26 @@ impl RaytraceApp {
         }
         if let Some(j) = &mut self.job {
             if !j.cancelled {
-                j.set_view(self.camera, settings, (render_size, render_size));
+                j.set_view(
+                    self.camera,
+                    settings,
+                    self.camera.output_extent(render_size),
+                );
             }
             j.paused = self.paused || self.loading.is_some() || self.next_source.is_some();
             j.target_spp = self.target_spp;
             j.tile_pixels = self.frame_budget;
         }
+        self.sync_sampling_clock(Instant::now());
         let result = if self.fatal {
             None
         } else {
             self.job.as_mut().map(RenderJob::advance)
         };
+        if matches!(&result, Some(Err(_))) {
+            self.fatal = true;
+        }
+        self.sync_sampling_clock(Instant::now());
         match result {
             Some(Err(e)) => {
                 self.fatal = true;
@@ -695,10 +977,10 @@ impl RaytraceApp {
                     self.set_text(
                         "lab.elapsed",
                         format!(
-                            "{} × {} · {:.1} 秒",
+                            "{} × {} · 采样 {:.1} 秒",
                             actual_size.0,
                             actual_size.1,
-                            self.started.elapsed().as_secs_f32()
+                            self.sampling_clock.elapsed_at(Instant::now()).as_secs_f32()
                         ),
                     );
                     if self.denoise_work.is_none() {
@@ -719,7 +1001,9 @@ impl RaytraceApp {
             self.fatal = true;
             self.export_requested = None;
             self.status(format!("渲染停止：{invalid} 个无效样本"));
+            self.sync_sampling_clock(Instant::now());
         }
+        self.sync_comparison_source();
         self.pump_denoise();
         if self.export_requested.is_some_and(|(generation, serial)| {
             generation == self.generation
@@ -757,47 +1041,80 @@ impl RaytraceApp {
         self.retire_denoise();
         self.export_requested = None;
         self.fatal = false;
-        self.started = Instant::now();
+        let now = Instant::now();
+        self.sampling_clock.reset_at(now);
         if let Some(j) = &mut self.job {
             j.reset(self.camera, self.settings);
             j.paused = self.paused || self.loading.is_some() || self.next_source.is_some();
         }
         self.set_text("lab.spp", format!("0 / {} SPP", self.target_spp));
+        self.sync_sampling_clock(now);
+    }
+    fn sync_sampling_clock(&mut self, now: Instant) {
+        let running = !self.fatal
+            && !self.paused
+            && self.loading.is_none()
+            && self.next_source.is_none()
+            && self.job.as_ref().is_some_and(|job| job.active());
+        self.sampling_clock.set_running_at(now, running);
     }
     fn preset(&mut self, key: &str) {
+        self.pending_model = None;
+        self.requested_model = None;
+        self.selected_scene = None;
+        self.scene_choices.clear();
         self.selected_model = key.into();
         self.selected_environment = "original".into();
         self.stage = StageOptions::default();
         self.settings.background_mode = 0;
+        self.settings.shadow_catcher = None;
         self.loaded_model.clear();
         self.populate_catalog();
         self.sync_view_controls();
         self.reload_scene();
     }
     fn execute(&mut self, command: &str) {
+        // A delayed optional capability must not change an explicit user request.
+        self.denoise_touched = true;
         match command {
             "cornell" => self.preset("cornell"),
             "spheres" => self.preset("materials"),
             "open" => {
                 self.selected_model = "custom".into();
                 self.loaded_model.clear();
+                self.selected_scene = None;
+                self.pending_model = None;
+                self.requested_model = None;
                 let environment = self
                     .environment_source()
                     .unwrap_or(EnvironmentSource::Original);
                 self.queue_source(LoadRequest {
+                    texture_edge: self.texture_edge,
                     model: ModelSource::Dialog,
                     environment,
-                    stage: self.stage,
+                    stage: self.stage.clone(),
+                    selected_scene: self.selected_scene,
+                    source_views: self.source_views.clone(),
+                    frozen_model: self.frozen_model.clone(),
+                    canonical: self.canonical.clone(),
                 });
             }
             "hdr" => {
-                if let Some(base) = &self.base {
-                    let model = ModelSource::Existing(base.clone());
+                if let Ok(model) = self.model_source() {
+                    if matches!(&model, ModelSource::Dialog) {
+                        self.status("请先完成模型文件选择");
+                        return;
+                    }
                     self.selected_environment = "dialog".into();
                     self.queue_source(LoadRequest {
+                        texture_edge: self.texture_edge,
                         model,
                         environment: EnvironmentSource::Dialog,
-                        stage: self.stage,
+                        stage: self.stage.clone(),
+                        selected_scene: self.selected_scene,
+                        source_views: self.source_views.clone(),
+                        frozen_model: self.frozen_model.clone(),
+                        canonical: self.canonical.clone(),
                     });
                 }
             }
@@ -809,39 +1126,43 @@ impl RaytraceApp {
                         j.snapshot();
                     }
                 }
+                self.sync_sampling_clock(Instant::now());
             }
             "cancel" => {
-                if self.loading.is_some() || self.next_source.is_some() {
-                    if let Some(applied) = self.applied_choices.clone() {
-                        self.selected_model = applied.model;
-                        self.selected_environment = applied.environment;
-                        self.stage = applied.stage;
-                        self.populate_catalog();
-                        self.sync_view_controls();
-                    }
+                self.cancel_catalog();
+                if self.loading.is_some()
+                    || self.next_source.is_some()
+                    || self.pending_model.is_some()
+                {
+                    self.rollback_source_choices();
                 }
                 self.last_navigation = None;
                 self.export_requested = None;
                 self.retire_denoise();
                 self.generation += 1;
                 self.next_source = None;
+                self.pending_model = None;
                 if let Some(l) = &self.loading {
                     l.cancel.store(true, Ordering::Release);
                 }
                 if let Some(j) = &mut self.job {
                     j.cancel();
                 }
+                self.sampling_clock.set_running_at(Instant::now(), false);
                 self.status("已取消 · 保留完整预览");
             }
             "reset" | "fit-view" => {
                 if let Some(p) = &self.prepared {
-                    self.camera = p.default_camera;
+                    self.camera = p.default_camera();
+                    self.selected_camera = "fit".into();
+                    self.sync_source_views();
                 }
                 self.last_navigation = None;
                 self.paused = false;
                 self.sync_view_controls();
                 self.reset_job();
             }
+            "export-recipe" => self.export_render_snapshot(),
             "export" => {
                 if self.export_result.is_none() {
                     if let Some(j) = &mut self.job {
@@ -867,16 +1188,12 @@ impl RaytraceApp {
         } else {
             None
         };
-        let image = image.or_else(|| {
-            self.job
-                .as_ref()
-                .and_then(|j| j.image.clone())
-                .map(Arc::new)
-        });
+        let image = image.or_else(|| self.job.as_ref().and_then(|j| j.image.clone()));
         let Some(image) = image else {
             return;
         };
         let exposure = self.exposure;
+        let display_profile = self.display_profile;
         let wake = self.wake.clone();
         let (tx, rx) = mpsc::channel();
         self.export_result = Some(rx);
@@ -887,14 +1204,18 @@ impl RaytraceApp {
                     .set_file_name("raytrace.png")
                     .save_file()
                     .ok_or("已取消导出")?;
-                image::save_buffer(
-                    &path,
-                    &image.tone_mapped_rgba8(exposure),
-                    image.width,
-                    image.height,
-                    image::ColorType::Rgba8,
-                )
-                .map_err(|e| e.to_string())?;
+                let rgba =
+                    crate::cpu_image::tone_mapped_profile(&image, exposure, display_profile)?;
+                crate::snapshot::write_artifact_new(&path, |file| {
+                    image::ImageEncoder::write_image(
+                        image::codecs::png::PngEncoder::new(file),
+                        &rgba,
+                        image.width,
+                        image.height,
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .map_err(|e| e.to_string())
+                })?;
                 Ok(path.display().to_string())
             })();
             let _ = tx.send(result);
@@ -904,14 +1225,29 @@ impl RaytraceApp {
         });
     }
     fn adjust(&mut self, action: &UiAction) {
+        self.denoise_touched = true;
         let control = [
+            "catcher-enabled",
+            "catcher-ground",
+            "grounded-enabled",
+            "grounded-height",
+            "grounded-radius",
+            "grounded-ground",
+            "grounded-x",
+            "grounded-z",
+            "render-mode",
             "model",
             "environment-map",
             "stage",
             "lighting",
             "background",
             "samples",
+            "sampling",
+            "normal-filter",
+            "mask-filter",
+            "display-profile",
             "resolution",
+            "texture-quality",
             "frame-budget",
             "diagnostic",
             "exposure",
@@ -922,8 +1258,42 @@ impl RaytraceApp {
             "roughness",
             "fov",
             "denoise",
+            "denoise-prefilter",
+            "stage-part",
+            "studio-light",
+            "stage-enabled",
+            "stage-fit",
+            "studio-enabled",
+            "source-lights",
+            "part-visible",
+            "part-locked",
+            "stage-scale",
+            "stage-yaw",
+            "studio-intensity",
+            "part-size-x",
+            "part-size-y",
+            "part-size-z",
+            "part-x",
+            "part-y",
+            "part-z",
+            "part-yaw",
+            "part-radius",
+            "part-roughness",
+            "part-metallic",
+            "part-r",
+            "part-g",
+            "part-b",
+            "light-x",
+            "light-y",
+            "light-z",
+            "light-width",
+            "light-height",
+            "light-r",
+            "light-g",
+            "light-b",
         ]
         .into_iter()
+        .chain(["source-scene", "source-camera"])
         .find(|name| self.ui.output().id(name) == Some(action.source));
         if action.kind == UiActionKind::Closed
             && matches!(control, Some("model" | "environment-map"))
@@ -948,12 +1318,42 @@ impl RaytraceApp {
                 return;
             }
             match control {
+                Some("render-mode") => {
+                    self.set_render_mode(v);
+                    return;
+                }
                 Some("model") => {
                     self.selected_model = v.clone();
+                    self.selected_scene = None;
+                    self.pending_model = None;
+                    self.requested_model = None;
                     self.populate_catalog();
                     self.material_overrides.clear();
                     self.reload_scene();
                 }
+                Some("source-scene") => {
+                    let model = self.pending_model.clone().or_else(|| {
+                        (self.loaded_model == self.selected_model)
+                            .then(|| self.frozen_model.clone())
+                            .flatten()
+                    });
+                    if let Some(model) = model {
+                        self.selected_scene = v.parse().ok();
+                        if let Ok(environment) = self.environment_source() {
+                            self.queue_source(LoadRequest {
+                                texture_edge: self.texture_edge,
+                                model: ModelSource::Frozen(model),
+                                environment,
+                                stage: self.stage.clone(),
+                                selected_scene: self.selected_scene,
+                                source_views: None,
+                                frozen_model: None,
+                                canonical: None,
+                            });
+                        }
+                    }
+                }
+                Some("source-camera") => self.activate_source_camera(v),
                 Some("environment-map") => {
                     self.selected_environment = v.clone();
                     self.populate_catalog();
@@ -962,6 +1362,16 @@ impl RaytraceApp {
                 Some("stage") => {
                     if let Some(stage) = StageKind::from_key(v) {
                         self.stage.stage = stage;
+                        if stage != StageKind::None {
+                            self.settings.shadow_catcher = None;
+                            self.sync_catcher_controls();
+                        }
+                        self.stage.stage_recipe = match stage {
+                            StageKind::Preset(p) => Some(StageRecipe::from_preset(p)),
+                            _ => None,
+                        };
+                        self.selected_part = 0;
+                        self.sync_recipe_controls();
                         self.reload_scene();
                     }
                 }
@@ -970,8 +1380,22 @@ impl RaytraceApp {
                         LightingPreset::from_key(if v == "original" { "model" } else { v })
                     {
                         self.stage.lighting = light;
+                        self.stage.studio_recipe = match light {
+                            LightingPreset::Preset(p) => Some(StudioRecipe::from_preset(p)),
+                            _ => None,
+                        };
+                        self.selected_light = 0;
+                        self.sync_recipe_controls();
                         self.reload_scene();
                     }
+                }
+                Some("stage-part") => {
+                    self.selected_part = v.parse().unwrap_or(0);
+                    self.sync_recipe_controls();
+                }
+                Some("studio-light") => {
+                    self.selected_light = v.parse().unwrap_or(0);
+                    self.sync_recipe_controls();
                 }
                 Some("background") => {
                     self.settings.background_mode = match v.as_str() {
@@ -981,12 +1405,69 @@ impl RaytraceApp {
                         "transparent" => 4,
                         _ => 0,
                     };
+                    if self.settings.background_mode == 0 {
+                        self.settings.shadow_catcher = None;
+                        self.sync_catcher_controls();
+                    }
                     self.reset_job();
                 }
                 Some("samples") => {
                     self.target_spp = v.parse().unwrap_or(64);
                     if let Some(j) = &mut self.job {
                         j.target_spp = self.target_spp;
+                    }
+                    self.sync_sampling_clock(Instant::now());
+                }
+                Some("sampling") => {
+                    if let Some(sampling) = cell_3d::render_recipe::RecipeSampling::from_key(&v) {
+                        if sampling != self.settings.sampling {
+                            self.settings.sampling = sampling;
+                            self.reset_job();
+                        }
+                    }
+                }
+                Some("normal-filter") => {
+                    if let Some(filter) = RecipeNormalFilter::from_key(&v) {
+                        if filter != self.settings.normal_filter {
+                            self.settings.normal_filter = filter;
+                            // This changes the effective BSDF, so retire derived
+                            // results and reset the trace exactly once.
+                            self.reset_job();
+                        }
+                    }
+                    self.select("normal-filter", None, self.settings.normal_filter.key());
+                }
+                Some("mask-filter") => {
+                    if let Some(filter) = RecipeMaskFilter::from_key(&v) {
+                        if filter != self.settings.mask_filter {
+                            self.settings.mask_filter = filter;
+                            // The primary material query changes, so restart the
+                            // trace and retire its derived image exactly once.
+                            self.reset_job();
+                        }
+                    }
+                    self.select("mask-filter", None, self.settings.mask_filter.key());
+                }
+                Some("display-profile") => {
+                    if let Some(profile) = RecipeDisplayProfile::from_key(&v) {
+                        if profile != self.display_profile {
+                            self.display_profile = profile;
+                            // Resolve the retained HDR/denoised front again.
+                            // Sampling and OIDN ownership stay intact.
+                            self.pending_ui = true;
+                        }
+                    }
+                    self.select("display-profile", None, self.display_profile.key());
+                }
+                Some("texture-quality") => {
+                    if let Ok(edge) = v.parse::<u32>() {
+                        if crate::asset_prep::valid_texture_edge(edge) && edge != self.texture_edge
+                        {
+                            self.texture_edge = edge;
+                            self.pending_model = None;
+                            self.sync_view_controls();
+                            self.reload_scene();
+                        }
                     }
                 }
                 Some("resolution") => {
@@ -1005,15 +1486,32 @@ impl RaytraceApp {
             return;
         }
         if let UiActionValue::Bool(enabled) = action.value {
-            if control == Some("denoise") {
-                self.denoise_enabled = enabled;
-                self.retire_denoise();
-                if !enabled {
-                    if let Some(j) = &mut self.job {
-                        j.restore_raw_presentation();
-                    }
+            if control.is_some_and(|name| self.change_catcher_bool(name, enabled)) {
+                return;
+            }
+            if control.is_some_and(|name| self.change_grounded_bool(name, enabled)) {
+                return;
+            }
+            if control.is_some_and(|name| self.change_recipe_bool(name, enabled)) {
+                return;
+            }
+            if control == Some("denoise") || control == Some("denoise-prefilter") {
+                self.denoise_touched = true;
+                if control == Some("denoise-prefilter") {
+                    self.denoise_prefilter = enabled;
+                } else {
+                    self.denoise_enabled = enabled;
                 }
-                self.status(if enabled {
+                self.retire_denoise();
+                if let Some(j) = &mut self.job {
+                    j.restore_raw_presentation();
+                }
+                self.check_control(
+                    "denoise-prefilter",
+                    self.denoise_prefilter,
+                    self.denoise_enabled,
+                );
+                self.status(if self.denoise_enabled {
                     "停止交互后进行 OIDN 降噪"
                 } else {
                     "显示原始采样"
@@ -1025,6 +1523,15 @@ impl RaytraceApp {
             return;
         };
         if !v.is_finite() {
+            return;
+        }
+        if control.is_some_and(|name| self.change_catcher_number(name, v)) {
+            return;
+        }
+        if control.is_some_and(|name| self.change_grounded_number(name, v)) {
+            return;
+        }
+        if control.is_some_and(|name| self.change_recipe_number(name, v)) {
             return;
         }
         match control {
@@ -1040,7 +1547,11 @@ impl RaytraceApp {
             }
             Some("environment") => self.settings.environment_intensity = v as f32,
             Some("rotation") => self.settings.environment_rotation = (v as f32).to_radians(),
-            Some("fov") => self.camera.fov_y = (v as f32).clamp(20., 90.),
+            Some("fov") => {
+                self.camera.fov_y = (v as f32).clamp(0.001, 178.999);
+                self.selected_camera = "custom".into();
+                self.sync_source_views();
+            }
             Some("metallic") | Some("roughness") => {
                 self.material_parameters[usize::from(control == Some("roughness"))] = v as f32;
                 if self.loading.is_some() {
@@ -1063,8 +1574,12 @@ impl RaytraceApp {
                     if self.material_overrides.is_empty() {
                         return;
                     }
+                    self.material_generation = self.material_generation.saturating_add(1);
                     if let Some(j) = &mut self.job {
-                        if let Err(e) = j.set_material_factors(&self.material_overrides) {
+                        if let Err(e) = j.set_material_factors_tagged(
+                            &self.material_overrides,
+                            self.material_generation,
+                        ) {
                             self.status(e);
                             return;
                         }
@@ -1077,6 +1592,9 @@ impl RaytraceApp {
         self.reset_job();
     }
     fn navigate(&mut self, intent: ViewportIntent) {
+        self.denoise_touched = true;
+        self.selected_camera = "custom".into();
+        self.sync_source_views();
         let c = &mut self.camera;
         let p = Vec3::new(c.position[0], c.position[1], c.position[2]);
         let t = Vec3::new(c.target[0], c.target[1], c.target[2]);
@@ -1094,14 +1612,32 @@ impl RaytraceApp {
             }
             ViewportIntent::Pan(d) => {
                 let forward = (t - p).normalize_or_zero();
-                let right = forward.cross(Vec3::new(0., 1., 0.)).normalize_or_zero();
+                let right = forward
+                    .cross(Vec3::new(c.up[0], c.up[1], c.up[2]))
+                    .normalize_or_zero();
                 let up = right.cross(forward);
-                let delta = (right * (-d.x) + up * d.y) * (distance * 0.0015);
+                let scale = match c.projection {
+                    crate::input::TraceProjection::Perspective => distance * 0.0015,
+                    crate::input::TraceProjection::Orthographic { half_height } => {
+                        half_height * 0.004
+                    }
+                };
+                let delta = (right * (-d.x) + up * d.y) * scale;
                 let target = t + delta;
                 c.target = [target.x, target.y, target.z];
                 p + delta
             }
-            ViewportIntent::Zoom(d) => t + offset * ((-d.y * 0.0015).exp().clamp(0.5, 2.)),
+            ViewportIntent::Zoom(d) => {
+                let factor = (-d.y * 0.0015).exp().clamp(0.5, 2.);
+                if let crate::input::TraceProjection::Orthographic { half_height } =
+                    &mut c.projection
+                {
+                    *half_height = (*half_height * factor).clamp(1e-6, 1e10);
+                    p
+                } else {
+                    t + offset * factor
+                }
+            }
             _ => return,
         };
         c.position = [p.x, p.y, p.z];
@@ -1109,8 +1645,8 @@ impl RaytraceApp {
         self.reset_job();
     }
 }
-impl EuiApplication for RaytraceApp {
-    fn init() -> Self {
+impl RaytraceApp {
+    fn with_catalog(catalog: AssetCatalog, denoise_enabled: bool) -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories).expect("EUI factories");
         let ui = DeclarativeUi::new_with_theme(
@@ -1123,15 +1659,7 @@ impl EuiApplication for RaytraceApp {
         )
         .expect("Raytrace UI");
         let viewport = ui.output().id("viewport").expect("viewport");
-        let catalog =
-            AssetCatalog::scan(catalog::default_root()).unwrap_or_else(|e| AssetCatalog {
-                root: catalog::default_root(),
-                models: vec![],
-                environments: vec![],
-                unavailable_models: vec![],
-                counts: Default::default(),
-                diagnostics: vec![e],
-            });
+        let raster_viewport = ui.output().id("raster-viewport").expect("raster viewport");
         let selected_model = catalog
             .models
             .iter()
@@ -1144,12 +1672,22 @@ impl EuiApplication for RaytraceApp {
             .find(|a| a.key.to_lowercase().contains("aristea_wreck"))
             .map(|a| a.key.clone())
             .unwrap_or("original".into());
-        let denoise_enabled = crate::denoise::available();
         let mut app = Self {
             ui,
             viewport,
+            raster_viewport,
+            grounded_parameters: Default::default(),
+            catcher_parameters: cell_3d::render_recipe::ShadowCatcher { ground_height: 0. },
+            render_mode: raster_controls::RenderMode::Trace,
+            raster_host: None,
+            material_generation: 0,
+            comparison_source: None,
+            raster_back: None,
+            trace_back: None,
             pending_ui: true,
             catalog,
+            catalog_started: false,
+            catalog_work: None,
             applied_choices: None,
             material_controls_dirty: false,
             base: None,
@@ -1162,8 +1700,22 @@ impl EuiApplication for RaytraceApp {
             custom_environment: None,
             stage: StageOptions {
                 stage: StageKind::None,
-                lighting: LightingPreset::LightBox,
+                lighting: LightingPreset::Preset(cell_3d::render_recipe::StudioPreset::Softbox),
+                ..Default::default()
             },
+            selected_part: 0,
+            selected_light: 0,
+            selected_scene: None,
+            scene_choices: Default::default(),
+            source_views: None,
+            selected_camera: "fit".into(),
+            frozen_model: None,
+            canonical: None,
+            raster_preview: None,
+            raster_error: None,
+            environment_receipt: None,
+            pending_model: None,
+            requested_model: None,
             next_source: None,
             loading: None,
             generation: 0,
@@ -1175,19 +1727,26 @@ impl EuiApplication for RaytraceApp {
                 ..Default::default()
             },
             resolution: 768,
+            texture_edge: 512,
             target_spp: if denoise_enabled { 16 } else { 64 },
             frame_budget: 262144,
             exposure: 0.,
+            display_profile: RecipeDisplayProfile::NarkowiczFit,
             material_parameters: [0.8, 0.25],
             material_overrides: vec![],
             paused: false,
             wake: None,
-            started: Instant::now(),
+            sampling_clock: SamplingClock::new(Instant::now()),
             last_navigation: None,
             export_requested: None,
             export_result: None,
             fatal: false,
             denoise_enabled,
+            denoise_touched: false,
+            denoise_probe_started: false,
+            denoise_probe: None,
+            denoise_prefilter: false,
+            denoise_options_revision: 0,
             denoise_sender: denoise_worker(),
             denoise_work: None,
             denoised: None,
@@ -1199,6 +1758,25 @@ impl EuiApplication for RaytraceApp {
         app.populate_catalog();
         app.select("samples", None, &app.target_spp.to_string());
         app.sync_view_controls();
+        app.sync_render_mode();
+        app
+    }
+}
+impl EuiApplication for RaytraceApp {
+    fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
+        render::pathtrace::gpu_requirements(true)
+    }
+    fn init() -> Self {
+        let catalog = AssetCatalog {
+            root: catalog::default_root(),
+            models: vec![],
+            environments: vec![],
+            unavailable_models: vec![],
+            counts: Default::default(),
+            diagnostics: vec![],
+        };
+        let mut app = Self::with_catalog(catalog, false);
+        app.set_text("lab.catalog", "正在发现资源 · 可使用内置场景或打开文件");
         app.reload_scene();
         app
     }
@@ -1215,7 +1793,9 @@ impl EuiApplication for RaytraceApp {
     }
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         for action in &frame.actions {
-            if let Some(view) = ImageViewportAction::from_ui(action, self.viewport) {
+            if let Some(view) = ImageViewportAction::from_ui(action, self.viewport)
+                .or_else(|| ImageViewportAction::from_ui(action, self.raster_viewport))
+            {
                 self.navigate(view.intent());
                 continue;
             }
@@ -1238,6 +1818,7 @@ impl EuiApplication for RaytraceApp {
     }
     fn set_host_waker(&mut self, wake: HostWaker) {
         self.wake = Some(wake.clone());
+        self.start_catalog();
         if let Some(j) = &mut self.job {
             j.set_waker(Some(wake));
         }
@@ -1250,6 +1831,10 @@ impl EuiApplication for RaytraceApp {
         self.pending_ui
             || self.loading.is_some()
             || self.last_navigation.is_some()
+            || self
+                .raster_host
+                .as_ref()
+                .is_some_and(crate::raster::RasterHost::pending)
             || (!self.fatal
                 && self
                     .job
@@ -1267,65 +1852,596 @@ impl EuiApplication for RaytraceApp {
             self.export_requested = None;
             self.fatal = false;
         }
+        if self
+            .domain
+            .as_ref()
+            .is_some_and(|old| !Arc::ptr_eq(old, frame.context.device_resources()))
+        {
+            self.raster_back = None;
+            self.trace_back = None;
+        }
         self.domain = Some(frame.context.device_resources().clone());
+        if self
+            .raster_host
+            .as_ref()
+            .is_some_and(|host| !host.belongs_to(frame.context.device_resources()))
+        {
+            self.raster_host = None;
+        }
         self.pump();
         if self.fatal {
             return;
         }
-        let image = self.runtime().scene().with_widget(self.viewport, |w| {
-            (
-                w.as_any()
-                    .downcast_ref::<ImageViewport>()
-                    .unwrap()
-                    .image_id(),
-                w.bounds().size(),
-            )
-        });
-        if let (Some((image, size)), Some(job)) = (image, &mut self.job) {
-            // Keep the existing external image during reset/upload until a whole new frame is ready.
-            if !job.tracer.has_presentation() {
-                return;
-            }
-            let scale = frame.scale_factor.min(2048. / size.x.max(size.y).max(1.));
-            let output_size = (
-                (size.x * scale).round().max(1.) as u32,
-                (size.y * scale).round().max(1.) as u32,
-            );
-            let target = match frame.images.get(image) {
-                Some(t) if t.size() == output_size => Ok(t.clone()),
-                _ => frame.images.create_target(
-                    image,
-                    output_size.0,
-                    output_size.1,
-                    wgpu::TextureFormat::Rgba8UnormSrgb,
-                ),
-            };
-            let result = target.map_err(|e| e.to_string()).and_then(|t| {
-                t.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-                job.tracer.encode_resolve(
-                    frame.encoder,
-                    frame.pins,
-                    frame.resources,
-                    t.view(),
-                    t.format(),
-                    output_size,
-                    self.exposure,
-                )
-            });
-            if let Err(e) = result {
-                self.fatal = true;
-                self.status(format!("预览失败：{e}"));
-            }
-        }
+        self.encode_previews(frame);
+    }
+}
+impl RaytraceApp {
+    fn encode_trace_preview(&mut self, frame: &mut UiGpuFrame<'_>) -> Result<(), String> {
+        self.encode_trace_candidate(frame)
     }
 }
 impl Drop for RaytraceApp {
     fn drop(&mut self) {
+        if let Some(work) = &self.denoise_probe {
+            work.cancel.store(true, Ordering::Release);
+        }
+        if let Some(work) = &self.catalog_work {
+            work.cancel.store(true, Ordering::Release);
+        }
         if let Some(l) = &self.loading {
             l.cancel.store(true, Ordering::Release);
         }
         if let Some(d) = &self.denoise_work {
             d.cancel.store(true, Ordering::Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod denoise_controls_tests {
+    use super::*;
+    #[test]
+    fn paused_filter_reset_freezes_zero_before_a_delayed_host_pump() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            false,
+        );
+        app.paused = true;
+        let widget = app.ui.output().id("normal-filter").unwrap();
+        app.adjust(
+            &UiAction::new(widget, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text(
+                        RecipeNormalFilter::UnitMeanVmfGgx.key().into(),
+                    )),
+                },
+            ),
+        );
+        assert!(app.paused);
+        assert_eq!(
+            app.settings.normal_filter,
+            RecipeNormalFilter::UnitMeanVmfGgx
+        );
+        let delayed = Instant::now() + std::time::Duration::from_secs(870);
+        assert_eq!(
+            app.sampling_clock.elapsed_at(delayed),
+            std::time::Duration::ZERO
+        );
+        app.sync_sampling_clock(delayed);
+        assert_eq!(
+            app.sampling_clock.elapsed_at(delayed),
+            std::time::Duration::ZERO
+        );
+    }
+    #[test]
+    fn mask_filter_selection_resets_only_changed_known_profile_and_retires_denoise() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        assert_eq!(app.settings.mask_filter, RecipeMaskFilter::MipThreshold);
+        let widget = app.ui.output().id("mask-filter").unwrap();
+        app.runtime()
+            .scene()
+            .with_widget(widget, |widget| {
+                let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+                assert_eq!(select.options().len(), RecipeMaskFilter::ALL.len());
+                for (option, filter) in select.options().iter().zip(RecipeMaskFilter::ALL) {
+                    assert_eq!(option.value(), filter.key());
+                    assert_eq!(option.label(), filter.label());
+                }
+            })
+            .unwrap();
+        let mut scene = TraceScene::default();
+        scene.materials.push(crate::input::TraceMaterial {
+            base_color: [0.3, 0.4, 0.5, 0.25],
+            alpha_cutoff: Some(0.6),
+            ..Default::default()
+        });
+        let source = Arc::new(scene.clone());
+        app.base = Some(source.clone());
+        let source_bytes = crate::cpu_scene::retained_scene_bytes(&scene).unwrap();
+        let source_budget = crate::cpu_budget::CpuBudget::new(source_bytes);
+        let mut phase = source_budget.reserve(source_bytes).unwrap();
+        app.source = Some(phase.own(scene, source_bytes).unwrap());
+        drop(phase);
+        let source_pixels = app.source.as_ref().unwrap().environment.pixels.as_ptr();
+        app.settings.seed = 173;
+        app.settings.sampling = cell_3d::render_recipe::RecipeSampling::Sobol4;
+        app.settings.normal_filter = RecipeNormalFilter::UnitMeanVmfGgx;
+        app.material_parameters = [0.17, 0.61];
+        app.material_overrides = vec![(0, 0.17, 0.61)];
+        app.display_profile = RecipeDisplayProfile::LinearClamp;
+        let tag = DenoiseTag {
+            generation: app.generation,
+            epoch: 3,
+            snapshot: 5,
+            prefilter: false,
+            options_revision: app.denoise_options_revision,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag,
+            receiver,
+            cancel: cancel.clone(),
+        });
+        let derived = Arc::new(TraceImage {
+            width: 1,
+            height: 1,
+            epoch: tag.epoch,
+            pixels: vec![[0.1, 0.2, 0.3, 1.]],
+            samples: vec![16],
+            albedo: Some(vec![[0.4; 3]]),
+            normals: Some(vec![[0., 0., 1.]]),
+            shadow_catcher: None,
+            invalid_samples: 0,
+            debug_mode: 0,
+            background_mode: 4,
+        });
+        app.denoised = Some((tag, derived.clone()));
+        app.denoise_failed = Some(tag);
+        let settings = app.settings;
+        let camera = app.camera;
+        let generation = app.generation;
+        let revision = app.denoise_options_revision;
+        let started = app.sampling_clock;
+        let target = app.target_spp;
+        let knobs = app.material_parameters;
+        let patches = app.material_overrides.clone();
+        let choose = |app: &mut RaytraceApp, key: &str| {
+            app.adjust(
+                &UiAction::new(widget, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 0,
+                        key: Some(UiSelectionKey::Text(key.into())),
+                    },
+                ),
+            );
+        };
+        for key in [RecipeMaskFilter::MipThreshold.key(), "unknown-mask-filter"] {
+            choose(&mut app, key);
+            assert_eq!(app.settings, settings);
+            assert_eq!(app.denoise_options_revision, revision);
+            assert_eq!(app.sampling_clock, started);
+            assert_eq!(app.denoise_failed, Some(tag));
+            assert!(!cancel.load(Ordering::Acquire));
+            assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &derived));
+        }
+        choose(&mut app, RecipeMaskFilter::PrimaryBase.key());
+        assert_eq!(
+            app.settings,
+            TraceSettings {
+                mask_filter: RecipeMaskFilter::PrimaryBase,
+                ..settings
+            }
+        );
+        assert_eq!(
+            app.denoise_options_revision,
+            revision + 1,
+            "exactly one reset"
+        );
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(app.denoised.is_none());
+        assert!(app.denoise_failed.is_none());
+        let changed_started = app.sampling_clock;
+        for key in [RecipeMaskFilter::PrimaryBase.key(), "unknown-mask-filter"] {
+            choose(&mut app, key);
+            assert_eq!(app.settings.mask_filter, RecipeMaskFilter::PrimaryBase);
+            assert_eq!(app.denoise_options_revision, revision + 1);
+            assert_eq!(app.sampling_clock, changed_started);
+        }
+        assert_eq!(app.settings.seed, settings.seed);
+        assert_eq!(app.settings.sampling, settings.sampling);
+        assert_eq!(app.settings.normal_filter, settings.normal_filter);
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.generation, generation);
+        assert_eq!(app.target_spp, target);
+        assert_eq!(app.material_parameters, knobs);
+        assert_eq!(app.material_overrides, patches);
+        assert_eq!(app.display_profile, RecipeDisplayProfile::LinearClamp);
+        assert_eq!(
+            app.source.as_ref().unwrap().environment.pixels.as_ptr(),
+            source_pixels
+        );
+        assert_eq!(source_budget.stats().unwrap().used, source_bytes);
+        let material = &app.source.as_ref().unwrap().materials[0];
+        assert_eq!(material.base_color, [0.3, 0.4, 0.5, 0.25]);
+        assert_eq!(material.alpha_cutoff, Some(0.6));
+        assert!(!material.alpha_blend);
+        assert!(Arc::ptr_eq(app.base.as_ref().unwrap(), &source));
+        assert!(app.loading.is_none() && app.next_source.is_none());
+    }
+    #[test]
+    fn normal_filter_selection_resets_only_changed_known_profile_and_retires_denoise() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        assert_eq!(app.settings.normal_filter, RecipeNormalFilter::Renormalize);
+        let widget = app.ui.output().id("normal-filter").unwrap();
+        app.runtime()
+            .scene()
+            .with_widget(widget, |widget| {
+                let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+                assert_eq!(select.options().len(), RecipeNormalFilter::ALL.len());
+                for (option, filter) in select.options().iter().zip(RecipeNormalFilter::ALL) {
+                    assert_eq!(option.value(), filter.key());
+                    assert_eq!(option.label(), filter.label());
+                }
+            })
+            .unwrap();
+        let source = Arc::new(TraceScene::default());
+        app.base = Some(source.clone());
+        let scene = TraceScene::default();
+        let source_bytes = crate::cpu_scene::retained_scene_bytes(&scene).unwrap();
+        let source_budget = crate::cpu_budget::CpuBudget::new(source_bytes);
+        let mut phase = source_budget.reserve(source_bytes).unwrap();
+        app.source = Some(phase.own(scene, source_bytes).unwrap());
+        drop(phase);
+        let source_pixels = app.source.as_ref().unwrap().environment.pixels.as_ptr();
+        app.settings.seed = 173;
+        app.settings.sampling = cell_3d::render_recipe::RecipeSampling::Sobol4;
+        app.material_parameters = [0.17, 0.61];
+        app.material_overrides = vec![(0, 0.17, 0.61)];
+        app.display_profile = RecipeDisplayProfile::LinearClamp;
+        let tag = DenoiseTag {
+            generation: app.generation,
+            epoch: 3,
+            snapshot: 5,
+            prefilter: false,
+            options_revision: app.denoise_options_revision,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag,
+            receiver,
+            cancel: cancel.clone(),
+        });
+        let derived = Arc::new(TraceImage {
+            width: 1,
+            height: 1,
+            epoch: tag.epoch,
+            pixels: vec![[0.1, 0.2, 0.3, 1.]],
+            samples: vec![16],
+            albedo: Some(vec![[0.4; 3]]),
+            normals: Some(vec![[0., 0., 1.]]),
+            shadow_catcher: None,
+            invalid_samples: 0,
+            debug_mode: 0,
+            background_mode: 4,
+        });
+        app.denoised = Some((tag, derived.clone()));
+        app.denoise_failed = Some(tag);
+        let settings = app.settings;
+        let camera = app.camera;
+        let generation = app.generation;
+        let revision = app.denoise_options_revision;
+        let started = app.sampling_clock;
+        let target = app.target_spp;
+        let knobs = app.material_parameters;
+        let patches = app.material_overrides.clone();
+        let choose = |app: &mut RaytraceApp, key: &str| {
+            app.adjust(
+                &UiAction::new(widget, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 0,
+                        key: Some(UiSelectionKey::Text(key.into())),
+                    },
+                ),
+            );
+        };
+        for key in [
+            RecipeNormalFilter::Renormalize.key(),
+            "unknown-normal-filter",
+        ] {
+            choose(&mut app, key);
+            assert_eq!(app.settings, settings);
+            assert_eq!(app.denoise_options_revision, revision);
+            assert_eq!(app.sampling_clock, started);
+            assert_eq!(app.denoise_failed, Some(tag));
+            assert!(!cancel.load(Ordering::Acquire));
+            assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &derived));
+        }
+        choose(&mut app, RecipeNormalFilter::UnitMeanVmfGgx.key());
+        assert_eq!(
+            app.settings,
+            TraceSettings {
+                normal_filter: RecipeNormalFilter::UnitMeanVmfGgx,
+                ..settings
+            }
+        );
+        assert_eq!(
+            app.denoise_options_revision,
+            revision + 1,
+            "exactly one reset"
+        );
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(app.denoised.is_none());
+        assert!(app.denoise_failed.is_none());
+        let changed_started = app.sampling_clock;
+        for key in [
+            RecipeNormalFilter::UnitMeanVmfGgx.key(),
+            "unknown-normal-filter",
+        ] {
+            choose(&mut app, key);
+            assert_eq!(
+                app.settings.normal_filter,
+                RecipeNormalFilter::UnitMeanVmfGgx
+            );
+            assert_eq!(app.denoise_options_revision, revision + 1);
+            assert_eq!(app.sampling_clock, changed_started);
+        }
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.generation, generation);
+        assert_eq!(app.target_spp, target);
+        assert_eq!(app.material_parameters, knobs);
+        assert_eq!(app.material_overrides, patches);
+        assert_eq!(app.display_profile, RecipeDisplayProfile::LinearClamp);
+        assert_eq!(
+            app.source.as_ref().unwrap().environment.pixels.as_ptr(),
+            source_pixels
+        );
+        assert_eq!(source_budget.stats().unwrap().used, source_bytes);
+        assert!(Arc::ptr_eq(app.base.as_ref().unwrap(), &source));
+        assert!(app.loading.is_none() && app.next_source.is_none());
+    }
+    #[test]
+    fn display_profile_selection_repaints_without_retiring_raw_or_denoise_work() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        let image = Arc::new(TraceImage {
+            width: 1,
+            height: 1,
+            epoch: 3,
+            pixels: vec![[0.4, 0.2, 0.1, 0.5]],
+            samples: vec![16],
+            albedo: Some(vec![[0.2; 3]]),
+            normals: Some(vec![[0., 0., 0.5]]),
+            shadow_catcher: None,
+            invalid_samples: 0,
+            debug_mode: 0,
+            background_mode: 4,
+        });
+        let tag = DenoiseTag {
+            generation: app.generation,
+            epoch: image.epoch,
+            snapshot: 5,
+            prefilter: false,
+            options_revision: app.denoise_options_revision,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag,
+            receiver,
+            cancel: cancel.clone(),
+        });
+        app.denoised = Some((tag, image.clone()));
+        app.denoise_failed = Some(tag);
+        let settings = app.settings;
+        let camera = app.camera;
+        let generation = app.generation;
+        let target = app.target_spp;
+        let revision = app.denoise_options_revision;
+        let before = image.pixels.clone();
+        for profile in [
+            RecipeDisplayProfile::LinearClamp,
+            RecipeDisplayProfile::NarkowiczFit,
+        ] {
+            app.pending_ui = false;
+            app.adjust(
+                &UiAction::new(
+                    app.ui.output().id("display-profile").unwrap(),
+                    UiActionKind::SelectionChanged,
+                )
+                .with_value(UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text(profile.key().into())),
+                }),
+            );
+            assert_eq!(app.display_profile, profile);
+            assert!(app.pending_ui);
+            assert_eq!(app.settings, settings);
+            assert_eq!(app.camera, camera);
+            assert_eq!(app.generation, generation);
+            assert_eq!(app.target_spp, target);
+            assert_eq!(app.denoise_options_revision, revision);
+            assert_eq!(app.denoise_work.as_ref().unwrap().tag, tag);
+            assert!(!cancel.load(Ordering::Acquire));
+            assert!(app.denoise_enabled);
+            assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &image));
+            assert_eq!(app.denoise_failed, Some(tag));
+            assert_eq!(image.pixels, before);
+        }
+        app.adjust(
+            &UiAction::new(
+                app.ui.output().id("display-profile").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("unknown-output-profile".into())),
+            }),
+        );
+        assert_eq!(app.display_profile, RecipeDisplayProfile::NarkowiczFit);
+        assert_eq!(app.denoise_options_revision, revision);
+        assert!(!cancel.load(Ordering::Acquire));
+    }
+    #[test]
+    fn sampling_selection_changes_only_trace_profile_and_retires_derived_state() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            false,
+        );
+        let before = app.settings;
+        let camera = app.camera;
+        let source_generation = app.generation;
+        let derived_revision = app.denoise_options_revision;
+        app.adjust(
+            &UiAction::new(
+                app.ui.output().id("sampling").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                index: 1,
+                key: Some(UiSelectionKey::Text(
+                    cell_3d::render_recipe::RecipeSampling::Sobol4.key().into(),
+                )),
+            }),
+        );
+        assert_eq!(
+            app.settings,
+            TraceSettings {
+                sampling: cell_3d::render_recipe::RecipeSampling::Sobol4,
+                ..before
+            }
+        );
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.generation, source_generation);
+        assert!(app.denoise_options_revision > derived_revision);
+        let revision = app.denoise_options_revision;
+        app.adjust(
+            &UiAction::new(
+                app.ui.output().id("sampling").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                index: 1,
+                key: Some(UiSelectionKey::Text("unknown-profile".into())),
+            }),
+        );
+        assert_eq!(
+            app.settings.sampling,
+            cell_3d::render_recipe::RecipeSampling::Sobol4
+        );
+        assert_eq!(app.denoise_options_revision, revision);
+    }
+    #[test]
+    fn auxiliary_prefilter_action_retires_work_without_changing_trace_or_camera() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        let camera = app.camera;
+        let settings = app.settings;
+        let generation = app.generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag: DenoiseTag {
+                generation,
+                epoch: 3,
+                snapshot: 5,
+                prefilter: false,
+                options_revision: app.denoise_options_revision,
+            },
+            receiver,
+            cancel: cancel.clone(),
+        });
+        let action = UiAction::new(
+            app.ui.output().id("denoise-prefilter").unwrap(),
+            eui::UiActionKind::ValueChanged,
+        )
+        .with_value(UiActionValue::Bool(true));
+        app.adjust(&action);
+        assert!(app.denoise_prefilter);
+        assert!(cancel.load(Ordering::Acquire));
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.settings, settings);
+        assert_eq!(app.generation, generation);
+        let action = action.with_value(UiActionValue::Bool(false));
+        app.adjust(&action);
+        assert!(!app.denoise_prefilter);
+        assert_ne!(
+            app.denoise_options_revision,
+            app.denoise_work.as_ref().unwrap().tag.options_revision
+        );
+        let parameters = crate::snapshot::parameters(
+            app.camera,
+            [0.; 3],
+            app.settings,
+            (32, 32),
+            4,
+            4096,
+            0.,
+            app.display_profile,
+            cell_3d::render_recipe::RecipeDenoise::OidnPrefiltered,
+            &app.stage,
+            &[],
+        )
+        .unwrap();
+        let decoded: cell_3d::render_recipe::RenderRecipeParameters =
+            serde_json::from_slice(&serde_json::to_vec(&parameters).unwrap()).unwrap();
+        assert_eq!(
+            decoded.output.denoise,
+            cell_3d::render_recipe::RecipeDenoise::OidnPrefiltered
+        );
     }
 }

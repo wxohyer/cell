@@ -1,0 +1,10 @@
+warning: function `fitted_preview_preserves_camera_aspect_and_display_background_coverage` is never used
+    --> render/tests/material_preview_gpu.rs:1731:10
+     |
+1731 | async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage() {
+     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (test "material_preview_gpu") generated 1 warning
+    Finished `dev` profile [unoptimized] target(s) in 0.65s

@@ -14,6 +14,7 @@
 - `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，
   可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。
 - `effects`：冻结课件粒子与 UV 代理表面、线性 HDR/只读深度绘制；见[特效绘制合同](docs/courseware-effects.md)。
+- `pathtrace`：默认关闭的[软件路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成；算法与接入范围见模块说明。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
 - `transform`：共享矩阵转换工具。

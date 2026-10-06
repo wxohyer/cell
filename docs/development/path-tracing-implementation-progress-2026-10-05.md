@@ -1,0 +1,716 @@
+# 可选光追升级实施记录
+
+日期：2026-10-05。起点：`raytrace` 分支 `e8107a92799405347841bb7e232327ca6aa804fb`。
+任务已授权先形成交互设计，再按[RT0–RT9 计划](path-tracing-implementation-plan-2026-10-05.md)编码。
+本页记录实际证据；后续阶段未因已有原型控件而完成。
+
+## 阶段状态
+
+| 阶段 | 当前结果 | 仍需验收 |
+| --- | --- | --- |
+| 交互设计 | Computer Use 现场参考、Next.js 可交互设计与源码审阅完成 | 管理员浏览器策略拒绝访问本机原型地址；原型视觉、GLB/HDR 及键盘流程未验收 |
+| RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
+| RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
+| RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
+| RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
+| RT4 性能 | M33有界性能报告、三场景33次Metal基线；当前仍中位数BVH2/Compact4 | SAH、布局、8槽、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
+| RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
+
+## RT0／RT1 已完成的实现
+
+- 正式入口 `render::pathtrace` 默认关闭。Arena re-export 单一实现，已删除其算法与 shader 副本。
+- `PreparedScene` 的 GPU 内部表示不公开可写字段；调用方使用只读几何统计、默认相机与诊断。
+- `pathtrace-denoise-oidn` 仅在 Native 引入可选 libloading；正式模块接受宿主选定的 OIDN 2 库，
+  不发现 Blender、环境变量或 Arena 缓存。线程内 worker 复用滤波与缓冲，取消、coverage 及 epoch 保留。
+- Core Job 提供 `retire_completed` 和 `encode_next`。Host 提供 encoder、FramePins、资源额度、
+  tracked submission、poll 和完成回执。未提交批次的 guard Drop 标记 abandoned，任务报错并停止。
+- 启动前合并 `GpuRequirements`，优先预留 8 个 storage binding；不可用时明确报告实际 4 槽档案。
+  当前算法仍为 Compact4，Extended8 只登记接口／额度，尚无另一份算法。普通应用可在 WebGL 回退光栅。
+- CellEditor／Scene frontend／SceneView／AssetPreview 转发 feature；开关不隐式请求新 GPU 设备。
+- 每个 DeviceResources 的合作式 GPU 准入按交互／缩略图／后台 4:1:1 轮转；有限批次直到真实回执
+  才释放 permit。它不抢占已提交 GPU 工作，也不是 GPU 耗时上限。
+- 缩略图只要求可用 tracked slot，持续 UI 提交不再要求整设备空闲。HostWaker、取消、作者操作门禁、
+  窗口遮挡／挂起、零尺寸和 surface 获取失败会撤回等待准入；已提交回读继续退休。
+
+## 验证证据
+
+### 原始输出等价
+
+Apple M4／Metal。Cornell（seed 7、透明背景）、材质球（seed 11、白背景）、Rover（seed 13、
+Aristea 1K 环境、柔光箱、无舞台、白背景），各 256×256、16 SPP、不降噪。
+
+- 核心提升前后：3 场景 × 4 文件，**12/12 逐字节一致**。
+- 宿主拆分后：同样 **12/12 逐字节一致**，包括 beauty RGBA、albedo RGB、normal RGB NPY 及 PNG。
+- 配方和 SHA-256 见 [metadata](evidence/pathtrace-rt1-2026-10-05/capture-metadata.json)、
+  [核心对照](evidence/pathtrace-rt1-2026-10-05/baseline-equivalence.json)、
+  [宿主对照](evidence/pathtrace-rt1-2026-10-05/host-equivalence.json)。
+- 原始 NPY/PNG 保留本机 ignored captures；未将来源模型或环境复制进版本库。
+- 各次 min/mean SPP 16/16，invalid samples 0。观察耗时不构成重复性能基准。
+
+### 测试与编译
+
+下列命令均使用锁定依赖；构建设置 `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0`。
+
+| 验证 | 结果 |
+| --- | --- |
+| `cargo test --locked -p render --features pathtrace --test pathtrace_preparation --test shader_validation` | 3 准备回归与实际 Metal shader 验证通过 |
+| `cargo test --locked -p render --features pathtrace-denoise-oidn --lib core::` | 49 通过，7 个原有真实 GPU ignored 测试未在该命令执行 |
+| `cargo test --locked -p render --features pathtrace-denoise-oidn --test pathtrace_job` | 4 通过：无 Surface 完成／pause／cancel／resize／旧回读，双 Job，共享域失效，丢弃 encoder |
+| `cargo test --locked -p render --features pathtrace-denoise-oidn --test pathtrace_oidn` | 缺库错误通过；实际库项另行显式执行 |
+| `CELL_TEST_OIDN_LIBRARY=… cargo test --locked -p render --features pathtrace-denoise-oidn --test pathtrace_oidn -- --ignored` | Blender 本机 OIDN 2 实际 CPU 过滤通过，guide 有／无／有、coverage、取消、非法输入 |
+| `cargo test --locked -p asset_preview --lib asset_thumbnail -- --include-ignored` | 8 通过，包括 2 个真实 Metal 缩略图回归及挂起撤回准入 |
+| `cargo check --locked --manifest-path arena/raytrace/Cargo.toml --all-targets` | Native GUI／CLI 与测试目标编译通过 |
+| `cargo test --locked -p eui_winit --lib` | 33 Host 回归通过 |
+| `cargo check --locked -p cell_editor --features pathtrace-denoise-oidn --lib` | 正式组合入口编译通过 |
+| `cargo check --locked -p cell_editor --no-default-features --lib` | 默认关闭路径编译通过 |
+| `cargo check --locked -p eui_winit -p cell_editor --features cell_editor/pathtrace-denoise-oidn --target wasm32-unknown-unknown --lib` | Wasm 编译通过，OIDN Native 代码不进入 Web；浏览器运行未验证 |
+
+共享设备失效用例调用已存在的预算 invalidate，不等于实际 GPU 被拔除或驱动发生 device loss。
+Job 测试无 Window／Surface，证明新批次可离屏完成；不代替实际窗口最小化验收。
+
+### Native 运行与视觉
+
+本机 QA bundle 启动实际 Arena：Rover 完成 768²／16 SPP／OIDN，Computer Use 截图可见实际
+模型、光追输出与状态；后续窗口已被用户切换为 Sony 录音机的 512²／256 SPP 深度预览。
+这证明正式核心已接入原有 Native 演示。新布局仍在 RT2，不能以旧界面截图宣布交互改版完成。
+
+## RT2a 展示配方与 Native 页签
+
+基线：`126f0c571a0becc89ddfecca278fc27e2f833746`。这是 RT2 的第一个可回退边界，
+尚未完成整个出图工作台。
+
+- `cell_3d::render_recipe` 共享纯 `StageRecipe`／`StudioRecipe`，嵌套参数不含 GPU、路径、
+  Project、独立 envelope 或另一份作者文档。8 灯组、8 展示组合、7 构件及预算见
+  [展示配方](../../three_d/docs/render-recipes.md)。
+- Arena 每次从冻结 base 组合；源灯、工作室启用和环境独立。既有 floor／pedestal、studio／
+  light-box CLI 参数仍服务 RT0 对照；新菜单使用完整八组预设。场景资源和原材质不修改。
+- Native 为对象／场景／输出三页，场景含环境／工作室／展示页。选项、滚动与控件实例保留。
+  单灯方向／位置／边长／辐亮度，单构件 TRS／表面／可见／锁定可编辑；编辑后显示自定义。
+  无效几何字段禁用；小数格式明确，radius 0.04 不再显示为 0.0。
+- 锁定无需 GPU 重建，单独复制进上次成功加载的回滚元数据；不会把待应用几何写成已应用。
+- 实际 Native 发现 Select 辅助操作只能聚焦。补全通用 Activate／Expand／Collapse、稳定选项
+  虚拟节点与按 key 的 SetValue，共用原 SelectionChanged。重复 key 列表变更分配新身份，
+  旧请求不能选中另一个重复项；SetValue 拒绝重复 key。
+
+### 本阶段证据
+
+| 证据 | 结果 |
+| --- | --- |
+| 纯配方／几何回归 | `cell_3d` 3 项通过；全部预设有界生成，有限值、索引、法线与 winding，Halo 深度与最小半径、取消检查 |
+| Arena 回归 | 7 项通过；包含 16 种组合可 prepare、重复组合不累加、不修改 base、自定义保留、锁定回滚、真实 XML 三页构建 |
+| EUI Select | 11 项通过；包含 3 项新辅助操作／身份／UiRuntime 回归 |
+| EUI Host | 33 项通过；Native 辅助操作与 Host 调度原回归 |
+| Native 编译 | Arena 两个 bin 构建通过；未升级依赖／工具链 |
+| wasm 编译 | `eui`、`cell_3d` 通过；不等同浏览器运行 |
+| Metal 出图 | 8 灯组 + 8 展示方案分别运行 128²／4 SPP、seed 17、不降噪；16/16 成功，invalid samples 0；[配方／原始日志／摘要](evidence/pathtrace-rt2a-2026-10-05/preset-runs.json) |
+| Native 交互／画面 | 真实 Rover 768²／16 SPP／OIDN；展开菜单并选择圆台，编辑整体比例 0.8 后自定义，锁定后字段禁用；打开 HDR 选择并取消后比例／锁定保留；日光灯组强度 0.6、方向 X=-0.3 的自定义渲染完成，环境选择保持；[画面及操作记录](evidence/pathtrace-rt2a-2026-10-05/README.md) |
+
+原始 CLI PNG/NPY 仍在 ignored captures，没有将来源模型／环境复制进版本库。
+128²／4 SPP 是逐项 smoke，不是画质或重复性能结论。展示构件当前是临时预览，尚未接入项目
+保存或完整快照；本阶段不宣称已完成 source camera、EXR、接地天空盒、catcher 或光栅分屏。
+
+### 环境与限制
+
+- 环境检查确认 LFS 实体化。Rust 1.99.0、wgpu/naga 30.0.1 未升级。
+- 根 Cargo.lock 只新增 render 对已锁定 libloading 0.8.9 的使用；没有引入新版本。
+- Arena 独立 lock 修剪原已不使用的包，没有升级余下依赖。
+- 缩略图第一次测试编译遇到 `No space left on device (os error 28)`。保留全部缓存，迁移生成的
+  `arena/raytrace/target/debug` 至 `/private/tmp/cell-raytrace-ca75-debug-20261005`，以 symlink 恢复
+  原路径；源码、模型、asset-cache 和 OIDN 目录未移动。重新编译与 8 项测试通过。
+- 当前已有 Project 恢复代码的 6 项 dead_code 警告，本次不改其范围。
+- 格式、依赖和文档门禁随每个提交边界执行；浏览器策略限制与 Native GPU 能力分开记录。
+
+## RT2b 源相机与 EXR
+
+基线 `692a9f05`。正式 ImportOptions 决定 scene；同一导入草稿的源映射和 canonical
+祖先变换产生只读相机元数据。保留透视／正交、aspect 与 clip，激活后只对 primary 可见性
+裁剪；辅助 guide/debug 使用相同射线。源文件选择的候选冻结 prepared bytes，可在无默认
+场景时重试；快速交叉输入和取消统一恢复已应用来源，不能把旧几何记为新文件。
+
+Native 正交 FOV 禁用、缩放改视域、平移采用相机 up；GUI/CLI 输出按源 aspect 取实际
+宽高，CLI PNG 尺寸断言已修。Host EXR 输入有头部和压缩块预算；DWA/HTJ2K 等不在
+本轮 profile 内。取得官方同源 1K HDR/EXR，带摘要缓存菜单与可复现下载脚本。
+
+20 项 Arena CPU、2 项相机数学、5 项实际 Metal Job、1 项 shader，以及 Native 构建、
+wasm check 通过；最终状态断言另复跑 3 项。实际 EXR、源透视／正交 CLI 和 Native 出图
+已完成。真实最小化后同一新作业完成 1–64 SPP，期间没有 present，恢复显示完整结果。
+
+[证据、命令、失败修正与数值边界](evidence/pathtrace-rt2b-2026-10-05/README.md)。
+与 RT0 的三组 coverage 一致；仅 Cornell 全部逐位一致，材质球／Rover 的浮点或 PNG
+差值如实记录，不沿用 RT1 提升阶段的“12/12 byte identical”作为新版 shader 结论。
+RT3 的多 seed 能量、收敛和细节仍未验收。
+
+## RT2c 第一段：正式光栅外部 HDR IBL
+
+基线 `ff083ca1`。新增 worker 端 `PreparedEnvironment`：冻结线性 RGB 的有界卷积、取消、
+完整内容摘要及固定 profile；GPU 沿用正式工作室绑定、共享池、consumer 与 FramePins。
+自定义环境替换、退回内置／ambient、预算 defer／拒绝均保留明确语义。独立审查发现旧
+half 转换会归零外部低亮度输入，已单独修正外部路径并加入子正规数回归。
+
+[本段证据](evidence/pathtrace-rt2c-2026-10-05/README.md)：6 项 CPU、10 项实际 Metal
+材质回归通过，其中 1 项覆盖外部 HDR、共享／预算／原子替换；render wasm check 通过。
+没有新增依赖或修改作者格式。本段是正式渲染能力入口；尚未完成 Arena 光栅／分屏、
+共享规范导入资源保留、接地背景、shadow catcher 或完整 RenderRecipe 作业快照。
+
+### 同一规范导入快照的保留
+
+基线 `6230ce09`。Host 冻结 Model／Material／Texture／blocks，Model borrow 与 Arc owner
+指针一致。唯一 primitive 和材质全部贴图（包括 Trace 不使用的 AO）在 CPU worker 中以
+正式 decoder 产生 proof；单次 projection 同时提供 Trace 适配和后续 Raster 消费。
+Existing 重组复用 canonical Arc，新的文件／scene 和过期结果仍遵守原 generation 边界。
+
+22 项 Arena CPU 与 1 项显式 Metal 冷 streamed 光栅上传／像素读回通过；纹理 fixture
+中心像素为128/64/32/255，外部透明区为0。两个 Native bin、Arena wasm check 通过。
+Cornell／材质球／Rover 的 PNG 和三份 NPY 共12个文件与 RT2b 当前输出逐字节相同，
+见[同版对照](evidence/pathtrace-rt2c-2026-10-05/canonical-equivalence.json)。没有据此
+撤销 RT2b 到 RT0 的差值或替代 RT3 画质验收。
+
+canonical payload只计唯一 blocks 与 verified allocations；Trace 深拷贝、来源 bytes、
+规范元数据、PreparedScene及旧／新快照仍分别受阶段上限约束，整体峰值准入尚待补齐。
+本段没有把内置样例或舞台从 PreparedScene 反推成作者资源，也尚未接入 Native 分屏。
+
+### 共享灯光与相机入口
+
+基线 `032ad927`，验证完成于2026-10-06。正式 `PreparedPreviewLights` 不创建作者身份，
+复用96槽灯光uniform；矩形发光面采用4×4采样，五面旧light-box可表示，超过额度明确
+拒绝。主方向阴影复用原入口。独立审阅发现有限但退化的方向矩阵可替换旧灯组，已在
+prepare前拒绝，保留有效候选；作者灯光既有ID tie顺序不变。
+
+`render::pathtrace::CameraSnapshot` 使用现有Trace射线基生成正式StaticCamera，保留同一
+f64 origin、source aspect、输出尺寸及近远裁剪。零透视near以scene extent×1e-5（下限
+1e-20）派生；无far正交相机以冻结bounds加margin派生有限far；调整信息显式返回，
+同一值同时进入trace/raster，不静默改作者正值。无限远透视保留None。此策略尚未接入
+Arena UI，因此不改变当前CLI对照或默认观察相机。
+
+7项CPU回归、12项实际Metal材质回归与6项实际Metal灯光／阴影回归通过；相机GPU
+测试比较大世界原点下透视／正交和两条裁剪，AA边界允许少量coverage差异，不宣称
+两种渲染的RGB等价。render wasm及Arena all-targets编译通过，见[本段原始结果](evidence/pathtrace-rt2c-2026-10-05/lights-camera-results.json)。
+最初透明coverage回读触发旧thumbnail helper的不透明断言，改为只对不透明clear检查；
+既有全部缩略图用例仍保留该断言。Native模式／分屏、舞台共同派生与整体CPU峰值准入
+仍在实施；本段没有新增依赖、修改shader或作者格式。
+
+### 舞台生成前的分配估算
+
+基线 `4bb3cabf`。`cell_3d::render_recipe::estimate_stage_geometry` 与生成共用primitive
+参数和分段常量，输出精确counts及逻辑geometry retained/scratch字节。专用Builder
+提前可失败预留完整输出，section／ring容量有界；标准构件移出当前独占Arc，保守估算
+仍包含未来共享Arc的复制。生成顺序和数值公式保持。
+
+4项纯配方／几何回归与2项Arena composition回归通过；覆盖全部预设、counts、实际
+retained capacity、取消、非法参数、Halo深度和小radius，cell_3d wasm检查通过。
+命令和原始结果见[估算证据](evidence/pathtrace-rt2c-2026-10-05/stage-estimate-results.json)。
+这只是Host总账的一项geometry输入；未宣称整个作业/RSS受限，未新增GPU或Native视觉
+证据。正式Pathtrace准备forecast和旧／新候选统一CPU准入继续实施。
+
+## RT2c 第五段：正式准备布局估算
+
+基线`2e9e3d6c`。新增正式`PreparationEstimate`和实际retained capacity查询，
+准备输出一次精确预留；typed/packed records双份、纹理用途、发光面实例、BVH与HDR
+临时数组、诊断元数据均计入。保持filtered/raw混合准入和原三角排序，取消检查进入
+诊断统计／clone以及输出分配前。512MiB输出限制纳入capacity与元数据。
+
+7项CPU准备、5项实际Metal Job、1项Metal shader回归通过，render wasm与Arena
+Native构建通过。固定seed三例12/12文件和上一RT2c输出逐字节相同；命令与原始
+结果见[准备估算证据](evidence/pathtrace-rt2c-2026-10-05/memory-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/memory-equivalence.json)。
+
+独立只读审查确认锁定Rust1.99 BTree节点大小、scan临时Vec释放和TLAS输出分配；
+取消响应建议已修正。本段估算managed layout，不是allocator/RSS测量，仍不包含
+Host旧／新场景、来源和解码工作集。整作业准入、舞台共同派生和Native模式继续实施。
+
+## RT2c 第六段：Host账本与可取消复制基础
+
+基线`aae153f2`。Arena新增CPU预算原语及精确输入复制布局。共享Arc由keeper继续
+拥有，原子try_unwrap领取最后所有权；数据在锁外析构完才退款，父子分件固定点回收。
+同一账本的别名不额外收费。非共享临时与常驻额度通过reservation／lease原子转账。
+
+10项CPU回归与Arena Native all-targets、wasm lib检查通过；wasm保留11项既有样例
+dead-code警告。回归包含未消费消息、旧job别名、超限／取消、并发、阻塞析构、析构重入、
+两次受控析构panic，以及输入复制容量／保真／取消。见[原始证据](evidence/pathtrace-rt2c-2026-10-05/budget-foundation-results.json)。
+
+只读审查确认Weak强计数0可早于析构完成，撤掉该方案；keeper实现的panic批次提前
+return风险已修正为逐个catch后统一失败。生产加载、解码、图像与输出路径尚未接线，
+未宣称整作业峰值，未重复GPU或GUI验收。接下来连接真实所有者和阶段预留。
+
+## RT2c 第七段：生产派生场景与准备准入
+
+基线`0742cd35`。GUI和headless的同一loader现接入进程内2GiB账本。
+CompositionPlan消费解析后的临时配方，预测复制／生成／bounds的逻辑峰值；
+初始复制直接预留全部mesh／instance／material／light／diagnostic追加槽，
+灯组clear不会按最终len退款。更换／关闭HDR时省略原环境复制。
+
+派生输入以CpuOwned保持实际capacity收费；准备阶段先预留有界counting pass，
+再按正式forecast准入，PreparedScene Arc的所有consumer均释放后才退款。
+HDR读取固定metadata声明容量，增长即失败；224MiB阶段额度覆盖Host直接持有的
+压缩／RGBA／RGB／输出数组，解码库内部工作集仍不属于此计数。
+
+18项stage／CPU回归、3项loader CPU与1项显式Metal冷资源光栅回归通过；
+132种stage／lighting组合的实际容量均落在forecast内。Native两bin构建、
+wasm lib、格式与文档检查通过；wasm保留11项既有样例dead-code警告。
+固定seed三例PNG／NPY共12文件与上一版逐字节相同。见[原始结果](evidence/pathtrace-rt2c-2026-10-05/loading-results.json)
+和[输出对照](evidence/pathtrace-rt2c-2026-10-05/loading-equivalence.json)。
+
+本段不包含新的GUI／视觉验收。原始模型、规范资源与来源元数据、图像回读／降噪／
+导出／上传副本尚未记入，不能据此声明整个Host或RSS在2GiB以内。
+Native三模式／分屏、舞台规范共同派生及上述所有者记账继续实施。
+
+## RT2c 第八段：冻结GLB来源阶段
+
+基线`e17df706`。File/Dialog来源预处理在新数组分配前预留144MiB：源文件与
+输出各≤64MiB，诊断文本总payload≤1MiB，复制期间两份文本并存；路径／key／
+临时文件metadata先限制到1MiB。cache key精确预留，固定metadata文件读取拒绝增长。
+
+冻结GLB改为Host的Arc<Vec<u8>>，移动buffer，避免Vec→Arc<[u8]>整份复制。
+bytes Arc与FrozenModel容器分件登记；容器、Choices／Finished别名或单独bytes
+consumer的释放均遵循真实所有权。原文件仍只读，没有作者格式变化。
+
+12项Native CPU／调用方回归通过，包括2项新冻结所有权／拒绝前IO、3项源读取／
+诊断／错误tail回归、原场景选择／相机／规范证明回归。Native all-targets与两bin
+构建通过；真实Rover Metal四个PNG／NPY文件与上一段逐字节相同。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/frozen-results.json)和
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/frozen-equivalence.json)。Native专用
+代码没有新增wasm范围，本段未重复GUI／浏览器／RSS验收。
+
+规范导入、原始TraceScene、来源元数据及图像所有者仍继续接线。
+Node／解码器内部工作集不计入Host managed layout；没有宣称整体作业峰值已完成。
+
+
+## RT2c 第九段：规范资源输出准入与子件所有权
+
+基线`980aebb4`。生产loader调用预算入口，在规范块复制、resolve正式描述深副本、
+ModelProjection输出、VerifiedPrimitive／DecodedPrimitive及完整mip输出分配之前预留。
+块由Arc<Vec<u8>>移动buffer；proof父对象与geometry／各mip子Arc分别登记，独立consumer
+继续计费。五张FrozenResources BTree的内联K/V采用锁定Rust B=6的保守节点上界，
+并计入所有descriptor／LocalId／String／Vec实际capacity；Model共享别名只登记一次。
+
+新增cell_3d纯布局getter不改变作者格式或decoder证明。模型复制预测包括灯光、stream
+chunks及UV槽；投影按实例展开draw数，预留中间draw／light数组。mip转换允许原Vec槽复用，
+UV与材质的fallible collect按保守容量计数。登记失败／取消保留已登记数据费用，随后由
+账本按真实最后owner回收；不以reservation退款冒充释放已逃逸的Arc。
+
+Native loader八项CPU回归通过，覆盖三个新增canonical预算／容量回归；cell_3d全量
+87项CPU测试通过，另两项原有ignored。Metal冷规范光栅上传另行实际通过。
+Native all-targets／两bin及wasm lib编译通过；wasm保留11条既有dead-code warning。
+固定seed Rover实际Metal PNG／三份NPY与冻结阶段相同，非性能基准。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/owners-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/owners-equivalence.json)。
+
+本段只覆盖上述managed输出。导入JSON／ImportDraft、验证／遍历map、proof指纹JSON
+scratch、SourceViewMetadata、原始TraceScene副本、图像回读／降噪／导出／上传继续实施；
+allocator、stack、Node／解码库工作集、GPU及RSS未计数。没有新增GUI／浏览器视觉验收，
+也没有宣称整个Host峰值完成。
+
+
+## RT2c 第十段：原始TraceScene与来源元数据
+
+基线`49d7ab27`。ImportedPreview直接返回不可变Scene／SourceViewMetadata Arc；
+生产loader复用它们，notes在Scene冻结前复制，不再额外clone整份诊断Vec。
+TraceAllocation按实际proof capacity、材料Alpha／AO诊断、warnings／losses／notes、
+实例数与所有Vec槽预测输出，在几何／纹理深复制之前预留。描述／指纹核对仍走正式入口。
+Source metadata标签按最多256字符／1024字节精确分配，场景Vec与64相机槽提前预留；
+实际layout包含每个名字、key、LocalId与不可用原因。独立consumer继续保有费用。
+
+内置工厂固定球体1225顶点／6624索引、容器和环境容量；公式双倍上界覆盖当前工厂
+替换默认字段及短临时文本，loader在生成前准入，最终Arc按实际容量登记。
+几何数值／顺序不变；没有新作者文档或作品写入路径。
+
+10项loader CPU回归、8项来源相机回归、5项舞台回归通过，实际Metal冷规范光栅上传
+另行通过。Native all-targets／两bin与wasm lib编译通过；Native样例入口仅保留在
+Native Host或纯测试，wasm库检查没有warning。固定seed Cornell／材质球／Rover的
+PNG与三份NPY共12个文件和原loading基线逐字节相同，非性能基准。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/base-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/base-equivalence.json)。
+
+仍未覆盖JSON／ImportDraft、validation／traversal／fingerprint scratch、choices消息、
+外部调用方已创建输入的准入、图像等；allocator／Node／解码库工作集／GPU／RSS也未统计。
+没有新增GUI／浏览器视觉验收。整体Host峰值与后续Native模式继续实施。
+
+## RT2c 第十一段：读回、降噪与输出数组
+
+基线`639557be`。正式TraceImage提供读回／clone／capacity布局，Host在readback数组
+分配前预留并登记不可变Arc，再替换旧图像。作业、消息、降噪上传和导出持有同一owner；
+旧epoch读回只退役映射。预算拒绝／登记失败均保留旧图像和snapshot serial。
+
+OIDN四个Rust buffer单独常驻计费，增长期间保留旧lease并预留新存储全量；输出clone
+另行收费。部分扩容将绑定标为dirty，成功执行后才清除，错误销毁worker后退款。
+CpuOwned先析构值再释放lease；析构panic保留收费并停止准入。降噪上传packed Vec
+在分配前预留最多4MiB chunk；PNG RGBA转换与编码消费保持同一租约。
+
+54项Arena CPU回归、2项正式图像CPU回归、2项实际OIDN回归及1项Host OIDN回归通过。
+7项实际Metal Job通过，包括读回准入／登记失败保留旧图，以及上传拒绝保留pending并重试。
+Native all-targets／两bin、正式render feature-off、render与Arena wasm编译通过。
+固定seed三例PNG／NPY共12文件与第十段逐字节相同；另三例实际OIDN＋PNG导出通过，
+9份降噪前NPY保持一致。没有比较旧版降噪PNG，也不把单次运行作为性能基准。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/images-results.json)、
+[固定seed对照](evidence/pathtrace-rt2c-2026-10-05/images-equivalence.json)及
+[实际OIDN运行](evidence/pathtrace-rt2c-2026-10-05/images-oidn.json)。
+
+独立只读审查未发现P1/P2；未进行新GUI／浏览器视觉验收。JSON／ImportDraft、验证／
+指纹／遍历scratch、choices队列与外部输入准入继续推进；allocator、stack、ledger、
+PNG内部、NPY小IO缓冲、OIDN SDK／Node／解码器内部、GPU／驱动及RSS未包含。
+
+## RT2c 第十二段：来源选择消息与raw JSON树
+
+基线`c6d0649d`。choices输出提前预留4096个label槽及各1024字节UTF-8，冻结为独立
+已登记Arc后发消息。Pending持有消息owner，Applied与回滚直接引用已登记来源元数据，
+不再深clone标签Vec；channel／独立consumer仍保有收费，最后owner释放后退款。
+
+新增无分配JSON词法扫描，按对象／成员数量计保守BTree节点，按所有value／key计
+四倍Value槽覆盖Vec最小capacity与增长共存，按原字符串字节覆盖String和解析scratch。
+完整语法／递归深度仍由serde_json检查；扫描按4096字节检查取消。来源元数据／choices
+解析以CpuOwned保持raw树租约；importer raw树预留持续至其future完成。没有用既有
+formal Meter的256MiB冒充实际峰值，typed glTF／Draft／validation等仍未完整覆盖。
+
+独立审查发现当前gltf-json启用serde_json/raw_value，特殊内部键可二次展开字符串，
+绕过普通布局扫描。已在分配前拒绝RawValue／Number保留键，支持混合Unicode转义，
+普通字符串值不受影响；复核确认关闭该P1。新增隐藏树与入口回归验证零预算peak、零sink输出。
+
+59项Arena CPU回归通过，含5项新增JSON／choices／入口回归；10项loader CPU与1项
+实际Metal冷规范上传另行通过。Native all-targets／两bin和wasm lib编译通过。
+Rover固定seed实际Metal四份PNG／NPY与上一段逐字节相同；没有新GUI／浏览器视觉验收。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/choices-results.json)与
+[输出对照](evidence/pathtrace-rt2c-2026-10-05/choices-equivalence.json)。
+
+上述布局依赖Rust1.99与serde_json1.0.151的当前features，升级须复核；UI Widget
+自身展示字符串、allocator／stack／ledger、第三方库内部与RSS排除。ImportDraft、
+typed JSON、序列化／验证／遍历／指纹scratch及外部输入准入继续实施。
+
+## RT2c 第十三段：临时几何规范包装入口
+
+基线`9871f6c4`。cell_3d_tools新增estimate／encode入口，将Host临时DecodedPrimitive
+包装为单Model／单Blob，再由正式decode_verified生成证明。原样保留全部静态属性与
+四UV，不创造Catalog／Scene身份；版本、projection及所有权仍由Host负责。
+
+默认65536顶点／196608索引，提前遵守正式4MiB单块上限。布局包括encoded、decoded、
+Model／UV／chunk元数据和固定64KiB校验／fingerprint scratch；Source／Host容器、
+allocator／stack排除。正式同步decode前后检查取消，尚无内部逐元素取消API。
+
+4项新增CPU回归通过，包括8种共享舞台方案的全部构件；cell_3d_tools全量61项通过，
+1项原有压力测试ignored。wasm与Arena Native all-targets编译通过。
+初次测试Arc双Deref写错导致编译失败，已修；独立审查发现默认8MiB与正式4MiB冲突，
+改为estimate提前拒绝并增加超限回归，复核P2关闭。
+见[原始结果](evidence/pathtrace-rt2c-2026-10-05/preview-geometry-results.json)。
+
+没有GPU／GUI新结论，也没有宣称Native模式已经接线；后续Host将组合原CanonicalPreview
+与临时舞台Model，复用正式renderer及相机／灯组／IBL。
+
+
+## RT2c 第十四段：Native 光栅与同镜头分屏
+
+基线 `3fed7291`，提交 `89b037cb`。实际 StaticSceneRenderer 与 Trace 共享宿主设备。
+Split 使用已发布 Trace 的源Arc、材料generation、相机和显示参数；新targets先完整
+encode，再一次register_pair，不在第二项失败时破坏旧画面。单独Raster可继续当前相机。
+66项Arena CPU、8项external image、13项材质预览、7项Job及1项shader通过；无窗口
+RasterHost实际运行8个舞台与8个灯组，灯组同镜头输出各不同。Native／wasm编译通过，
+固定seed的12份PNG／NPY保持一致。详见
+[证据与视觉限制](evidence/pathtrace-rt2c-2026-10-05/README.md#native光栅与同镜头分屏)。
+桌面锁屏阻止GUI交互；舞台fixture使用完整bounds镜头，不是用户默认近景验收。
+
+## RT2d 第十五段：冻结作业快照与严格回放
+
+基线 `89b037cb`。共享纯参数DTO与Arena envelope分离，保存完整请求而非导航预览。
+实际读取时保留GLB／HDR原字节凭据、转换结果及工具摘要，重放在加载前后分别核对，
+随后按原pose重定位，不重新fit。格式登记baseline-1/v1，拒绝未知／缺失／重复字段及
+算法／输入变化。编码、读取与元数据先预算；PNG／快照以同目录新文件原子发布。
+
+6项共享参数、8项Prepared摘要和71项Arena CPU通过；实际Metal controller捕获、重开
+与两作业像素一致。3组固定seed的12份PNG／NPY与RT2c相同且重放一致，3份JSON重导出
+相同。自生成GLB的scene 1／正交camera node 2／HDR回放128×64，来源或shader变化
+拒绝且不创建输出。Native／feature-off／wasm及格式、文档、依赖边界通过。
+[原始证据与失败记录](evidence/pathtrace-rt2d-2026-10-06/README.md)区分无Window GPU与GUI。
+RT2d QA应用已构建，桌面锁屏仍阻止本轮按钮验收；接地天空盒／shadow catcher继续，
+typed glTF／renderer scratch等仍未完整计入Host预算，不能声明RSS或整作业峰值上限。
+
+
+## RT2e 第十六段：接地环境投影
+
+基线 `1aaa6c11`。纯GroundedBackground以dome-plane-v1定义有限穹顶＋水平地面，
+正式Raster与Trace共用一份WGSL。只改变相机可见环境，secondary／选光／反射不变。
+Native环境页5项参数＋开关，CLI及快照完整保留，回放按f64原点差重定位；新模型拟合初值，
+同来源重载保留自定义。旧发布帧的settings仍冻结，不套用当前UI值。
+
+7项共享参数、72项Arena CPU通过，4项硬件用例ignored；正式material preview13项、
+Job8项、shader1项以及两种投影／光栅追加用例通过。禁用的三例12份PNG／NPY仍与RT2d
+相同且回放相同；启用Rover/HDR四文件与JSON重导出相同。Native构建、default all-targets、
+两项wasm与文档／格式／依赖通过。NoSpace原始失败保留；仅迁移自生成exe，之后新检查
+使用/private/tmp target并复用本任务debug。没有移动用户源码或既有缓存。
+[原始证据与16SPP示例](evidence/pathtrace-rt2e-2026-10-06/README.md)说明折面算法、数值和
+视觉限制；无窗口证据不能代替Native点击。RT2e QA已准备但未在锁屏下启动。
+下一段为独立透明shadow catcher；接地背景不是阴影，也不表示RT2整体完成。
+
+
+## RT2f 第十七段：独立透明阴影接收层
+
+基线 `f5e6db6a`。共享纯 `ShadowCatcher`＋独立receiver统计，临时+Y平面只从beauty primary miss
+采样直接光，MIS=1、独立随机域；U/D/C均值不写入物体HDR或coverage。显示先tonemap物体，再
+合成中性黑阴影alpha；GPU插值统计后取比值，PNG straight合同与GPU预乘一致。黑照明没有
+虚假阴影，非法估计计入invalid。Pixel48与可选CPU12字节/pixel均在分配前准入。
+
+Native语义控件／CLI／快照参数共享，无作品命令；已应用舞台与加载状态共同gate，回滚保持
+互斥。Raster不支持；Split同时检查当前请求与旧已发布帧，暂停旧帧不能被不兼容对照使用。
+OIDN保留receiver统计与coverage；当前仅降beauty RGB，接收层噪声仍在。
+
+9项共享配方、3项图像、10项真实GPU Job与shader1通过；2项实际OIDN通过；Arena79项含5项
+无Window Native用例通过。Opaque／Mask／Blend、两种投影、黑照明／非法权重、统计插值、CPU/GPU
+合成、控制器快照重开与旧Split帧均有回归。禁用12份PNG／NPY与RT2e逐字节相同；Rover/HDR
+64SPP开启时物体beauty／guides与禁用相同，新增UDC与PNG重放相同，JSON重导出相同。
+Native／default／wasm、格式／文档／依赖与磁盘失败记录见
+[原始证据](evidence/pathtrace-rt2f-2026-10-06/README.md)。
+
+范围为direct-neutral-plane-v1，有限SPP比值有偏但一致；不含反射／间接照明，暂不支持环境
+相机背景，不删除来源已有地面。没有提高128MiB binding或512MiB consumer以掩盖新增成本。
+本任务增量缓存导致临时盘NoSpace，原始错误保留；仅删除本任务/private/tmp增量缓存，随后
+改回无debuginfo／无incremental配置。Native桌面点击仍待解锁，不能标RT2完整GUI验收。
+
+
+## RT3a 第十八段：实际样本guides与降噪量化
+
+基线 `aa32e9ec`。积分器同一primary hit输出float albedo／normal，valid样本同时累积，
+背景与invalid清零；不再使用额外中心射线、RGB8或oct。保留平均法线长度。Pixel80的实际
+分配、上传、展示和读回一起迁移，CPU两RGB数组布局未扩大；原限制未提高。
+透明／纯色OIDN沿用RGB/Ao兼容处理并使guides相同条件化，0 coverage同置0，cleanAux=false。
+原始导出是box平均，不把条件化输入当作完整像素重建。OIDN保留alpha／guides／UDC。
+
+实际GPU Job12、图像3、shader1、条件化CPU1和实际OIDN2通过；Arena80包含5项无Window
+Native通过。多层Blend8seed概率、常量表面边缘、混合短法线、环境miss、invalid原子更新和
+resize均有回归。三例原始6份PNG／beauty与RT2f相同，12份当前输出重放相同。非零origin
+的实际CLI重导出／再次回放验证补齐遗漏的shadow height更新，旧renderer profile无输出拒绝。
+
+固定Rover256²、16／64／256SPP各8seed：24/24原始HDR逐字节相同。相对自身1024SPP原始
+参照，降噪display PSNR均值+1.04／1.39／1.49dB；透明边缘也改善。官方OIDN CPU CLI按同输入
+重现全部48张PNG到1byte内、99%以上字节相同，再取得线性HDR降噪误差，不用PNG反推HDR。
+所有命令、算法／输入摘要、分析程序、原始失败和统计见
+[RT3a记录](evidence/pathtrace-rt3a-2026-10-06/README.md)。
+
+这是该数据集与自身高SPP的误差对照，不能分离真实系统偏差；固定镜头seed方差增加约
+16%／13%／4%，raw variance不变。它不代替独立白炉／能量检查，也不证明闪烁或通用细节改善。
+临时对照构建仅stash8个本任务文件，恢复逐字节校验后移除任务stash；现有用户数据未改变。
+Native／default／wasm及格式／文档／依赖分别记录；RT3a QA未在受限桌面下启动。
+后续进入用途正确mip、footprint和质量档，保持每项前后对照，不合并宣称RT3完成。
+
+
+## RT3b 第十九段：可选OIDN辅助预过滤
+
+基线`f475d3e2`，提交`bc12cffe`。保持默认关闭；同一worker依次预滤波albedo／normal，再beauty。
+每次从原始guides重拷贝，全部成功才cleanAux=true；失败／取消销毁所有filters并清回调。
+不增加Rust图像数组，SDK／driver／allocator内存不算Rust预算。选项revision和derived/raw发布竞态
+补齐回归。[48次原图／降噪与成本记录](evidence/pathtrace-rt3b-2026-10-06/README.md)仅证明
+当前Rover固定镜头数据的误差改善；高SPP seed方差增加，不能宣称运动闪烁已修复。
+
+## RT3c 第二十段：完整mip链与primary footprint
+
+基线`bc12cffe`。TraceTexture复用正式DecodedTextureMip并保留全部源链；Host复制／驻留账本
+覆盖每一级和容器。显式多级链不补尾，只对base-only、mip-enabled按用途派生NPOT面积box。
+Color线性RGB、linear alpha；Normal向量均值消费时归一化；MR线性；后两者不共用去重key。
+同一作者Color链的sampler模式仍独立，共享GPU链，不能重复记入预算导致误拒绝。
+完整用途链加HDR保持8,388,608 texels，生成直接追加已准入array，不新增整链scratch。
+
+primary邻接射线共用jitter／seed／projection／near-plane，用cross-product平面bary求导，
+nonuniform实例的细长局部三角仍可用；失败显式选保守LOD。opacity、surface、guides同入口，
+min／mag独立，mip=None限0，Nearest／Linear mip遵从作者sampler。保持Compact4 binding。
+prepared与renderer profiles变更后严格拒绝旧配方，不并存旧算法。
+
+[实际CPU／Metal／Rover与回放记录](evidence/pathtrace-rt3c-2026-10-06/README.md)
+分别报告解析fixture、同尺寸多seed、Native／wasm编译与GUI限制。secondary／shadow／emitter
+仍LOD0；Mask coverage／normal方差补偿、质量档与其它RT3工作继续，不能宣称整个RT3验收完成。
+
+## RT3d 第二十一段：用途正确缩放与质量档
+
+基线`fb64b2a8`。512／1K／2K／原图从Native语义Select／CLI、LoadRequest、转换receipt到严格回放
+贯通。质量变化重新准备原始GLB，取消／失败恢复已应用档位；保持pose时重限定源相机key，
+无法验证同一来源／node／pose／projection则标记Custom。转换profile更新，旧GLB配方明确拒绝。
+
+Color在linear RGB空间面积box再编码sRGB，normal／data／alpha线性box；同源不同用途逐槽绑定，
+保留TextureInfo及材质因子。缺省minFilter不启mip，与正式源合同一致；完整用途链沿用6Mi转换
+预算，正式HDR共用8Mi上限未提高。未知extension用途需缩小时拒绝，原尺寸保留交给正式importer。
+
+[实际分层证据](evidence/pathtrace-rt3d-2026-10-06/README.md)：Node3项、Arena79项、5项无窗口Native
+硬件用例通过，Native／wasm编译分别记录。四档带源相机fixture的PNG／raw/guides／配方逐字节重放；
+真实Rover512出图，1K／2K／原图明确超预算拒绝。GUI锁屏未验收，Mask coverage／normal方差、
+secondary footprint与其它RT3／RT4–RT9继续，不能宣称全部计划完成。
+
+## RT3e 第二十二段：BSDF 能量合同与实际 DropMesh 对照
+
+基线`3ae90913`。普通f、连续PDF与离散mirror事件分开；single GGX/VNDF、互易MS补偿和
+coupled diffuse使用同一出射状态／能量PMF。两类连续光源及环境命中保留MIS，delta后权重1；
+receiver保持直接白Lambert。129²系数追加在HDR后，266,256字节进入原有预算与摘要，不提高上限。
+有色多散射、查表与分瓣反弹上限属于明确近似／截断边界。
+
+[RT3e证据](evidence/pathtrace-rt3e-2026-10-06/README.md)记录生产WGSL194组白炉与互易／proposal
+对照、真实非零offset上传、镜面三类命中、独立NDF quadrature及其收敛限制。
+通过用户Chrome实际导出DropMesh与Cell共用GLB／相机／发光几何的512²260SPP原始和降噪图。
+覆盖面积接近，存在约半像素偏移及明显亮度差；显示变换和降噪模式仍不同，不能用PNG解释成
+BSDF能量偏差、画质评分或性能倍率。电动车保持clearcoat／transmission，实际预算拒绝未出图。
+RT3其它子项和RT4–RT9继续，不能把外部DropMesh运行等同Cell Web或正式Scene验收。
+
+## RT3f 第二十三段：功率估计与光源选择
+
+基线`781b4dca`。按解析灯单位、发光纹理的有界16点估计、包围球HDR proxy准备proposal；
+每灯5%均匀混合、有效HDR与声明灯各2%类别支持，GPU sample／命中使用同一实际CDF PDF。
+f64共同归一化后上传比例，Parameters240字节、仍Compact4；预算上限未提高。
+HDR乘积与旋转和溢出第一次上传前拒绝；旧算法配方明确拒绝。
+
+[分层证据](evidence/pathtrace-rt3f-2026-10-06/README.md)：4项CPU、25组真实Metal采样PDF、Job16、
+Arena79和显式Native5通过；Native／feature-off／wasm与文档／格式／依赖分别记录。
+100次128²前后出图：Rover16／64／256SPP跨seed方差-60%／-40%／-15%，guides逐字节一致；
+256SPP相对自身有限参照MSE+1.8%，不宣称所有误差改善。Cornell与共用DropMesh材质球完全保持。
+当前共用配方PNG／HDR／guides重放逐字节相同，旧配方无输出拒绝。
+
+独立QA应用已启动但实际GUI读取超时；调用栈定位主线程资源目录扫描等待，未进入GPU初始化。
+Native点击验收仍未关闭，后续修复启动扫描；RT3固定维度／低差异／输出与RT4–RT9继续。
+
+## Native 第二十四段：后台发现与真实视口补验收
+
+基线`10d7d0ca`。真实QA启动定位主线程目录扫描、OIDN dlopen，以及后台SDK持有dyld锁造成的
+AppKit辅助功能初始化等待；目录与缓存检查独立后台，SDK在首个已发布预览后再探测。
+取消／失败保持原目录，迟到结果尊重来源／用户操作，关闭不join；读取预算未提高。
+Raw默认64SPP，SDK可用只启用派生处理，保持Raw与目标SPP。
+
+完成状态但视口空白被实际截图证实：slot交叉轴Start导致ImageViewport零高，max(1)掩盖为
+假目标。pane显式stretch，实际非正bounds拒绝；两行状态／导航padding修正。
+88项普通、5项无窗口Native、实际布局三模式×两窗口尺寸、构建／wasm与真实窗口证据见
+[Native记录](evidence/pathtrace-native-startup-2026-10-06/README.md)。
+真实Rover光追与同镜头分屏均显示；关闭／重开后最终窗口在目录发现期间已响应。
+GUI实际导出Cornell768²64SPP raw和冻结配方，CLI回放PNG与重导出JSON逐字节相同。
+单次启动／UI操作耗时不代表p95；2.5GiB物理footprint未完整归属，512MiB布局不是RSS上限。
+本段关闭上述Mac故障，不能替代完整Native/Web门禁；RT3采样／输出及RT4–RT9继续。
+
+## RT3g 第二十五段：固定地址与渐进低差异档案
+
+基线`8c563cdf`。pixel XY／sample index／seed、固定每bounce16维；相机、选光、BSDF与
+roulette地址不随分支改变。六个独立用途域，alpha始终counter并追加候选身份。
+counter与四维shuffled／scrambled Sobol共用GUI／CLI／严格必填版本，目标SPP增加保留前缀。
+512字节shader方向数、Parameters256字节；仍Compact4，无每像素样本表，原预算未提高。
+
+[数值与真实Native证据](evidence/pathtrace-rt3g-2026-10-06/README.md)：262084地址GPU整数对照、
+幂次prefix网格、Job暂停／tile／receiver／16→64逐bit一致，以及320个解析白炉／Blend运行通过。
+150次三算法Raw对照：Sobol相对counter的Rover16／64／256方差-24%／-35%／-48%，
+Cornell64／256约-22%／-32%，16SPP+14.5%退化保留，默认counter不变。
+Cornell256均值差约2.8SEM，有限样本不作无偏结论；解析正入射测量另报告边界。
+Native实际切换、导出Rover256²64SPP Sobol，CLI PNG／配方重导出逐字节相同，旧快照无输出拒绝。
+参数／CPU／Metal／Native／feature-off／wasm与原始错误分列，输出与RT4–RT9继续。
+
+## RT3h 第二十六段：共享显示曲线与数值捕获
+
+基线`4b05a380`。CPU PNG／光追resolve／光栅HDR共用显示函数，两种必填版本进入GUI、CLI与
+严格配方。普通拟合保持，极大HDR避免inf/inf；EV统一[-20,20]，不重置Raw或重新过滤。
+Host NPY增加实际uint样本图、有内容限定的完整配方与流式SHA manifest，最后发布；预算受限。
+
+[分层证据](evidence/pathtrace-rt3h-2026-10-06/README.md)：参数6、feature-off库144、共享显示2、
+图像4、Job17、实际光栅1、shader1、Arena97及Native GPU5通过。曲线切换的HDR／guides／计数
+逐字节相同，实际GUI导出Rover256²64SPP线性图，CLI PNG／配方逐字节回放；旧配方无输出拒绝。
+核心／Arena wasm编译分列；广域wasm tests受既有两处Native pollster用例阻断，未伪称通过。
+
+DropMesh重选源相机后的512²270SPP Linear Off／On实际PNG已对照，面积接近且仍约半像素偏移。
+Cell更亮、颗粒更多；外部transfer／HDR与OIDN模式尚不同，不归因成能量比或通用画质评分。
+排除相机label保留但pose已变、以及一次与历史已过滤PNG完全相同的“Off”导出，保留排除证据。
+Native导出后一次AX／屏幕不一致未闭合，用户正在操作窗口后保留其设置；未猜测修改Host。
+UI计时含空闲，不能充当GPU基准。RT3剩余细节／闪烁、RT4–RT9继续。
+
+## RT3i 第二十七段：可选生成 normal mip 高光过滤
+
+基线`00cf9606`。在一次用途链解码内缓存近单位／正Z资格，复用binding／uniform reserved字段，
+无新贴图／storage；64位缓存节点布局上界568字节，scratch明确收费，不提高预算。
+仅primary非零mip、normalScale1的合格生成链使用作者代码1/kappa约定及量化死区；其余回退。
+有效roughness共享BSDF eval／sample／PDF／LUT，作者参数与guides不改。GUI／CLI／严格配方同档案。
+
+[实际证据](evidence/pathtrace-rt3i-2026-10-06/README.md)：参数7、资格／预算5、helper168组、Job3
+及对齐白炉18组均值通过；核心Job17／prepare9、feature-off144、Arena98、Native GPU5通过。
+153次多seed对照在大／中起伏减少假高光，但残余误差仍大；小起伏MSE约3.10倍、seed方差+39.7%
+退化，因此默认保持原有。M26执行文件与当前默认HDR／guides／计数／PNG逐字节一致，严格重放通过。
+新档控件实际Native视觉、运动、真实模型及一般normal-map能量并未验收；未操作用户窗口。
+Mask coverage、secondary／shadow／emitter过滤合同及RT4–RT9继续。
+
+## RT3j 第二十八段：Mask 基底超采样与透明度端点
+
+基线 `e317ebdd`。修复恒定顶点 alpha=1 在 cutoff=1 时因重心浮点舍入产生孔洞的问题，CPU
+发光面功率估计同步。新增可选 primary Mask 全材质 base 级超采样，保留贴图／孔洞关联；
+原 min/mag/UV/wrap 保留，无新增采样维度与存储。默认仍 mip-threshold，GUI/CLI/严格配方
+记录明确版本；不能恢复缩图信息，噪声与带宽可能增加。
+
+[证据](evidence/pathtrace-rt3j-2026-10-06/README.md)：19,194 组实际 WGSL 顶点插值通过，
+Mask 基础3／关联4、Job17、选光5、参数8、Arena99通过；Native构建及核心/Arena wasm编译通过。
+实际128²64SPP GLB不透明中心平均alpha由 .958903 修至1；半覆盖棋盘由消失恢复至 .499556。
+四个最终夹具及严格配方回放逐字节复现，旧配方／未知档案拒绝。未操作用户窗口，新增GUI
+视觉、Cell Web、真实模型运动／时间稳定性及RT4–RT9未关闭。
+
+## RT3k 第二十九段：独立辐射校准与输出单位
+
+基线 `4d56aa80`。以已知自发光、sRGB独立oracle、矩形直接光闭式积分和精确像素覆盖校准Cell，
+不将DropMesh画面亮度作为标准答案。[实际GPU三项通过](evidence/pathtrace-rt3k-2026-10-06/README.md)：
+矩形／两发光三角形8seed均值 .554259/.553863，解析值 .554126，均在足迹／浮点／有限SEM容差内。
+两采样档自发光HDR逐位一致，暗部至高光显示转换正确，64²方片面积与质心精确。
+
+纠正receiver U/D的单位为白Lambert出射辐亮度的加权标量Y(E)/π；全部primary样本均值未除C。
+QA metadata升v2，NPY数值/布局/预算保持；捕获CPU10项通过。重新输出当前共用材质球供视觉对照，
+Raw/OIDN与外部曲线差异分别记录。不能据有限解析用例宣称所有shading normals、MIS或多反弹无偏；
+新Native控件、Web、运动与其余RT3/RT4–RT9继续。
+
+## RT3l 第三十段：固定法线合同与光滑极限数值
+
+基线 `fd5d2483`。修复光滑极限中微小 `1-reflectance` 的消减；稳定Horner Schlick补量直接求
+解析能量耦合diffuse，选择权重同步。smooth两正类别的CDF阈值按实际u24网格量化，互补质量
+一致，避免 `p_mirror=1` 且diffuse PDF仍正的不可访问区间；原粗糙GGX与法线策略保持。
+
+[实际证据](evidence/pathtrace-rt3l-2026-10-06/README.md)：312固定法线配置、194白炉配置、
+解析3项、shader1、Job17、选光GPU1、Arena99通过；Native/核心wasm/Arena wasm编译通过。
+共用GLB128²64SPP结果与M29逐字节一致，严格回放通过。本镜头没有可见画质提升。
+34次面积采样实验仅约1%收益且未完成新增分布harness验收，候选撤出默认并保留证据。
+运行生成物集中至 `/Volumes/App/codex`，历史路径保留软链接。真实模型运动／新Native控件、
+一般shading-normal输运及剩余RT3／RT4–RT9未关闭。
+
+## RT3m 第三十一段：Native补验收、采样计时与轨迹
+
+基线 `2b875a58`。Native直接复现完成后导出将3.3秒变为873.4秒的错误：snapshot与derived
+发布同样返回changed，旧Host按started.elapsed重算。改为单一活动段累计Clock，complete／pause／
+cancel／fatal／加载冻结；继续目标和正式尺寸恢复累计，reset清零并立即同步暂停状态。
+
+[实际验收](evidence/pathtrace-rt3m-2026-10-07/README.md)：108 CPU回归、Native构建及Arena wasm
+编译通过；独立窗口完成后闲置导出仍4.2秒，活动暂停895/1024的39.8秒不增长，暂停reset为0。
+两个实验控件、线性曲线与同镜头分屏实际呈现，GUI PNG/配方与CLI逐字节一致。
+36次9姿态Raw/OIDN/aux对照保留：OIDN单帧误差下降约9.8%，固定网格时间残差代理增加约29.8%；
+aux约-15.0%／+17.8%，不能宣称运动改善。Host UI preparation重试缺口仅源码审计、本轮未改；
+运动补偿、交互时延、真实模型与其余RT3／RT4–RT9继续。
+
+## 第三十二段：UI preparation失败后的空闲恢复
+
+基线`7de19409`。真实GPU最小交错证明：最新CPU红色界面上传暂时拒绝，producer在encode阶段
+退休后旧蓝色UI成功提交，共享完成代数不变，Dirty可以进入Wait。新增Host独立恢复需求，
+不由旧帧成功清除；既有帧退休后活动窗口一次wake重新上传，成功／失效清除，遮挡保留。
+没有在途释放来源的固定错误不自动循环，不改变作者状态与输入语义。
+
+[证据](evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)：Host37 CPU、显式真实GPU1、
+wasm编译通过，同一输入的修复后GPU像素从blue恢复red并返回idle。当前Native故障频率、
+浏览器运行与物理device loss未验；不能将该交错作为M26截图停滞已确认根因。RT4分段基线开始。
+
+## RT4a 第三十三段：有界 Host 性能报告与三场景基线
+
+基线`ec5fc02b`。CLI可选性能报告在原流程计时，报告额外16 MiB阶段、384 KiB输出、argv／路径
+有界且拒绝覆盖；冻结身份／实际结果，不改变采样／读回。加载含导入／BVH／纹理等，采样含
+Host pump／GPU／读回，未拆纯BVH、上传完成或GPU timestamp。
+
+[证据](evidence/pathtrace-rt4a-2026-10-07/README.md)：CPU4、Native构建、wasm通过；真实Metal
+33次，Cornell旧／新关闭／新开启报告的PNG／NPY／配方逐字节一致，三个场景各10次输出稳定。
+Cornell／Rover／100共享实例的严格回放采样墙钟p50约1.629／0.955／0.342秒（256²16SPP）。
+来源首次转换与cache-hit分列，未宣称OS／GPU冷启动；没有性能优化或GUI p95验收。
+RT4继续GPU遍历正确性与有界SAH，RT3其余及RT5–RT9尚未完成。
+
+## RT4b 第三十四段：GPU遍历对照与SAH实施前审计
+
+基线`7ad5cb22`。[真实Metal2项](evidence/pathtrace-rt4b-2026-10-07/README.md)通过，
+2598射线比较生产closest／BLAS／shadow与同Prepared布局全扫描，含共享实例、负scale、薄面、
+Mask／Blend与距离平局；另4个f64简单参考用例。仍共用primitive solver，不能外推全watertight。
+独立审计确认median精确预算不能沿用SAH、empty union需中性、重排会改变Alpha噪声与emitter CDF；
+生产算法未改。后续先处理来源随机身份，再测有界SAH；RT3及RT5–RT9继续。
+
+## RT4c 第三十五段：Alpha来源随机地址与收尾停止
+
+基线`cae347c2`。Blend hash由prepared数组索引改用source instance／mesh-local过滤前raw
+triangle ordinal；复用normal.w和既有meta[3]，288B／160B ABI与容量不增，Prepared／Renderer
+档案更新。不是跨作者拓扑变化的持久ID，也未统一平局或emitter CDF。
+
+[证据](evidence/pathtrace-rt4c-2026-10-07/README.md)：同node合法重排的3072ray旧hash
+1205签名差异，新hash0；真实GPU3、source CPU1、preparation9／Job17／sampling5／shader1、
+Arena108回归通过，Native bins及Core／Arena wasm通过。Cornell新严格回放与M33 PNG／4NPY
+逐字节一致，旧profile实际exit1无PNG。尚未新增Native视觉或Cell Web验收。
+按用户本轮指令，本段提交后停止；SAH草稿保留生成目录、未接线，RT3剩余／RT4及RT5–RT9未完成。

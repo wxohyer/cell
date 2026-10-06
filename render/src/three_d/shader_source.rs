@@ -12,3 +12,13 @@ pub fn static_preview_shader_source(shadowed: bool) -> String {
         shadow
     )
 }
+
+/// Shared production display pass, used by both runtime and backend validation.
+pub fn tonemap_shader_source() -> String {
+    format!(
+        "{}\n{}\n{}",
+        include_str!("view_types.wgsl"),
+        crate::display::DISPLAY_WGSL,
+        include_str!("tonemap.wgsl")
+    )
+}

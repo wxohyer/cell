@@ -1,0 +1,32 @@
+   Compiling serde_core v1.0.229
+   Compiling num-traits v0.2.19
+   Compiling syn v3.0.5
+   Compiling bitflags v2.13.1
+   Compiling memchr v2.8.3
+   Compiling rustix v1.1.4
+   Compiling tempfile v3.27.0
+   Compiling thiserror-impl v2.0.20
+   Compiling serde_derive v1.0.229
+   Compiling uuid v1.26.0
+   Compiling serde_json v1.0.151
+   Compiling thiserror v2.0.20
+   Compiling cell_storage v0.1.0 (/Volumes/App/worktrees/ca75/Cell/storage)
+   Compiling serde v1.0.229
+   Compiling cell_id v0.1.0 (/Volumes/App/worktrees/ca75/Cell/id)
+   Compiling chrono v0.4.45
+   Compiling cell_permission v0.1.0 (/Volumes/App/worktrees/ca75/Cell/permission)
+   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/ca75/Cell/blueprint_definition)
+   Compiling db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+    Finished `test` profile [unoptimized] target(s) in 34.50s
+     Running unittests src/lib.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/cell_3d-45c1debc2e1fd1e0)
+
+running 5 tests
+test render_recipe::parameters::tests::unknown_fields_and_invalid_parameters_are_rejected ... ok
+test render_recipe::parameters::tests::receiver_snapshot_is_explicit_and_rejects_unsupported_composites ... ok
+test render_recipe::parameters::tests::auxiliary_prefilter_is_explicit_and_roundtrips_without_backend_support ... ok
+test render_recipe::parameters::tests::parameters_roundtrip_preserve_exact_frame_and_explicit_nullability ... ok
+test render_recipe::parameters::tests::versioned_sampling_roundtrips_and_rejects_missing_or_unknown_profiles ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s
+

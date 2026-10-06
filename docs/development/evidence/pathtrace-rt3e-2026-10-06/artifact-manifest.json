@@ -1,0 +1,41 @@
+{
+  "baseline": "3ae90913452ebe56e04a13c131f013ffd5650040",
+  "scope": "Actual 260 SPP PNGs; same derived GLB and source camera; no image editing. Different BSDFs, display mapping implementations and OIDN modes. Browser render timer includes idle when resumed; not a GPU timing comparison.",
+  "artifacts": [
+    {
+      "file": "dropmesh-common-260-raw-aces.png",
+      "bytes": 91931,
+      "sha256": "bd6987ac8fdfb8d8850061153693d1489071634d4b4cf230923d36d008da0a51"
+    },
+    {
+      "file": "dropmesh-common-260-denoised-aces.png",
+      "bytes": 85550,
+      "sha256": "05f99bb4e2efaa0f372fc4f7f7a395711d5bd94749b2e0105e0625bb99234e7c"
+    },
+    {
+      "file": "cell-common-260-raw.png",
+      "bytes": 128643,
+      "sha256": "2d175dd301e22aa6d53c43494872ca4fa4c095990c1eacaf49947dbc1fa6e045"
+    },
+    {
+      "file": "cell-common-260-denoised.png",
+      "bytes": 78429,
+      "sha256": "65632dca810f73a53ee631184885be5e634362d2937e3209225e6df56fffe093"
+    },
+    {
+      "file": "dropmesh-common-260-aces.jpg",
+      "bytes": 67282,
+      "sha256": "dd943d71c20deb8d06c31ad54d9a3f2f08bb6d7767a158d2561efad79db4c953"
+    },
+    {
+      "file": "dropmesh-common-260-state.txt",
+      "bytes": 10696,
+      "sha256": "a491ed9628dafde7aa2d6509b59363c609a0255b4f2287cd68667260307706d1"
+    },
+    {
+      "file": "common-fixture.json",
+      "bytes": 1133,
+      "sha256": "b4a7a8b33f2aef8b1628c84bef4f0d81a2a7ef40f75400899070c6428b1e0f86"
+    }
+  ]
+}

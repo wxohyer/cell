@@ -1,6 +1,10 @@
 //! Procedural frozen fixtures; their material and light values are experiment inputs.
-use super::*;
-use crate::prepare::{cross, sub, unit};
+use crate::input::*;
+use cell_3d::asset::DecodedPrimitive;
+const SPHERE_SLICES: usize = 48;
+const SPHERE_RINGS: usize = 24;
+const SPHERE_VERTICES: usize = (SPHERE_SLICES + 1) * (SPHERE_RINGS + 1);
+const SPHERE_INDICES: usize = (SPHERE_RINGS - 1) * SPHERE_SLICES * 6;
 
 fn geometry() -> DecodedPrimitive {
     DecodedPrimitive {
@@ -35,9 +39,14 @@ fn quad(scene: &mut TraceScene, name: &str, p: [[f32; 3]; 4], material: usize) {
     });
 }
 fn sphere_mesh() -> TraceMesh {
-    let slices = 48;
-    let rings = 24;
+    let slices = SPHERE_SLICES as u32;
+    let rings = SPHERE_RINGS as u32;
     let mut g = geometry();
+    g.positions.reserve_exact(SPHERE_VERTICES);
+    g.normals.as_mut().unwrap().reserve_exact(SPHERE_VERTICES);
+    g.tangents.as_mut().unwrap().reserve_exact(SPHERE_VERTICES);
+    g.texcoords[0].reserve_exact(SPHERE_VERTICES);
+    g.indices.reserve_exact(SPHERE_INDICES);
     for y in 0..=rings {
         let theta = std::f32::consts::PI * y as f32 / rings as f32;
         for x in 0..=slices {
@@ -100,6 +109,8 @@ pub(super) fn cornell_box() -> TraceScene {
         },
         ..Default::default()
     };
+    s.meshes.reserve_exact(7);
+    s.instances.reserve_exact(8);
     s.materials = vec![
         TraceMaterial {
             name: "Neutral walls".into(),
@@ -197,6 +208,9 @@ pub(super) fn material_spheres() -> TraceScene {
         },
         ..Default::default()
     };
+    s.meshes.reserve_exact(2);
+    s.instances.reserve_exact(7);
+    s.materials.reserve_exact(7);
     s.environment = studio_environment();
     s.materials.push(TraceMaterial {
         name: "Ground".into(),
@@ -231,6 +245,28 @@ pub(super) fn material_spheres() -> TraceScene {
         }
     }
     s
+}
+/// Fixed reviewed factories: one 48x24 sphere, at most six quads/eight instances,
+/// seven materials and a 128x64 environment. Double layout also covers replaced
+/// default fields and short formatting/quad temporaries during construction.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn managed_peak_upper() -> TraceResult<usize> {
+    use crate::cpu_resources::{ARC_HEADER, add, multiply};
+    use std::mem::size_of;
+    let geometry = SPHERE_VERTICES * 48
+        + SPHERE_INDICES * 4
+        + size_of::<Vec<[f32; 2]>>()
+        + 6 * (4 * 48 + 6 * 4 + size_of::<Vec<[f32; 2]>>());
+    let slots = 7 * size_of::<TraceMesh>()
+        + 8 * size_of::<TraceInstance>()
+        + 7 * size_of::<TraceMaterial>();
+    multiply(
+        add(
+            size_of::<TraceScene>() + ARC_HEADER + slots + 128 * 64 * 12 + 4096,
+            geometry,
+        )?,
+        2,
+    )
 }
 fn studio_environment() -> TraceEnvironment {
     let width = 128;
@@ -271,4 +307,23 @@ fn studio_environment() -> TraceEnvironment {
         intensity: 1.,
         rotation: 0.,
     }
+}
+
+// Fixture-local vector arithmetic preserves the reviewed sample geometry.
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn len(v: [f32; 3]) -> f32 {
+    v.iter().map(|x| x * x).sum::<f32>().sqrt()
+}
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let n = len(v);
+    v.map(|x| x / n)
 }

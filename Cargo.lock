@@ -3641,6 +3641,7 @@ dependencies = [
  "image",
  "input",
  "js-sys",
+ "libloading",
  "log",
  "math",
  "pollster",

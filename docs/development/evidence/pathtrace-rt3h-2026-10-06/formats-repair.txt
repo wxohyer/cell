@@ -1,0 +1,1 @@
+Current Cell baseline verified: 59 format families, 69 envelope/codec header types; explicit generation, current version and automation inventory agree.

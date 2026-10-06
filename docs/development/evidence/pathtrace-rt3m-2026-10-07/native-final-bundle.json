@@ -1,0 +1,5 @@
+{
+  "bundle": "/Volumes/App/codex/Cell-raytrace-qa/rt3m/Cell-Raytrace-M31-Fixed.app",
+  "binary_sha256": "d0a4644cb00008c5932d7953266c0f9be2e1265e941003ed35d3145b2828cdec",
+  "includes": "sampling clock and immediate inactive reset synchronization"
+}

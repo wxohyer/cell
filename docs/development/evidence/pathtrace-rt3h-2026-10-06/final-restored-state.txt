@@ -1,0 +1,3 @@
+Browser tab: 1849940741, Title: "DropMesh Studio", URL: "https://www.dropmesh.app/editor".
+There has been no change in the accessibility tree.
+The focused UI element is 0 AXWebArea DropMesh Studio, URL: dropmesh.app/editor

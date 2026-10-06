@@ -1,0 +1,68 @@
+{
+  "baseline": "f475d3e2",
+  "headless_sha256": "4d004f42a2936d3fc03c6ad671383f7eb91f0aed9cdb136d41bb607967e04923",
+  "bundle": {
+    "path": "/private/tmp/Cell-Raytrace-RT3b-QA.app",
+    "sha256": "12c45371e44b3f370fbe9755540e01ca385a0947c17da7de18432a792cf1fc46",
+    "launched": false
+  },
+  "runs": [
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--scene",
+        "materials",
+        "--lighting",
+        "light-box",
+        "--background",
+        "transparent",
+        "--size",
+        "64",
+        "--spp",
+        "8",
+        "--seed",
+        "41",
+        "--denoise",
+        "true",
+        "--denoise-prefilter",
+        "true",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/first-raw",
+        "--capture-filtered-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/first-filtered",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/recipe.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/first.png"
+      ],
+      "exit_code": 0,
+      "wall_seconds": 0.8943567920068745,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/recipe.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/first.png · min/mean SPP 8/8.00 · 0.541s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · 材质球 · Metallic / roughness · 64×64 · 8 SPP\n1/8 SPP · 0.41s\n8/8 SPP · 0.44s\nOIDN CPU: auxiliary_passes=2 auxiliary_seconds=0.056775 beauty_seconds=0.027378\n"
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/recipe.json",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/second-raw",
+        "--capture-filtered-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/second-filtered",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/reexport.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/second.png"
+      ],
+      "exit_code": 0,
+      "wall_seconds": 0.14315870900463779,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/reexport.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3b-recipe/second.png · min/mean SPP 8/8.00 · 0.134s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · 材质球 · Metallic / roughness · 64×64 · 8 SPP\n1/8 SPP · 0.06s\n8/8 SPP · 0.09s\nOIDN CPU: auxiliary_passes=2 auxiliary_seconds=0.022565 beauty_seconds=0.011058\n"
+    }
+  ],
+  "assertions": {
+    "png_and_all_raw_filtered_npy_byte_exact": true,
+    "reexport_json_equal": true,
+    "mode_explicit": "oidn_prefiltered"
+  }
+}

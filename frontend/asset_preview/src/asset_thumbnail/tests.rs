@@ -236,9 +236,9 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     let resources = test_device_resources();
     host.set_device_resources(resources.clone());
     assert!(host.allows_background_work());
-    // Outstanding foreground work defers admission; retirement restores background eligibility.
+    // Outstanding UI work does not starve thumbnails when another tracked slot is available.
     let submitted = resources.new_frame().unwrap().submit().unwrap();
-    assert!(!host.allows_background_work());
+    assert!(host.allows_background_work());
     submitted.complete();
     assert!(host.allows_background_work());
     host.start(key(&red), Arc::clone(&red)).unwrap();
@@ -378,14 +378,14 @@ fn thumbnail_queue_requires_device_and_cancel_releases_pending_gate() {
 #[test]
 fn map_callback_drop_marks_only_an_unsubmitted_request_as_abandoned() {
     let abandoned = MapSignal::default();
-    drop(MapCallback(abandoned.clone()));
+    drop(map_callback(abandoned.clone()));
     assert!(matches!(
         abandoned.0.lock().unwrap().take(),
         Some(MapOutcome::Abandoned)
     ));
     assert!(abandoned.2.is_complete());
     let mapped = MapSignal::default();
-    MapCallback(mapped.clone()).complete(Ok(()));
+    map_callback(mapped.clone()).complete(Ok(()));
     assert!(matches!(
         mapped.0.lock().unwrap().take(),
         Some(MapOutcome::Finished(Ok(())))
@@ -708,4 +708,29 @@ fn gpu_thumbnail_queue_defers_cancels_and_drains_old_device_readback() {
         &resources,
         host.state.as_ref().unwrap().context.device_resources()
     ));
+}
+
+fn map_callback(signal: MapSignal) -> MapCallback {
+    let scheduler = Arc::new(GpuWorkScheduler::default());
+    let client = scheduler.register(GpuWorkPriority::Thumbnail);
+    MapCallback {
+        signal,
+        _admission: client.try_acquire().unwrap(),
+    }
+}
+
+#[test]
+fn suspended_surface_withdraws_waiting_thumbnail_and_background_turn_continues() {
+    let scheduler = Arc::new(GpuWorkScheduler::default());
+    let active = scheduler.register(GpuWorkPriority::Interactive);
+    let background = scheduler.register(GpuWorkPriority::Background);
+    let mut host = AssetThumbnailHost::default();
+    host.admission = Some(scheduler.register(GpuWorkPriority::Thumbnail));
+    let permit = active.try_acquire().unwrap();
+    assert!(host.admission.as_ref().unwrap().try_acquire().is_none());
+    assert!(background.try_acquire().is_none());
+    // Host invokes this through gpu_surface_unavailable, without acquiring any surface.
+    host.suspend_background_work();
+    drop(permit);
+    assert!(background.try_acquire().is_some());
 }

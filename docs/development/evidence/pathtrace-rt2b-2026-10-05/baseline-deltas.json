@@ -1,0 +1,96 @@
+{
+  "reference": "RT0 before, same listed fixed settings",
+  "phase": "RT2b extends camera shader; default projection semantics retained, numerical bit equivalence is not established for all scenes",
+  "results": [
+    {
+      "case": "cornell",
+      "files": [
+        {
+          "file": "beauty-rgba.npy",
+          "identical": true,
+          "changed_components": 0,
+          "max_abs_delta": 0.0,
+          "mean_abs_delta": 0.0,
+          "rmse": 0.0,
+          "coverage_changed_pixels": 0
+        },
+        {
+          "file": "albedo-rgb.npy",
+          "identical": true,
+          "changed_components": 0,
+          "max_abs_delta": 0.0,
+          "mean_abs_delta": 0.0,
+          "rmse": 0.0
+        },
+        {
+          "file": "normal-rgb.npy",
+          "identical": true,
+          "changed_components": 0,
+          "max_abs_delta": 0.0,
+          "mean_abs_delta": 0.0,
+          "rmse": 0.0
+        }
+      ]
+    },
+    {
+      "case": "materials",
+      "files": [
+        {
+          "file": "beauty-rgba.npy",
+          "identical": false,
+          "changed_components": 16647,
+          "max_abs_delta": 5.27799129486084e-05,
+          "mean_abs_delta": 4.7681262271837e-09,
+          "rmse": 2.2702111466675826e-07,
+          "coverage_changed_pixels": 0
+        },
+        {
+          "file": "albedo-rgb.npy",
+          "identical": true,
+          "changed_components": 0,
+          "max_abs_delta": 0.0,
+          "mean_abs_delta": 0.0,
+          "rmse": 0.0
+        },
+        {
+          "file": "normal-rgb.npy",
+          "identical": false,
+          "changed_components": 81,
+          "max_abs_delta": 5.8084726333618164e-05,
+          "mean_abs_delta": 1.1403411548371878e-08,
+          "rmse": 6.916550015453674e-07
+        }
+      ]
+    },
+    {
+      "case": "rover",
+      "files": [
+        {
+          "file": "beauty-rgba.npy",
+          "identical": false,
+          "changed_components": 21048,
+          "max_abs_delta": 0.36182188987731934,
+          "mean_abs_delta": 4.431472343352505e-05,
+          "rmse": 0.001996022775482193,
+          "coverage_changed_pixels": 0
+        },
+        {
+          "file": "albedo-rgb.npy",
+          "identical": false,
+          "changed_components": 146,
+          "max_abs_delta": 0.019607841968536377,
+          "mean_abs_delta": 5.684646566805895e-06,
+          "rmse": 0.0002468470434009808
+        },
+        {
+          "file": "normal-rgb.npy",
+          "identical": false,
+          "changed_components": 698,
+          "max_abs_delta": 0.0003179311752319336,
+          "mean_abs_delta": 1.1379062022272753e-07,
+          "rmse": 2.7034340687266104e-06
+        }
+      ]
+    }
+  ]
+}

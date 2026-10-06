@@ -1,0 +1,52 @@
+Window: "Cell · Raytrace", App: Cell Raytrace RT2 QA.
+0 standard window Cell · Raytrace, Secondary Actions: Raise
+	1 container
+		2 text (settable) Cell · 光追实验室
+		3 button 打开 GLB
+		4 button 暂停
+		5 button 重置
+		6 button 取消
+		7 button 导出 PNG
+		8 text (settable) 渲染完成 · 可导出 PNG
+		9 tab group (settable) 场景
+			10 tab (settable, boolean) 对象, Value: off
+			11 tab (settable, boolean) 场景, Value: on
+			12 tab (settable, boolean) 输出, Value: off
+			13 tab group (settable) 工作室
+				14 tab (settable, boolean) 环境, Value: off
+				15 tab (settable, boolean) 工作室, Value: on
+				16 tab (settable, boolean) 展示, Value: off
+				17 text (settable) 灯光
+				18 pop up button (settable) 柔和日光
+				19 text (settable) 自定义灯组
+				20 checkbox (settable, boolean) 工作室灯启用, Value: on
+				21 checkbox (settable, boolean) 同时保留场景原灯, Value: on
+				22 text (settable) 灯组强度
+				23 stepper (settable) 0.6000000238418579
+				24 text (settable) 当前灯
+				25 pop up button (settable) 灯 1 · 方向
+				26 text (settable) 坐标为模型最大尺寸的倍数；方向灯显示方向。
+				27 text (settable) 位置 / 方向 X
+				28 stepper (settable) -0.3
+				29 text (settable) 位置 / 方向 Y
+				30 stepper (settable) -1
+				31 text (settable) 位置 / 方向 Z
+				32 stepper (settable) -0.4
+				33 text (settable) 宽度
+				34 stepper (disabled, settable) 1
+				35 text (settable) 高度
+				36 stepper (disabled, settable) 1
+				37 text (settable) 线性辐亮度 红
+				38 stepper (settable) 3
+				39 text (settable) 线性辐亮度 绿
+				40 stepper (settable) 2.700000047683716
+				41 text (settable) 线性辐亮度 蓝
+				42 stepper (settable) 2.299999952316284
+		43 text (settable) NASA Perseverance Rover
+		44 text (settable) 左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样
+	45 close button
+	46 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	47 minimize button
+	48 text Cell · Raytrace
+49 menu bar
+	50 Cell Raytrace RT2 QA

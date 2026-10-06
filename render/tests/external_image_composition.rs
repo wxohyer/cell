@@ -775,3 +775,62 @@ fn tagged_opaque_unorm_targets_decode_once_and_follow_live_replacement() {
         no_validation_errors(scope).await;
     });
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn detached_candidates_and_atomic_pair_keep_old_registrations_on_failure() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut images = registry(
+        &ctx,
+        ExternalImageLimits {
+            max_images: 2,
+            max_bytes: 64,
+            max_dimension: 8,
+        },
+    );
+    let left = ExternalImageId::new();
+    let right = ExternalImageId::new();
+    let old_left = images.create_target(left, 2, 4, FORMAT).unwrap();
+    let old_right = images.create_target(right, 2, 4, FORMAT).unwrap();
+    let initial = images.stats();
+    let bigger = images.create_target_candidate(3, 4, FORMAT).unwrap();
+    let smaller = images.create_target_candidate(1, 4, FORMAT).unwrap();
+    assert_eq!(images.stats(), initial);
+    assert!(Arc::ptr_eq(images.get(left).unwrap(), &old_left));
+    assert!(Arc::ptr_eq(images.get(right).unwrap(), &old_right));
+    // A growth is admitted together with the other view's shrink, without
+    // transient logical capacity or count rejecting a valid paired replacement.
+    assert!(matches!(
+        images.register(left, bigger.clone()),
+        Err(ExternalImageError::ByteLimit { .. })
+    ));
+    images
+        .register_pair((left, bigger.clone()), (right, smaller.clone()))
+        .unwrap();
+    assert_eq!(images.stats(), initial);
+    assert!(Arc::ptr_eq(images.get(left).unwrap(), &bigger));
+    assert!(Arc::ptr_eq(images.get(right).unwrap(), &smaller));
+    let candidate = images.create_target_candidate(2, 4, FORMAT).unwrap();
+    // The second candidate is too large. Neither identity changes, even though
+    // the first replacement alone would have succeeded.
+    let oversized = images.create_target_candidate(8, 8, FORMAT).unwrap();
+    assert!(matches!(
+        images.register_pair((left, candidate.clone()), (right, oversized)),
+        Err(ExternalImageError::ByteLimit { .. })
+    ));
+    assert!(Arc::ptr_eq(images.get(left).unwrap(), &bigger));
+    assert!(Arc::ptr_eq(images.get(right).unwrap(), &smaller));
+    assert_eq!(images.stats(), initial);
+    assert!(matches!(
+        images.register_pair((left, candidate.clone()), (left, candidate)),
+        Err(ExternalImageError::DuplicateIdentity)
+    ));
+    assert!(Arc::ptr_eq(images.get(left).unwrap(), &bigger));
+    assert!(Arc::ptr_eq(images.get(right).unwrap(), &smaller));
+    no_validation_errors(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn detached_candidates_and_atomic_pair_keep_old_registrations_on_failure_native() {
+    pollster::block_on(detached_candidates_and_atomic_pair_keep_old_registrations_on_failure());
+}

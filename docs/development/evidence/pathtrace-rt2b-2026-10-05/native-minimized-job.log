@@ -1,0 +1,134 @@
+[2026-10-05T14:34:02Z DEBUG cell_host_trace] window=WindowId(519733428864) event=Occluded(true) scheduler=FrameScheduler { policy: Dirty, animation_interval: 0.016666666666666666, background_interval: 0.1, next_frame_seconds: 399.78884833300003, focused: false, occluded: true, suspended: false, continuous_redraw: true }
+[2026-10-05T14:34:02Z DEBUG render_pathtrace_job] epoch=291 completed_spp=1 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=2 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=3 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=4 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=5 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=6 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=7 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=8 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=9 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=10 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=11 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=12 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=13 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=14 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=15 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=16 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=17 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=18 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=19 size=768x768
+[2026-10-05T14:34:03Z DEBUG render_pathtrace_job] epoch=291 completed_spp=20 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=21 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=22 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=23 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=24 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=25 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=26 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=27 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=28 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=29 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=30 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=31 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=32 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=33 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=34 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=35 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=36 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=37 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=38 size=768x768
+[2026-10-05T14:34:04Z DEBUG render_pathtrace_job] epoch=291 completed_spp=39 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=40 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=41 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=42 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=43 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=44 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=45 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=46 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=47 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=48 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=49 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=50 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=51 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=52 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=53 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=54 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=55 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=56 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=57 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=58 size=768x768
+[2026-10-05T14:34:05Z DEBUG render_pathtrace_job] epoch=291 completed_spp=59 size=768x768
+[2026-10-05T14:34:06Z DEBUG render_pathtrace_job] epoch=291 completed_spp=60 size=768x768
+[2026-10-05T14:34:06Z DEBUG render_pathtrace_job] epoch=291 completed_spp=61 size=768x768
+[2026-10-05T14:34:06Z DEBUG render_pathtrace_job] epoch=291 completed_spp=62 size=768x768
+[2026-10-05T14:34:06Z DEBUG render_pathtrace_job] epoch=291 completed_spp=63 size=768x768
+[2026-10-05T14:34:06Z DEBUG render_pathtrace_job] epoch=291 completed_spp=64 size=768x768
+[2026-10-05T14:34:02Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:02Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:03Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:04Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:05Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:06Z DEBUG cell_host_trace] AX published full=false nodes=57
+[2026-10-05T14:34:43Z DEBUG cell_host_trace] window=WindowId(519733428864) event=Occluded(false) scheduler=FrameScheduler { policy: Dirty, animation_interval: 0.016666666666666666, background_interval: 0.1, next_frame_seconds: 440.925806875, focused: false, occluded: false, suspended: false, continuous_redraw: true }

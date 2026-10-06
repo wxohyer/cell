@@ -1,0 +1,68 @@
+{
+  "baseline": "e17df706",
+  "date": "2026-10-06",
+  "scope": "Native source GLB/converted output direct buffer phase and FrozenModel/byte Arc ownership, in the same process-wide ledger",
+  "results": [
+    {
+      "name": "all-targets",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo check --manifest-path arena/raytrace/Cargo.toml --all-targets --locked",
+      "exit_code": 0,
+      "output": "    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 1.62s\n"
+    },
+    {
+      "name": "loader-cpu",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --manifest-path arena/raytrace/Cargo.toml --locked --lib loader::tests::",
+      "exit_code": 0,
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 7.87s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 6 tests\ntest loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ignored, requires a real native GPU\ntest loader::tests::frozen_byte_owner_moves_buffer_and_outlives_container_charge ... ok\ntest loader::tests::frozen_source_phase_rejects_before_io_and_cancel_refunds ... ok\ntest loader::tests::canonical_proofs_include_all_material_textures_and_preserve_base_mip ... ok\ntest loader::tests::ambiguous_scene_can_retry_the_exact_frozen_candidate_without_rereading_a_path ... ok\ntest loader::tests::loader_none_omits_original_hdr_and_retains_derived_charge ... ok\n\ntest result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 38 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "name": "bounded-source-tests",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --manifest-path arena/raytrace/Cargo.toml --locked --lib asset_prep::tests::",
+      "exit_code": 0,
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `test` profile [optimized] target(s) in 7.93s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 3 tests\ntest asset_prep::tests::bounded_read_uses_declared_capacity_and_rejects_growth_before_extend ... ok\ntest asset_prep::tests::diagnostic_lists_and_each_string_have_bounded_exact_append_capacity ... ok\ntest asset_prep::tests::error_tail_preserves_last_scalars_without_converting_the_entire_log ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.01s\n\n"
+    },
+    {
+      "name": "source-choice-callers",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --manifest-path arena/raytrace/Cargo.toml --locked --lib app::source_views::tests::",
+      "exit_code": 0,
+      "output": "    Finished `test` profile [optimized] target(s) in 0.20s\n     Running unittests src/lib.rs (arena/raytrace/target/debug/deps/raytrace-7f56ade5102b8fa0)\n\nrunning 4 tests\ntest app::source_views::tests::source_fov_outside_the_old_slider_range_is_displayed_without_clamping ... ok\ntest app::source_views::tests::orthographic_zoom_and_top_camera_pan_change_the_visible_projection ... ok\ntest app::source_views::tests::cancelling_a_finished_ambiguous_candidate_restores_applied_scene_labels ... ok\ntest app::source_views::tests::pending_scene_and_preset_do_not_reuse_an_unrelated_candidate ... ok\n\ntest result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 40 filtered out; finished in 1.39s\n\n"
+    },
+    {
+      "name": "native-bins-final",
+      "command": "CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 cargo build --manifest-path arena/raytrace/Cargo.toml --bins --locked",
+      "exit_code": 0,
+      "output": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 10.23s\n"
+    },
+    {
+      "name": "fmt-and-whitespace",
+      "command": "cargo fmt --all --check && cargo fmt --manifest-path arena/raytrace/Cargo.toml --all --check && git diff --check",
+      "exit_code": 0,
+      "output": ""
+    },
+    {
+      "name": "docs",
+      "command": "python3 scripts/check_docs.py",
+      "exit_code": 0,
+      "output": "Documentation checks passed (430 Markdown files).\n"
+    }
+  ],
+  "audit": {
+    "baseline": "e17df706",
+    "read_only": true,
+    "tests_run_by_reviewer": false,
+    "facts": [
+      "Successful source/output/diagnostic buffer peak <=130.1 MiB plus bounded Host metadata",
+      "UTF8 Vec to String does not duplicate the original buffer",
+      "Diagnostic aggregate string bytes <= source log byte limit",
+      "Source cameras bound labels by 256 scalars, potentially 1024 bytes; canonical importer names bound 256 bytes",
+      "Source bytes and frozen container must register separately"
+    ]
+  },
+  "limitations": [
+    "Frozen inputs generated by this production File/Dialog path are now charged; canonical import/base/source-view metadata admission is still being implemented",
+    "GUI choice labels and general message metadata are not yet charged",
+    "Node child process and decoder internals, allocator, stacks, GPU and RSS are outside the managed layout scope",
+    "No new Native GUI/browser acceptance",
+    "Warm fixed-seed Rover comparison is not a benchmark"
+  ]
+}

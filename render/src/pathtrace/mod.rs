@@ -1,0 +1,63 @@
+//! Optional portable software path tracing. Hosts own source reads, submission and polling.
+mod bsdf_energy_data;
+mod camera;
+pub use camera::{CameraClipAdjustment, CameraSnapshot};
+#[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
+pub mod denoise_oidn;
+pub mod input;
+pub mod job;
+pub mod normal_filter;
+pub mod prepare;
+pub mod tracer;
+
+pub(super) const INTEGRATOR_SOURCE: &str = concat!(
+    include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/sampling.wgsl"),
+    include_str!("shaders/bsdf.wgsl")
+);
+
+pub(super) const RESOLVE_SOURCE: &str = concat!(
+    include_str!("../shaders/display.wgsl"),
+    include_str!("shaders/resolve.wgsl")
+);
+
+/// Production shader text, also used by backend validation.
+pub fn shader_sources() -> [(&'static str, &'static str); 2] {
+    [
+        ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
+        ("render.pathtrace.resolve", RESOLVE_SOURCE),
+    ]
+}
+
+/// Baseline ABI is implemented today; eight slots are reserved for later guide/accel layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceAbi {
+    Compact4,
+    Extended8,
+}
+#[derive(Clone, Debug)]
+pub struct TraceCapabilities {
+    pub supported: bool,
+    pub active_abi: TraceAbi,
+    pub extended_slots_reserved: bool,
+    pub reason: Option<String>,
+}
+impl TraceCapabilities {
+    pub fn from_device(device: &wgpu::Device) -> Self {
+        let limits = device.limits();
+        let supported = limits.max_storage_buffers_per_shader_stage >= 4
+            && limits.max_compute_invocations_per_workgroup >= 64
+            && limits.max_compute_workgroup_size_x >= 64;
+        Self { supported, active_abi: TraceAbi::Compact4,
+            extended_slots_reserved: limits.max_storage_buffers_per_shader_stage >= 8,
+            reason: (!supported).then(|| "The startup device does not provide the four-buffer compute profile; use raster or restart with tracing enabled".into()) }
+    }
+}
+pub fn gpu_requirements(required: bool) -> crate::core::device_profile::GpuRequirements {
+    crate::core::device_profile::GpuRequirements {
+        required_compute_storage_buffers: if required { 4 } else { 0 },
+        preferred_compute_storage_buffers: 8,
+    }
+}

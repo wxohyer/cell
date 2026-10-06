@@ -1,0 +1,236 @@
+{
+  "baseline": "aa32e9ec",
+  "scope": "Float guide upgrade keeps existing fixed-seed raw beauty, color and receiver statistics; guide changes intended",
+  "before_binary_sha256": "f5e90f9b1e94a58eafa7384c8d26039fe6b602ebb1a1b0e0b27b0d971d5a5d10",
+  "after_binary_sha256": "984c9b65f5a35f6a54b2defa469b327ed06d848f58597b42ad63eb2595c2580b",
+  "runs": [
+    {
+      "case": "cornell-baseline",
+      "direct": {
+        "command": [
+          "/private/tmp/cell-raytrace-rt3a-after-headless",
+          "--size",
+          "256",
+          "--spp",
+          "16",
+          "--denoise",
+          "false",
+          "--timeout",
+          "90",
+          "--scene",
+          "cornell",
+          "--seed",
+          "7",
+          "--background",
+          "transparent",
+          "--out",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline.png",
+          "--capture-npy",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline-linear",
+          "--write-recipe",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline.json"
+        ],
+        "exit_code": 0,
+        "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline.png · min/mean SPP 16/16.00 · 1.152s total (CPU + GPU + readback; not GPU timestamp)\n",
+        "stderr": "Scene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · Cornell Box · 256×256 · 16 SPP\n1/16 SPP · 0.49s\n16/16 SPP · 1.14s\n"
+      },
+      "replay": {
+        "command": [
+          "/private/tmp/cell-raytrace-rt3a-after-headless",
+          "--recipe",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline.json",
+          "--out",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline-replay.png",
+          "--capture-npy",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline-linear-replay",
+          "--timeout",
+          "90"
+        ],
+        "exit_code": 0,
+        "stdout": "Saved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/cornell-baseline-replay.png · min/mean SPP 16/16.00 · 0.757s total (CPU + GPU + readback; not GPU timestamp)\n",
+        "stderr": "Scene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · Cornell Box · 256×256 · 16 SPP\n1/16 SPP · 0.08s\n16/16 SPP · 0.72s\n"
+      },
+      "png_same_as_rt2f": true,
+      "beauty_same_as_rt2f": true,
+      "files": [
+        {
+          "name": "cornell-baseline.png",
+          "sha256": "eef88f12a1997feeb4dae3db3a5d0db204929575c7e7c09a46eb6b5d18181882",
+          "replay_identical": true
+        },
+        {
+          "name": "cornell-baseline-linear/beauty-rgba.npy",
+          "sha256": "e29738c76e2598375b798152e98f1f81bb51f3be052d963026883f4594962e91",
+          "replay_identical": true,
+          "unchanged_from_rt2f": true
+        },
+        {
+          "name": "cornell-baseline-linear/albedo-rgb.npy",
+          "sha256": "5bd3bb9ee2a38d71dfcb082fea030a978f384eef7eb12211168fe5c0ec48214a",
+          "replay_identical": true,
+          "unchanged_from_rt2f": false
+        },
+        {
+          "name": "cornell-baseline-linear/normal-rgb.npy",
+          "sha256": "374ffd21aa17996d699911f7a7a342243a15ff6d4ec5b4ccf79149842df12db1",
+          "replay_identical": true,
+          "unchanged_from_rt2f": false
+        }
+      ]
+    },
+    {
+      "case": "materials-baseline",
+      "direct": {
+        "command": [
+          "/private/tmp/cell-raytrace-rt3a-after-headless",
+          "--size",
+          "256",
+          "--spp",
+          "16",
+          "--denoise",
+          "false",
+          "--timeout",
+          "90",
+          "--scene",
+          "materials",
+          "--seed",
+          "11",
+          "--background",
+          "white",
+          "--out",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline.png",
+          "--capture-npy",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline-linear",
+          "--write-recipe",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline.json"
+        ],
+        "exit_code": 0,
+        "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline.png · min/mean SPP 16/16.00 · 0.247s total (CPU + GPU + readback; not GPU timestamp)\n",
+        "stderr": "Scene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · 材质球 · Metallic / roughness · 256×256 · 16 SPP\n1/16 SPP · 0.06s\n16/16 SPP · 0.23s\n"
+      },
+      "replay": {
+        "command": [
+          "/private/tmp/cell-raytrace-rt3a-after-headless",
+          "--recipe",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline.json",
+          "--out",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline-replay.png",
+          "--capture-npy",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline-linear-replay",
+          "--timeout",
+          "90"
+        ],
+        "exit_code": 0,
+        "stdout": "Saved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/materials-baseline-replay.png · min/mean SPP 16/16.00 · 0.233s total (CPU + GPU + readback; not GPU timestamp)\n",
+        "stderr": "Scene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · 材质球 · Metallic / roughness · 256×256 · 16 SPP\n1/16 SPP · 0.05s\n16/16 SPP · 0.22s\n"
+      },
+      "png_same_as_rt2f": true,
+      "beauty_same_as_rt2f": true,
+      "files": [
+        {
+          "name": "materials-baseline.png",
+          "sha256": "15c454d87fa71409dc5ccba1724d54cd3e91da5c487695abb6f898c7b46b9ff4",
+          "replay_identical": true
+        },
+        {
+          "name": "materials-baseline-linear/beauty-rgba.npy",
+          "sha256": "4067d10bba20d497c639bfd55ce44db64eb7924db9325b5b26afa2826e22376a",
+          "replay_identical": true,
+          "unchanged_from_rt2f": true
+        },
+        {
+          "name": "materials-baseline-linear/albedo-rgb.npy",
+          "sha256": "333c827fd74fc4e93850d0ada6a7175c7f29b0fafaef864b1c7222e1b7bb7af2",
+          "replay_identical": true,
+          "unchanged_from_rt2f": false
+        },
+        {
+          "name": "materials-baseline-linear/normal-rgb.npy",
+          "sha256": "831d584831c8e66d520a809c0db0da24e15356dd49e02bd17e0ffaf46f425acc",
+          "replay_identical": true,
+          "unchanged_from_rt2f": false
+        }
+      ]
+    },
+    {
+      "case": "rover-baseline",
+      "direct": {
+        "command": [
+          "/private/tmp/cell-raytrace-rt3a-after-headless",
+          "--size",
+          "256",
+          "--spp",
+          "16",
+          "--denoise",
+          "false",
+          "--timeout",
+          "90",
+          "--glb",
+          "arena/raytrace/target/asset-cache/nasa-cli.glb",
+          "--hdr",
+          "/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr",
+          "--seed",
+          "13",
+          "--background",
+          "white",
+          "--lighting",
+          "light-box",
+          "--stage",
+          "none",
+          "--out",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline.png",
+          "--capture-npy",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline-linear",
+          "--write-recipe",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline.json"
+        ],
+        "exit_code": 0,
+        "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline.png · min/mean SPP 16/16.00 · 1.161s total (CPU + GPU + readback; not GPU timestamp)\n",
+        "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG, 0 resized, 4653568 texels; material slots retain sRGB/base-color and linear/data semantics.\nScene: Preview policy: max edge 512; material alpha modes and PBR factors are unchanged.\nScene: Prepared 199307 triangles, 29 materials, 30676580 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: 临时环境：/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr；1024×512 线性 HDR/EXR，源文件只读。\nScene: Filtered 62 strictly zero-area triangles (repeated/collinear positions); finite nonzero triangles are retained. Source geometry is unchanged.\nScene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · Scene · 256×256 · 16 SPP\n1/16 SPP · 0.86s\n16/16 SPP · 1.13s\n"
+      },
+      "replay": {
+        "command": [
+          "/private/tmp/cell-raytrace-rt3a-after-headless",
+          "--recipe",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline.json",
+          "--out",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline-replay.png",
+          "--capture-npy",
+          "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline-linear-replay",
+          "--timeout",
+          "90"
+        ],
+        "exit_code": 0,
+        "stdout": "Saved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3a-guides-disabled/rover-baseline-replay.png · min/mean SPP 16/16.00 · 1.079s total (CPU + GPU + readback; not GPU timestamp)\n",
+        "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG, 0 resized, 4653568 texels; material slots retain sRGB/base-color and linear/data semantics.\nScene: Preview policy: max edge 512; material alpha modes and PBR factors are unchanged.\nScene: Prepared 199307 triangles, 29 materials, 30676580 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: 临时环境：/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr；1024×512 线性 HDR/EXR，源文件只读。\nScene: Filtered 62 strictly zero-area triangles (repeated/collinear positions); finite nonzero triangles are retained. Source geometry is unchanged.\nScene: Texture filtering uses explicit LOD0; no automatic mip selection.\nApple M4 / Metal · Scene · 256×256 · 16 SPP\n1/16 SPP · 0.77s\n16/16 SPP · 1.06s\n"
+      },
+      "png_same_as_rt2f": true,
+      "beauty_same_as_rt2f": true,
+      "files": [
+        {
+          "name": "rover-baseline.png",
+          "sha256": "9c24a5f4f660cedd23dd0246fcf1ff6ba70140f82690ed74e582d532e2b079a2",
+          "replay_identical": true
+        },
+        {
+          "name": "rover-baseline-linear/beauty-rgba.npy",
+          "sha256": "00c59ad8a3a180426df93567e80d13c1cae95a4055f056b8aa959e6b394d637e",
+          "replay_identical": true,
+          "unchanged_from_rt2f": true
+        },
+        {
+          "name": "rover-baseline-linear/albedo-rgb.npy",
+          "sha256": "de55a5392eca731eff1ae141f6ad9936662ea35c99442fa3ac7a939debd0b3fd",
+          "replay_identical": true,
+          "unchanged_from_rt2f": false
+        },
+        {
+          "name": "rover-baseline-linear/normal-rgb.npy",
+          "sha256": "0d4520cac42d497bd6c8b49575d6560b74b6c5f95076f9b5d50824ef1639f231",
+          "replay_identical": true,
+          "unchanged_from_rt2f": false
+        }
+      ]
+    }
+  ]
+}

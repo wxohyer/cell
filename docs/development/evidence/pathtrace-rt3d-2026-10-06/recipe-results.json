@@ -1,0 +1,292 @@
+{
+  "source_before_sha256": "f462ee0d7411f022ea37ca836275bb335bd22cd13971eb1c6d3e7d97551c5297",
+  "source_after_sha256": "f462ee0d7411f022ea37ca836275bb335bd22cd13971eb1c6d3e7d97551c5297",
+  "runs": [
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--glb",
+        "/private/tmp/cell-raytrace-rt3d-source-camera.glb",
+        "--texture-edge",
+        "512",
+        "--source-scene",
+        "0",
+        "--camera",
+        "1",
+        "--lighting",
+        "light-box",
+        "--background",
+        "transparent",
+        "--stage",
+        "none",
+        "--size",
+        "128",
+        "--spp",
+        "16",
+        "--seed",
+        "41",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/first.png",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/recipe.json",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/raw"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.20696425437927246,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/recipe.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/first.png · min/mean SPP 16/16.00 · 0.199s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 3 usage-correct resized variants, 3 role variants; 2047 full-mip texels.\nScene: Preview policy: max edge 512; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 1536; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 2524 GLB bytes.\nScene: Local preview prepared in 0.10s; source unchanged; log: /Volumes/App/worktrees/ca75/Cell/arena/raytrace/target/asset-cache/5fc95aaa98c1c05f28e3e5facd16cbb9fe155de041a51b9d44cdfb22abf0cc99-37620-0.log\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.15s\n16/16 SPP · 0.19s\n"
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/recipe.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/replayed.png",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/replayed-raw",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/reexport.json"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.09962081909179688,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/reexport.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/512/replayed.png · min/mean SPP 16/16.00 · 0.091s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 3 usage-correct resized variants, 3 role variants; 2047 full-mip texels.\nScene: Preview policy: max edge 512; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 1536; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 2524 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.04s\n16/16 SPP · 0.08s\n",
+      "png_equal": true,
+      "canonical_recipe_equal": true,
+      "raw_equal": {
+        "beauty-rgba.npy": true,
+        "normal-rgb.npy": true,
+        "albedo-rgb.npy": true
+      },
+      "quality": 512
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--glb",
+        "/private/tmp/cell-raytrace-rt3d-source-camera.glb",
+        "--texture-edge",
+        "1024",
+        "--source-scene",
+        "0",
+        "--camera",
+        "1",
+        "--lighting",
+        "light-box",
+        "--background",
+        "transparent",
+        "--stage",
+        "none",
+        "--size",
+        "128",
+        "--spp",
+        "16",
+        "--seed",
+        "41",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/first.png",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/recipe.json",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/raw"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.19188404083251953,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/recipe.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/first.png · min/mean SPP 16/16.00 · 0.184s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 3 usage-correct resized variants, 3 role variants; 10239 full-mip texels.\nScene: Preview policy: max edge 1024; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 9216; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 8064 GLB bytes.\nScene: Local preview prepared in 0.10s; source unchanged; log: /Volumes/App/worktrees/ca75/Cell/arena/raytrace/target/asset-cache/48f0e624f4e173ab408c794e803f6f03dbc19608f209c6c74c43ce1197c4289f-37623-0.log\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.15s\n16/16 SPP · 0.18s\n"
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/recipe.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/replayed.png",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/replayed-raw",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/reexport.json"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.0969851016998291,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/reexport.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/1024/replayed.png · min/mean SPP 16/16.00 · 0.089s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 3 usage-correct resized variants, 3 role variants; 10239 full-mip texels.\nScene: Preview policy: max edge 1024; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 9216; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 8064 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.05s\n16/16 SPP · 0.08s\n",
+      "png_equal": true,
+      "canonical_recipe_equal": true,
+      "raw_equal": {
+        "beauty-rgba.npy": true,
+        "normal-rgb.npy": true,
+        "albedo-rgb.npy": true
+      },
+      "quality": 1024
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--glb",
+        "/private/tmp/cell-raytrace-rt3d-source-camera.glb",
+        "--texture-edge",
+        "2048",
+        "--source-scene",
+        "0",
+        "--camera",
+        "1",
+        "--lighting",
+        "light-box",
+        "--background",
+        "transparent",
+        "--stage",
+        "none",
+        "--size",
+        "128",
+        "--spp",
+        "16",
+        "--seed",
+        "41",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/first.png",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/recipe.json",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/raw"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.1995699405670166,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/recipe.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/first.png · min/mean SPP 16/16.00 · 0.192s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 0 usage-correct resized variants, 3 role variants; 13835 full-mip texels.\nScene: Preview policy: max edge 2048; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 12300; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 2820 GLB bytes.\nScene: Local preview prepared in 0.10s; source unchanged; log: /Volumes/App/worktrees/ca75/Cell/arena/raytrace/target/asset-cache/1d5a97e394bec822c371cd1b03c193aefd3821136e28d5a27857c8eb876f4825-37626-0.log\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.14s\n16/16 SPP · 0.18s\n"
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/recipe.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/replayed.png",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/replayed-raw",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/reexport.json"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.09853672981262207,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/reexport.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/2048/replayed.png · min/mean SPP 16/16.00 · 0.091s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 0 usage-correct resized variants, 3 role variants; 13835 full-mip texels.\nScene: Preview policy: max edge 2048; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 12300; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 2820 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.04s\n16/16 SPP · 0.08s\n",
+      "png_equal": true,
+      "canonical_recipe_equal": true,
+      "raw_equal": {
+        "beauty-rgba.npy": true,
+        "normal-rgb.npy": true,
+        "albedo-rgb.npy": true
+      },
+      "quality": 2048
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--glb",
+        "/private/tmp/cell-raytrace-rt3d-source-camera.glb",
+        "--texture-edge",
+        "0",
+        "--source-scene",
+        "0",
+        "--camera",
+        "1",
+        "--lighting",
+        "light-box",
+        "--background",
+        "transparent",
+        "--stage",
+        "none",
+        "--size",
+        "128",
+        "--spp",
+        "16",
+        "--seed",
+        "41",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/first.png",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/recipe.json",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/raw"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.18331503868103027,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/recipe.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/first.png · min/mean SPP 16/16.00 · 0.176s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 0 usage-correct resized variants, 3 role variants; 13835 full-mip texels.\nScene: Preview policy: max edge original; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 12300; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 2820 GLB bytes.\nScene: Local preview prepared in 0.10s; source unchanged; log: /Volumes/App/worktrees/ca75/Cell/arena/raytrace/target/asset-cache/6d5b78e2f8400c07d604d7a618847f2863ad135d3529313e4de4369e98dd0ed4-37629-0.log\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.14s\n16/16 SPP · 0.17s\n"
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/recipe.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/replayed.png",
+        "--capture-npy",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/replayed-raw",
+        "--write-recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/reexport.json"
+      ],
+      "exit_code": 0,
+      "elapsed_s": 0.09957504272460938,
+      "stdout": "Snapshot written /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/reexport.json\nSaved /private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/0/replayed.png · min/mean SPP 16/16.00 · 0.091s total (CPU + GPU + readback; not GPU timestamp)\n",
+      "stderr": "Scene: Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.\nScene: Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.\nScene: Static self-contained source: no animation, skinning, glass or MatCap conversion.\nScene: static_profile_conversion: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: static_profile_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: camera: Camera data is retained in the source; this Model profile contains static geometry only.\nScene: contained_object_conversion: One or more selected objects require the explicit conversions described in their individual outcomes.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: source_snapshot: Original bytes are retained for source inspection and repeat conversion.\nScene: identity_sidecar: Opaque source identities are retained with the exact package snapshot.\nScene: Textures: 0 WebP→PNG variants, 0 usage-correct resized variants, 3 role variants; 13835 full-mip texels.\nScene: Preview policy: max edge original; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 12300; full-mip admission still includes the actual HDR.\nScene: Prepared 1 triangles, 1 materials, 2820 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: 临时舞台：无舞台；灯组：柔光箱。环境和材质自发光保留；原始模型与资源文件未改变。\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal · Imported Prefab · 128×128 · 16 SPP\n1/16 SPP · 0.05s\n16/16 SPP · 0.08s\n",
+      "png_equal": true,
+      "canonical_recipe_equal": true,
+      "raw_equal": {
+        "beauty-rgba.npy": true,
+        "normal-rgb.npy": true,
+        "albedo-rgb.npy": true
+      },
+      "quality": 0
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--recipe",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3c-recipe/recipe.json",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/old-rejected.png"
+      ],
+      "exit_code": 1,
+      "elapsed_s": 0.005632877349853516,
+      "stdout": "",
+      "stderr": "Error: unsupported snapshot GLB preparation profile\n",
+      "no_png": true
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--glb",
+        "/private/tmp/cell-raytrace-rt3d-source-camera.glb",
+        "--texture-edge",
+        "768",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/invalid-768.png"
+      ],
+      "exit_code": 1,
+      "elapsed_s": 0.004002094268798828,
+      "stdout": "",
+      "stderr": "Error: texture edge must be 512, 1024, 2048 or 0 (original)\n",
+      "no_png": true
+    },
+    {
+      "command": [
+        "/private/tmp/cell-raytrace-rt2e-check-target/debug/headless",
+        "--glb",
+        "/private/tmp/cell-raytrace-rt3d-source-camera.glb",
+        "--texture-edge",
+        "4096",
+        "--out",
+        "/private/tmp/cell-raytrace-ca75-captures-20261006/rt3d-quality-camera-final/invalid-4096.png"
+      ],
+      "exit_code": 1,
+      "elapsed_s": 0.0038368701934814453,
+      "stdout": "",
+      "stderr": "Error: texture edge must be 512, 1024, 2048 or 0 (original)\n",
+      "no_png": true
+    }
+  ]
+}

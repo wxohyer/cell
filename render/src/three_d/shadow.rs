@@ -203,7 +203,7 @@ fn unit(a: [f64; 3]) -> Option<[f64; 3]> {
 }
 pub(super) fn prepare(
     renderer: &StaticSceneRenderer,
-    lights: &[cell_3d::projection::ProjectedLight],
+    lights: super::preview_lighting::LightSlice<'_>,
     camera: StaticCamera,
     settings: DirectionalShadowSettings,
     mode: ShadingMode,
@@ -233,10 +233,13 @@ pub(super) fn prepare(
             })
             .collect();
         candidates.sort_by(|a, b| {
-            let score = |l: &cell_3d::projection::ProjectedLight| {
+            let score = |l: &super::preview_lighting::LightRef<'_>| {
                 dot(l.light.color(), [0.2126, 0.7152, 0.0722]) * l.light.intensity()
             };
-            score(b.1).total_cmp(&score(a.1)).then(a.1.id.cmp(&b.1.id))
+            score(&b.1)
+                .total_cmp(&score(&a.1))
+                .then(a.1.id.cmp(&b.1.id))
+                .then(a.0.cmp(&b.0))
         });
         let (index, light) = candidates
             .first()

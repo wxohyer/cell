@@ -1,0 +1,14 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0282]: type annotations needed for `Result<_, String>`
+   --> render/tests/pathtrace_image.rs:164:86
+    |
+164 |             .tone_mapped_rgba8_profile_admitted(0., RecipeDisplayProfile::default(), |_| panic!(
+    |                                                                                      ^^^
+    |
+help: try giving this closure an explicit return type
+    |
+164 |             .tone_mapped_rgba8_profile_admitted(0., RecipeDisplayProfile::default(), |_| -> Result<G, _> panic!(
+    |                                                                                          +++++++++++++++
+
+For more information about this error, try `rustc --explain E0282`.
+error: could not compile `render` (test "pathtrace_image") due to 1 previous error

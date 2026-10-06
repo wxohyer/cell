@@ -541,3 +541,19 @@ receiver保持直接白Lambert。129²系数追加在HDR后，266,256字节进�
 覆盖面积接近，存在约半像素偏移及明显亮度差；显示变换和降噪模式仍不同，不能用PNG解释成
 BSDF能量偏差、画质评分或性能倍率。电动车保持clearcoat／transmission，实际预算拒绝未出图。
 RT3其它子项和RT4–RT9继续，不能把外部DropMesh运行等同Cell Web或正式Scene验收。
+
+## RT3f 第二十三段：功率估计与光源选择
+
+基线`781b4dca`。按解析灯单位、发光纹理的有界16点估计、包围球HDR proxy准备proposal；
+每灯5%均匀混合、有效HDR与声明灯各2%类别支持，GPU sample／命中使用同一实际CDF PDF。
+f64共同归一化后上传比例，Parameters240字节、仍Compact4；预算上限未提高。
+HDR乘积与旋转和溢出第一次上传前拒绝；旧算法配方明确拒绝。
+
+[分层证据](evidence/pathtrace-rt3f-2026-10-06/README.md)：4项CPU、25组真实Metal采样PDF、Job16、
+Arena79和显式Native5通过；Native／feature-off／wasm与文档／格式／依赖分别记录。
+100次128²前后出图：Rover16／64／256SPP跨seed方差-60%／-40%／-15%，guides逐字节一致；
+256SPP相对自身有限参照MSE+1.8%，不宣称所有误差改善。Cornell与共用DropMesh材质球完全保持。
+当前共用配方PNG／HDR／guides重放逐字节相同，旧配方无输出拒绝。
+
+独立QA应用已启动但实际GUI读取超时；调用栈定位主线程资源目录扫描等待，未进入GPU初始化。
+Native点击验收仍未关闭，后续修复启动扫描；RT3固定维度／低差异／输出与RT4–RT9继续。

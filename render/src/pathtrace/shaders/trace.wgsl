@@ -13,7 +13,7 @@ struct Parameters {
     origin:vec4<f32>, right:vec4<f32>, up:vec4<f32>, forward:vec4<f32>,
     image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,
     environment:vec4<f32>, state:vec4<u32>, record_offsets:vec4<u32>,
-    grounded_dome:vec4<f32>, grounded_center:vec4<f32>, catcher:vec4<f32>,
+    grounded_dome:vec4<f32>, grounded_center:vec4<f32>, catcher:vec4<f32>, light_power:vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> p:Parameters;
 @group(0) @binding(1) var<storage,read> triangles:array<Triangle>;
@@ -373,7 +373,10 @@ fn environment_probability()->f32 {
     // With no lights keep a valid environment-only distribution, even in a dark scene.
     if p.misc.z==0u {return 1.0;}
     if p.environment.z<=0.0 {return 0.0;}
-    return 0.5;
+    // Jointly normalized CPU powers; division avoids overflowing a runtime product.
+    // Zero estimated emission is not a black proof, so declared lights retain support.
+    let competitor=p.light_power.y/max(p.light_power.z,1e-30);
+    return clamp(p.light_power.x/max(p.light_power.x+competitor,1e-30),0.02,0.98);
 }
 fn sample_environment(rng:ptr<function,u32>)->LightSample {
     let value=random(rng);var lo=0u;var hi=p.env.y*p.env.z;

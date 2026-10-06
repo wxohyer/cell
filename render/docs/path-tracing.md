@@ -65,6 +65,24 @@ GGX 仍用未相关的 Smith `G1(wo)G1(wi)`。以单位 Fresnel 的方向反照�
 数学参考：[Turquin 的多散射讨论](https://blog.selfshadow.com/publications/turquin/ms_comp_final.pdf)、
 [PBRT 微表面与光滑极限](https://www.pbr-book.org/4ed/Reflection_Models/Roughness_Using_Microfacet_Theory)。
 
+## 光源选择估计
+
+CPU 只准备 proposal，不改变 GPU 辐射评估：point 为 `4πI`，spot 按当前平方 cone 衰减
+积分，矩形／发光面为 `π × area × mean radiance`（双面再乘 2）。环境与方向灯分别使用
+HDR 立体角积分／irradiance 乘场景包围球的投影面积；这是一种旋转无关的选择启发式。
+带 range 的灯仍用未截断功率估计，不将该估计解释成场景中实际收到的光。
+
+每个发光三角形使用固定 4×4 面积分层估计，读取已解码 linear RGB、UV0–3、变换、wrap
+和 LOD0 min-filter；Mask／Blend 仅将 base／纹理／顶点 alpha 纳入功率估计。
+完整几何面积的 GPU PDF 不乘 coverage。有限估计可能漏掉小亮点，因此每灯保留 5% 均匀混合，
+全零估计则全均匀；CDF 以实际存储的 f32 差值作为 selection PDF。解析灯前缀和发光面顺序不变。
+
+HDR 与灯的功率在 f64 中共同归一化，只上传两个比例；运行时环境倍率调整两类选择概率，
+同时在有效环境和已声明灯之间保留各 2% 支持。黑 HDR／关闭环境的概率为 0，无灯时为 1。
+NEE、续射的环境和发光命中使用同一个类别概率。有效 HDR 乘积和旋转和溢出在上传前拒绝。
+Parameters 现在为 15 个 vec4（240 字节），仍使用四个 storage binding；没有增加纹理或整图数组。
+功率临时数组复用既有 `lights × f64` 布局预算；Prepared／Renderer 档案随算法更新。
+
 ## OIDN、档案与工作准入
 
 Native 可选 `pathtrace-denoise-oidn` 开启 OidnBackend／线程内 OidnWorker。Host 显式给出库路径，

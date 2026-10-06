@@ -106,6 +106,46 @@ fn until(job: &mut RenderJob, admission: &GpuWorkClient, done: impl Fn(&RenderJo
 }
 
 #[test]
+fn environment_combination_overflow_is_rejected_before_uniform_upload() {
+    let domain = domain();
+    for rotation in [false, true] {
+        let mut input = scene_input();
+        if rotation {
+            input.environment.rotation = f32::MAX;
+        } else {
+            input.environment.intensity = 1e6;
+            input.environment.pixels = vec![[1e12; 3]];
+        }
+        let prepared = Arc::new(prepare::prepare(&input).unwrap());
+        let camera = prepared.default_camera();
+        let mut job = RenderJob::new(domain.clone(), prepared, camera, 16, 16, 1).unwrap();
+        if rotation {
+            job.settings.environment_rotation = f32::MAX;
+        } else {
+            job.settings.environment_intensity = f32::MAX;
+        }
+        let mut encoder = domain.device().create_command_encoder(&Default::default());
+        let mut pins = domain.new_frame().unwrap();
+        let mut budget = FrameResourceBudget::default();
+        let error = match job.encode_next(&mut encoder, &mut pins, &mut budget) {
+            Err(error) => error,
+            Ok(_) => panic!("overflow was accepted"),
+        };
+        assert!(
+            error.contains(if rotation {
+                "rotation sum is non-finite"
+            } else {
+                "overflows effective HDR radiance"
+            }),
+            "{error}"
+        );
+        assert_eq!(job.completed_spp(), 0);
+        assert!(!job.pending());
+        assert!(job.tracer.presented_view().is_none());
+    }
+}
+
+#[test]
 fn rough_white_furnace_uploads_real_nonzero_energy_table_offsets() {
     use cell_3d::asset::{DecodedTextureMip, FilterMode, Sampler, TextureTransform, WrapMode};
     let domain = domain();

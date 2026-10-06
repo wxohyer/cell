@@ -1,0 +1,11 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 5.51s
+     Running unittests src/lib.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/render-2a84a48784509a9c)
+
+running 3 tests
+test pathtrace::prepare::lights::tests::analytic_power_units_and_black_hdr_keep_real_power_distinct_from_cdf ... ok
+test pathtrace::prepare::lights::tests::emitter_estimate_follows_uv_alpha_and_preserves_missed_support ... ok
+test pathtrace::prepare::lights::tests::extreme_power_and_max_count_have_finite_strictly_positive_stored_masses ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 165 filtered out; finished in 0.02s
+

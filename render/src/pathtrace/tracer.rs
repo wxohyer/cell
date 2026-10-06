@@ -519,6 +519,7 @@ struct TraceUniform {
     grounded_dome: [f32; 4],
     grounded_center: [f32; 4],
     catcher: [f32; 4],
+    light_power: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -1443,6 +1444,16 @@ impl PathTracer {
         settings: TraceSettings,
         tile: TraceTile,
     ) -> Result<bool, String> {
+        let effective_environment = self.scene.env_intensity * settings.environment_intensity;
+        if !effective_environment.is_finite()
+            || !(self.scene.env_radiance_max * effective_environment).is_finite()
+        {
+            return Err("Environment multiplier overflows effective HDR radiance".into());
+        }
+        let rot = self.scene.env_rotation + settings.environment_rotation;
+        if !rot.is_finite() {
+            return Err("Environment rotation sum is non-finite".into());
+        }
         self.pin(pins)?;
         if !self.advance_upload(encoder, pins, budget)? {
             return Ok(false);
@@ -1496,7 +1507,6 @@ impl PathTracer {
         let forward = camera_frame.forward;
         let right = camera_frame.right;
         let up = camera_frame.up;
-        let rot = self.scene.env_rotation + settings.environment_rotation;
         let extent = self
             .scene
             .bounds_max
@@ -1536,7 +1546,7 @@ impl PathTracer {
             environment: [
                 rot.cos(),
                 rot.sin(),
-                self.scene.env_intensity * settings.environment_intensity,
+                effective_environment,
                 // Scene-relative floor; a fixed metre epsilon would erase valid tiny scenes.
                 (extent * 1e-6).max(1e-20),
             ],
@@ -1551,6 +1561,12 @@ impl PathTracer {
                 settings.background_mode,
             ],
             record_offsets: self.scene.record_offsets,
+            light_power: [
+                self.scene.light_power[0],
+                self.scene.light_power[1],
+                settings.environment_intensity,
+                0.,
+            ],
             catcher: settings
                 .shadow_catcher
                 .map_or([0.; 4], |v| [v.ground_height, 1., 0., 0.]),

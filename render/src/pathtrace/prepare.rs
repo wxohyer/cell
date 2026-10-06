@@ -4,9 +4,10 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
-pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-energy-input-v1";
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+mod lights;
 mod memory;
 mod textures;
 pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
@@ -99,6 +100,9 @@ pub struct PreparedScene {
     pub(super) env_height: u32,
     pub(super) env_intensity: f32,
     pub(super) env_rotation: f32,
+    pub(super) env_radiance_max: f32,
+    /// Jointly normalized environment and light proposal power, not absolute f32 power.
+    pub(super) light_power: [f32; 2],
     pub(super) origin: [f64; 3],
     pub(super) default_camera: TraceCamera,
     pub(super) bounds_min: [f32; 3],
@@ -146,8 +150,9 @@ impl PreparedScene {
         ]) {
             hash.update(value.to_le_bytes());
         }
-        for value in [self.env_intensity, self.env_rotation]
+        for value in [self.env_intensity, self.env_rotation, self.env_radiance_max]
             .into_iter()
+            .chain(self.light_power)
             .chain(self.bounds_min)
             .chain(self.bounds_max)
         {
@@ -263,6 +268,8 @@ pub fn prepare_with_cancel(
         env_height: 0,
         env_intensity: scene.environment.intensity,
         env_rotation: scene.environment.rotation,
+        env_radiance_max: 0.,
+        light_power: [0.; 2],
         origin: [0.; 3],
         default_camera: camera,
         bounds_min: [0.; 3],
@@ -633,31 +640,8 @@ pub fn prepare_with_cancel(
     if out.lights.len() > MAX_LIGHTS {
         return Err("light budget exceeded".into());
     }
-    let mut light_weights = memory::reserved(out.lights.len())?;
-    light_weights.extend(out.lights.iter().map(|l| {
-        let luminance = l.emission[0] as f64 * 0.2126
-            + l.emission[1] as f64 * 0.7152
-            + l.emission[2] as f64 * 0.0722;
-        // Give every declared emitter positive selection probability, even if a dark factor is
-        // later modulated by textures; triangle radiance is evaluated at the sampled UV on GPU.
-        (luminance
-            * if l.meta[0] >= 3 {
-                l.emission[3] as f64
-            } else {
-                1.
-            })
-        .max(1e-12)
-    }));
-    // A uniform floor keeps each delta light selectable in an f32 CDF even when radiance
-    // spans many orders of magnitude. The shader uses actual CDF differences as its PDF.
-    let weight_sum: f64 = light_weights.iter().sum();
-    let mut cdf = 0.0;
-    let count = out.lights.len();
-    for (i, light) in out.lights.iter_mut().enumerate() {
-        cdf += 0.95 * light_weights[i] / weight_sum + 0.05 / count as f64;
-        light.meta[3] = (if i + 1 == count { 1.0f32 } else { cdf as f32 }).to_bits();
-    }
-    pack_environment(&scene.environment, &mut out, &check)?;
+    let env_power = pack_environment(&scene.environment, &mut out, &check)?;
+    lights::assign(&mut out, env_power, &check)?;
     check()?;
     out.texels
         .extend_from_slice(&super::bsdf_energy_data::ENERGY_TABLE);
@@ -789,7 +773,7 @@ fn pack_environment(
     env: &TraceEnvironment,
     out: &mut PreparedScene,
     check: &dyn Fn() -> TraceResult<()>,
-) -> TraceResult<()> {
+) -> TraceResult<f64> {
     let n = (env.width as usize)
         .checked_mul(env.height as usize)
         .ok_or("environment overflow")?;
@@ -819,9 +803,11 @@ fn pack_environment(
             * std::f64::consts::TAU
             / env.width as f64;
         let w = (p[0] as f64 * 0.2126 + p[1] as f64 * 0.7152 + p[2] as f64 * 0.0722) * omega;
+        out.env_radiance_max = out.env_radiance_max.max(p[0]).max(p[1]).max(p[2]);
         weights.push(w);
         total += w;
     }
+    let real_power = total;
     if total == 0. {
         // A valid black HDR has no light energy. Keep a well-formed fallback CDF, but
         // disable its effective intensity so direct-light sampling does not waste
@@ -843,7 +829,7 @@ fn pack_environment(
         out.texels
             .push([p[0], p[1], p[2], if i + 1 == n { 1. } else { cdf as f32 }]);
     }
-    Ok(())
+    Ok(real_power)
 }
 fn pack_light(light: &TraceLight, origin: [f64; 3]) -> TraceResult<GpuLight> {
     let position = |p: [f32; 3]| std::array::from_fn(|i| (p[i] as f64 - origin[i]) as f32);

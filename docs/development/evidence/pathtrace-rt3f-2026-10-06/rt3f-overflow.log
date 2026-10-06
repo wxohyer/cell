@@ -1,0 +1,19 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 18.48s
+     Running tests/pathtrace_job.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_job-b3cf384ef67d0c8c)
+
+running 1 test
+
+thread 'environment_product_overflow_is_rejected_before_uniform_upload' (151967) panicked at render/tests/pathtrace_job.rs:123:18:
+overflow was accepted
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test environment_product_overflow_is_rejected_before_uniform_upload ... FAILED
+
+failures:
+
+failures:
+    environment_product_overflow_is_rejected_before_uniform_upload
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.22s
+
+error: test failed, to rerun pass `-p render --test pathtrace_job`

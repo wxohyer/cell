@@ -194,6 +194,10 @@ TraceSettings的grounded_background仅参与相机primary miss，不参与NEE和
 对每个接收样本，以现有完整灯光分布取一条直接光射线，权重
 `W = luminance(L) * max(direction.y, 0) / (PI * pdf)`，MIS=1（没有 BSDF 配对）。
 累积无遮挡 `U`、被阻挡 `D` 和接收覆盖率 `C`，输出 means `U/N,D/N,C/N`。
+U/D 是单位反照率 Lambert 出射辐亮度的 Rec.709 加权标量 `Y(E)/π`，不是照度或lux；
+按全部 primary 样本平均，未除接收覆盖率。旧 QA metadata 的 irradiance 名称已在 schema v2
+更正，NPY数值与布局不变。绝对响应、显示和像素中心校准见
+[RT3k](../../docs/development/evidence/pathtrace-rt3k-2026-10-06/README.md)。
 `A_s=(C/N)*clamp(D/U,0,1)`；U=0时阴影alpha=0。有限样本的比值有偏，但随样本数一致收敛；
 这不是无偏反射／间接光 AOV。非法位置／PDF／权重计入既有 invalid counter，禁止静默
 当成无光导出。CPU 读回、OIDN、上传与NPY均验证统计及 `C/N <= 1-A_object`。

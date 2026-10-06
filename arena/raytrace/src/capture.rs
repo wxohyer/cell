@@ -186,7 +186,7 @@ fn capture_with_metadata(
     };
     let metadata = json!({
         "schema_id": METADATA_SCHEMA,
-        "schema_version": 1,
+        "schema_version": 2,
         "complete": true,
         "working_rgb": "linear-srgb-assumed-no-icc-adaptation",
         "image": {
@@ -212,7 +212,10 @@ fn capture_with_metadata(
         },
         "shadow_receiver": {
             "present": image.shadow_catcher.is_some(),
-            "channels": ["unoccluded_irradiance_mean", "blocked_irradiance_mean", "receiver_coverage_mean"],
+            "channels": ["unoccluded_lambert_luma_mean", "blocked_lambert_luma_mean", "receiver_coverage_mean"],
+            "quantity": "U and D are Rec.709 weighted scalars of unit-albedo Lambert outgoing radiance, Y(E)/pi; not irradiance or lux",
+            "rgb_weights": [0.2126, 0.7152, 0.0722],
+            "normalization": "U, D and C are divided by all primary samples N, including non-receiver samples; U and D are not divided by receiver coverage",
             "processing": "raw means retained unchanged by OIDN; separate from camera alpha"
         },
         "requested_display": {
@@ -548,7 +551,7 @@ mod tests {
         let metadata: Value =
             serde_json::from_reader(File::open(path.join("metadata.json")).unwrap()).unwrap();
         assert_eq!(metadata["schema_id"], METADATA_SCHEMA);
-        assert_eq!(metadata["schema_version"], 1);
+        assert_eq!(metadata["schema_version"], 2);
         assert_eq!(metadata["complete"], true);
         assert_eq!(
             metadata["working_rgb"],
@@ -755,15 +758,62 @@ mod tests {
         let mut frame = image();
         frame.pixels[0][3] = 0.25;
         frame.shadow_catcher = Some(vec![[2., 1., 0.75]]);
-        capture_snapshot(&path, &frame).unwrap();
+        let mut snapshot = recipe((1, 1), RecipeDenoise::Off);
+        snapshot.parameters.stage = cell_3d::render_recipe::RecipeStage::None;
+        snapshot.parameters.trace.shadow_catcher =
+            Some(cell_3d::render_recipe::ShadowCatcher { ground_height: 0. });
+        capture_snapshot_with_metadata(&path, &frame, &snapshot, CaptureKind::Raw).unwrap();
+        let metadata_bytes = std::fs::read(path.join("metadata.json")).unwrap();
+        assert!(metadata_bytes.len() <= MAX_METADATA_BYTES);
+        let metadata: Value = serde_json::from_slice(&metadata_bytes).unwrap();
+        assert_eq!(metadata["schema_id"], "cell.render_numeric_capture");
+        assert_eq!(metadata["schema_version"], 2);
+        assert_eq!(
+            metadata["shadow_receiver"],
+            json!({
+                "present": true,
+                "channels": [
+                    "unoccluded_lambert_luma_mean",
+                    "blocked_lambert_luma_mean",
+                    "receiver_coverage_mean"
+                ],
+                "quantity": "U and D are Rec.709 weighted scalars of unit-albedo Lambert outgoing radiance, Y(E)/pi; not irradiance or lux",
+                "rgb_weights": [0.2126, 0.7152, 0.0722],
+                "normalization": "U, D and C are divided by all primary samples N, including non-receiver samples; U and D are not divided by receiver coverage",
+                "processing": "raw means retained unchanged by OIDN; separate from camera alpha"
+            })
+        );
         let bytes = std::fs::read(path.join("shadow-catcher-udc.npy")).unwrap();
+        assert_eq!(&bytes[..8], b"\x93NUMPY\x01\x00");
         let n = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
         let header = std::str::from_utf8(&bytes[10..10 + n]).unwrap();
+        assert!(header.contains("'descr': '<f4'"));
         assert!(header.contains("'shape': (1, 1, 3)"));
-        assert_eq!(&bytes[10 + n..14 + n], &2f32.to_le_bytes());
+        // Metadata v2 corrects the units only. These are still the original
+        // U/N, D/N, C/N bytes: no multiplication by pi or division by C/N.
+        let expected: Vec<u8> = [2f32, 1., 0.75]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        assert_eq!(&bytes[10 + n..], expected);
+        let record = metadata["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["path"] == "shadow-catcher-udc.npy")
+            .unwrap();
+        assert_eq!(record["dtype"], "<f4");
+        assert_eq!(record["shape"], json!([1, 1, 3]));
+        assert_eq!(record["bytes"], bytes.len() as u64);
+        assert_eq!(
+            record["sha256"].as_str().unwrap(),
+            hash_file(&path.join("shadow-catcher-udc.npy")).unwrap().1
+        );
         std::fs::remove_dir_all(&path).unwrap();
         frame.shadow_catcher.as_mut().unwrap()[0][1] = 3.;
-        assert!(capture_snapshot(&path, &frame).is_err());
+        assert!(
+            capture_snapshot_with_metadata(&path, &frame, &snapshot, CaptureKind::Raw).is_err()
+        );
         assert!(!path.exists());
     }
     #[test]

@@ -1,0 +1,9 @@
+{
+  "oidn_png_versus_m26": {
+    "changed_pixels": 3,
+    "max_abs_code_value": 1,
+    "alpha_identical": true
+  },
+  "receiver_strict_png_recipe_all_npy_equal": true,
+  "latest_binary_sha256": "d072192c212250234f935aa5d98d618855d983ece163a43425414697ad3eca1e"
+}

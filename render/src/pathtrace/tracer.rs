@@ -74,7 +74,9 @@ pub struct TraceImage {
     /// Actual beauty primary-sample box means, including zero for background.
     /// Albedo is linear [0,1]; shading normals are signed and NOT renormalized.
     pub albedo: Option<Vec<[f32; 3]>>,
-    /// Means [unoccluded irradiance, blocked irradiance, receiver coverage].
+    /// Means [unoccluded Lambert radiance luma, blocked Lambert radiance luma,
+    /// receiver coverage]. U/D are Rec.709-weighted unit-albedo responses Y(E)/PI,
+    /// averaged over all primary samples without dividing by receiver coverage.
     /// The ratio of the first two is a consistent finite-sample ratio estimator.
     pub shadow_catcher: Option<Vec<[f32; 3]>>,
     pub normals: Option<Vec<[f32; 3]>>,
@@ -282,7 +284,7 @@ pub fn validate_catcher_mean(c: [f32; 3], object_coverage: f32) -> Result<(), &'
         || !(0. ..=1.000001).contains(&object_coverage)
         || c[2] > (1. - object_coverage).max(0.) + 1e-6
     {
-        return Err("invalid shadow receiver irradiance or coverage");
+        return Err("invalid shadow receiver Lambert radiance luma or coverage");
     }
     Ok(())
 }

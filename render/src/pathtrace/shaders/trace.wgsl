@@ -560,7 +560,8 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
     }
     return PathSample(vec4<f32>(radiance,1.0),albedo,normal);
 }
-// A directly illuminated neutral receiver: two irradiance estimators and coverage.
+// A directly illuminated unit-albedo Lambert receiver: two radiance-luma
+// estimators Y(E)/PI and coverage; host readback averages over all primary samples.
 // Single light sampling has no BSDF counterpart, so its MIS weight is exactly one.
 // The independent domain never advances beauty RNG or changes Blend coverage.
 fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {

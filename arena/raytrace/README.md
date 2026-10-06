@@ -297,8 +297,10 @@ CLI `--grounded height,radius,ground_y,center_x,center_z` 使用prepared相对�
 
 CLI：`--shadow-catcher ground_y --stage none --background transparent`（也支持white／gray／black）。
 高度为准备后的相对世界坐标，完整快照保存显式nullable参数并严格回放；旧缺字段快照拒绝。
-`--capture-npy`启用时增加 `shadow-catcher-udc.npy`，三通道为无遮挡／被挡照度与接收覆盖率的
-逐像素均值，保持原beauty coverage。它是直接光中性黑阴影，无反射／间接光，也不删除源地面。
+`--capture-npy`启用时增加 `shadow-catcher-udc.npy`，U/D为白色Lambert表面无遮挡／被挡
+出射辐亮度的Rec.709加权标量 `Y(E)/π`，C为接收覆盖率；三者按全部primary样本平均，
+U/D不除以C，保持原beauty coverage。新QA metadata为schema version 2，纠正旧版的irradiance
+误名，数组数值／布局不变。它是直接光中性黑阴影，无反射／间接光，也不删除源地面。
 当前receiver统计未降噪，64SPP示例仍有可见噪声，不能作为最终输出质量验收。
 
 [RT2f证据与示例](../../docs/development/evidence/pathtrace-rt2f-2026-10-06/README.md)记录

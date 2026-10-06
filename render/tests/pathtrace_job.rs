@@ -1076,7 +1076,7 @@ fn independent_receiver_preserves_beauty_and_guides_with_blend_and_both_projecti
     ordinary.shadow_catcher = None;
     assert_eq!(image.tone_mapped_rgba8(0.), ordinary.tone_mapped_rgba8(0.));
     // The original triangle faces away from this light, so beauty is valid black.
-    // Receiver irradiance exceeds the declared sample bound and must be reported.
+    // Receiver radiance luma exceeds the sample bound and must be reported.
     let mut input = scene_input();
     input.environment.intensity = 0.;
     input.lights = vec![TraceLight::Directional {

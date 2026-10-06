@@ -112,7 +112,6 @@ name = "altas"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cell_core",
  "env_logger",
  "log",
  "pollster",
@@ -469,7 +468,6 @@ version = "0.1.0"
 dependencies = [
  "blueprint",
  "blueprint_definition",
- "cell_core",
  "cell_id",
  "cell_permission",
  "cell_project",
@@ -666,8 +664,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asset_preview",
- "astc-decode",
- "bcdec_rs",
  "blueprint",
  "blueprint_editor",
  "blueprint_editor_frontend",
@@ -706,7 +702,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "texture2ddecoder",
  "ui_editor",
  "ui_editor_frontend",
  "uuid",
@@ -774,7 +769,6 @@ dependencies = [
 name = "cell_perf"
 version = "0.1.0"
 dependencies = [
- "cell_core",
  "serde",
  "serde_json",
 ]
@@ -1565,7 +1559,6 @@ dependencies = [
  "accesskit_macos",
  "anyhow",
  "arboard",
- "cell_core",
  "console_log",
  "env_logger",
  "eui",
@@ -2452,7 +2445,6 @@ name = "layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cell_core",
  "eui",
  "eui_winit",
  "math",
@@ -3630,7 +3622,6 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cell_3d",
- "cell_core",
  "cell_graphics",
  "cell_id",
  "criterion",
@@ -3800,9 +3791,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.43"
+version = "0.23.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0283386ce02abc0151e1761d08802dfe86c173b0b494af5cbc086574e453da06"
+checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
 dependencies = [
  "log",
  "once_cell",
@@ -3952,7 +3943,6 @@ name = "sdf"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "cell_core",
  "env_logger",
  "log",
  "pollster",
@@ -4362,7 +4352,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.4",
  "windows-sys 0.61.2",
@@ -5245,7 +5235,6 @@ name = "widgets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "cell_core",
  "eui",
  "eui_components",
  "eui_winit",

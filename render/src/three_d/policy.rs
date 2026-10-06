@@ -25,17 +25,15 @@ impl Default for RenderPolicyCapabilities {
     }
 }
 #[derive(Clone, Copy, Debug)]
+/// Limits the resolved view extent. Upload and CPU preparation use the Host's
+/// shared `FrameResourceBudget`, passed to `apply_to_view_with_budget` at execution.
 pub struct RenderPolicyBudget {
     pub max_dimension: u32,
-    pub upload_bytes_per_frame: u64,
-    pub decode_bytes_per_job: u64,
 }
 impl Default for RenderPolicyBudget {
     fn default() -> Self {
         Self {
             max_dimension: 8192,
-            upload_bytes_per_frame: 16 * 1024 * 1024,
-            decode_bytes_per_job: 64 * 1024 * 1024,
         }
     }
 }
@@ -54,8 +52,6 @@ pub struct ResolvedRenderPlan {
     pub actual: DisplayRequest,
     pub demand: ResourceDemand,
     pub max_dimension: u32,
-    pub upload_bytes_per_frame: u64,
-    pub decode_bytes_per_job: u64,
     pub reasons: Vec<RenderPolicyReason>,
 }
 impl ResolvedRenderPlan {
@@ -74,8 +70,6 @@ impl ResolvedRenderPlan {
             || request.exposure == 0.
             || caps.max_dimension == 0
             || budget.max_dimension == 0
-            || budget.upload_bytes_per_frame == 0
-            || budget.decode_bytes_per_job == 0
         {
             return Err(StaticRenderError::NonFinite);
         }
@@ -134,8 +128,6 @@ impl ResolvedRenderPlan {
             actual,
             demand,
             max_dimension,
-            upload_bytes_per_frame: budget.upload_bytes_per_frame,
-            decode_bytes_per_job: budget.decode_bytes_per_job,
             reasons,
         })
     }

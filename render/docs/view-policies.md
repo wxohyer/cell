@@ -2,7 +2,7 @@
 
 `cell_3d::display` 定义临时显示请求，`render::three_d::ResolvedRenderPlan` 在能力和预算约束内解析。
 执行时钟属于 runtime，解析器没有执行状态输入；切显示策略不得启动、暂停或停止逻辑。
-用途、着色、直接光源、IBL、背景、质量与性能策略分别表示。`LightingSource::None` 表示无直接光，
+用途、着色、直接光源、IBL、背景与质量分别表示。`LightingSource::None` 表示无直接光，
 不改写现有 PBR 的低强度环境项；工作室双灯与 IBL 分别开关。
 
 调用方可查询 requested、actual、demand 与 reasons。缺少的 Feature 必须降级并报告，不能以枚举或请求值
@@ -13,7 +13,11 @@ UnlitTextured、SceneLit 与 FlatColor 的直接光、IBL 和阴影由当前请�
 `apply_to_view` 只应用已支持的着色/直接光/工作室配置，不修改作者 Material。
 
 资源需求是显示派生合同，不替代完整 descriptor/身份验证。透明轮廓有必要的 alpha 例外。
-R06 只建立合同；纹理需求在 R07 接入读取和准备；帧上传额度在 R13 执行，不能将解析出的数字称为已执行的硬预算。
+`RenderPolicyBudget` 只限制视图尺寸；`ResolvedRenderPlan` 不再携带没有执行消费者的上传/解码额度。
+实际上传与 CPU 准备由 Host 的 `FrameResourceLimits` / `FrameResourceBudget` 统一准入，
+需要首帧 IBL 的计划通过 `apply_to_view_with_budget` 使用调用方的同一预算。
+显示请求只表达当前已应用的能力，未接入调度的 `PerformancePolicy` 与未使用的
+`ViewPresentationState` 已移除；可见性和运行时钟继续由现行 Host/运行会话拥有。
 场景的显示预设 UI 在 R17 接入。独占运行工作区、完整设备账本与 Render Graph 是后续独立阶段。
 
 见[实施计划](../../docs/development/render-pipeline-integration-plan.md)和[施工记录](../../docs/development/render-pipeline-integration-progress.md)。

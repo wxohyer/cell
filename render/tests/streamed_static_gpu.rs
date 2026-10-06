@@ -923,9 +923,23 @@ async fn streamed_admission_reclaims_idle_cache_but_keeps_requested_shared_textu
     }
     assert!(!first.streamed_status().pending);
     let before = first.shared_pool_stats();
-    drop(first);
+    // Closing a renderer explicitly prunes unused pools. Accept an empty scene instead,
+    // leaving a real idle cache for the next admission to reclaim under budget pressure.
+    first
+        .update(&SceneProjection::default(), &first_source)
+        .unwrap();
+    assert_eq!(first.stats().draws, 0);
+    assert_eq!(first.stats().geometries, 0);
+    assert_eq!(first.stats().textures, 0);
+    assert_eq!(first.stats().geometry_bytes, 0);
+    assert_eq!(first.stats().texture_bytes, 0);
     scheduler.collect_unused();
-    let (source, projection, _, _) = fixture(100);
+    assert_eq!(first.shared_pool_stats(), before);
+    assert_eq!(before.0.resources, 1, "idle geometry remains cached");
+    assert_eq!(before.1.resources, 1, "shared texture remains cached");
+    let (source, projection, geometry_bytes, _) = fixture(100);
+    let budget = ctx.device_resources().budget();
+    assert!(budget.stats().physical_bytes + geometry_bytes > budget.limits().max_physical_bytes);
     let mut next = StaticSceneRenderer::new(&ctx, Default::default());
     next.begin_streamed_update(&projection, &source).unwrap();
     assert_eq!(
@@ -953,6 +967,12 @@ async fn streamed_admission_reclaims_idle_cache_but_keeps_requested_shared_textu
     }
     assert!(!next.streamed_status().pending);
     assert_eq!(next.stats().draws, 1);
+    assert_eq!(next.stats().shared_texture_hits, 1);
+    assert_eq!(next.stats().texture_upload_bytes, 0);
+    let after = next.shared_pool_stats().1;
+    assert_eq!(after.adoptions, before.1.adoptions);
+    assert_eq!(after.allocations, before.1.allocations);
+    assert_eq!(after.evictions, before.1.evictions);
 }
 #[cfg(not(target_arch = "wasm32"))]
 #[test]

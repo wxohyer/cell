@@ -758,3 +758,232 @@ fn simple_f64_triangle_cases_independently_anchor_gpu_distances_and_barycentrics
     }
     assert!(pollster::block_on(errors.pop()).is_none());
 }
+
+fn source_alpha_identity_fixture() -> TraceScene {
+    let triangles =
+        [-0.375, -0.125, 0.125, 0.375].map(|z| [[-0.75, -0.5, z], [0.75, -0.5, z], [0., 0.75, z]]);
+    let mut shared = mesh(
+        "four distinct Blend depths in one unchanged leaf",
+        &triangles,
+    );
+    // Binary-exact alpha and constant per-face colors isolate the random key.
+    shared.geometry.colors = Some(
+        [0.125, 0.375, 0.625, 0.875]
+            .into_iter()
+            .flat_map(|alpha| [[1., 1., 1., alpha]; 3])
+            .collect(),
+    );
+    TraceScene {
+        meshes: vec![shared],
+        instances: vec![
+            instance(0, 0, [1.; 3], [-2., 0., 0.]),
+            instance(0, 0, [1.; 3], [2., 0., 0.]),
+        ],
+        materials: vec![TraceMaterial {
+            base_color: [1.; 4],
+            double_sided: true,
+            alpha_blend: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn repack_permuted_records(scene: &mut PreparedScene) {
+    let record_count = scene.records.len();
+    scene.records.clear();
+    for (kind, values) in [
+        bytemuck::cast_slice::<GpuBvhNode, [u32; 4]>(&scene.nodes),
+        bytemuck::cast_slice::<GpuInstance, [u32; 4]>(&scene.instances),
+        bytemuck::cast_slice::<GpuMaterial, [u32; 4]>(&scene.materials),
+        bytemuck::cast_slice::<GpuLight, [u32; 4]>(&scene.lights),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(scene.records.len(), scene.record_offsets[kind] as usize);
+        scene.records.extend_from_slice(values);
+    }
+    assert_eq!(scene.records.len(), record_count);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SourceAlphaSignature {
+    closest_identity: [u32; 3], // hit kind, source instance, source triangle
+    closest_distance_bary_bits: [u32; 3],
+    shadow: u32,
+    blas_identity: [u32; 3],
+    blas_distance_bary_bits: [u32; 3],
+}
+
+fn source_triangle_ordinal(scene: &PreparedScene, triangle: u32) -> u32 {
+    let value = scene.triangles[triangle as usize].normals[0][3];
+    let ordinal = value as u32;
+    assert!(value.is_finite() && value == ordinal as f32 && ordinal < 4);
+    ordinal
+}
+
+fn source_alpha_signature(
+    scene: &PreparedScene,
+    result: &[[u32; 4]; RESULT_ROWS],
+) -> SourceAlphaSignature {
+    let closest_identity = if result[0][0] == 1 {
+        [
+            1,
+            result[0][3],
+            source_triangle_ordinal(scene, result[0][1]),
+        ]
+    } else {
+        [0, u32::MAX, u32::MAX]
+    };
+    let blas_identity = if result[4][2] == 1 {
+        [
+            1,
+            result[6][2],
+            source_triangle_ordinal(scene, result[6][0]),
+        ]
+    } else {
+        [0, u32::MAX, u32::MAX]
+    };
+    SourceAlphaSignature {
+        closest_identity,
+        closest_distance_bary_bits: [result[2][0], result[2][1], result[2][2]],
+        shadow: result[4][0],
+        blas_identity,
+        blas_distance_bary_bits: [result[5][0], result[5][1], result[5][2]],
+    }
+}
+
+#[test]
+#[ignore = "Explicit serial GPU before/after regression for stable source Alpha identity"]
+fn blend_source_identity_survives_triangle_and_instance_payload_permutations() {
+    let source = source_alpha_identity_fixture();
+    let original = prepare(&source).unwrap();
+    assert_eq!(original.triangles.len(), 4);
+    assert_eq!(original.instances.len(), 2);
+    let blas_root = original.instances[0].meta[0];
+    assert!(
+        original
+            .instances
+            .iter()
+            .all(|inst| inst.meta[0] == blas_root)
+    );
+    assert_eq!(original.nodes[blas_root as usize].links, [0, 0, 0, 4]);
+    assert_eq!(
+        original.nodes[original.tlas_root as usize].links,
+        [0, 0, 0, 2]
+    );
+    for (ordinal, triangle) in original.triangles.iter().enumerate() {
+        assert_eq!(
+            triangle.normals[0][3], ordinal as f32,
+            "CPU source-ordinal preparation must be present for the hash before/after comparison"
+        );
+    }
+
+    let mut permuted = original.clone();
+    let triangle_order = [2usize, 0, 3, 1];
+    for (destination, source) in triangle_order.into_iter().enumerate() {
+        permuted.triangles[destination] = original.triangles[source];
+    }
+    permuted.instances.swap(0, 1);
+    // Single-leaf ranges still contain exactly the same payload sets. Do not
+    // rebuild/fix nodes: only packed instance records need to follow the swap.
+    repack_permuted_records(&mut permuted);
+    assert_eq!(
+        bytemuck::cast_slice::<GpuBvhNode, u8>(&original.nodes),
+        bytemuck::cast_slice::<GpuBvhNode, u8>(&permuted.nodes)
+    );
+    assert_eq!(original.record_offsets, permuted.record_offsets);
+    assert_eq!(original.tlas_root, permuted.tlas_root);
+
+    let mut probes = vec![];
+    for seed_index in 0..512u32 {
+        let seed = 0x1020_3040 ^ seed_index.wrapping_mul(0x9e37_79b9);
+        for source_id in 0..2u32 {
+            let x = if source_id == 0 { -2. } else { 2. };
+            let original_instance = original
+                .instances
+                .iter()
+                .position(|instance| instance.meta[3] == source_id)
+                .unwrap() as u32;
+            for (label, world_origin, direction) in [
+                ("center front", [x, 0., 3.], [0., 0., -1.]),
+                ("offset front", [x + 0.125, -0.125, 3.], [0., 0., -1.]),
+                ("center back", [x, 0., -3.], [0., 0., 1.]),
+            ] {
+                probes.push(Probe {
+                    origin: std::array::from_fn(|axis| {
+                        (world_origin[axis] as f64 - original.origin[axis]) as f32
+                    }),
+                    direction,
+                    maximum: 10.,
+                    instance: original_instance,
+                    seed,
+                    primary: seed_index % 2 == 0,
+                    label: format!("source instance {source_id}, seed {seed_index}, {label}"),
+                });
+            }
+        }
+    }
+    assert_eq!(probes.len(), 3072);
+    let permuted_probes: Vec<_> = probes
+        .iter()
+        .cloned()
+        .map(|mut probe| {
+            let source_id = original.instances[probe.instance as usize].meta[3];
+            probe.instance = permuted
+                .instances
+                .iter()
+                .position(|instance| instance.meta[3] == source_id)
+                .unwrap() as u32;
+            probe
+        })
+        .collect();
+    let harness = Harness::new();
+    let errors = harness
+        .device
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let before = harness.run(&source, &original, &probes);
+    let after = harness.run(&source, &permuted, &permuted_probes);
+    // Both layouts must independently match brute force first. Therefore a
+    // later failure is an identity invariant, not a broken fixture or leaf range.
+    let before_counts = check_results(&original, &probes, &before);
+    let after_counts = check_results(&permuted, &permuted_probes, &after);
+    assert!(before_counts[0] > 100 && before_counts[1] > 10 && before_counts[2] == 0);
+    assert!(after_counts[0] > 100 && after_counts[1] > 10 && after_counts[2] == 0);
+    assert!(pollster::block_on(errors.pop()).is_none());
+
+    let mut differences = vec![];
+    let mut source_hits = [[0usize; 4]; 2];
+    for (index, (before, after)) in before.iter().zip(&after).enumerate() {
+        let a = source_alpha_signature(&original, before);
+        let b = source_alpha_signature(&permuted, after);
+        if a.closest_identity[0] == 1 {
+            source_hits[a.closest_identity[1] as usize][a.closest_identity[2] as usize] += 1;
+        }
+        if a != b {
+            differences.push(index);
+            if differences.len() <= 8 {
+                eprintln!(
+                    "source identity mismatch {}: before={a:?}, permuted={b:?}",
+                    probes[index].label
+                );
+            }
+        }
+    }
+    assert!(
+        source_hits.iter().flatten().all(|hits| *hits > 0),
+        "all source instances/triangles must be exercised: {source_hits:?}"
+    );
+    eprintln!(
+        "stable source Alpha identity: {} probes, source hits={source_hits:?}, differing closest/shadow/BLAS signatures={}",
+        probes.len(),
+        differences.len()
+    );
+    assert!(
+        differences.is_empty(),
+        "payload permutation changed {} of {} fixed-ray/source-identity signatures; prepared-array indices must not seed Blend Alpha",
+        differences.len(),
+        probes.len()
+    );
+}

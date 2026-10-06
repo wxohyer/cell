@@ -1,0 +1,9 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 8.15s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/render-2a84a48784509a9c)
+
+running 1 test
+test pathtrace::prepare::source_identity_tests::source_triangle_ordinals_keep_filtered_gaps_and_payload_through_bvh_ordering ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 179 filtered out; finished in 0.00s
+

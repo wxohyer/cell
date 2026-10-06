@@ -702,3 +702,15 @@ RT4继续GPU遍历正确性与有界SAH，RT3其余及RT5–RT9尚未完成。
 Mask／Blend与距离平局；另4个f64简单参考用例。仍共用primitive solver，不能外推全watertight。
 独立审计确认median精确预算不能沿用SAH、empty union需中性、重排会改变Alpha噪声与emitter CDF；
 生产算法未改。后续先处理来源随机身份，再测有界SAH；RT3及RT5–RT9继续。
+
+## RT4c 第三十五段：Alpha来源随机地址与收尾停止
+
+基线`cae347c2`。Blend hash由prepared数组索引改用source instance／mesh-local过滤前raw
+triangle ordinal；复用normal.w和既有meta[3]，288B／160B ABI与容量不增，Prepared／Renderer
+档案更新。不是跨作者拓扑变化的持久ID，也未统一平局或emitter CDF。
+
+[证据](evidence/pathtrace-rt4c-2026-10-07/README.md)：同node合法重排的3072ray旧hash
+1205签名差异，新hash0；真实GPU3、source CPU1、preparation9／Job17／sampling5／shader1、
+Arena108回归通过，Native bins及Core／Arena wasm通过。Cornell新严格回放与M33 PNG／4NPY
+逐字节一致，旧profile实际exit1无PNG。尚未新增Native视觉或Cell Web验收。
+按用户本轮指令，本段提交后停止；SAH草稿保留生成目录、未接线，RT3剩余／RT4及RT5–RT9未完成。

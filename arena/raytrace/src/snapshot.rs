@@ -28,7 +28,7 @@ use std::{
 
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
-pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1";
+pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1";
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
 /// payloads have independent owners; neither is charged to this phase.
@@ -1267,6 +1267,24 @@ mod tests {
             );
         }
         let bytes = serde_json::to_string(&valid).unwrap();
+        for (key, old_profile) in [
+            (
+                "profile",
+                "cell-pathtrace-ggx-ms-smooth-schlick-power-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+            ),
+            (
+                "prepared_input_profile",
+                "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1",
+            ),
+        ] {
+            let mut bad = valid.clone();
+            bad["renderer"][key] = json!(old_profile);
+            assert!(
+                RenderJobSnapshot::decode(&serde_json::to_vec(&bad).unwrap(), &budget, &|| false)
+                    .is_err()
+            );
+            assert_eq!(budget.stats().unwrap().used, before);
+        }
         let duplicate = bytes.replacen(
             "\"schema_version\":1",
             "\"schema_version\":0,\"schema_version\":1",

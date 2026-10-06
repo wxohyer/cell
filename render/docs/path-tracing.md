@@ -105,7 +105,11 @@ Parameters 当前为16个vec4（256字节，包含固定采样档案），仍使
 上传按实际size收费，仍为Compact4。明确profile进入TraceSettings、GUI、CLI与严格快照。
 
 primary／NEE shadow／continuation alpha、receiver及其shadow使用独立地址域；alpha保持
-counter hash并追加候选instance／triangle身份，不依赖可变消费数。域分离不证明统计独立；
+counter hash并追加冻结来源instance ordinal／mesh-local过滤前raw triangle ordinal，
+不依赖prepared数组索引或可变消费数。triangle序号复用normal.w，ABI与预算不增；
+同候选的3072ray重排不变量与旧档案拒绝见
+[RT4c](../../docs/development/evidence/pathtrace-rt4c-2026-10-07/README.md)。
+来源拓扑重排可改变ordinal，此处不是持久作者ID。域分离不证明统计独立；
 32位hash可能相关或碰撞。输出用整数高24位，严格在[0,1)。
 
 数学构造见[Burley 2020](https://jcgt.org/published/0009/04/01/paper.pdf)；实现自行用WGSL编写，

@@ -5,13 +5,15 @@ use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
 pub const PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1";
+    "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
 mod lights;
 mod memory;
+#[cfg(test)]
+mod source_identity_tests;
 mod textures;
 pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
 
@@ -19,6 +21,8 @@ pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct GpuTriangle {
     pub positions: [[f32; 4]; 3],
+    /// xyz are normals; normals[0].w is the original mesh-local raw triangle ordinal.
+    /// Admitted raw counts stay below 2^24, so this integer is exact as f32.
     pub normals: [[f32; 4]; 3],
     pub tangents: [[f32; 4]; 3],
     pub uv01: [[f32; 4]; 3],
@@ -514,6 +518,9 @@ pub fn prepare_with_cancel(
                     dst[(set % 2) * 2 + 1] = uv[1];
                 }
             }
+            // Keep the source address before filtering/reordering. Gaps from
+            // zero-area source primitives must not renumber Alpha random keys.
+            tri.normals[0][3] = i as f32;
             items.push((bounds, tri));
         }
         if items.is_empty() {

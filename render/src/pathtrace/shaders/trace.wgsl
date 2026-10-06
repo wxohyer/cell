@@ -252,8 +252,11 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
         if visibility.alpha_mode>=0.0 {
             if opacity(tri,material,candidate.yz,f)<visibility.alpha_mode {return vec3<f32>(-1.0);}
         } else {
-            // Stable per query/primitive, independent between layers and BVH traversal order.
-            let seed=hash(ray.alpha_seed^hash(triangle_index^0x68bc21ebu)^hash(instance_index^0x02e5be93u));
+            // Source addresses survive BLAS/TLAS payload permutation. Prepared
+            // indices remain hit/light lookup addresses, not Alpha random keys.
+            let source_triangle=u32(tri.normals[0].w);
+            let source_instance=load_instance(instance_index).header.w;
+            let seed=hash(ray.alpha_seed^hash(source_triangle^0x68bc21ebu)^hash(source_instance^0x02e5be93u));
             let threshold=f32(seed>>8u)*(1.0/16777216.0);
             if threshold>=clamp(opacity(tri,material,candidate.yz,f),0.0,1.0) {return vec3<f32>(-1.0);}
         }

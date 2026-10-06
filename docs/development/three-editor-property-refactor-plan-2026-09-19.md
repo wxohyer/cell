@@ -243,10 +243,10 @@ apply_recheck_compute_us + authority_install_us + receipt_view_us + other_local_
 
 ## 6. 复用现有工具，修正已发现的缺口
 
-- [.github/three-editor-audit.py](../../.github/three-editor-audit.py)、
-  [followup](../../.github/three-editor-audit-followup.py)、
-  [ready](../../.github/three-editor-audit-ready.py) 和
-  [workflow](../../.github/workflows/three-editor-audit.yml)是旧测量来源。
+- [.github/three-editor-audit.py](https://github.com/wxohyer/cell/blob/dac1293870b70aa9d08b320993061f22322f9d3d/.github/three-editor-audit.py)、
+  [followup](https://github.com/wxohyer/cell/blob/dac1293870b70aa9d08b320993061f22322f9d3d/.github/three-editor-audit-followup.py)、
+  [ready](https://github.com/wxohyer/cell/blob/dac1293870b70aa9d08b320993061f22322f9d3d/.github/three-editor-audit-ready.py) 和
+  [workflow](https://github.com/wxohyer/cell/blob/dac1293870b70aa9d08b320993061f22322f9d3d/.github/workflows/three-editor-audit.yml)是旧测量来源。
   脚本会改写产品源码并生成夹具，**仅在隔离 checkout** 运行；本次未运行。
 - [cell_perf](../../perf/README.md)保留统计和原始样本能力；新增命令级报告模型，不把命令
   强行包装成帧。[perf_compare](../../perf/src/bin/perf_compare.rs)需增加绝对门槛、P99、

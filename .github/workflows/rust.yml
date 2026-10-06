@@ -33,19 +33,27 @@ jobs:
         python3 scripts/workspace_dependencies.py --check
     - name: Check formatting and Clippy
       run: |
-        cargo fmt --all -- --check
-        cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+        check_status=0
+        cargo fmt --all -- --check || check_status=1
+        cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings || check_status=1
+        exit "$check_status"
     - name: Test workspace and optional boundaries
+      if: ${{ !cancelled() }}
       run: |
-        cargo test --locked --workspace --all-targets
-        cargo test --locked -p input --no-default-features
-        cargo test --locked -p input --no-default-features --features ecs
+        test_status=0
+        cargo test --locked --workspace --all-targets --no-fail-fast || test_status=1
+        cargo test --locked -p input --no-default-features || test_status=1
+        cargo test --locked -p input --no-default-features --features ecs || test_status=1
+        exit "$test_status"
     - name: Check WebAssembly applications and features
+      if: ${{ !cancelled() }}
       run: |
-        cargo check --locked -p cell_storage -p cell_project -p cell_editor --target wasm32-unknown-unknown
-        cargo check --locked -p input --no-default-features --target wasm32-unknown-unknown
-        cargo check --locked -p input --no-default-features --features ecs --target wasm32-unknown-unknown
-        cargo check --locked -p animation --target wasm32-unknown-unknown
+        check_status=0
+        cargo check --locked -p cell_storage -p cell_project -p cell_editor --target wasm32-unknown-unknown || check_status=1
+        cargo check --locked -p input --no-default-features --target wasm32-unknown-unknown || check_status=1
+        cargo check --locked -p input --no-default-features --features ecs --target wasm32-unknown-unknown || check_status=1
+        cargo check --locked -p animation --target wasm32-unknown-unknown || check_status=1
+        exit "$check_status"
 
   windows-project:
     runs-on: windows-latest
@@ -56,9 +64,10 @@ jobs:
     - name: Activate pinned toolchain
       run: rustup show active-toolchain
     - name: Test storage and project recovery
-      run: cargo test --locked -p cell_storage -p cell_project
+      run: cargo test --locked -p cell_storage -p cell_project --no-fail-fast
     - name: Test unified editor
-      run: cargo test --locked -p cell_editor --lib
+      if: ${{ !cancelled() }}
+      run: cargo test --locked -p cell_editor --lib --no-fail-fast
 
   web-storage-project:
     runs-on: ubuntu-latest
@@ -67,9 +76,27 @@ jobs:
       with:
         lfs: true
     - run: rustup show active-toolchain
-    - uses: browser-actions/setup-chrome@v1
+    - uses: browser-actions/setup-chrome@v2
+      id: chrome
       with:
+        chrome-version: stable
         install-chromedriver: true
+    - name: Bind browser tests to the matching Chrome binary
+      env:
+        CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+        CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+      run: |
+        "$CHROME_BINARY" --version
+        "$CHROMEDRIVER" --version
+        python3 - <<'PY'
+        import json
+        import os
+        from pathlib import Path
+        path = Path(os.environ["RUNNER_TEMP"]) / "cell-webdriver.json"
+        path.write_text(json.dumps({"goog:chromeOptions": {"binary": os.environ["CHROME_BINARY"]}}))
+        with open(os.environ["GITHUB_ENV"], "a") as output:
+            output.write(f"WASM_BINDGEN_TEST_WEBDRIVER_JSON={path}\n")
+        PY
     - name: Install runner matching Cargo.lock
       run: |
         cargo install wasm-bindgen-cli --version "$(python3 scripts/wasm_runner_version.py)" --locked
@@ -79,14 +106,17 @@ jobs:
     - name: Test browser storage and sessions
       env:
         CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
       run: |
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http
-        cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_staging
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_graph
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_publication
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_session
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_user_state_writer
+        test_status=0
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http || test_status=1
+        cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage || test_status=1
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_staging || test_status=1
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_graph || test_status=1
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_publication || test_status=1
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_session || test_status=1
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_user_state_writer || test_status=1
+        exit "$test_status"
 
   dependency-security:
     runs-on: ubuntu-latest

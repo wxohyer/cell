@@ -152,15 +152,35 @@ mod tests {
     use super::*;
     #[test]
     fn explicit_generation_and_provider_locators_are_required_without_impersonation() {
-        tool_request("project.create",json!({"name":"QA","locator":{"kind":"desktop_path","value":"/tmp/AutomationQA.cell"},"expected_session_generation":0})).unwrap();
+        let root = std::env::current_dir().unwrap();
+        let locator = json!({
+            "kind": "desktop_path",
+            "value": root.join("AutomationQA.cell"),
+        });
+        tool_request(
+            "project.create",
+            json!({"name":"QA","locator":locator,"expected_session_generation":0}),
+        )
+        .unwrap();
+        tool_request(
+            "project.open",
+            json!({"locator":locator,"access":"writable","expected_session_generation":0}),
+        )
+        .unwrap();
+        assert!(tool_request("project.create", json!({"name":"QA","locator":locator})).is_err());
         assert!(
             tool_request(
-                "project.create",
-                json!({"name":"QA","locator":{"kind":"desktop_path","value":"/tmp/QA.cell"}})
+                "project.open",
+                json!({"locator":{"kind":"desktop_path","value":root.join("nested").join("..").join("wcr.cell")},"access":"writable","expected_session_generation":0})
             )
             .is_err()
         );
-        assert!(tool_request("project.open",json!({"locator":{"kind":"desktop_path","value":"/tmp/../wcr.cell"},"access":"writable","expected_session_generation":0})).is_err());
-        assert!(tool_request("project.open",json!({"locator":{"kind":"desktop_path","value":"/tmp/QA.cell"},"access":"writable","expected_session_generation":0,"principal":"admin"})).is_err());
+        assert!(
+            tool_request(
+                "project.open",
+                json!({"locator":locator,"access":"writable","expected_session_generation":0,"principal":"admin"})
+            )
+            .is_err()
+        );
     }
 }

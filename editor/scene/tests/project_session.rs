@@ -710,13 +710,19 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        // Includes current physical lights, Camera and active-state operations.
-        assert_eq!(before.schema.operations.len(), 89);
+        // Includes physical lights, Camera, active-state and all six Audio operations.
+        assert_eq!(before.schema.operations.len(), 95);
         for operation in [
             "scene.controlled_camera_create",
             "scene.entities_delete",
             "scene.entities_clone",
             "scene.fragment_paste",
+            "scene.audio_source_create",
+            "scene.audio_source_add",
+            "scene.audio_source_set",
+            "scene.audio_listener_add",
+            "scene.audio_listener_set",
+            "scene.audio_listener_main_set",
         ] {
             assert!(
                 before.schema.operations.iter().any(|candidate| candidate
@@ -810,7 +816,25 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 87);
+        assert_eq!(before.schema.operations.len(), 92);
+        for operation in [
+            "prefab.audio_source_create",
+            "prefab.audio_source_add",
+            "prefab.audio_source_set",
+            "prefab.audio_listener_add",
+            "prefab.audio_listener_set",
+        ] {
+            assert!(
+                before.schema.operations.iter().any(|candidate| candidate
+                    .action
+                    .operation
+                    .as_str()
+                    == operation)
+            );
+        }
+        assert!(!before.schema.operations.iter().any(
+            |operation| operation.action.operation.as_str() == "prefab.audio_listener_main_set"
+        ));
         assert!(
             before
                 .schema

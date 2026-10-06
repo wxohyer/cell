@@ -26,6 +26,216 @@ pub(super) struct Loaded {
     pin: Option<db::AssetRevisionId>,
     definition: BlueprintDefinition,
 }
+struct ReferenceRead {
+    project: db::ProjectId,
+    owner: db::AssetId,
+    owner_revision: u64,
+    revision: cell_project::ProjectRevision,
+    binding: blueprint_editor::BindingId,
+    qualified: Option<blueprint_editor::QualifiedInterface>,
+}
+
+/// Keep the accepted navigation lease and original revisions while one read is busy.
+/// Completed stages are never replayed; non-Busy failures remain terminal.
+async fn read_blueprint_reference(
+    session: &dyn cell_project::ProjectSessionQueryPort,
+    request: ReferenceRead,
+    context: &cell_storage::OperationContext,
+) -> Result<Loaded, String> {
+    let ReferenceRead {
+        project,
+        owner,
+        owner_revision,
+        revision,
+        binding,
+        qualified,
+    } = request;
+    let own = crate::run_input::read_with_backoff(context, || {
+        session.read_author_document(
+            ProjectAuthorDocumentRequest {
+                project,
+                asset: owner,
+                expected_project_revision: revision,
+                max_bytes: 32 * 1024 * 1024,
+            },
+            context.clone(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if own.project != project || own.asset != owner || own.document.revision != owner_revision {
+        return Err("来源作者版本已改变".into());
+    }
+    let program = blueprint_editor::program_document::decode_program(&own.document.bytes)
+        .map_err(|e| e.to_string())?;
+    let reference = program
+        .attachment
+        .slot
+        .resources
+        .get(&binding)
+        .ok_or("资源绑定尚未配置")?
+        .clone();
+    let metadata = crate::run_input::read_with_backoff(context, || {
+        session.read_asset_metadata(project, reference.asset, revision)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if metadata.asset != reference.asset {
+        return Err("目标资源身份不匹配".into());
+    }
+    let target = if let Some(pin) = reference.pinned_revision {
+        let read = crate::run_input::read_with_backoff(context, || {
+            session.read_saved_author_document(
+                ProjectSavedAuthorDocumentRequest {
+                    project,
+                    asset: reference.asset,
+                    revision: pin,
+                    expected_project_revision: revision,
+                    max_bytes: 32 * 1024 * 1024,
+                },
+                context.clone(),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        if read.asset != reference.asset || read.project != project || read.revision != pin {
+            return Err("历史引用身份不匹配".into());
+        }
+        (read.kind, read.bytes)
+    } else {
+        let read = crate::run_input::read_with_backoff(context, || {
+            session.read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project,
+                    asset: reference.asset,
+                    expected_project_revision: revision,
+                    max_bytes: 32 * 1024 * 1024,
+                },
+                context.clone(),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        (metadata.kind.clone(), read.document.bytes.as_ref().clone())
+    };
+    let mut code_asset = reference.asset;
+    let mut code_pin = reference.pinned_revision;
+    let (definition, main) = if target.0 == db::AssetKind::Blueprint {
+        let program = blueprint_editor::program_document::decode_program(&target.1)
+            .map_err(|e| e.to_string())?;
+        let main = program.main_graph;
+        let definition = match program.attachment.source {
+            blueprint_editor::BehaviorSource::Inline { definition } => *definition,
+            blueprint_editor::BehaviorSource::Shared {
+                resource,
+                definition: expected,
+            } => {
+                let entry = crate::run_input::read_with_backoff(context, || {
+                    session.read_asset_metadata(project, resource.asset, revision)
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                if entry.kind != blueprint_editor::library_document::library_asset_kind() {
+                    return Err("共享代码来源不是蓝图库".into());
+                }
+                let bytes = if let Some(pin) = resource.pinned_revision {
+                    crate::run_input::read_with_backoff(context, || {
+                        session.read_saved_author_document(
+                            ProjectSavedAuthorDocumentRequest {
+                                project,
+                                asset: resource.asset,
+                                revision: pin,
+                                expected_project_revision: revision,
+                                max_bytes: 32 * 1024 * 1024,
+                            },
+                            context.clone(),
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .bytes
+                } else {
+                    crate::run_input::read_with_backoff(context, || {
+                        session.read_author_document(
+                            ProjectAuthorDocumentRequest {
+                                project,
+                                asset: resource.asset,
+                                expected_project_revision: revision,
+                                max_bytes: 32 * 1024 * 1024,
+                            },
+                            context.clone(),
+                        )
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .document
+                    .bytes
+                    .as_ref()
+                    .clone()
+                };
+                let library = blueprint_editor::library_document::decode_library(&bytes)
+                    .map_err(|e| e.to_string())?;
+                if library.definition.id != expected {
+                    return Err("共享定义身份已改变".into());
+                }
+                code_asset = resource.asset;
+                code_pin = code_pin.or(resource.pinned_revision);
+                library.definition
+            }
+        };
+        (definition, Some(main))
+    } else if target.0 == blueprint_editor::library_document::library_asset_kind() {
+        let library = blueprint_editor::library_document::decode_library(&target.1)
+            .map_err(|e| e.to_string())?;
+        let main = library.definition.main_event_graph;
+        (library.definition, main)
+    } else {
+        return Err("所选资源不是蓝图或蓝图库".into());
+    };
+    let graph = if let Some(q) = qualified {
+        if q.project != project.into_raw()
+            || q.owner_asset != reference.asset.into_raw()
+            || q.definition != definition.id
+        {
+            return Err("引用的公开接口身份已改变".into());
+        }
+        definition
+            .interfaces
+            .iter()
+            .find(|i| i.id == q.export)
+            .and_then(|i| i.graph)
+            .ok_or("公开接口没有实现图")?
+    } else {
+        main.or_else(|| definition.graphs.first().map(|g| g.id))
+            .ok_or("来源蓝图没有图")?
+    };
+    if !definition.graphs.iter().any(|g| g.id == graph) {
+        return Err("来源实现图不存在".into());
+    }
+    Ok(Loaded {
+        level: Level {
+            project,
+            asset: code_asset,
+            graph: GraphTarget::Definition {
+                definition: definition.id,
+                graph,
+            },
+            label: format!(
+                "{} · {}",
+                metadata.display_name,
+                definition
+                    .graphs
+                    .iter()
+                    .find(|g| g.id == graph)
+                    .unwrap()
+                    .name
+            ),
+        },
+        pin: code_pin,
+        definition,
+    })
+}
+
 impl Navigation {
     pub(super) fn selecting_pending(&self) -> bool {
         self.selecting.is_some()
@@ -329,195 +539,18 @@ impl CellEditor {
         nav.origin = Some((project, owner, owner_revision, selected));
         nav.tasks
             .dispatch(move || async move {
-                let result = async {
-                    let own = session
-                        .read_author_document(
-                            ProjectAuthorDocumentRequest {
-                                project,
-                                asset: owner,
-                                expected_project_revision: revision,
-                                max_bytes: 32 * 1024 * 1024,
-                            },
-                            Default::default(),
-                        )
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if own.project != project
-                        || own.asset != owner
-                        || own.document.revision != owner_revision
-                    {
-                        return Err("来源作者版本已改变".into());
-                    }
-                    let program =
-                        blueprint_editor::program_document::decode_program(&own.document.bytes)
-                            .map_err(|e| e.to_string())?;
-                    let reference = program
-                        .attachment
-                        .slot
-                        .resources
-                        .get(&binding)
-                        .ok_or("资源绑定尚未配置")?
-                        .clone();
-                    let metadata = session
-                        .read_asset_metadata(project, reference.asset, revision)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if metadata.asset != reference.asset {
-                        return Err("目标资源身份不匹配".into());
-                    }
-                    let target = if let Some(pin) = reference.pinned_revision {
-                        let read = session
-                            .read_saved_author_document(
-                                ProjectSavedAuthorDocumentRequest {
-                                    project,
-                                    asset: reference.asset,
-                                    revision: pin,
-                                    expected_project_revision: revision,
-                                    max_bytes: 32 * 1024 * 1024,
-                                },
-                                Default::default(),
-                            )
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        if read.asset != reference.asset
-                            || read.project != project
-                            || read.revision != pin
-                        {
-                            return Err("历史引用身份不匹配".into());
-                        }
-                        (read.kind, read.bytes)
-                    } else {
-                        let read = session
-                            .read_author_document(
-                                ProjectAuthorDocumentRequest {
-                                    project,
-                                    asset: reference.asset,
-                                    expected_project_revision: revision,
-                                    max_bytes: 32 * 1024 * 1024,
-                                },
-                                Default::default(),
-                            )
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        (metadata.kind.clone(), read.document.bytes.as_ref().clone())
-                    };
-                    let mut code_asset = reference.asset;
-                    let mut code_pin = reference.pinned_revision;
-                    let (definition, main) = if target.0 == db::AssetKind::Blueprint {
-                        let program = blueprint_editor::program_document::decode_program(&target.1)
-                            .map_err(|e| e.to_string())?;
-                        let main = program.main_graph;
-                        let definition = match program.attachment.source {
-                            blueprint_editor::BehaviorSource::Inline { definition } => *definition,
-                            blueprint_editor::BehaviorSource::Shared {
-                                resource,
-                                definition: expected,
-                            } => {
-                                let entry = session
-                                    .read_asset_metadata(project, resource.asset, revision)
-                                    .await
-                                    .map_err(|e| e.to_string())?;
-                                if entry.kind
-                                    != blueprint_editor::library_document::library_asset_kind()
-                                {
-                                    return Err("共享代码来源不是蓝图库".into());
-                                }
-                                let bytes = if let Some(pin) = resource.pinned_revision {
-                                    session
-                                        .read_saved_author_document(
-                                            ProjectSavedAuthorDocumentRequest {
-                                                project,
-                                                asset: resource.asset,
-                                                revision: pin,
-                                                expected_project_revision: revision,
-                                                max_bytes: 32 * 1024 * 1024,
-                                            },
-                                            Default::default(),
-                                        )
-                                        .await
-                                        .map_err(|e| e.to_string())?
-                                        .bytes
-                                } else {
-                                    session
-                                        .read_author_document(
-                                            ProjectAuthorDocumentRequest {
-                                                project,
-                                                asset: resource.asset,
-                                                expected_project_revision: revision,
-                                                max_bytes: 32 * 1024 * 1024,
-                                            },
-                                            Default::default(),
-                                        )
-                                        .await
-                                        .map_err(|e| e.to_string())?
-                                        .document
-                                        .bytes
-                                        .as_ref()
-                                        .clone()
-                                };
-                                let library =
-                                    blueprint_editor::library_document::decode_library(&bytes)
-                                        .map_err(|e| e.to_string())?;
-                                if library.definition.id != expected {
-                                    return Err("共享定义身份已改变".into());
-                                }
-                                code_asset = resource.asset;
-                                code_pin = code_pin.or(resource.pinned_revision);
-                                library.definition
-                            }
-                        };
-                        (definition, Some(main))
-                    } else if target.0 == blueprint_editor::library_document::library_asset_kind() {
-                        let library = blueprint_editor::library_document::decode_library(&target.1)
-                            .map_err(|e| e.to_string())?;
-                        let main = library.definition.main_event_graph;
-                        (library.definition, main)
-                    } else {
-                        return Err("所选资源不是蓝图或蓝图库".into());
-                    };
-                    let graph = if let Some(q) = qualified {
-                        if q.project != project.into_raw()
-                            || q.owner_asset != reference.asset.into_raw()
-                            || q.definition != definition.id
-                        {
-                            return Err("引用的公开接口身份已改变".into());
-                        }
-                        definition
-                            .interfaces
-                            .iter()
-                            .find(|i| i.id == q.export)
-                            .and_then(|i| i.graph)
-                            .ok_or("公开接口没有实现图")?
-                    } else {
-                        main.or_else(|| definition.graphs.first().map(|g| g.id))
-                            .ok_or("来源蓝图没有图")?
-                    };
-                    if !definition.graphs.iter().any(|g| g.id == graph) {
-                        return Err("来源实现图不存在".into());
-                    }
-                    Ok(Loaded {
-                        level: Level {
-                            project,
-                            asset: code_asset,
-                            graph: GraphTarget::Definition {
-                                definition: definition.id,
-                                graph,
-                            },
-                            label: format!(
-                                "{} · {}",
-                                metadata.display_name,
-                                definition
-                                    .graphs
-                                    .iter()
-                                    .find(|g| g.id == graph)
-                                    .unwrap()
-                                    .name
-                            ),
-                        },
-                        pin: code_pin,
-                        definition,
-                    })
-                }
+                let result = read_blueprint_reference(
+                    session.as_ref(),
+                    ReferenceRead {
+                        project,
+                        owner,
+                        owner_revision,
+                        revision,
+                        binding,
+                        qualified,
+                    },
+                    &Default::default(),
+                )
                 .await;
                 (serial, generation, result)
             })

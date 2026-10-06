@@ -1837,14 +1837,19 @@ mod material_bindings_gpu {
             (2, 1, 0)
         );
         assert_eq!((view_stats.instances, view_stats.triangles), (2, 2));
+        // Keep an independent byte contract for the WGSL Camera/Light layout: two mat4s,
+        // eight vec4s (pose, shading/studio, display/rect, grounded dome/center), and 96 lights
+        // of four vec4s each. The latter four camera vectors were absent from the old fixture.
+        let camera_upload_bytes = (2 * 16 + 8 * 4 + 96 * 4 * 4) * size_of::<f32>() as u64;
+        // Each of the two Instance records contains a mat4 and a padded 3x3 normal matrix.
+        let instance_upload_bytes = 2 * (16 + 3 * 4) * size_of::<f32>() as u64;
         // Zero geometry uploads do not mean a zero-transfer frame.
         assert_eq!(
             (
                 view_stats.instance_upload_bytes,
                 view_stats.camera_upload_bytes
             ),
-            // Includes the inverse camera, studio settings and 96 bounded light slots.
-            (224, 6336)
+            (instance_upload_bytes, camera_upload_bytes)
         );
         let message = format!(
             "D2i4_MATERIAL_METRICS {{\"phase\":\"{phase}\",\"model_revision\":\"{}\",\"has_previous\":{},\"draws\":{},\"geometries\":{},\"materials\":{},\"textures\":{},\"geometry_bytes\":{},\"geometry_upload_bytes\":{},\"texture_upload_bytes\":{},\"material_upload_bytes\":{},\"source_block_reads\":{block_reads},\"draw_calls\":{},\"instances\":{},\"triangles\":{},\"instance_upload_bytes\":{},\"camera_upload_bytes\":{},\"left_rgba\":{:?},\"right_rgba\":{:?},\"left_changed_pixels\":{},\"right_changed_pixels\":{}}}",

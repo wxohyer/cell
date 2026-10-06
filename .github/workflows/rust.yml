@@ -110,10 +110,8 @@ jobs:
                 "--enable-unsafe-webgpu",
                 "--use-webgpu-adapter=swiftshader",
                 "--use-gpu-in-tests",
-                "--enable-features=Vulkan",
-                "--use-angle=vulkan",
-                "--use-vulkan=swiftshader",
-                "--disable-vulkan-surface",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
             ],
         }}))
         with open(os.environ["GITHUB_ENV"], "a") as output:

@@ -108,7 +108,9 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 
 Chrome 使用匹配的 driver 和显式 binary。GPU 目标在 CI 中指定 SwiftShader 软件适配器，
 实际执行 BrowserWebGPU 的设备、着色器和像素断言；它们不代表真实显卡的帧率或驱动验收。
-启动配置依据 [Chrome headless WebGPU 说明](https://developer.chrome.com/blog/supercharge-web-ai-testing)
+`--use-gl=angle --use-angle=swiftshader` 明确初始化 SwANGLE；
+`--use-webgpu-adapter=swiftshader` 同时为 Dawn 指定软件适配器。
+启动配置依据 [Chromium SwiftShader 说明](https://chromium.googlesource.com/chromium/src/+/main/docs/gpu/swiftshader.md)
 和 [Chromium 的 WebGPU SwiftShader 测试配置](https://chromium.googlesource.com/chromium/src/+/HEAD/third_party/blink/web_tests/FlagSpecificConfig)。
 浏览器目标仍由各自测试配置选择 run_in_browser，不能用 Node 或原生通过代替。
 

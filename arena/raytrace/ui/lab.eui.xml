@@ -18,9 +18,12 @@
       </DockPanel>
     </Frame>
   </Top>
-  <Bottom size="26" min-size="0">
+  <Bottom size="44" min-size="0">
     <Frame class="status-frame">
-      <Label class="status-label" bind="lab.status" />
+      <VBox>
+        <Label class="status-label startup-status" bind="lab.status" />
+        <Label class="status-label startup-status" bind="lab.catalog" />
+      </VBox>
     </Frame>
   </Bottom>
   <Right size="350" min-size="350">
@@ -372,17 +375,17 @@
       <Bottom size="42" min-size="0">
         <Frame class="viewport-footer">
           <VBox>
-            <Label class="navigation-hint" bind="lab.render-state" />
-            <Label class="navigation-hint" text="左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样" />
+            <Label class="navigation-hint compact-hint" bind="lab.render-state" />
+            <Label class="navigation-hint compact-hint" text="左键旋转 · 右键平移 · 滚轮缩放 · 曝光调整保留采样" />
           </VBox>
         </Frame>
       </Bottom>
       <Center>
         <HBox spacing="1">
-          <Visibility id="raster-pane" state="collapsed" slot-grow="1">
+          <Visibility id="raster-pane" state="collapsed" slot-grow="1" slot-cross-align="stretch">
             <ImageViewport id="raster-viewport" alt="左侧光栅预览：直接灯光与IBL近似；左键旋转、右键平移、滚轮缩放" />
           </Visibility>
-          <Visibility id="trace-pane" state="visible" slot-grow="1">
+          <Visibility id="trace-pane" state="visible" slot-grow="1" slot-cross-align="stretch">
             <ImageViewport id="viewport" alt="右侧光追预览：左键旋转、右键平移、滚轮缩放" />
           </Visibility>
         </HBox>

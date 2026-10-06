@@ -55,6 +55,8 @@ VBox, HBox { padding: 0; spacing: 0; background: #00000000; border-color: none; 
 .navigation-hint { padding: 7 12; color: #88929c; font-size: 11; }
 .status-frame { padding: 0; background: #191c1f; border-color: #35383c; border-width: 1; }
 .status-label { padding: 7 12; color: #a1adb9; font-size: 11; }
+.status-label.startup-status { padding: 3 12; }
+.navigation-hint.compact-hint { padding: 3 12; }
 
 .asset-search { spacing: 4; }
 .asset-caption { font-size: 11; color: #959da7; }

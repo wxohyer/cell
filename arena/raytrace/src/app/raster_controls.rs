@@ -124,21 +124,33 @@ impl RaytraceApp {
         widget: WidgetId,
         scale: f32,
     ) -> Option<(cell_graphics::paint_image::ExternalImageId, (u32, u32))> {
-        self.runtime().scene().with_widget(widget, |widget| {
-            let size = widget.bounds().size();
-            let scale = scale.min(2048. / size.x.max(size.y).max(1.));
-            (
-                widget
-                    .as_any()
-                    .downcast_ref::<ImageViewport>()
-                    .unwrap()
-                    .image_id(),
-                (
-                    (size.x * scale).round().max(1.) as u32,
-                    (size.y * scale).round().max(1.) as u32,
-                ),
-            )
-        })
+        self.runtime()
+            .scene()
+            .with_widget(widget, |widget| {
+                let size = widget.bounds().size();
+                if !size.x.is_finite()
+                    || !size.y.is_finite()
+                    || size.x <= 0.
+                    || size.y <= 0.
+                    || !scale.is_finite()
+                    || scale <= 0.
+                {
+                    return None;
+                }
+                let scale = scale.min(2048. / size.x.max(size.y).max(1.));
+                Some((
+                    widget
+                        .as_any()
+                        .downcast_ref::<ImageViewport>()
+                        .unwrap()
+                        .image_id(),
+                    (
+                        (size.x * scale).round().max(1.) as u32,
+                        (size.y * scale).round().max(1.) as u32,
+                    ),
+                ))
+            })
+            .flatten()
     }
     fn preview_candidate(
         frame: &mut UiGpuFrame<'_>,
@@ -394,6 +406,60 @@ mod tests {
                 index: 0,
                 key: Some(UiSelectionKey::Text(mode.into())),
             }),
+        );
+    }
+    #[test]
+    fn actual_viewport_layout_has_area_and_external_images_in_all_modes() {
+        let mut app = app();
+        for size in [Vec2::new(1280., 800.), Vec2::new(1500., 900.)] {
+            for mode in ["trace", "raster", "split"] {
+                choose_mode(&mut app, mode);
+                let mesh = app.runtime_mut().render(size);
+                let mut panes = vec![];
+                for (name, id, visible) in [
+                    ("trace-pane", app.viewport, mode != "raster"),
+                    ("raster-pane", app.raster_viewport, mode != "trace"),
+                ] {
+                    if !visible {
+                        continue;
+                    }
+                    let pane = app
+                        .runtime()
+                        .scene()
+                        .with_widget(app.ui.output().id(name).unwrap(), |w| w.bounds())
+                        .unwrap();
+                    let child = app
+                        .runtime()
+                        .scene()
+                        .with_widget(id, |w| w.bounds())
+                        .unwrap();
+                    assert_eq!(child, pane);
+                    assert!(
+                        child.width() > 100. && child.height() > 100.,
+                        "{mode}: {child:?}"
+                    );
+                    let (image, pixels) = app.preview_surface(id, 1.).unwrap();
+                    assert!(pixels.0 > 100 && pixels.1 > 100);
+                    assert!(mesh.paint_images.iter().any(|p|
+                        matches!(p, cell_graphics::paint_image::PaintImage::External(v) if *v == image)));
+                    panes.push(pane);
+                }
+                if mode == "split" {
+                    assert_eq!(panes[0].height(), panes[1].height());
+                    assert!((panes[0].width() - panes[1].width()).abs() <= 1.);
+                    assert!(panes[1].max.x <= panes[0].min.x);
+                }
+            }
+        }
+        let id = app.viewport;
+        app.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |w| {
+                w.arrange_in_slot(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO))
+            });
+        assert!(
+            app.preview_surface(id, 1.).is_none(),
+            "empty views must not allocate a fake 1px target"
         );
     }
     #[test]

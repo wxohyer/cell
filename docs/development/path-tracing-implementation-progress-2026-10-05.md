@@ -557,3 +557,19 @@ Arena79和显式Native5通过；Native／feature-off／wasm与文档／格式／
 
 独立QA应用已启动但实际GUI读取超时；调用栈定位主线程资源目录扫描等待，未进入GPU初始化。
 Native点击验收仍未关闭，后续修复启动扫描；RT3固定维度／低差异／输出与RT4–RT9继续。
+
+## Native 第二十四段：后台发现与真实视口补验收
+
+基线`10d7d0ca`。真实QA启动定位主线程目录扫描、OIDN dlopen，以及后台SDK持有dyld锁造成的
+AppKit辅助功能初始化等待；目录与缓存检查独立后台，SDK在首个已发布预览后再探测。
+取消／失败保持原目录，迟到结果尊重来源／用户操作，关闭不join；读取预算未提高。
+Raw默认64SPP，SDK可用只启用派生处理，保持Raw与目标SPP。
+
+完成状态但视口空白被实际截图证实：slot交叉轴Start导致ImageViewport零高，max(1)掩盖为
+假目标。pane显式stretch，实际非正bounds拒绝；两行状态／导航padding修正。
+88项普通、5项无窗口Native、实际布局三模式×两窗口尺寸、构建／wasm与真实窗口证据见
+[Native记录](evidence/pathtrace-native-startup-2026-10-06/README.md)。
+真实Rover光追与同镜头分屏均显示；关闭／重开后最终窗口在目录发现期间已响应。
+GUI实际导出Cornell768²64SPP raw和冻结配方，CLI回放PNG与重导出JSON逐字节相同。
+单次启动／UI操作耗时不代表p95；2.5GiB物理footprint未完整归属，512MiB布局不是RSS上限。
+本段关闭上述Mac故障，不能替代完整Native/Web门禁；RT3采样／输出及RT4–RT9继续。

@@ -1,0 +1,6 @@
+Scene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.
+Snapshot written /Volumes/App/Cell-M24-QA/cli-cornell-recipe.json
+Apple M4 / Metal · Cornell Box · 768×768 · 64 SPP
+1/64 SPP · 0.75s
+64/64 SPP · 50.54s
+Saved /Volumes/App/Cell-M24-QA/cli-cornell-raw.png · min/mean SPP 64/64.00 · 50.660s total (CPU + GPU + readback; not GPU timestamp)

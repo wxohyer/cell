@@ -1,10 +1,12 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod catalog_controls;
 mod catcher_controls;
 mod grounded_controls;
 mod raster_controls;
 mod recipe_controls;
 mod snapshot_controls;
 mod source_views;
+mod startup_capabilities;
 
 use crate::{
     catalog::{self, AssetCatalog},
@@ -110,6 +112,8 @@ pub struct RaytraceApp {
     trace_back: Option<Arc<render::ui::external_image::ExternalImageTarget>>,
     pending_ui: bool,
     catalog: AssetCatalog,
+    catalog_started: bool,
+    catalog_work: Option<catalog_controls::CatalogWork>,
     applied_choices: Option<AppliedChoices>,
     material_controls_dirty: bool,
     base: Option<Arc<TraceScene>>,
@@ -156,6 +160,9 @@ pub struct RaytraceApp {
     export_result: Option<Receiver<Result<String, String>>>,
     fatal: bool,
     denoise_enabled: bool,
+    denoise_touched: bool,
+    denoise_probe_started: bool,
+    denoise_probe: Option<startup_capabilities::DenoiseProbe>,
     denoise_prefilter: bool,
     denoise_options_revision: u64,
     denoise_sender: mpsc::SyncSender<DenoiseRequest>,
@@ -826,6 +833,19 @@ impl RaytraceApp {
         self.status("正在降噪 · 可继续调整视角");
     }
     fn pump(&mut self) {
+        // AppKit finishLaunching initializes accessibility via dlopen. An SDK
+        // load even on another thread can hold dyld's global loader lock, so
+        // wait for an actual preview after the event loop has begun.
+        if self.wake.is_some()
+            && self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.tracer.presented_view().is_some())
+        {
+            self.start_denoise_probe();
+        }
+        self.pump_denoise_probe();
+        self.pump_catalog();
         self.pump_load();
         let navigating = self
             .last_navigation
@@ -1005,6 +1025,8 @@ impl RaytraceApp {
         self.reload_scene();
     }
     fn execute(&mut self, command: &str) {
+        // A delayed optional capability must not change an explicit user request.
+        self.denoise_touched = true;
         match command {
             "cornell" => self.preset("cornell"),
             "spheres" => self.preset("materials"),
@@ -1057,6 +1079,7 @@ impl RaytraceApp {
                 }
             }
             "cancel" => {
+                self.cancel_catalog();
                 if self.loading.is_some()
                     || self.next_source.is_some()
                     || self.pending_model.is_some()
@@ -1149,6 +1172,7 @@ impl RaytraceApp {
         });
     }
     fn adjust(&mut self, action: &UiAction) {
+        self.denoise_touched = true;
         let control = [
             "catcher-enabled",
             "catcher-ground",
@@ -1373,6 +1397,7 @@ impl RaytraceApp {
                 return;
             }
             if control == Some("denoise") || control == Some("denoise-prefilter") {
+                self.denoise_touched = true;
                 if control == Some("denoise-prefilter") {
                     self.denoise_prefilter = enabled;
                 } else {
@@ -1468,6 +1493,7 @@ impl RaytraceApp {
         self.reset_job();
     }
     fn navigate(&mut self, intent: ViewportIntent) {
+        self.denoise_touched = true;
         self.selected_camera = "custom".into();
         self.sync_source_views();
         let c = &mut self.camera;
@@ -1561,6 +1587,8 @@ impl RaytraceApp {
             trace_back: None,
             pending_ui: true,
             catalog,
+            catalog_started: false,
+            catalog_work: None,
             applied_choices: None,
             material_controls_dirty: false,
             base: None,
@@ -1614,6 +1642,9 @@ impl RaytraceApp {
             export_result: None,
             fatal: false,
             denoise_enabled,
+            denoise_touched: false,
+            denoise_probe_started: false,
+            denoise_probe: None,
             denoise_prefilter: false,
             denoise_options_revision: 0,
             denoise_sender: denoise_worker(),
@@ -1636,21 +1667,16 @@ impl EuiApplication for RaytraceApp {
         render::pathtrace::gpu_requirements(true)
     }
     fn init() -> Self {
-        let mut catalog =
-            AssetCatalog::scan(catalog::default_root()).unwrap_or_else(|e| AssetCatalog {
-                root: catalog::default_root(),
-                models: vec![],
-                environments: vec![],
-                unavailable_models: vec![],
-                counts: Default::default(),
-                diagnostics: vec![e],
-            });
-        if let Err(error) = catalog.append_downloaded_environments(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/environments/polyhaven"),
-        ) {
-            catalog.diagnostics.push(error);
-        }
-        let mut app = Self::with_catalog(catalog, crate::denoise::available());
+        let catalog = AssetCatalog {
+            root: catalog::default_root(),
+            models: vec![],
+            environments: vec![],
+            unavailable_models: vec![],
+            counts: Default::default(),
+            diagnostics: vec![],
+        };
+        let mut app = Self::with_catalog(catalog, false);
+        app.set_text("lab.catalog", "正在发现资源 · 可使用内置场景或打开文件");
         app.reload_scene();
         app
     }
@@ -1692,6 +1718,7 @@ impl EuiApplication for RaytraceApp {
     }
     fn set_host_waker(&mut self, wake: HostWaker) {
         self.wake = Some(wake.clone());
+        self.start_catalog();
         if let Some(j) = &mut self.job {
             j.set_waker(Some(wake));
         }
@@ -1755,6 +1782,12 @@ impl RaytraceApp {
 }
 impl Drop for RaytraceApp {
     fn drop(&mut self) {
+        if let Some(work) = &self.denoise_probe {
+            work.cancel.store(true, Ordering::Release);
+        }
+        if let Some(work) = &self.catalog_work {
+            work.cancel.store(true, Ordering::Release);
+        }
         if let Some(l) = &self.loading {
             l.cancel.store(true, Ordering::Release);
         }

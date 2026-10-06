@@ -4,6 +4,12 @@ Rust + wgpu Compute / WGSL，界面使用 EUI / eui_components。本目录为独
 通过 `render/pathtrace` 使用正式可选核心；来源读取、样例、界面与作业 Host 留在实验中。
 所有控制项仍是临时预览状态，源资产只读。
 
+Native 目录发现与下载环境缓存检查在独立后台执行，取消／失败保留当前目录；窗口可先使用
+内置场景。可选 OIDN 探测在首个已发布预览后启动，避免 SDK 动态库加载阻塞 AppKit 初始化。
+默认先显示原始 64SPP，可用能力只启用派生降噪，迟到结果尊重用户操作；Raw 与目标 SPP 不变。
+实际启动、三模式视口及 GUI→CLI 配方回放证据见
+[Native 补验收](../../docs/development/evidence/pathtrace-native-startup-2026-10-06/README.md)。
+
 - [设计](design.md) · [上游源码参考](source-analysis.md)
 - [工作台交互原型](../../design/products/raytrace-workbench/README.md) · [升级实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
 - [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)

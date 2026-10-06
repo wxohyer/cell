@@ -6,7 +6,16 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
+
+fn check_cancel(cancel: &AtomicBool) -> TraceResult<()> {
+    if cancel.load(Ordering::Acquire) {
+        Err("资源发现已取消".into())
+    } else {
+        Ok(())
+    }
+}
 
 pub const DEFAULT_ASSET_ROOT: &str = "/Volumes/App/Github/3d-demo-data";
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
@@ -53,6 +62,14 @@ impl AssetCatalog {
     /// A fetched, optional Host cache. Only exact manifest bytes enter this list.
     /// Missing files are skipped; source directories are never populated or changed.
     pub fn append_downloaded_environments(&mut self, directory: &Path) -> TraceResult<()> {
+        self.append_downloaded_environments_with_cancel(directory, &AtomicBool::new(false))
+    }
+    pub fn append_downloaded_environments_with_cancel(
+        &mut self,
+        directory: &Path,
+        cancel: &AtomicBool,
+    ) -> TraceResult<()> {
+        check_cancel(cancel)?;
         let manifest: Value =
             serde_json::from_str(include_str!("../assets/environment-manifest.json"))
                 .map_err(|e| e.to_string())?;
@@ -63,6 +80,7 @@ impl AssetCatalog {
             return Err("downloaded environment manifest budget exceeded".into());
         }
         for record in files {
+            check_cancel(cancel)?;
             let file = record["file"]
                 .as_str()
                 .ok_or("environment filename missing")?;
@@ -73,7 +91,7 @@ impl AssetCatalog {
             if !path.is_file() {
                 continue;
             }
-            let bytes = read_limited(&path, MAX_SOURCE_BYTES)?;
+            let bytes = read_limited_with_cancel(&path, MAX_SOURCE_BYTES, cancel)?;
             if Some(bytes.len() as u64) != record["bytes"].as_u64()
                 || Some(db::BlobId::for_bytes(&bytes).hex().as_str()) != record["sha256"].as_str()
             {
@@ -107,10 +125,16 @@ impl AssetCatalog {
             });
         }
         self.environments.sort_by(|a, b| a.key.cmp(&b.key));
+        check_cancel(cancel)?;
         Ok(())
     }
     pub fn scan(root: impl AsRef<Path>) -> TraceResult<Self> {
+        Self::scan_with_cancel(root, &AtomicBool::new(false))
+    }
+    pub fn scan_with_cancel(root: impl AsRef<Path>, cancel: &AtomicBool) -> TraceResult<Self> {
+        check_cancel(cancel)?;
         let root = fs::canonicalize(root.as_ref()).map_err(|e| format!("资源目录不可读：{e}"))?;
+        check_cancel(cancel)?;
         if !root.is_dir() {
             return Err("资源路径不是目录".into());
         }
@@ -125,8 +149,10 @@ impl AssetCatalog {
         let mut pending = vec![(root.clone(), 0usize)];
         let mut seen = 0;
         while let Some((dir, depth)) = pending.pop() {
+            check_cancel(cancel)?;
             let entries = fs::read_dir(&dir).map_err(|e| format!("读取资源目录失败：{e}"))?;
             for entry in entries {
+                check_cancel(cancel)?;
                 let entry = entry.map_err(|e| e.to_string())?;
                 seen += 1;
                 if seen > MAX_FILES {
@@ -171,7 +197,7 @@ impl AssetCatalog {
                 match extension.as_str() {
                     "glb" => {
                         out.counts.glb += 1;
-                        match preflight_glb(&asset.path) {
+                        match preflight_glb_with_cancel(&asset.path, cancel) {
                             Ok(()) => out.models.push(asset),
                             Err(reason) => out
                                 .unavailable_models
@@ -195,7 +221,7 @@ impl AssetCatalog {
                     }
                     "exr" => {
                         out.counts.exr += 1;
-                        match read_limited(&asset.path, MAX_SOURCE_BYTES)
+                        match read_limited_with_cancel(&asset.path, MAX_SOURCE_BYTES, cancel)
                             .and_then(|bytes| crate::environment_decode::preflight_exr(&bytes))
                         {
                             Ok(()) => out.environments.push(asset),
@@ -204,8 +230,10 @@ impl AssetCatalog {
                     }
                     _ => unreachable!(),
                 }
+                check_cancel(cancel)?;
             }
         }
+        check_cancel(cancel)?;
         out.models.sort_by(|a, b| a.key.cmp(&b.key));
         out.environments.sort_by(|a, b| a.key.cmp(&b.key));
         out.unavailable_models
@@ -218,6 +246,14 @@ impl AssetCatalog {
 
 /// Host workers may use this helper before import; cap is enforced during reading too.
 pub fn read_limited(path: &Path, max_bytes: u64) -> TraceResult<Vec<u8>> {
+    read_limited_with_cancel(path, max_bytes, &AtomicBool::new(false))
+}
+fn read_limited_with_cancel(
+    path: &Path,
+    max_bytes: u64,
+    cancel: &AtomicBool,
+) -> TraceResult<Vec<u8>> {
+    check_cancel(cancel)?;
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let declared = file.metadata().map_err(|e| e.to_string())?.len();
     if declared > max_bytes {
@@ -227,10 +263,20 @@ pub fn read_limited(path: &Path, max_bytes: u64) -> TraceResult<Vec<u8>> {
     bytes
         .try_reserve_exact(declared as usize)
         .map_err(|_| "无法分配文件读取缓冲")?;
-    (&mut file)
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    let mut input = (&mut file).take(max_bytes.saturating_add(1));
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        check_cancel(cancel)?;
+        let count = input.read(&mut chunk).map_err(|e| e.to_string())?;
+        check_cancel(cancel)?;
+        if count == 0 {
+            break;
+        }
+        bytes
+            .try_reserve_exact(count)
+            .map_err(|_| "无法增长文件读取缓冲")?;
+        bytes.extend_from_slice(&chunk[..count]);
+    }
     if bytes.len() as u64 > max_bytes {
         return Err("读取期间文件超过字节预算".into());
     }
@@ -238,6 +284,10 @@ pub fn read_limited(path: &Path, max_bytes: u64) -> TraceResult<Vec<u8>> {
 }
 /// Reads only a GLB header and bounded JSON chunk. Buffer/texture data remain untouched.
 pub fn glb_metadata(path: &Path) -> TraceResult<Value> {
+    glb_metadata_with_cancel(path, &AtomicBool::new(false))
+}
+fn glb_metadata_with_cancel(path: &Path, cancel: &AtomicBool) -> TraceResult<Value> {
+    check_cancel(cancel)?;
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     if !(20..=MAX_SOURCE_BYTES).contains(&size) {
@@ -254,11 +304,15 @@ pub fn glb_metadata(path: &Path) -> TraceResult<Value> {
         return Err("GLB JSON 超出4 MiB预算或容器范围".into());
     }
     let mut bytes = vec![0; len];
-    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    for chunk in bytes.chunks_mut(64 * 1024) {
+        check_cancel(cancel)?;
+        file.read_exact(chunk).map_err(|e| e.to_string())?;
+    }
+    check_cancel(cancel)?;
     serde_json::from_slice(&bytes).map_err(|e| format!("GLB JSON 解析失败：{e}"))
 }
-fn preflight_glb(path: &Path) -> TraceResult<()> {
-    let j = glb_metadata(path)?;
+fn preflight_glb_with_cancel(path: &Path, cancel: &AtomicBool) -> TraceResult<()> {
+    let j = glb_metadata_with_cancel(path, cancel)?;
     let array = |key: &str| j[key].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let supported = |s: &str| {
         matches!(

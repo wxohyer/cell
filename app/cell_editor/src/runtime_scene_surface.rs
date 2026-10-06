@@ -205,19 +205,20 @@ impl RuntimeScenePresentation {
             self.retire_input();
             return false;
         }
-        if let UiEventKind::Pointer(pointer) = &event.kind {
-            if pointer.kind == PointerEventKind::Down && !self.capturing {
-                let p = pointer.position;
-                if p.x < self.bounds.min.x
-                    || p.x > self.bounds.max.x
-                    || p.y < self.bounds.min.y
-                    || p.y > self.bounds.max.y
-                {
-                    return false;
-                }
-                self.capturing = true;
-                self.captured_button = Some(pointer.button);
+        if let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.kind == PointerEventKind::Down
+            && !self.capturing
+        {
+            let p = pointer.position;
+            if p.x < self.bounds.min.x
+                || p.x > self.bounds.max.x
+                || p.y < self.bounds.min.y
+                || p.y > self.bounds.max.y
+            {
+                return false;
             }
+            self.capturing = true;
+            self.captured_button = Some(pointer.button);
         }
         self.action_owner = self.input_owner;
         self.viewport.handle_event(ctx, event);

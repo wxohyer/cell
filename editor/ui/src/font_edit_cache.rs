@@ -430,7 +430,8 @@ mod tests {
     }
     #[test]
     fn sparse_font_edit_formats_compact_input_and_preserves_document_identity() {
-        for schema_version in [1] {
+        {
+            let schema_version = 1;
             let (adapter, asset, mut doc, ids) = fixture(2);
             doc.schema_version = schema_version;
             let encoded = adapter.encode_layout(&doc).unwrap();

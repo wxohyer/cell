@@ -368,137 +368,6 @@ fn incoming(document: &LayoutDocument, selected: Option<UiNodeId>) -> Option<Sto
         .map(|child| child.slot)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn selected_anchor_glyph_follows_anchor_values_including_custom_stretch() {
-        use super::*;
-        let mut slot = StoredSlot::from(eui::layout::AnchorSlot::default());
-        assert_eq!(anchor_preset_name(slot), "左上");
-        if let StoredSlot::Anchor { x, y, .. } = &mut slot {
-            *x = StoredAnchorAxis::Point {
-                at: 0.5,
-                offset: 20.,
-            };
-            *y = StoredAnchorAxis::Point {
-                at: 0.5,
-                offset: -30.,
-            };
-        }
-        assert_eq!(anchor_preset_name(slot), "居中");
-        if let StoredSlot::Anchor { x, .. } = &mut slot {
-            *x = StoredAnchorAxis::Stretch {
-                min: 0.,
-                max: 1.,
-                start_inset: 3.,
-                end_inset: 7.,
-            };
-        }
-        assert_eq!(anchor_preset_name(slot), "横拉伸");
-        if let StoredSlot::Anchor {
-            x: StoredAnchorAxis::Stretch { min, .. },
-            ..
-        } = &mut slot
-        {
-            *min = 0.2;
-        }
-        assert_eq!(anchor_preset_name(slot), "自定义");
-        let mut different = slot;
-        if let StoredSlot::Anchor {
-            x: StoredAnchorAxis::Stretch { min, .. },
-            ..
-        } = &mut different
-        {
-            *min = 0.3;
-        }
-        assert!(!same_anchor_pattern(slot, different));
-        assert!(same_anchor_pattern(slot, slot));
-    }
-
-    use super::*;
-    use ui_editor::layout_document::{ChildLink, StoredAlign, StoredItemLayout, UiLayoutNode};
-
-    #[test]
-    fn root_has_no_slot_and_child_field_keys_are_unique() {
-        let mut document = LayoutDocument::new("Inspector", UiLayoutNode::new("OverlayPanel"));
-        let root = document.root;
-        let root_fields = project_inspector_fields(&document, Some(root), &[root], true);
-        assert!(!root_fields.iter().any(|row| row.key.starts_with("slot.")));
-        let button = UiLayoutNode::new("Button");
-        let child = button.id;
-        document.nodes.insert(child, button);
-        document
-            .nodes
-            .get_mut(&root)
-            .unwrap()
-            .children
-            .push(ChildLink {
-                public_slot: None,
-                child,
-                slot: StoredSlot::Overlay {
-                    item: StoredItemLayout::default(),
-                    horizontal: StoredAlign::Start,
-                    vertical: StoredAlign::Start,
-                },
-            });
-        let rows = project_inspector_fields(&document, Some(child), &[child], true);
-        assert_eq!(
-            rows.iter()
-                .map(|row| &row.key)
-                .collect::<BTreeSet<_>>()
-                .len(),
-            rows.len()
-        );
-        assert!(
-            rows.iter()
-                .any(|row| row.key == "widget.visible"
-                    && row.editor == UiInspectorEditorKind::Boolean)
-        );
-        assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"
-            && row.editor == UiInspectorEditorKind::Alignment));
-    }
-
-    #[test]
-    fn multi_selection_compares_slot_values_by_key_without_editing_node_properties() {
-        let mut document = LayoutDocument::new("Multi", UiLayoutNode::new("OverlayPanel"));
-        let root = document.root;
-        let mut ids = Vec::new();
-        for margin in [0., 10.] {
-            let button = UiLayoutNode::new("Button");
-            let id = button.id;
-            document.nodes.insert(id, button);
-            document
-                .nodes
-                .get_mut(&root)
-                .unwrap()
-                .children
-                .push(ChildLink {
-                    public_slot: None,
-                    child: id,
-                    slot: StoredSlot::Overlay {
-                        item: StoredItemLayout {
-                            margin: [margin, 0., 0., 0.],
-                            ..Default::default()
-                        },
-                        horizontal: StoredAlign::Start,
-                        vertical: StoredAlign::Start,
-                    },
-                });
-            ids.push(id);
-        }
-        let rows = project_inspector_fields(&document, Some(ids[0]), &ids, true);
-        assert!(!rows.iter().any(|row| row.key == "widget.name"));
-        assert_eq!(
-            rows.iter()
-                .find(|row| row.key == "slot.item.margin.left")
-                .unwrap()
-                .value,
-            "多个值"
-        );
-        assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"));
-    }
-}
-
 struct AttributeDefinition {
     key: &'static str,
     label: &'static str,
@@ -819,4 +688,135 @@ pub fn attribute_is_supported(registry: &eui::WidgetFactoryRegistry, tag: &str, 
                     .supported_style_fields(tag)
                     .is_some_and(|fields| fields.iter().any(|value| value == key))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn selected_anchor_glyph_follows_anchor_values_including_custom_stretch() {
+        use super::*;
+        let mut slot = StoredSlot::from(eui::layout::AnchorSlot::default());
+        assert_eq!(anchor_preset_name(slot), "左上");
+        if let StoredSlot::Anchor { x, y, .. } = &mut slot {
+            *x = StoredAnchorAxis::Point {
+                at: 0.5,
+                offset: 20.,
+            };
+            *y = StoredAnchorAxis::Point {
+                at: 0.5,
+                offset: -30.,
+            };
+        }
+        assert_eq!(anchor_preset_name(slot), "居中");
+        if let StoredSlot::Anchor { x, .. } = &mut slot {
+            *x = StoredAnchorAxis::Stretch {
+                min: 0.,
+                max: 1.,
+                start_inset: 3.,
+                end_inset: 7.,
+            };
+        }
+        assert_eq!(anchor_preset_name(slot), "横拉伸");
+        if let StoredSlot::Anchor {
+            x: StoredAnchorAxis::Stretch { min, .. },
+            ..
+        } = &mut slot
+        {
+            *min = 0.2;
+        }
+        assert_eq!(anchor_preset_name(slot), "自定义");
+        let mut different = slot;
+        if let StoredSlot::Anchor {
+            x: StoredAnchorAxis::Stretch { min, .. },
+            ..
+        } = &mut different
+        {
+            *min = 0.3;
+        }
+        assert!(!same_anchor_pattern(slot, different));
+        assert!(same_anchor_pattern(slot, slot));
+    }
+
+    use super::*;
+    use ui_editor::layout_document::{ChildLink, StoredAlign, StoredItemLayout, UiLayoutNode};
+
+    #[test]
+    fn root_has_no_slot_and_child_field_keys_are_unique() {
+        let mut document = LayoutDocument::new("Inspector", UiLayoutNode::new("OverlayPanel"));
+        let root = document.root;
+        let root_fields = project_inspector_fields(&document, Some(root), &[root], true);
+        assert!(!root_fields.iter().any(|row| row.key.starts_with("slot.")));
+        let button = UiLayoutNode::new("Button");
+        let child = button.id;
+        document.nodes.insert(child, button);
+        document
+            .nodes
+            .get_mut(&root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                public_slot: None,
+                child,
+                slot: StoredSlot::Overlay {
+                    item: StoredItemLayout::default(),
+                    horizontal: StoredAlign::Start,
+                    vertical: StoredAlign::Start,
+                },
+            });
+        let rows = project_inspector_fields(&document, Some(child), &[child], true);
+        assert_eq!(
+            rows.iter()
+                .map(|row| &row.key)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            rows.len()
+        );
+        assert!(
+            rows.iter()
+                .any(|row| row.key == "widget.visible"
+                    && row.editor == UiInspectorEditorKind::Boolean)
+        );
+        assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"
+            && row.editor == UiInspectorEditorKind::Alignment));
+    }
+
+    #[test]
+    fn multi_selection_compares_slot_values_by_key_without_editing_node_properties() {
+        let mut document = LayoutDocument::new("Multi", UiLayoutNode::new("OverlayPanel"));
+        let root = document.root;
+        let mut ids = Vec::new();
+        for margin in [0., 10.] {
+            let button = UiLayoutNode::new("Button");
+            let id = button.id;
+            document.nodes.insert(id, button);
+            document
+                .nodes
+                .get_mut(&root)
+                .unwrap()
+                .children
+                .push(ChildLink {
+                    public_slot: None,
+                    child: id,
+                    slot: StoredSlot::Overlay {
+                        item: StoredItemLayout {
+                            margin: [margin, 0., 0., 0.],
+                            ..Default::default()
+                        },
+                        horizontal: StoredAlign::Start,
+                        vertical: StoredAlign::Start,
+                    },
+                });
+            ids.push(id);
+        }
+        let rows = project_inspector_fields(&document, Some(ids[0]), &ids, true);
+        assert!(!rows.iter().any(|row| row.key == "widget.name"));
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.key == "slot.item.margin.left")
+                .unwrap()
+                .value,
+            "多个值"
+        );
+        assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"));
+    }
 }

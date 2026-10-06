@@ -13,6 +13,15 @@ pub struct AudioClipOption {
     pub label: String,
     pub revision: Option<AssetRevisionId>,
 }
+pub struct AudioControlsFrame<'a> {
+    pub kind: &'a SceneComponentKind,
+    pub editable: bool,
+    pub preserve_numbers: bool,
+    pub options: &'a [AudioClipOption],
+    pub is_main: bool,
+    pub can_main: bool,
+    pub preview_allowed: bool,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AudioField {
     Volume,
@@ -310,17 +319,16 @@ impl AudioControls {
         };
         Some(P::Audio(intent))
     }
-    pub fn sync(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        kind: &SceneComponentKind,
-        editable: bool,
-        preserve_numbers: bool,
-        options: &[AudioClipOption],
-        is_main: bool,
-        can_main: bool,
-        preview_allowed: bool,
-    ) {
+    pub fn sync(&mut self, ui: &mut DeclarativeUi, frame: AudioControlsFrame<'_>) {
+        let AudioControlsFrame {
+            kind,
+            editable,
+            preserve_numbers,
+            options,
+            is_main,
+            can_main,
+            preview_allowed,
+        } = frame;
         self.is_audio = matches!(
             kind,
             SceneComponentKind::AudioSource(_) | SceneComponentKind::AudioListener(_)

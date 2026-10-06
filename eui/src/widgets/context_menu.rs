@@ -245,10 +245,9 @@ impl ContextMenu {
                     && let Some(index) = hit_index
                     && let Some(item) = self.items.get(index)
                     && item.enabled
+                    && item.children.is_empty()
                 {
-                    if item.children.is_empty() {
-                        event.selected = Some(item.id);
-                    }
+                    event.selected = Some(item.id);
                 }
             } else {
                 if self.highlighted.is_some() {

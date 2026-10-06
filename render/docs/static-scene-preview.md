@@ -267,8 +267,9 @@ cargo test --locked -p render --test material_preview_gpu -- --nocapture --test-
 
 ## 宿主线性渲染扩展
 
-`encode_with_linear_overlay` 接收与 `encode` 相同的 view、encoder、target、camera、clear，
-随后是可选 `StaticEnvironment` 和一次 `FnOnce(&mut wgpu::RenderPass<'_>)` 回调。
+`encode_with_linear_overlay` 接收 view、encoder，以及将 target、camera、clear 组合在一起的
+`StaticSceneFrame`，随后是可选 `StaticEnvironment` 和一次
+`FnOnce(&mut wgpu::RenderPass<'_>)` 回调。编辑器 overlay 入口使用同一帧参数结构。
 Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已有 HDR 颜色的 pass：
 颜色格式 `Rgba16Float`，深度格式 `Depth32Float`，采样数 1，深度 attachment 只读。
 旧入口不执行这个回调，也不额外开启空 pass。

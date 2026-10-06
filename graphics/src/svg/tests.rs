@@ -7,7 +7,9 @@ fn mesh(s: &str) -> VectorGeometry {
 }
 fn area(g: &VectorGeometry) -> f32 {
     g.indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|t| {
             let a = g.vertices[t[0] as usize].position;
             let b = g.vertices[t[1] as usize].position;
@@ -144,7 +146,7 @@ fn raster_matches_direct_locked_backend_and_symbolic_coverage() {
         &mut pix.as_mut(),
     );
     let mut expected = pix.take();
-    for p in expected.chunks_exact_mut(4) {
+    for p in expected.as_chunks_mut::<4>().0 {
         if p[3] == 0 {
             p[..3].fill(0);
         } else {
@@ -156,7 +158,12 @@ fn raster_matches_direct_locked_backend_and_symbolic_coverage() {
     }
     assert_eq!(original, expected);
     let mask = d.rasterize(31, 19, true).unwrap();
-    for (a, b) in original.chunks_exact(4).zip(mask.chunks_exact(4)) {
+    for (a, b) in original
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(mask.as_chunks::<4>().0)
+    {
         assert_eq!(a[3], b[3]);
         assert_eq!(&b[..3], &[255; 3]);
     }
@@ -211,7 +218,7 @@ fn fill_rule_distinguishes_same_orientation_hole_and_nonzero_union() {
     assert!((area(&evenodd) - 7500.).abs() < 0.01);
     assert!((area(&nonzero) - 10000.).abs() < 0.01);
     let covers = |g: &VectorGeometry, p: Vec2| {
-        g.indices.chunks_exact(3).any(|t| {
+        g.indices.as_chunks::<3>().0.iter().any(|t| {
             let vertices = t
                 .iter()
                 .map(|i| g.vertices[*i as usize].position)

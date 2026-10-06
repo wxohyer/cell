@@ -1393,7 +1393,7 @@ fn scrolled_workbench_panel_drag_uses_layout_coordinates_and_screen_overlay_boun
     let offset = Vec2::new(0.0, 476.0);
     let mut scene = UiScene::new(scroll);
     let light = Theme::light();
-    scene.set_theme(light.clone()).unwrap();
+    scene.set_theme(light).unwrap();
     scene.update(size, UiInput::default());
     scene
         .with_widget_mut_preserving_structure(scroll_id, |widget| {

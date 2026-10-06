@@ -121,7 +121,7 @@ fn behavior(ids: &mut SequenceIdGenerator) -> SceneBehaviorAttachment {
     SceneBehaviorAttachment {
         slot_id: ids.generate(),
         source: blueprint_editor::BehaviorSource::Inline {
-            definition: blueprint_editor::BlueprintDefinition::new(ids.generate()),
+            definition: Box::new(blueprint_editor::BlueprintDefinition::new(ids.generate())),
         },
         slot: Default::default(),
     }
@@ -352,7 +352,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
 fn host(f: &Fixture) -> ApplicationRuntimeHost {
     let ui = RuntimeUiHost::new(
         f.prepared.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::dark(),
@@ -1176,7 +1176,7 @@ fn explicit_prefab_graph_trial_renders_real_prefab_root_without_author_tab_or_sc
         let prepared = Arc::new(prepared);
         let ui = RuntimeUiHost::new(
             prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),

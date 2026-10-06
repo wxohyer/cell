@@ -112,9 +112,11 @@ impl Rig {
             .encode_with_linear_overlay(
                 &mut self.view,
                 encoder,
-                &self.target,
-                camera,
-                [0.0, 0.0, 0.0, 1.0],
+                render::three_d::StaticSceneFrame {
+                    target: &self.target,
+                    camera: camera,
+                    clear: [0.0, 0.0, 0.0, 1.0],
+                },
                 None,
                 |pass| splats.draw(pass, prepared),
             )

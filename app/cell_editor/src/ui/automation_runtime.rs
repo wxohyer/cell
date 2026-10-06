@@ -473,16 +473,16 @@ impl CellEditor {
                 "run preparation sequence retired",
             ));
         }
-        if let Some((completed, result)) = &self.application_run_ui.automation_start_outcome {
-            if *completed == sequence {
-                result.as_ref().map_err(|_| {
-                    BridgeError::new(
-                        "run_start_failed",
-                        "run preparation or installation failed; inspect editor diagnostics",
-                    )
-                })?;
-                return self.runtime_observation();
-            }
+        if let Some((completed, result)) = &self.application_run_ui.automation_start_outcome
+            && *completed == sequence
+        {
+            result.as_ref().map_err(|_| {
+                BridgeError::new(
+                    "run_start_failed",
+                    "run preparation or installation failed; inspect editor diagnostics",
+                )
+            })?;
+            return self.runtime_observation();
         }
         if self
             .application_run_ui

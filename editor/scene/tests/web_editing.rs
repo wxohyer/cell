@@ -207,11 +207,13 @@ async fn snapshot(
     let before = published(port);
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        before.0,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: before.0,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         previous,
     )
     .await

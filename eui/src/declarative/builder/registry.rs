@@ -153,6 +153,9 @@ impl WidgetDescriptor {
     }
 }
 
+type BindingChangeCheck = fn(&dyn Widget, BindingProperty, &UiValue) -> bool;
+type BindingValidator = fn(BindingProperty, &UiValue) -> Result<(), String>;
+
 /// Type-erased binding operations registered together with a widget factory.
 ///
 /// Keeping this adapter in the registry means the binding runtime never needs
@@ -162,8 +165,8 @@ impl WidgetDescriptor {
 pub struct WidgetBindingAdapter {
     apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
     capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
-    in_place_change_check: Option<fn(&dyn Widget, BindingProperty, &UiValue) -> bool>,
-    validate: Option<fn(BindingProperty, &UiValue) -> Result<(), String>>,
+    in_place_change_check: Option<BindingChangeCheck>,
+    validate: Option<BindingValidator>,
 }
 
 impl WidgetBindingAdapter {
@@ -194,9 +197,7 @@ impl WidgetBindingAdapter {
         }
     }
 
-    pub(super) fn in_place_change_check(
-        self,
-    ) -> Option<fn(&dyn Widget, BindingProperty, &UiValue) -> bool> {
+    pub(super) fn in_place_change_check(self) -> Option<BindingChangeCheck> {
         self.in_place_change_check
     }
 
@@ -219,7 +220,7 @@ impl WidgetBindingAdapter {
         self
     }
 
-    pub(super) fn validator(self) -> Option<fn(BindingProperty, &UiValue) -> Result<(), String>> {
+    pub(super) fn validator(self) -> Option<BindingValidator> {
         self.validate
     }
 

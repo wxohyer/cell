@@ -241,10 +241,9 @@ mod choice_tests {
             .find(|choice| choice.label == "count")
             .unwrap();
         assert!(
-            views
+            !views
                 .submit_inspector_choice(context, node, Field::Symbol, "count".into())
                 .unwrap()
-                == false
         );
         assert!(
             views

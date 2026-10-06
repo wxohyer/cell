@@ -408,7 +408,7 @@ impl CellEditor {
                             .map_err(|e| e.to_string())?;
                         let main = program.main_graph;
                         let definition = match program.attachment.source {
-                            blueprint_editor::BehaviorSource::Inline { definition } => definition,
+                            blueprint_editor::BehaviorSource::Inline { definition } => *definition,
                             blueprint_editor::BehaviorSource::Shared {
                                 resource,
                                 definition: expected,

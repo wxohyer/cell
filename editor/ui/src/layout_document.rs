@@ -89,6 +89,13 @@ impl UiLayoutNode {
     }
 }
 
+/// A Single-content container and the fresh empty panel inserted atomically with it.
+#[derive(Clone, Debug)]
+pub struct UiContentContainer {
+    pub node: UiLayoutNode,
+    pub content: UiLayoutNode,
+}
+
 /// No cached parent map or node position/size is serialized. Root size comes from the host.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutDocument {
@@ -363,14 +370,13 @@ impl LayoutDocument {
             }
             let mut regions = BTreeSet::new();
             let mut cells = BTreeSet::new();
-            if node.tag == "UniformGridPanel" {
-                if node
+            if node.tag == "UniformGridPanel"
+                && node
                     .attributes
                     .get("columns")
                     .is_some_and(|raw| raw.parse::<u32>().map_or(true, |n| n == 0 || n > 65536))
-                {
-                    return Err(error("columns", "UniformGrid columns must be 1..=65536"));
-                }
+            {
+                return Err(error("columns", "UniformGrid columns must be 1..=65536"));
             }
             for link in &node.children {
                 match link.slot {
@@ -647,12 +653,12 @@ impl LayoutDocument {
         &mut self,
         parent: UiNodeId,
         index: usize,
-        mut node: UiLayoutNode,
-        content: UiLayoutNode,
+        container: UiContentContainer,
         slot: StoredSlot,
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<UiNodeId, LayoutError> {
+        let UiContentContainer { mut node, content } = container;
         self.change(registry, budget, move |doc| {
             if registry.descriptor(&node.tag).map(|d| d.child_policy)
                 != Some(WidgetChildPolicy::Single)
@@ -735,17 +741,16 @@ impl LayoutDocument {
             if single != content.is_some() {
                 return Err(error("node", "Single replacement requires author content"));
             }
-            if let Some(content) = &content {
-                if content.id == node.id
+            if let Some(content) = &content
+                && (content.id == node.id
                     || doc.nodes.contains_key(&content.id)
                     || !content.children.is_empty()
-                    || content.tag != "AnchorPanel"
-                {
-                    return Err(error(
-                        "content",
-                        "requires a fresh empty AnchorPanel identity",
-                    ));
-                }
+                    || content.tag != "AnchorPanel")
+            {
+                return Err(error(
+                    "content",
+                    "requires a fresh empty AnchorPanel identity",
+                ));
             }
             let removed: Vec<_> = target
                 .children
@@ -1476,7 +1481,8 @@ mod tests {
     #[test]
     fn pretty_codec_keeps_compact_input_semantics_and_checks_formatted_output_budget() {
         let (mut document, registry, group, leaf) = fixture();
-        for schema_version in [1] {
+        {
+            let schema_version = 1;
             document.schema_version = schema_version;
             let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

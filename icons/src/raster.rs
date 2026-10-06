@@ -191,7 +191,7 @@ pub(crate) fn render(
         }
     }
     if mode == ColorMode::Symbolic {
-        for p in result.chunks_exact_mut(4) {
+        for p in result.as_chunks_mut::<4>().0 {
             p[..3].fill(255);
         }
     } else {

@@ -17,8 +17,8 @@ pub enum RuntimeErrorKind {
 pub struct RuntimeError {
     pub kind: RuntimeErrorKind,
     pub message: String,
-    pub scope: Option<InvocationScope>,
-    pub source: Option<SourceLocation>,
+    pub scope: Option<Box<InvocationScope>>,
+    pub source: Option<Box<SourceLocation>>,
 }
 impl RuntimeError {
     /// Convert an adapter installation failure into diagnostic data; grants no capability.

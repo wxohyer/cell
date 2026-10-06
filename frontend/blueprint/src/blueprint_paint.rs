@@ -254,9 +254,9 @@ impl BlueprintPaint {
         node: &BlueprintNode,
         selected: bool,
         position: Vec2,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
     ) {
+        let (origin, scale) = transform;
         Self::draw_node_with_connectivity(
             renderer,
             |pin| {
@@ -269,8 +269,7 @@ impl BlueprintPaint {
             node,
             selected,
             position,
-            origin,
-            scale,
+            (origin, scale),
         );
     }
 
@@ -281,9 +280,9 @@ impl BlueprintPaint {
         node: &BlueprintNode,
         selected: bool,
         position: Vec2,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
     ) {
+        let (origin, scale) = transform;
         Self::draw_node_with_connectivity(
             renderer,
             |pin| connected.contains(&(node.id, pin)),
@@ -291,8 +290,7 @@ impl BlueprintPaint {
             node,
             selected,
             position,
-            origin,
-            scale,
+            (origin, scale),
         );
     }
 
@@ -307,10 +305,10 @@ impl BlueprintPaint {
         viewport: Rect,
         node: &BlueprintNode,
         position: Vec2,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
         pin_index: usize,
     ) {
+        let (origin, scale) = transform;
         let is_connected = |pin| connected.contains(&(node.id, pin));
         Self::draw_pin_with_connectivity(
             renderer,
@@ -355,9 +353,9 @@ impl BlueprintPaint {
         node: &BlueprintNode,
         selected: bool,
         position: Vec2,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
     ) {
+        let (origin, scale) = transform;
         let min = origin + position * scale;
         let size = node.size * scale;
         let rect = Rect::from_min_max(min, min + size);
@@ -471,8 +469,7 @@ impl BlueprintPaint {
             viewport,
             node,
             position,
-            origin,
-            scale,
+            (origin, scale),
             true,
         );
 
@@ -495,10 +492,10 @@ impl BlueprintPaint {
         viewport: Rect,
         node: &BlueprintNode,
         position: Vec2,
-        origin: Vec2,
-        scale: f32,
+        transform: (Vec2, f32),
         draw_labels: bool,
     ) {
+        let (origin, scale) = transform;
         let min = origin + position * scale;
         let size = node.size * scale;
         let rect = Rect::from_min_max(min, min + size);
@@ -795,6 +792,140 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
     }
 }
 
+/// Uses the same GPU grid renderer and shader as the established Blueprint app.
+/// Each editor document owns a target so split views never overwrite one another.
+pub struct BlueprintGrid {
+    pub image: cell_graphics::paint_image::ExternalImageId,
+    device: Option<std::sync::Arc<wgpu::Device>>,
+    renderer: Option<render::UiGridRenderer>,
+    format: Option<wgpu::TextureFormat>,
+}
+impl Default for BlueprintGrid {
+    fn default() -> Self {
+        Self {
+            image: cell_graphics::paint_image::ExternalImageId::new(),
+            device: None,
+            renderer: None,
+            format: None,
+        }
+    }
+}
+pub fn grid_style() -> render::UiGridStyle {
+    render::UiGridStyle {
+        background: Color32::from_rgb(40, 49, 59),
+        minor_line: Color32::from_rgb(70, 81, 94),
+        major_line: Color32::from_rgb(113, 128, 146),
+        axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+        axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+        minor_opacity: 0.24,
+        major_opacity: 0.34,
+        axis_opacity: 0.0,
+        major_interval: 4.0,
+        minor_line_width: 0.48,
+        minor_line_total_width: 0.9,
+        major_line_width: 0.68,
+        major_line_total_width: 1.4,
+    }
+}
+impl BlueprintGrid {
+    pub fn encode_with_mesh(
+        &mut self,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+        bounds: Rect,
+        origin: Vec2,
+        scale: f32,
+        mesh: Option<&render::UiMeshRenderer>,
+    ) -> Result<(), String> {
+        let size = bounds.size();
+        if size.x <= 0. || size.y <= 0. || !scale.is_finite() || scale <= 0. {
+            return Ok(());
+        }
+        let format = frame
+            .context
+            .surface_config()
+            .ok_or("网格需要已配置的绘图表面")?
+            .format;
+        let device = frame.context.shared_device();
+        if self
+            .device
+            .as_ref()
+            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &device))
+            || self.format != Some(format)
+        {
+            self.renderer = Some(render::UiGridRenderer::new(frame.context));
+            self.device = Some(device);
+            self.format = Some(format);
+        }
+        let width = (size.x * frame.scale_factor).ceil().max(1.) as u32;
+        let height = (size.y * frame.scale_factor).ceil().max(1.) as u32;
+        use render::ui::external_image::ExternalImageEncoding;
+        // Match the final host's blend space in both cached and dynamic paths.
+        // Opaque Unorm layers contain display-encoded pixels and must be tagged;
+        // an sRGB attachment already decodes automatically when sampled.
+        let encoding = if format.is_srgb() {
+            ExternalImageEncoding::LinearPremultiplied
+        } else {
+            ExternalImageEncoding::SrgbEncodedOpaque
+        };
+        let target = match frame.images.get(self.image) {
+            Some(target)
+                if target.size() == (width, height)
+                    && target.format() == format
+                    && target.encoding() == encoding =>
+            {
+                target.clone()
+            }
+            _ => frame
+                .images
+                .create_target_with_encoding(self.image, width, height, format, encoding)
+                .map_err(|e| e.to_string())?,
+        };
+        let grid = self.renderer.as_mut().unwrap();
+        grid.set_srgb_encoded_output(encoding == ExternalImageEncoding::SrgbEncodedOpaque);
+        grid.update_state(
+            frame.context,
+            render::UiGridState::new(
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(width as f32, height as f32)),
+                (bounds.min - origin) / scale,
+                scale * frame.scale_factor,
+            )
+            .with_style(grid_style())
+            .with_device_scale_factor(frame.scale_factor),
+        );
+        if let Some(mesh) = mesh {
+            // One opaque target preserves grid→wires→nodes paint order and avoids
+            // an extra alpha-composited layer or a second viewport-sized texture.
+            mesh.encode_to_view_with_grid(
+                frame.encoder,
+                target.view(),
+                wgpu::Color::TRANSPARENT,
+                Some(grid),
+            );
+            return Ok(());
+        }
+        let mut pass = frame
+            .encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("cell-editor.blueprint-grid"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.view(),
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+        grid.draw(&mut pass);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,8 +946,7 @@ mod tests {
                 node,
                 false,
                 node.position,
-                origin,
-                scale,
+                (origin, scale),
             );
             let mesh = r.into_mesh();
             let outline: Vec<_> = mesh
@@ -864,8 +994,7 @@ mod tests {
                 node,
                 selected,
                 node.position,
-                Vec2::new(23., 41.),
-                1.,
+                (Vec2::new(23., 41.), 1.),
             );
             let mesh = renderer.into_mesh();
             has_normal_perimeter[index] = mesh
@@ -1015,139 +1144,5 @@ mod tests {
         assert!(long.len() <= WIRE_MAX_SEGMENTS + 1);
         assert_eq!(short.first().copied(), Some(Vec2::ZERO));
         assert_eq!(short.last().copied(), Some(Vec2::new(90.0, 20.0)));
-    }
-}
-
-/// Uses the same GPU grid renderer and shader as the established Blueprint app.
-/// Each editor document owns a target so split views never overwrite one another.
-pub struct BlueprintGrid {
-    pub image: cell_graphics::paint_image::ExternalImageId,
-    device: Option<std::sync::Arc<wgpu::Device>>,
-    renderer: Option<render::UiGridRenderer>,
-    format: Option<wgpu::TextureFormat>,
-}
-impl Default for BlueprintGrid {
-    fn default() -> Self {
-        Self {
-            image: cell_graphics::paint_image::ExternalImageId::new(),
-            device: None,
-            renderer: None,
-            format: None,
-        }
-    }
-}
-pub fn grid_style() -> render::UiGridStyle {
-    render::UiGridStyle {
-        background: Color32::from_rgb(40, 49, 59),
-        minor_line: Color32::from_rgb(70, 81, 94),
-        major_line: Color32::from_rgb(113, 128, 146),
-        axis_x: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-        axis_y: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
-        minor_opacity: 0.24,
-        major_opacity: 0.34,
-        axis_opacity: 0.0,
-        major_interval: 4.0,
-        minor_line_width: 0.48,
-        minor_line_total_width: 0.9,
-        major_line_width: 0.68,
-        major_line_total_width: 1.4,
-    }
-}
-impl BlueprintGrid {
-    pub fn encode_with_mesh(
-        &mut self,
-        frame: &mut eui_winit::UiGpuFrame<'_>,
-        bounds: Rect,
-        origin: Vec2,
-        scale: f32,
-        mesh: Option<&render::UiMeshRenderer>,
-    ) -> Result<(), String> {
-        let size = bounds.size();
-        if size.x <= 0. || size.y <= 0. || !scale.is_finite() || scale <= 0. {
-            return Ok(());
-        }
-        let format = frame
-            .context
-            .surface_config()
-            .ok_or("网格需要已配置的绘图表面")?
-            .format;
-        let device = frame.context.shared_device();
-        if self
-            .device
-            .as_ref()
-            .is_none_or(|old| !std::sync::Arc::ptr_eq(old, &device))
-            || self.format != Some(format)
-        {
-            self.renderer = Some(render::UiGridRenderer::new(frame.context));
-            self.device = Some(device);
-            self.format = Some(format);
-        }
-        let width = (size.x * frame.scale_factor).ceil().max(1.) as u32;
-        let height = (size.y * frame.scale_factor).ceil().max(1.) as u32;
-        use render::ui::external_image::ExternalImageEncoding;
-        // Match the final host's blend space in both cached and dynamic paths.
-        // Opaque Unorm layers contain display-encoded pixels and must be tagged;
-        // an sRGB attachment already decodes automatically when sampled.
-        let encoding = if format.is_srgb() {
-            ExternalImageEncoding::LinearPremultiplied
-        } else {
-            ExternalImageEncoding::SrgbEncodedOpaque
-        };
-        let target = match frame.images.get(self.image) {
-            Some(target)
-                if target.size() == (width, height)
-                    && target.format() == format
-                    && target.encoding() == encoding =>
-            {
-                target.clone()
-            }
-            _ => frame
-                .images
-                .create_target_with_encoding(self.image, width, height, format, encoding)
-                .map_err(|e| e.to_string())?,
-        };
-        let grid = self.renderer.as_mut().unwrap();
-        grid.set_srgb_encoded_output(encoding == ExternalImageEncoding::SrgbEncodedOpaque);
-        grid.update_state(
-            frame.context,
-            render::UiGridState::new(
-                Rect::from_min_max(Vec2::ZERO, Vec2::new(width as f32, height as f32)),
-                (bounds.min - origin) / scale,
-                scale * frame.scale_factor,
-            )
-            .with_style(grid_style())
-            .with_device_scale_factor(frame.scale_factor),
-        );
-        if let Some(mesh) = mesh {
-            // One opaque target preserves grid→wires→nodes paint order and avoids
-            // an extra alpha-composited layer or a second viewport-sized texture.
-            mesh.encode_to_view_with_grid(
-                frame.encoder,
-                target.view(),
-                wgpu::Color::TRANSPARENT,
-                Some(grid),
-            );
-            return Ok(());
-        }
-        let mut pass = frame
-            .encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("cell-editor.blueprint-grid"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-        grid.draw(&mut pass);
-        Ok(())
     }
 }

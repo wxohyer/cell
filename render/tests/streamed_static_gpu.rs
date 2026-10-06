@@ -308,13 +308,13 @@ impl SceneRenderSource for Source {
         self.demand
     }
     fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
-        if !self.ignore_pin {
-            if let Some(revision) = r.revision {
-                return Some(ResourceVersion {
-                    asset: r.asset,
-                    revision,
-                });
-            }
+        if !self.ignore_pin
+            && let Some(revision) = r.revision
+        {
+            return Some(ResourceVersion {
+                asset: r.asset,
+                revision,
+            });
         }
         self.heads.get(&r.asset).copied()
     }

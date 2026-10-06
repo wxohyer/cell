@@ -250,11 +250,13 @@ async fn load(
 ) -> Result<SceneResourceSnapshot, Error> {
     SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision,
-        limits,
-        context,
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision,
+            limits: limits,
+            context: context,
+        },
         previous,
     )
     .await
@@ -902,11 +904,13 @@ fn display_demand_adds_only_missing_texture_and_keeps_verified_geometry() {
         );
         let mut plan = scene_editor::SceneLoadPlan::describe(
             &port,
-            f.session.manifest().project_id,
             f.scene,
-            f.session.revision(),
-            Default::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: f.session.manifest().project_id,
+                revision: f.session.revision(),
+                limits: Default::default(),
+                context: OperationContext::default(),
+            },
             ResourceDemand::FLAT,
             Some(Arc::new(
                 editor_resources::resource_cache::ResourceCache::default(),
@@ -1335,11 +1339,13 @@ async fn describe_plan(
 ) -> scene_editor::SceneLoadPlan {
     scene_editor::SceneLoadPlan::describe(
         port,
-        f.session.manifest().project_id,
         f.scene,
-        f.session.revision(),
-        SceneSnapshotLimits::default(),
-        context,
+        scene_editor::SceneSnapshotRequest {
+            project: f.session.manifest().project_id,
+            revision: f.session.revision(),
+            limits: SceneSnapshotLimits::default(),
+            context: context,
+        },
         cell_3d::display::ResourceDemand::FULL,
         Some(Arc::new(
             editor_resources::resource_cache::ResourceCache::new(Default::default()),

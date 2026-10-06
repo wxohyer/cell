@@ -52,7 +52,7 @@ fn navigation(
 fn application(f: &super::tests::Fixture) -> (ApplicationRun, ApplicationRuntimeHost) {
     let ui = RuntimeUiHost::new(
         f.prepared.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::dark(),
@@ -376,7 +376,7 @@ fn prefab_trial_uses_frozen_model_draws_and_starts_selected_ready_graph_once() {
         let prepared = Arc::new(prepared);
         let ui = RuntimeUiHost::new(
             prepared.clone(),
-            Arc::new(eui::WidgetFactoryRegistry::default()),
+            eui::WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             eui::Theme::dark(),

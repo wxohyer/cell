@@ -221,7 +221,7 @@ impl ParametricControls {
                     .position(|(_, n)| name == format!("scene-geometry-{n}"))
                     .map(|i| self.toggles[i].1)
             })
-            .or_else(|| match name {
+            .or(match name {
                 "scene-geometry-normal" => Some(self.normal.0),
                 "scene-geometry-output" => Some(self.output.0),
                 "scene-geometry-point" => Some(self.point.0),

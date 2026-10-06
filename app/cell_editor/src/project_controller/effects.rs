@@ -164,11 +164,10 @@ impl ProjectController {
             match session.apply_prepared(prepared).await {
                 Ok(applied)=>{
                     // Cancellation after a successful publication must not hide Applied.
-                    if applied.status!=ProjectCommandStatus::Applied {
-                        if let Err(error)=session.cancel_import(&run,OperationContext::default()).await {
+                    if applied.status!=ProjectCommandStatus::Applied
+                        && let Err(error)=session.cancel_import(&run,OperationContext::default()).await {
                             return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(),OP,format!("特效未导入，暂存清理失败：{error}"))));
                         }
-                    }
                     ProjectTaskEvent::CommandCompleted{result:applied,label,effects:CommandCompletionEffects::default()}
                 },
                 // A transport/provider error may follow publication. Retain the run for recovery,

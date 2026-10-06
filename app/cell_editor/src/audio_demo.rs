@@ -751,11 +751,13 @@ async fn author_demo_graph(
 async fn load(port: &dyn ProjectSessionPort, scene: AssetId) -> Result<SceneResourceSnapshot> {
     Ok(SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?)

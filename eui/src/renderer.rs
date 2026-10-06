@@ -128,17 +128,17 @@ impl<'a> Renderer<'a> {
 
     /// Read-only prepared lookup. Missing/over-budget icons use a geometry fallback.
     pub fn draw_icon(&mut self, icon: &crate::IconRef, rect: Rect, tint: Color32) {
-        if let Some((handle, mode)) = self.icons.and_then(|i| i.lookup(icon, rect)) {
-            if let Some(info) = self.image_info(handle) {
-                let color = match mode {
-                    cell_icons::ColorMode::Symbolic => tint,
-                    cell_icons::ColorMode::Original => {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, tint.a())
-                    }
-                };
-                self.draw_image_quad(rect, info.uv_min, info.uv_max, color);
-                return;
-            }
+        if let Some((handle, mode)) = self.icons.and_then(|i| i.lookup(icon, rect))
+            && let Some(info) = self.image_info(handle)
+        {
+            let color = match mode {
+                cell_icons::ColorMode::Symbolic => tint,
+                cell_icons::ColorMode::Original => {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, tint.a())
+                }
+            };
+            self.draw_image_quad(rect, info.uv_min, info.uv_max, color);
+            return;
         }
         self.draw_rect(rect, None, Some(StrokeStyle::new(tint, 1.0)));
     }

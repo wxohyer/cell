@@ -579,10 +579,18 @@ fn png_original_preserves_color_and_transparency_without_premultiplied_darkening
     assert!(
         resized
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|p| p[3] > 0 && p[3] < 255)
     );
-    for p in resized.pixels.chunks_exact(4).filter(|p| p[3] != 0) {
+    for p in resized
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] != 0)
+    {
         assert_eq!(
             &p[..3],
             &[255, 0, 0],
@@ -658,7 +666,7 @@ fn original_png_resampling_retains_low_alpha_color_and_interpolates_coverage() {
     let raster = registry
         .prepare_raster(&key("test/low-alpha"), 8, 4, 8)
         .unwrap();
-    for p in raster.pixels.chunks_exact(4) {
+    for p in raster.pixels.as_chunks::<4>().0 {
         assert!((1..=7).contains(&p[3]));
         for (actual, expected) in p[..3].iter().zip([64u8, 128, 192]) {
             assert!(
@@ -669,7 +677,14 @@ fn original_png_resampling_retains_low_alpha_color_and_interpolates_coverage() {
     }
     assert_eq!(pixel(&raster, 0, 0)[3], 1);
     assert_eq!(pixel(&raster, 7, 0)[3], 7);
-    assert!(raster.pixels.chunks_exact(4).any(|p| p[3] > 1 && p[3] < 7));
+    assert!(
+        raster
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] > 1 && p[3] < 7)
+    );
 }
 
 #[test]
@@ -1027,7 +1042,9 @@ fn supported_svg_inheritance_percent_opacity_and_local_gradient_paints_remain_va
         assert!(
             prepare(&mut registry, "test/valid")
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[3] > 0)
         );
     }

@@ -165,7 +165,7 @@ impl ParameterControls {
             })
         };
         let numbers = NAMES
-            .map(|name| id(name))
+            .map(&id)
             .into_iter()
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
@@ -206,14 +206,14 @@ impl ParameterControls {
                 srgb8_to_linear(rgba[2]),
             ]));
         }
-        if let Some(index) = self.numbers.iter().position(|id| *id == action.source) {
-            if matches!(
+        if let Some(index) = self.numbers.iter().position(|id| *id == action.source)
+            && matches!(
                 action.kind,
                 UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented
-            ) && let UiActionValue::Number(value) = action.value
-            {
-                return Some(ParameterIntent::Number(FIELDS[index], value));
-            }
+            )
+            && let UiActionValue::Number(value) = action.value
+        {
+            return Some(ParameterIntent::Number(FIELDS[index], value));
         }
         if action.source == self.range_on
             && action.kind == UiActionKind::ValueChanged
@@ -423,17 +423,6 @@ fn linear_to_srgb8(value: f64) -> u8 {
     (srgb * 255.0).round() as u8
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn color_picker_conversion_uses_srgb_at_the_ui_boundary() {
-        assert!((srgb8_to_linear(128) - 0.21586).abs() < 0.0001);
-        assert_eq!(linear_to_srgb8(srgb8_to_linear(128)), 128);
-        assert_eq!(linear_to_srgb8(1.0), 255);
-    }
-}
-
 fn field_values(kind: &SceneComponentKind) -> [f64; 13] {
     let mut values = [0.0; 13];
     let (color, power) = match kind {
@@ -471,4 +460,15 @@ fn field_values(kind: &SceneComponentKind) -> [f64; 13] {
         _ => {}
     }
     values
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn color_picker_conversion_uses_srgb_at_the_ui_boundary() {
+        assert!((srgb8_to_linear(128) - 0.21586).abs() < 0.0001);
+        assert_eq!(linear_to_srgb8(srgb8_to_linear(128)), 128);
+        assert_eq!(linear_to_srgb8(1.0), 255);
+    }
 }

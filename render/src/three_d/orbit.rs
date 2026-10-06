@@ -109,9 +109,9 @@ impl OrbitCamera {
         projection: CameraProjection,
         field_of_view: f64,
         visible_height: f64,
-        near: f64,
-        far: f64,
+        clip: [f64; 2],
     ) -> Result<Self, StaticRenderError> {
+        let [near, far] = clip;
         if !eye
             .iter()
             .chain(basis.right.iter())
@@ -215,10 +215,10 @@ impl OrbitCamera {
         };
     }
     pub fn visible_height(&self) -> f64 {
-        if self.projection == CameraProjection::Orthographic {
-            if let Some(scale) = self.orthographic_height_per_distance {
-                return self.distance * scale;
-            }
+        if self.projection == CameraProjection::Orthographic
+            && let Some(scale) = self.orthographic_height_per_distance
+        {
+            return self.distance * scale;
         }
         self.distance * 2. * (self.field_of_view * 0.5).tan()
     }
@@ -583,8 +583,8 @@ mod tests {
                     f64::from(b.z - a.z),
                 ];
                 let length = delta[0].hypot(delta[1]).hypot(delta[2]);
-                for i in 0..3 {
-                    assert!((delta[i] / length - camera.forward[i]).abs() < 1e-6);
+                for (delta, forward) in delta.into_iter().zip(camera.forward) {
+                    assert!((delta / length - forward).abs() < 1e-6);
                 }
             }
         }
@@ -680,7 +680,7 @@ mod tests {
                 size,
             )
             .unwrap();
-        orbit.pan(Vec2::new(-1092.01465, 0.), size).unwrap();
+        orbit.pan(Vec2::new(-1_092.014_6, 0.), size).unwrap();
         orbit.rotate(Vec2::new(-196.34955, -50.)).unwrap();
         let camera = orbit.camera(size).unwrap();
         let world = [

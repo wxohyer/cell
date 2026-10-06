@@ -307,12 +307,11 @@ impl AssetDocument {
             AssetData::Effect(v) => {
                 // Reject every unsupported pinned remap before changing any resource slot.
                 for r in &v.resources {
-                    if let crate::effects::EffectResourceSource::Asset(reference) = r.source {
-                        if reference.revision.is_some() && assets.contains_key(&reference.asset) {
-                            return Err(AssetError::Invalid(
-                                "pinned copy requires revision mapping",
-                            ));
-                        }
+                    if let crate::effects::EffectResourceSource::Asset(reference) = r.source
+                        && reference.revision.is_some()
+                        && assets.contains_key(&reference.asset)
+                    {
+                        return Err(AssetError::Invalid("pinned copy requires revision mapping"));
                     }
                 }
                 for r in &mut v.resources {

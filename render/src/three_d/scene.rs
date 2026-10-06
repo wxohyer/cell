@@ -836,7 +836,7 @@ impl StaticSceneRenderer {
                     (prepared.clone(), true)
                 } else if let Some(prepared) = pending_decoded.or_else(|| {
                     self.preparation_work(|stats| stats.decoded_source_queries += 1);
-                    source.decoded_primitive(&key)
+                    source.decoded_primitive(key)
                 }) {
                     if reused_pending {
                         self.preparation_work(|stats| stats.pending_decoded_reuses += 1);
@@ -852,8 +852,10 @@ impl StaticSceneRenderer {
                     if require_prepared {
                         return Err(StaticRenderError::Missing("streamed decoded primitive"));
                     }
-                    if !checked_models.contains_key(&key.model) {
-                        checked_models.insert(key.model, model.validated()?);
+                    if let std::collections::btree_map::Entry::Vacant(e) =
+                        checked_models.entry(key.model)
+                    {
+                        e.insert(model.validated()?);
                     }
                     (
                         Arc::new(checked_models[&key.model].decode_verified_primitive(
@@ -1351,9 +1353,11 @@ impl StaticSceneRenderer {
                         &samplers,
                         texture,
                         maps,
-                        builtin,
-                        retained_textures,
-                        retained_samplers,
+                        MaterialRetention {
+                            builtin,
+                            textures: retained_textures,
+                            samplers: retained_samplers,
+                        },
                     )
                 })?;
                 if acquired.created {
@@ -1456,6 +1460,12 @@ impl StaticSceneRenderer {
         self.diagnostics = diagnostics;
         Ok(())
     }
+}
+
+struct MaterialRetention {
+    builtin: Arc<SharedGpuResource<Builtins>>,
+    textures: Vec<Arc<SharedGpuResource<Texture>>>,
+    samplers: Vec<Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
 }
 
 #[derive(Clone)]
@@ -1597,10 +1607,9 @@ impl CpuMaterial {
                 } else {
                     TextureUsage::BaseColor
                 }
-        }) {
-            if !demand.needs_texture(document, binding.usage) {
-                result.texture = None;
-            }
+        }) && !demand.needs_texture(document, binding.usage)
+        {
+            result.texture = None;
         }
         if !demand.pbr_maps {
             result.maps = [None; 4];
@@ -1626,10 +1635,13 @@ impl CpuMaterial {
         samplers: &BTreeMap<PhysicalKey, Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
         texture: &Texture,
         maps: [&Texture; 4],
-        builtin: Arc<SharedGpuResource<Builtins>>,
-        retained_textures: Vec<Arc<SharedGpuResource<Texture>>>,
-        retained_samplers: Vec<Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
+        retained: MaterialRetention,
     ) -> Result<MaterialGpu, StaticRenderError> {
+        let MaterialRetention {
+            builtin,
+            textures: retained_textures,
+            samplers: retained_samplers,
+        } = retained;
         let sampler = &samplers[&sampler_signature(self.sampler, texture.mips).0];
         let map_samplers: [_; 4] = std::array::from_fn(|index| {
             &samplers[&sampler_signature(self.map_samplers[index], maps[index].mips).0]
@@ -2031,8 +2043,8 @@ pub(super) fn create_builtins(
     skin_layout: &wgpu::BindGroupLayout,
 ) -> Builtins {
     let white = upload_texture(
-        &device,
-        &queue,
+        device,
+        queue,
         &[DecodedTextureMip {
             width: 1,
             height: 1,
@@ -2121,44 +2133,6 @@ fn create_sampler(
         lod_max_clamp: lod as f32,
         ..Default::default()
     }))
-}
-
-#[cfg(test)]
-mod sampler_tests {
-    use super::*;
-
-    fn sampler(wrap_u: WrapMode, wrap_v: WrapMode) -> Sampler {
-        Sampler {
-            wrap_u,
-            wrap_v,
-            min: FilterMode::Linear,
-            mag: FilterMode::Linear,
-            mip: Some(FilterMode::Linear),
-        }
-    }
-
-    #[test]
-    fn standard_gltf_address_modes_reach_distinct_gpu_sampler_keys() {
-        assert_eq!(wrap(WrapMode::Repeat), wgpu::AddressMode::Repeat);
-        assert_eq!(wrap(WrapMode::ClampToEdge), wgpu::AddressMode::ClampToEdge);
-        assert_eq!(
-            wrap(WrapMode::MirroredRepeat),
-            wgpu::AddressMode::MirrorRepeat
-        );
-
-        let repeat = sampler_signature(Some(sampler(WrapMode::Repeat, WrapMode::Repeat)), 4);
-        let clamp = sampler_signature(
-            Some(sampler(WrapMode::ClampToEdge, WrapMode::ClampToEdge)),
-            4,
-        );
-        let mirrored = sampler_signature(
-            Some(sampler(WrapMode::MirroredRepeat, WrapMode::MirroredRepeat)),
-            4,
-        );
-        assert_ne!(repeat.0, clamp.0);
-        assert_ne!(repeat.0, mirrored.0);
-        assert_ne!(clamp.0, mirrored.0);
-    }
 }
 
 impl StaticSceneRenderer {
@@ -2294,5 +2268,43 @@ impl StaticSceneRenderer {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod sampler_tests {
+    use super::*;
+
+    fn sampler(wrap_u: WrapMode, wrap_v: WrapMode) -> Sampler {
+        Sampler {
+            wrap_u,
+            wrap_v,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: Some(FilterMode::Linear),
+        }
+    }
+
+    #[test]
+    fn standard_gltf_address_modes_reach_distinct_gpu_sampler_keys() {
+        assert_eq!(wrap(WrapMode::Repeat), wgpu::AddressMode::Repeat);
+        assert_eq!(wrap(WrapMode::ClampToEdge), wgpu::AddressMode::ClampToEdge);
+        assert_eq!(
+            wrap(WrapMode::MirroredRepeat),
+            wgpu::AddressMode::MirrorRepeat
+        );
+
+        let repeat = sampler_signature(Some(sampler(WrapMode::Repeat, WrapMode::Repeat)), 4);
+        let clamp = sampler_signature(
+            Some(sampler(WrapMode::ClampToEdge, WrapMode::ClampToEdge)),
+            4,
+        );
+        let mirrored = sampler_signature(
+            Some(sampler(WrapMode::MirroredRepeat, WrapMode::MirroredRepeat)),
+            4,
+        );
+        assert_ne!(repeat.0, clamp.0);
+        assert_ne!(repeat.0, mirrored.0);
+        assert_ne!(clamp.0, mirrored.0);
     }
 }

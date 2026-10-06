@@ -80,7 +80,7 @@ fn refreshing_ui5() -> (RuntimeUiHost, ApplicationRun, UiNodeId, UiNodeId) {
     let prepared = Arc::new(prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap());
     let mut host = RuntimeUiHost::new(
         prepared.clone(),
-        Arc::new(registry),
+        registry,
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         Theme::default(),

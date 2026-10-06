@@ -1428,7 +1428,8 @@ impl Widget for Workbench {
             }
             return;
         }
-        for (rect, color) in [(self.geometry.activity_bar, self.style.activity_background)] {
+        {
+            let (rect, color) = (self.geometry.activity_bar, self.style.activity_background);
             if rect.width() > 0.0 && rect.height() > 0.0 {
                 renderer.draw_rect(rect, Some(color), None);
             }

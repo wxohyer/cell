@@ -236,7 +236,7 @@ fn transparent_raster_edges_filter_premultiplied_and_apply_tint_alpha_once() {
     assert_pixel_near(at(16, 48), [188, 0, 187, 255]);
     assert_pixel_near(at(63, 48), [138, 0, 224, 255]);
     assert!(
-        image.chunks_exact(4).all(|pixel| pixel[1] <= 1),
+        image.as_chunks::<4>().0.iter().all(|pixel| pixel[1] <= 1),
         "fully transparent green must never contaminate the filtered image"
     );
     let first = gpu.vector_stats();

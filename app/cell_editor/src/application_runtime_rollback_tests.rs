@@ -323,7 +323,7 @@ fn prove_silent_failure(child: bool) {
     let f = fixture(child);
     let ui = RuntimeUiHost::new(
         f.input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -390,7 +390,7 @@ fn queued_same_owner_replacement_is_cancelled_when_first_service_retires_its_ori
     let f = fixture(false);
     let ui = RuntimeUiHost::new(
         f.input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),
@@ -447,7 +447,7 @@ fn prove_debug_async_scene_install(fail_preparation: bool, another_accepted_serv
         .collect::<BTreeMap<_, _>>();
     let ui = RuntimeUiHost::new(
         input.clone(),
-        Arc::new(eui::WidgetFactoryRegistry::default()),
+        eui::WidgetFactoryRegistry::default(),
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         eui::Theme::default(),

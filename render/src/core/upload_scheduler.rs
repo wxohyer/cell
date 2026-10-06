@@ -171,7 +171,7 @@ impl PreparedUpload {
             | wgpu::BufferUsages::UNIFORM
             | wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::INDIRECT;
-        if bytes.is_empty() || bytes.len() % 4 != 0 || !(usage - allowed).is_empty() {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(4) || !(usage - allowed).is_empty() {
             return Err(UploadError::Invalid(
                 "buffer bytes/usage must support aligned COPY_DST",
             ));
@@ -207,7 +207,7 @@ impl PreparedUpload {
         class: ResourceClass,
         owner: Arc<SourceOwner>,
     ) -> Result<Arc<Self>, UploadError> {
-        if bytes.is_empty() || bytes.len() % 4 != 0 {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
             return Err(UploadError::Invalid("packed buffer alignment"));
         }
         Ok(Arc::new(Self {
@@ -423,7 +423,7 @@ enum Destination {
     Texture {
         texture: wgpu::Texture,
         view: wgpu::TextureView,
-        linear_view: wgpu::TextureView,
+        linear_view: Box<wgpu::TextureView>,
     },
 }
 pub struct UploadedResource {
@@ -453,7 +453,7 @@ impl UploadedResource {
             } => Some(UploadedTexture {
                 texture: texture.clone(),
                 view: view.clone(),
-                linear_view: linear_view.clone(),
+                linear_view: (**linear_view).clone(),
                 physical: self.physical.clone(),
             }),
             _ => None,
@@ -883,7 +883,7 @@ impl UploadScheduler {
                 Destination::Texture {
                     texture,
                     view,
-                    linear_view,
+                    linear_view: Box::new(linear_view),
                 }
             }
         };
@@ -1382,7 +1382,7 @@ fn chunk(source: &PreparedUpload, cursor: Cursor, cap: u64) -> Result<Chunk, Upl
             let row = u64::from(mip.width) * 4;
             let y = cursor.byte / row;
             let x = (cursor.byte % row) / 4;
-            let aligned = (row + 255) / 256 * 256;
+            let aligned = row.div_ceil(256) * 256;
             let (width, height, stride) = if x == 0 && cap >= aligned {
                 let rows = ((cap - row) / aligned + 1).min(u64::from(mip.height) - y);
                 (
@@ -1911,8 +1911,8 @@ mod tests {
         }
         assert_eq!(transferred, pixels.len() as u64 + tiny.len() as u64);
         let ready = handle.ready().unwrap();
-        for (level, width, height, expected) in [(0, 67, 5, pixels), (1, 33, 2, tiny)] {
-            let stride = ((width * 4 + 255) / 256) * 256;
+        for (level, width, height, expected) in [(0, 67_u32, 5, pixels), (1, 33, 2, tiny)] {
+            let stride = (width * 4).div_ceil(256) * 256;
             let buffer = domain.device().create_buffer(&wgpu::BufferDescriptor {
                 label: Some("tiled upload readback"),
                 size: u64::from(stride * height),

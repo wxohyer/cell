@@ -49,21 +49,18 @@ impl RunSession {
         value: &Value,
     ) -> RuntimeResult<()> {
         visit_value(value, self.value_limits(), |value| {
-            if let Value::Handle(RuntimeHandle::Object(object)) = value {
-                if object.owner != scope.owner
-                    && matches!(
-                        object.kind,
-                        ObjectKind::UiWidget
-                            | ObjectKind::Entity
-                            | ObjectKind::Component
-                            | ObjectKind::Animator
-                            | ObjectKind::AudioSource
-                    )
-                {
-                    return Err(
-                        "cross-owner private object access requires a public interface".into(),
-                    );
-                }
+            if let Value::Handle(RuntimeHandle::Object(object)) = value
+                && object.owner != scope.owner
+                && matches!(
+                    object.kind,
+                    ObjectKind::UiWidget
+                        | ObjectKind::Entity
+                        | ObjectKind::Component
+                        | ObjectKind::Animator
+                        | ObjectKind::AudioSource
+                )
+            {
+                return Err("cross-owner private object access requires a public interface".into());
             }
             Ok(())
         })
@@ -247,7 +244,7 @@ mod tests {
         assert!(
             crate::session::validate_program_arguments(
                 &program,
-                &[port.clone()],
+                std::slice::from_ref(&port),
                 &[(port.id, value)].into(),
                 Default::default()
             )

@@ -237,19 +237,21 @@ impl SceneUi {
         self.components
             .sync(
                 ui,
-                snapshot.filter(|_| frame.inspector_is_editor),
-                entity,
-                context.as_ref(),
-                MaterialTextStatus {
-                    preview_blocked: self.preview_blocked,
-                    author_pending: frame.pending_author,
-                    has_snapshot: snapshot.is_some(),
-                    writable: frame.write_access,
-                    entity,
-                    failure: failure.as_deref(),
+                crate::inspector_components::ComponentInspectorFrame {
+                    snapshot: snapshot.filter(|_| frame.inspector_is_editor),
+                    selected: entity,
+                    context: context.as_ref(),
+                    status: MaterialTextStatus {
+                        preview_blocked: self.preview_blocked,
+                        author_pending: frame.pending_author,
+                        has_snapshot: snapshot.is_some(),
+                        writable: frame.write_access,
+                        entity,
+                        failure: failure.as_deref(),
+                    },
+                    pointer_down: self.pointer_down,
+                    author_ready: ready,
                 },
-                self.pointer_down,
-                ready,
             )
             .expect("mounted per-component Inspector");
     }
@@ -452,10 +454,10 @@ impl SceneUi {
             return true;
         }
         if action.source == self.widgets.transform_menu && action.kind == UiActionKind::Activated {
-            if let UiActionValue::Text(part) = &action.value {
-                if !self.transform.reset(part, self.preview_blocked) {
-                    self.reject_transform_start();
-                }
+            if let UiActionValue::Text(part) = &action.value
+                && !self.transform.reset(part, self.preview_blocked)
+            {
+                self.reject_transform_start();
             }
             return true;
         }

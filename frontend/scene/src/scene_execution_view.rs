@@ -20,6 +20,14 @@ pub struct SceneExecutionView {
     initialization_deferred: bool,
     camera_plan: Option<scene_view::scene_camera::RunCameraPlan>,
 }
+type CommitRejectionKey = (Vec<SourceEpoch>, u64, u64);
+type RenderedFrameKey = (
+    u64,
+    Option<cell_3d::runtime::TimeSample>,
+    u64,
+    StaticCamera,
+    (u32, u32),
+);
 struct RuntimeGpu {
     domain: Arc<render::DeviceResources>,
     run: SceneRunId,
@@ -36,14 +44,8 @@ struct RuntimeGpu {
     deferred_frame: bool,
     plan: ResolvedRenderPlan,
     rendered_target: std::sync::Weak<render::ui::external_image::ExternalImageTarget>,
-    commit_rejection: Option<((Vec<SourceEpoch>, u64, u64), String)>,
-    rendered: Option<(
-        u64,
-        Option<cell_3d::runtime::TimeSample>,
-        u64,
-        StaticCamera,
-        (u32, u32),
-    )>,
+    commit_rejection: Option<(CommitRejectionKey, String)>,
+    rendered: Option<RenderedFrameKey>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceEpoch {
@@ -70,7 +72,7 @@ impl<'a> CompositeResources<'a> {
             }
             sources.push(source.as_ref());
         }
-        let adapters = sources.iter().map(|s| SnapshotSource(*s)).collect();
+        let adapters = sources.iter().map(|s| SnapshotSource(s)).collect();
         Ok(Self { sources, adapters })
     }
     fn epochs(&self) -> Vec<SourceEpoch> {
@@ -116,10 +118,10 @@ impl<'a> CompositeResources<'a> {
     ) -> Result<(), String> {
         let mut materials = std::collections::BTreeSet::new();
         for draw in &projection.draws {
-            if let Some(reference) = draw.material {
-                if let Some(version) = self.resolve_exact(&reference)? {
-                    materials.insert(version);
-                }
+            if let Some(reference) = draw.material
+                && let Some(version) = self.resolve_exact(&reference)?
+            {
+                materials.insert(version);
             }
         }
         for version in materials {
@@ -421,9 +423,11 @@ impl SceneExecutionView {
                     Default::default(),
                 )
                 .map_err(|e| e.to_string())?;
-            let mut limits = StaticSceneLimits::default();
-            limits.max_texture_bytes = 768 * 1024 * 1024;
-            limits.max_decode_bytes = 768 * 1024 * 1024;
+            let limits = StaticSceneLimits {
+                max_texture_bytes: 768 * 1024 * 1024,
+                max_decode_bytes: 768 * 1024 * 1024,
+                ..Default::default()
+            };
             let Some(mut renderer) = StaticSceneRenderer::with_consumer_and_frame_budget(
                 frame.context,
                 limits,
@@ -679,9 +683,11 @@ impl SceneExecutionView {
             .encode_with_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                &target,
-                camera,
-                [0.018, 0.021, 0.028, 1.],
+                StaticSceneFrame {
+                    target: &target,
+                    camera,
+                    clear: [0.018, 0.021, 0.028, 1.],
+                },
                 None,
                 |pass| {
                     if gaussian_prepared.is_some() {

@@ -95,10 +95,10 @@ impl CellEditor {
         } else {
             diagnostic
         };
-        if expired || exhausted {
-            if let Some(error) = &error {
-                self.run_output.push_error(run, error);
-            }
+        if (expired || exhausted)
+            && let Some(error) = &error
+        {
+            self.run_output.push_error(run, error);
         }
         self.stop_application_run();
         self.application_run_ui.status = error

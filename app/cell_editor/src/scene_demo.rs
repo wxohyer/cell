@@ -149,11 +149,13 @@ pub async fn create_demo(
 
     let snapshot = SceneResourceSnapshot::load(
         port,
-        project,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await
@@ -256,11 +258,13 @@ mod tests {
     async fn snapshot(session: &dyn ProjectSessionPort, scene: AssetId) -> SceneResourceSnapshot {
         SceneResourceSnapshot::load(
             session,
-            session.manifest().project_id,
             scene,
-            revision(session).unwrap(),
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: session.manifest().project_id,
+                revision: revision(session).unwrap(),
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await

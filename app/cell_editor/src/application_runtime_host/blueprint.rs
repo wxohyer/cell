@@ -254,10 +254,10 @@ impl ApplicationRuntimeHost {
             if let BlueprintPlanKind::Start(owner) = plan.kind {
                 candidate = Some(owner);
             }
-            if let BlueprintPlanKind::Close(owner) = plan.kind {
-                if let Some(record) = self.blueprint_instances.get_mut(&owner) {
-                    record.pending = false;
-                }
+            if let BlueprintPlanKind::Close(owner) = plan.kind
+                && let Some(record) = self.blueprint_instances.get_mut(&owner)
+            {
+                record.pending = false;
             }
             false
         });

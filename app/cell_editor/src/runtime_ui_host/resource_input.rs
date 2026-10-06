@@ -203,13 +203,13 @@ impl RuntimeUiHost {
         Ok(Rect::from_min_max(min, max))
     }
     pub(super) fn focus_leaf(&mut self, root: OwnerHandle, leaf: Option<Target>) -> Result<()> {
-        if let Some(old) = self.focused_leaf.get(&root).copied() {
-            if leaf.is_none_or(|leaf| leaf.owner != old) {
-                self.record_mut(old)?
-                    .driver
-                    .set_host_focus(false)
-                    .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
-            }
+        if let Some(old) = self.focused_leaf.get(&root).copied()
+            && leaf.is_none_or(|leaf| leaf.owner != old)
+        {
+            self.record_mut(old)?
+                .driver
+                .set_host_focus(false)
+                .map_err(|e| RuntimeUiHostError::Driver(e.to_string()))?;
         }
         if let Some(leaf) = leaf {
             if self.root_region_owner(leaf.owner)? != root {

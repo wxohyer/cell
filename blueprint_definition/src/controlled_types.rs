@@ -302,6 +302,33 @@ impl BlueprintDefinition {
     }
 }
 
+/// Pure controlled declaration copy uses the same persistent role derivation as
+/// the definition identity map. It never rewrites an external source namespace.
+pub fn remap_type_declarations(types: &mut [TypeDeclaration], namespace: cell_id::CellId) {
+    let local = |ty: &mut PinType| {
+        if let PinType::NamedType(id) = ty {
+            *id = copied_behavior_identity(namespace, "type", *id);
+        }
+    };
+    for declaration in types {
+        declaration.id = copied_behavior_identity(namespace, "type", declaration.id);
+        match &mut declaration.body {
+            TypeDeclarationKind::Array { element, .. } => local(element),
+            TypeDeclarationKind::Struct { fields } => {
+                for field in fields {
+                    field.id = copied_behavior_identity(namespace, "field", field.id);
+                    local(&mut field.data_type);
+                }
+            }
+            TypeDeclarationKind::Enum { variants } => {
+                for variant in variants {
+                    variant.id = copied_behavior_identity(namespace, "variant", variant.id);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -438,32 +465,5 @@ mod tests {
             d.validate(Default::default()),
             Err(DefinitionError::DuplicateIdentity)
         );
-    }
-}
-
-/// Pure controlled declaration copy uses the same persistent role derivation as
-/// the definition identity map. It never rewrites an external source namespace.
-pub fn remap_type_declarations(types: &mut [TypeDeclaration], namespace: cell_id::CellId) {
-    let local = |ty: &mut PinType| {
-        if let PinType::NamedType(id) = ty {
-            *id = copied_behavior_identity(namespace, "type", *id);
-        }
-    };
-    for declaration in types {
-        declaration.id = copied_behavior_identity(namespace, "type", declaration.id);
-        match &mut declaration.body {
-            TypeDeclarationKind::Array { element, .. } => local(element),
-            TypeDeclarationKind::Struct { fields } => {
-                for field in fields {
-                    field.id = copied_behavior_identity(namespace, "field", field.id);
-                    local(&mut field.data_type);
-                }
-            }
-            TypeDeclarationKind::Enum { variants } => {
-                for variant in variants {
-                    variant.id = copied_behavior_identity(namespace, "variant", variant.id);
-                }
-            }
-        }
     }
 }

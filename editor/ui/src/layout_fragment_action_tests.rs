@@ -130,14 +130,13 @@ fn ui_fragment_discovery_advertises_paste_and_batch_duplicate() {
                 .iter()
                 .any(|item| item.action.operation.as_str() == operation)
         );
-        assert_eq!(
+        assert!(
             UiProjectAdapter::new()
                 .operation_schema()
                 .unwrap()
                 .operations
                 .iter()
-                .any(|item| item.action.operation.as_str() == operation),
-            true
+                .any(|item| item.action.operation.as_str() == operation)
         );
     }
 }

@@ -142,19 +142,21 @@ fn sync(fixture: &mut Fixture) {
         .groups
         .sync(
             &mut fixture.ui,
-            Some(&fixture.snapshot),
-            Some(fixture.entity),
-            Some(&fixture.context),
-            MaterialTextStatus {
-                preview_blocked: false,
-                author_pending: false,
-                has_snapshot: true,
-                writable: fixture.context.enabled,
-                entity: Some(fixture.entity),
-                failure: None,
+            ComponentInspectorFrame {
+                snapshot: Some(&fixture.snapshot),
+                selected: Some(fixture.entity),
+                context: Some(&fixture.context),
+                status: MaterialTextStatus {
+                    preview_blocked: false,
+                    author_pending: false,
+                    has_snapshot: true,
+                    writable: fixture.context.enabled,
+                    entity: Some(fixture.entity),
+                    failure: None,
+                },
+                pointer_down: false,
+                author_ready: true,
             },
-            false,
-            true,
         )
         .unwrap();
 }
@@ -941,19 +943,21 @@ fn accepted_controller_values_remain_visible_when_author_edit_authority_is_not_r
     f.groups
         .sync(
             &mut f.ui,
-            Some(&f.snapshot),
-            Some(f.entity),
-            Some(&f.context),
-            MaterialTextStatus {
-                preview_blocked: false,
-                author_pending: false,
-                has_snapshot: true,
-                writable: true,
-                entity: Some(f.entity),
-                failure: None,
+            ComponentInspectorFrame {
+                snapshot: Some(&f.snapshot),
+                selected: Some(f.entity),
+                context: Some(&f.context),
+                status: MaterialTextStatus {
+                    preview_blocked: false,
+                    author_pending: false,
+                    has_snapshot: true,
+                    writable: true,
+                    entity: Some(f.entity),
+                    failure: None,
+                },
+                pointer_down: false,
+                author_ready: false,
             },
-            false,
-            false,
         )
         .unwrap();
     let id = control(&f, controller, "scene-controller-focus-distance");

@@ -169,11 +169,9 @@ impl PackJob {
                 match self.stage {
                     0 => {
                         let position = self.decoded.positions[i];
-                        for axis in 0..3 {
-                            self.bounds.min[axis] =
-                                self.bounds.min[axis].min(position[axis] as f64);
-                            self.bounds.max[axis] =
-                                self.bounds.max[axis].max(position[axis] as f64);
+                        for (axis, value) in position.into_iter().enumerate() {
+                            self.bounds.min[axis] = self.bounds.min[axis].min(value as f64);
+                            self.bounds.max[axis] = self.bounds.max[axis].max(value as f64);
                         }
                         let vertex = Vertex {
                             position,
@@ -778,8 +776,7 @@ impl StaticSceneRenderer {
                         pack.as_ref()
                             .ok_or(StaticRenderError::Missing("packed geometry metadata"))?,
                     )
-                    .bounds
-                    .clone();
+                    .bounds;
                     let center = pending
                         .prepared
                         .as_ref()
@@ -1026,13 +1023,13 @@ mod tests {
             self.demand
         }
         fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
-            if !self.ignore_pin {
-                if let Some(revision) = r.revision {
-                    return Some(ResourceVersion {
-                        asset: r.asset,
-                        revision,
-                    });
-                }
+            if !self.ignore_pin
+                && let Some(revision) = r.revision
+            {
+                return Some(ResourceVersion {
+                    asset: r.asset,
+                    revision,
+                });
             }
             self.heads.get(&r.asset).copied()
         }

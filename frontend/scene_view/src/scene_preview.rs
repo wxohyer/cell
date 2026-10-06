@@ -1293,9 +1293,11 @@ impl ScenePreview {
             .encode_with_editor_and_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                &target,
-                camera,
-                [0.018, 0.021, 0.028, 1.],
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera: camera,
+                    clear: [0.018, 0.021, 0.028, 1.],
+                },
                 &environment,
                 &overlay,
                 |pass| {

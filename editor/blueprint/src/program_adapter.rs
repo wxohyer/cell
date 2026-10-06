@@ -280,7 +280,7 @@ pub fn duplicate(
             let map = BehaviorIdentityMap::for_namespace(destination.into_raw(), definition)
                 .map_err(|e| fail(e.to_string()))?;
             let body = EmbeddedBehavior {
-                definition: definition.clone(),
+                definition: definition.as_ref().clone(),
                 slot: document.attachment.slot.clone(),
             };
             let mut result = behavior::remap_embedded_behavior(

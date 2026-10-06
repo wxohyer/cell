@@ -366,14 +366,13 @@ impl super::StaticSceneRenderer {
         let key = geometry_key(model, primitive)?;
         let mut cache = self.preparation_cache.lock().unwrap();
         cache.stats.geometry_fingerprints += 1;
-        if let Some(owner) = owner {
-            if let Some(entry) = cache
+        if let Some(owner) = owner
+            && let Some(entry) = cache
                 .models
                 .get_mut(&version)
                 .filter(|entry| entry.owner.same_allocation(owner))
-            {
-                entry.keys.insert(primitive.clone(), key);
-            }
+        {
+            entry.keys.insert(primitive.clone(), key);
         }
         Ok(key)
     }

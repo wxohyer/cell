@@ -58,7 +58,7 @@ pub fn validate_attachment_content<R, L>(
     host: &impl BehaviorHost<R, L>,
 ) -> Result<(), ProjectCommandError> {
     let definition = match &attachment.source {
-        BehaviorSource::Inline { definition } => definition,
+        BehaviorSource::Inline { definition } => definition.as_ref(),
         BehaviorSource::Shared { definition, .. } => {
             let resolved = resolved
                 .ok_or_else(|| fail("Shared source requires an authorized resolved Library"))?;
@@ -210,7 +210,7 @@ pub fn shared_attachment_snapshot<R: Clone + Serialize, L: Clone + Serialize>(
             document,
             revision,
             Some(&EmbeddedBehavior {
-                definition: definition.clone(),
+                definition: definition.as_ref().clone(),
                 slot: current.slot.clone(),
             }),
             host,

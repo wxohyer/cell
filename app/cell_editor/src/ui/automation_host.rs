@@ -409,21 +409,20 @@ impl CellEditor {
                 views
                     .perform_preview_automation(&lease, action.into_semantics(), host_focused)
                     .map_err(preview_error)?;
-                if needs_owner_focus {
-                    if let Some(canvas) = views.canvas_widget_id(self.declarative.runtime().scene())
-                    {
-                        // Focus joins the same ordered semantic Input transaction as native AX;
-                        // subsequent keyboard/IME/clipboard events belong to this preview owner.
-                        self.declarative
-                            .runtime_mut()
-                            .perform_semantics_action_after_input(
-                                eui::SemanticsActionRequest {
-                                    target: canvas,
-                                    action: eui::SemanticsAction::Focus,
-                                },
-                                0,
-                            );
-                    }
+                if needs_owner_focus
+                    && let Some(canvas) = views.canvas_widget_id(self.declarative.runtime().scene())
+                {
+                    // Focus joins the same ordered semantic Input transaction as native AX;
+                    // subsequent keyboard/IME/clipboard events belong to this preview owner.
+                    self.declarative
+                        .runtime_mut()
+                        .perform_semantics_action_after_input(
+                            eui::SemanticsActionRequest {
+                                target: canvas,
+                                action: eui::SemanticsAction::Focus,
+                            },
+                            0,
+                        );
                 }
                 views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 return self.preview_observation(None);

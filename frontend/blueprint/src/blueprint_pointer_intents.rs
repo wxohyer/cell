@@ -415,19 +415,19 @@ impl View {
         if blocked {
             return;
         }
-        if let Some(front) = self.queued_drags.front_mut() {
-            if let Some(context) = front.dispatched {
-                let queued = self
-                    .state
-                    .borrow()
-                    .edits
-                    .iter()
-                    .any(|action| action.context == context && front.matches_action(action));
-                if queued {
-                    return;
-                }
-                front.dispatched = None;
+        if let Some(front) = self.queued_drags.front_mut()
+            && let Some(context) = front.dispatched
+        {
+            let queued = self
+                .state
+                .borrow()
+                .edits
+                .iter()
+                .any(|action| action.context == context && front.matches_action(action));
+            if queued {
+                return;
             }
+            front.dispatched = None;
         }
         // Earlier released drags own the next slot. Nothing writes until the previous
         // Applied author has been installed. Target comparison includes all node fields.

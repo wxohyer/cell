@@ -283,20 +283,22 @@ impl Palette {
         self.dirty = true;
     }
     fn rebuild(&mut self) {
-        let mut style = CollapseStyle::default();
-        style.min_width = 120.;
-        style.header_height = 32.;
-        style.header_padding = Vec2::new(8., 4.);
-        style.body_padding = Vec2::new(0., 8.);
-        style.font_size = 11.;
-        style.extra_font_size = 11.;
-        style.border_width = 0.;
-        style.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-        style.body_background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-        style.header_background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-        style.text_color = muted();
-        style.arrow_color = muted();
-        style.header_hover_background = Color32::from_rgb(36, 42, 52);
+        let style = CollapseStyle {
+            min_width: 120.,
+            header_height: 32.,
+            header_padding: Vec2::new(8., 4.),
+            body_padding: Vec2::new(0., 8.),
+            font_size: 11.,
+            extra_font_size: 11.,
+            border_width: 0.,
+            background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            body_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            header_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
+            text_color: muted(),
+            arrow_color: muted(),
+            header_hover_background: Color32::from_rgb(36, 42, 52),
+            ..CollapseStyle::default()
+        };
         let mut collapse = Collapse::with_style(style);
         for (key, templates) in groups() {
             let templates: Vec<_> = templates
@@ -358,10 +360,10 @@ impl Widget for Palette {
             r.min + Vec2::new(8., 8.),
             Vec2::new((r.max.x - 8.).max(r.min.x + 8.), r.min.y + 36.),
         ));
-        if let Some(content) = self.scroll.content_mut() {
-            if let Some(collapse) = content.as_any_mut().downcast_mut::<Collapse>() {
-                collapse.style_mut().min_width = r.width().max(0.);
-            }
+        if let Some(content) = self.scroll.content_mut()
+            && let Some(collapse) = content.as_any_mut().downcast_mut::<Collapse>()
+        {
+            collapse.style_mut().min_width = r.width().max(0.);
         }
         self.scroll.layout(
             r.min + Vec2::new(0., 44.),
@@ -426,13 +428,13 @@ impl Widget for Palette {
                 self.bounds.min + Vec2::new(29., 29.),
             ),
         );
-        if let Some((owner, t, p)) = self.state.borrow().preview {
-            if owner == self.id {
-                c.request(
-                    &icon(t).0,
-                    Rect::from_min_max(p + Vec2::new(22., 22.), p + Vec2::new(40., 40.)),
-                );
-            }
+        if let Some((owner, t, p)) = self.state.borrow().preview
+            && owner == self.id
+        {
+            c.request(
+                &icon(t).0,
+                Rect::from_min_max(p + Vec2::new(22., 22.), p + Vec2::new(40., 40.)),
+            );
         }
     }
     fn render_overlay(&self, r: &mut Renderer) {

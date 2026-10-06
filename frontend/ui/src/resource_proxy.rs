@@ -189,7 +189,7 @@ pub struct UiResourceProxy {
     painted: (u64, Option<UiResourceProxyLease>, u64),
 }
 impl UiResourceProxy {
-    pub fn new(view: UiResourceProxyView) -> WidgetRef {
+    pub fn new_widget(view: UiResourceProxyView) -> WidgetRef {
         let id = WidgetId::new_v4();
         view.0.borrow_mut().widget = Some(id);
         Box::new(Self {
@@ -340,7 +340,7 @@ pub(crate) struct UiResourcePlaceholder {
     dirty: bool,
 }
 impl UiResourcePlaceholder {
-    pub(crate) fn new(
+    pub(crate) fn new_widget(
         name: &str,
         asset: db::AssetId,
         pinned: Option<db::AssetRevisionId>,

@@ -263,16 +263,18 @@ fn prepare_run_internal(
                 let document =
                     blueprint_editor::decode_program(&asset.bytes).map_err(|e| e.to_string())?;
                 let (program, plan) = shared::compile_attachment(
-                    &input,
+                    shared::AttachmentCompileContext {
+                        input: &input,
+                        specs,
+                        table: &frozen_types,
+                        cache: &mut code_cache,
+                    },
                     asset,
                     &document.attachment,
                     blueprint_editor::LibraryHostKind::Blueprint,
                     CompileModuleKind::Blueprint {
                         main_graph: document.main_graph,
                     },
-                    specs,
-                    &frozen_types,
-                    &mut code_cache,
                     Clone::clone,
                     |target| match *target {},
                 )?;
@@ -286,14 +288,16 @@ fn prepare_run_internal(
                     .map_err(|e| e.to_string())?;
                 if let Some(attachment) = &document.attachment {
                     let (program, plan) = shared::compile_attachment(
-                        &input,
+                        shared::AttachmentCompileContext {
+                            input: &input,
+                            specs,
+                            table: &frozen_types,
+                            cache: &mut code_cache,
+                        },
                         asset,
                         attachment,
                         blueprint_editor::LibraryHostKind::Ui,
                         CompileModuleKind::Ui,
-                        specs,
-                        &frozen_types,
-                        &mut code_cache,
                         Clone::clone,
                         |target| Ok((ObjectKind::UiWidget, target.node().into_raw())),
                     )?;
@@ -318,7 +322,12 @@ fn prepare_run_internal(
                 if let Some(attachment) = &scene.attachment {
                     let prefab = asset.kind == AssetKind::Prefab;
                     let (program, plan) = shared::compile_attachment(
-                        &input,
+                        shared::AttachmentCompileContext {
+                            input: &input,
+                            specs,
+                            table: &frozen_types,
+                            cache: &mut code_cache,
+                        },
                         asset,
                         attachment,
                         if prefab {
@@ -331,9 +340,6 @@ fn prepare_run_internal(
                         } else {
                             CompileModuleKind::Scene
                         },
-                        specs,
-                        &frozen_types,
-                        &mut code_cache,
                         |resource| cell_project::ProjectDomainAssetReference {
                             asset: resource.asset,
                             pinned_revision: resource.revision,
@@ -481,7 +487,7 @@ mod tests {
             payload_bytes_limit: 1024 * 1024,
             author_cursor: None,
         };
-        assert!(resolve_public_interfaces(&input).unwrap().is_empty());
+        validate_public_interface_budget(&input).unwrap();
     }
     #[test]
     fn cumulative_program_nodes_and_pins_have_a_whole_run_budget() {

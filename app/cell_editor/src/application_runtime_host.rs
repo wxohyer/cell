@@ -388,10 +388,10 @@ impl ApplicationRuntimeHost {
             self.scene_host.set_installing_candidate(false);
             match result {
                 Ok(values) => {
-                    if plan.kind == TaskKind::Replace {
-                        if let Some(old) = old {
-                            session.close_owner(old, self).map_err(|e| e.to_string())?;
-                        }
+                    if plan.kind == TaskKind::Replace
+                        && let Some(old) = old
+                    {
+                        session.close_owner(old, self).map_err(|e| e.to_string())?;
                     }
                     let _ = self.complete_scene_task(session, plan.kind, plan.ticket, Ok(values));
                 }

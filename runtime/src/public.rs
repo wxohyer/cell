@@ -364,7 +364,7 @@ impl RunSession {
                     .program
                     .public_interfaces
                     .get(&qualified.export)
-                    .is_some_and(|export| &signature == &export.signature)
+                    .is_some_and(|export| signature == export.signature)
                 {
                     matches.push(candidate);
                 }
@@ -1004,13 +1004,12 @@ impl RunSession {
             self.public.tickets.remove(&ticket);
             // A returned Owner/Instance can retire while its completion waits for capacity.
             // Convert that result to an error rather than abandoning a live caller ticket.
-            if let Ok(values) = &result {
-                if values
+            if let Ok(values) = &result
+                && values
                     .values()
                     .any(|value| self.public_value(value).is_err())
-                {
-                    result = Err("public completion contains a retired reference".into());
-                }
+            {
+                result = Err("public completion contains a retired reference".into());
             }
             match self.complete_host_task(ticket, result.clone()) {
                 Ok(()) => {}

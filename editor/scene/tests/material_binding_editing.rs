@@ -387,11 +387,13 @@ impl Fixture {
     async fn snapshot(&self, previous: Option<&SceneResourceSnapshot>) -> SceneResourceSnapshot {
         SceneResourceSnapshot::load(
             &self.session,
-            self.session.manifest().project_id,
             self.scene,
-            self.session.revision(),
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: self.session.manifest().project_id,
+                revision: self.session.revision(),
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             previous,
         )
         .await

@@ -118,10 +118,10 @@ pub fn prepare_runtime_instance_with_overrides(
                 objects.push((source, object));
             }
             for binding in plan.bindings.values().copied() {
-                if let blueprint::ResolvedBinding::Local(source) = binding {
-                    if !objects.iter().any(|(actual, _)| *actual == source) {
-                        return Err("宿主未创建声明的局部目标".into());
-                    }
+                if let blueprint::ResolvedBinding::Local(source) = binding
+                    && !objects.iter().any(|(actual, _)| *actual == source)
+                {
+                    return Err("宿主未创建声明的局部目标".into());
                 }
             }
             host.bind_binding_objects(owner, &objects)?;

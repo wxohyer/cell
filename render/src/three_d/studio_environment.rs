@@ -548,7 +548,7 @@ fn cube(edge: u32, sample: impl Fn(V) -> V) -> Vec<u16> {
 // All studio texels are bounded, nonnegative normal half floats. This small conversion avoids
 // a new dependency; underflow is black, and the 60000 ceiling keeps the half exponent finite.
 fn positive_half(value: f32) -> u16 {
-    if value < 0.00006103515625 {
+    if value < 0.000_061_035_156 {
         return 0;
     }
     (((value.min(60000.).to_bits() + 0x1000) >> 13) - (112 << 10)) as u16
@@ -645,7 +645,7 @@ mod tests {
             .iter()
             .chain(std::iter::once(&a.images.diffuse))
         {
-            for pixel in pixels.chunks_exact(4) {
+            for pixel in pixels.as_chunks::<4>().0 {
                 assert_eq!(pixel, &[0x4000, 0x4200, 0x4400, 0x3c00]);
             }
         }
@@ -663,7 +663,7 @@ mod tests {
             .iter()
             .chain(std::iter::once(&image.images.diffuse))
         {
-            for pixel in pixels.chunks_exact(4) {
+            for pixel in pixels.as_chunks::<4>().0 {
                 assert_eq!(pixel, &[0x00a8, 0x0011, 0x0001, 0x3c00]);
             }
         }

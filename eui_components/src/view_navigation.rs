@@ -225,7 +225,7 @@ impl ViewNavigation {
             "透视"
         });
         self.order.sort_by(|a, b| {
-            let depth = |i: usize| model.back[i / 2] * if i % 2 == 0 { 1. } else { -1. };
+            let depth = |i: usize| model.back[i / 2] * if i.is_multiple_of(2) { 1. } else { -1. };
             depth(*a).total_cmp(&depth(*b))
         });
         self.style_buttons();

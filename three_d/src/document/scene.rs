@@ -607,12 +607,12 @@ impl SceneDocument {
         }) {
             return Err(SceneDocumentError::InvalidMainAudioListener);
         }
-        if let Some(main) = self.main_camera {
-            if !self.components.get(&main).is_some_and(|component| {
+        if let Some(main) = self.main_camera
+            && !self.components.get(&main).is_some_and(|component| {
                 matches!(component.kind, SceneComponentKind::Camera { .. })
-            }) {
-                return Err(SceneDocumentError::InvalidMainCamera);
-            }
+            })
+        {
+            return Err(SceneDocumentError::InvalidMainCamera);
         }
         Ok(())
     }

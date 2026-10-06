@@ -247,9 +247,9 @@ impl PreparedUiScene {
                 let child = if runtime {
                     let view = crate::resource_proxy::UiResourceProxyView::default();
                     resource_views.insert(*node, view.clone());
-                    crate::resource_proxy::UiResourceProxy::new(view)
+                    crate::resource_proxy::UiResourceProxy::new_widget(view)
                 } else {
-                    crate::resource_proxy::UiResourcePlaceholder::new(
+                    crate::resource_proxy::UiResourcePlaceholder::new_widget(
                         &prepared.nodes[node].name,
                         plan.resource.asset,
                         plan.resource.pinned_revision,

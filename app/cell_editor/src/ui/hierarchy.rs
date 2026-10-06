@@ -123,16 +123,17 @@ impl CellEditor {
                         .document_catalog()
                         .is_ok_and(|entries| entries.iter().any(|(id, _, _)| *id == asset))
             });
-            if roots.is_none() && keep {
-                if let Some(id) = self.hierarchy_views.tree_id(kind) {
-                    roots = self.declarative.runtime().scene().with_widget(id, |w| {
-                        w.as_any()
-                            .downcast_ref::<eui::TreeView>()
-                            .unwrap()
-                            .roots()
-                            .to_vec()
-                    });
-                }
+            if roots.is_none()
+                && keep
+                && let Some(id) = self.hierarchy_views.tree_id(kind)
+            {
+                roots = self.declarative.runtime().scene().with_widget(id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::TreeView>()
+                        .unwrap()
+                        .roots()
+                        .to_vec()
+                });
             }
             let writable = context.is_some()
                 && !self.project_controller.has_pending_operation()
@@ -212,17 +213,13 @@ impl CellEditor {
                             .editor_documents
                             .canvas_point_available(&self.declarative, point)
                         && self.blueprint_views.canvas_hit(point).is_some()
+                        && let Ok(node) = key.parse()
+                        && self
+                            .blueprint_views
+                            .focus_node(self.declarative.runtime_mut().scene_mut(), node)
                     {
-                        if let Ok(node) = key.parse() {
-                            if self
-                                .blueprint_views
-                                .focus_node(self.declarative.runtime_mut().scene_mut(), node)
-                            {
-                                let outcome =
-                                    self.project_controller.blueprint_select_node(Some(node));
-                                self.apply_project_outcome(outcome);
-                            }
-                        }
+                        let outcome = self.project_controller.blueprint_select_node(Some(node));
+                        self.apply_project_outcome(outcome);
                     }
                 }
                 HierarchyAction::ContextCommand {
@@ -289,11 +286,11 @@ impl CellEditor {
                             }
                         }
                         HierarchyKind::Blueprint => {
-                            if let Ok(node) = key.parse() {
-                                if let Some(context) =
+                            if let Ok(node) = key.parse()
+                                && let Some(context) =
                                     self.project_controller.blueprint_edit_context()
-                                {
-                                    self.apply_blueprint_action(
+                            {
+                                self.apply_blueprint_action(
                                         crate::blueprint_actions::BlueprintEditAction {
                                             context,
                                             kind: crate::blueprint_actions::BlueprintEditKind::SetProperty {
@@ -303,7 +300,6 @@ impl CellEditor {
                                             },
                                         },
                                     );
-                                }
                             }
                         }
                     }

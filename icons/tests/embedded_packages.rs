@@ -14,7 +14,7 @@ fn every_approved_icon_has_visible_coverage_at_all_logical_sizes() {
                 let px = u32::from(logical) * dpr;
                 let raster = registry.prepare_raster(&key, px, px, logical).unwrap();
                 assert!(
-                    raster.pixels.chunks_exact(4).any(|p| p[3] > 64),
+                    raster.pixels.as_chunks::<4>().0.iter().any(|p| p[3] > 64),
                     "{key} at {logical}@{dpr}"
                 );
             }
@@ -93,7 +93,9 @@ fn embedded_color_and_bitmap_fixtures_are_valid_packages() {
                 .prepare_raster(&key, 48, 48, 24)
                 .unwrap()
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[3] > 0)
         );
     }

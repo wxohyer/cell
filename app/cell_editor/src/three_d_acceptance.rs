@@ -104,11 +104,13 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     };
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        limits,
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits,
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -166,11 +168,13 @@ pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        saved_revision,
-        limits,
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: saved_revision,
+            limits,
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -294,11 +298,13 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -335,11 +341,13 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        revision(reopened.as_ref())?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: revision(reopened.as_ref())?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -444,11 +452,13 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -477,11 +487,13 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        saved_revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: saved_revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -606,11 +618,13 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -642,11 +656,13 @@ pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<Pa
     register_adapters(reopened.as_ref())?;
     let restored = SceneResourceSnapshot::load(
         reopened.as_ref(),
-        project_id,
         scene,
-        saved_revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: project_id,
+            revision: saved_revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -758,11 +774,13 @@ pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -873,11 +891,13 @@ pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;
@@ -1003,11 +1023,13 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
     .await?;
     let snapshot = SceneResourceSnapshot::load(
         port,
-        port.manifest().project_id,
         scene,
-        revision(port)?,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest().project_id,
+            revision: revision(port)?,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         None,
     )
     .await?;

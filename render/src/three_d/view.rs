@@ -116,6 +116,21 @@ pub struct StaticViewStats {
     pub dynamic_upload_bytes: u64,
 }
 
+/// Borrowed destination and camera inputs for one scene encoding.
+pub struct StaticSceneFrame<'a> {
+    pub target: &'a crate::ui::external_image::ExternalImageTarget,
+    pub camera: StaticCamera,
+    pub clear: [f64; 4],
+}
+
+type DepthTarget = (wgpu::Texture, wgpu::TextureView, (u32, u32));
+type HdrTarget = (
+    wgpu::Texture,
+    wgpu::TextureView,
+    wgpu::BindGroup,
+    (u32, u32),
+);
+
 pub struct StaticSceneView {
     device: Arc<wgpu::Device>,
     owner: ConsumerId,
@@ -128,17 +143,8 @@ pub struct StaticSceneView {
     instance_capacity: u64,
     gizmo_vertices: Option<Arc<Charged<wgpu::Buffer>>>,
     gizmo_capacity: u64,
-    depth: Option<Arc<Charged<(wgpu::Texture, wgpu::TextureView, (u32, u32))>>>,
-    hdr: Option<
-        Arc<
-            Charged<(
-                wgpu::Texture,
-                wgpu::TextureView,
-                wgpu::BindGroup,
-                (u32, u32),
-            )>,
-        >,
-    >,
+    depth: Option<Arc<Charged<DepthTarget>>>,
+    hdr: Option<Arc<Charged<HdrTarget>>>,
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
     graph: Option<ViewGraph>,
     imported_target: Option<ResourceLease>,
@@ -577,9 +583,11 @@ impl StaticSceneRenderer {
         self.encode_internal(
             view,
             encoder,
-            target,
-            camera,
-            clear,
+            StaticSceneFrame {
+                target,
+                camera,
+                clear,
+            },
             None,
             None,
             None::<fn(&mut wgpu::RenderPass<'_>)>,
@@ -602,9 +610,11 @@ impl StaticSceneRenderer {
         self.encode_internal(
             view,
             encoder,
-            target,
-            camera,
-            clear,
+            StaticSceneFrame {
+                target,
+                camera,
+                clear,
+            },
             Some(environment),
             None,
             None::<fn(&mut wgpu::RenderPass<'_>)>,
@@ -628,22 +638,11 @@ impl StaticSceneRenderer {
         &self,
         view: &mut StaticSceneView,
         encoder: &mut wgpu::CommandEncoder,
-        target: &crate::ui::external_image::ExternalImageTarget,
-        camera: StaticCamera,
-        clear: [f64; 4],
+        frame: StaticSceneFrame<'_>,
         environment: Option<&StaticEnvironment>,
         overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) -> Result<(), StaticRenderError> {
-        self.encode_internal(
-            view,
-            encoder,
-            target,
-            camera,
-            clear,
-            environment,
-            None,
-            Some(overlay),
-        )
+        self.encode_internal(view, encoder, frame, environment, None, Some(overlay))
     }
 
     /// Editor interaction feedback and a prepared linear effect overlay in the same scene frame.
@@ -653,9 +652,7 @@ impl StaticSceneRenderer {
         &self,
         view: &mut StaticSceneView,
         encoder: &mut wgpu::CommandEncoder,
-        target: &crate::ui::external_image::ExternalImageTarget,
-        camera: StaticCamera,
-        clear: [f64; 4],
+        frame: StaticSceneFrame<'_>,
         environment: &StaticEnvironment,
         editor: &StaticEditorOverlay<'_>,
         overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
@@ -663,9 +660,7 @@ impl StaticSceneRenderer {
         self.encode_internal(
             view,
             encoder,
-            target,
-            camera,
-            clear,
+            frame,
             Some(environment),
             Some(editor),
             Some(overlay),
@@ -679,18 +674,14 @@ impl StaticSceneRenderer {
         &self,
         view: &mut StaticSceneView,
         encoder: &mut wgpu::CommandEncoder,
-        target: &crate::ui::external_image::ExternalImageTarget,
-        camera: StaticCamera,
-        clear: [f64; 4],
+        frame: StaticSceneFrame<'_>,
         environment: &StaticEnvironment,
         overlay: &StaticEditorOverlay<'_>,
     ) -> Result<(), StaticRenderError> {
         self.encode_internal(
             view,
             encoder,
-            target,
-            camera,
-            clear,
+            frame,
             Some(environment),
             Some(overlay),
             None::<fn(&mut wgpu::RenderPass<'_>)>,
@@ -701,13 +692,16 @@ impl StaticSceneRenderer {
         &self,
         view: &mut StaticSceneView,
         encoder: &mut wgpu::CommandEncoder,
-        target: &crate::ui::external_image::ExternalImageTarget,
-        camera: StaticCamera,
-        clear: [f64; 4],
+        frame: StaticSceneFrame<'_>,
         environment: Option<&StaticEnvironment>,
         overlay: Option<&StaticEditorOverlay<'_>>,
         linear_overlay: Option<impl FnOnce(&mut wgpu::RenderPass<'_>)>,
     ) -> Result<(), StaticRenderError> {
+        let StaticSceneFrame {
+            target,
+            camera,
+            clear,
+        } = frame;
         view.validate_renderer(self)?;
         if !target.belongs_to(&self.device) {
             return Err(StaticRenderError::WrongDevice);
@@ -945,9 +939,11 @@ impl StaticSceneRenderer {
                 view.lights(&self.lights),
                 camera,
                 settings,
-                view.shading.mode,
-                view.scene_lights_enabled,
-                view.preview_light_intensity,
+                super::shadow::ShadowLighting {
+                    mode: view.shading.mode,
+                    scene_lights: view.scene_lights_enabled,
+                    studio_intensity: view.preview_light_intensity,
+                },
                 overlay.map(|o| o.transforms),
             ) {
                 Ok(plan) => (
@@ -1029,21 +1025,20 @@ impl StaticSceneRenderer {
                         Err(e) => return Err(e),
                     }
                 }
-                if batch.key.cast_shadow {
-                    if let std::collections::btree_map::Entry::Vacant(slot) =
+                if batch.key.cast_shadow
+                    && let std::collections::btree_map::Entry::Vacant(slot) =
                         pipelines.entry((12, index))
-                    {
-                        match self.auxiliary_pipeline(12, index) {
-                            Ok(p) => {
-                                slot.insert(p);
-                            }
-                            Err(StaticRenderError::ResourceBudget(_)) => {
-                                shadow_plan = None;
-                                shadow_status = DirectionalShadowStatus::Budget;
-                                break;
-                            }
-                            Err(e) => return Err(e),
+                {
+                    match self.auxiliary_pipeline(12, index) {
+                        Ok(p) => {
+                            slot.insert(p);
                         }
+                        Err(StaticRenderError::ResourceBudget(_)) => {
+                            shadow_plan = None;
+                            shadow_status = DirectionalShadowStatus::Budget;
+                            break;
+                        }
+                        Err(e) => return Err(e),
                     }
                 }
             }
@@ -1784,14 +1779,13 @@ pub(super) fn tonemap_pipeline(
 }
 pub(super) fn pipeline_for(
     device: &wgpu::Device,
-    view: &wgpu::BindGroupLayout,
-    material: &wgpu::BindGroupLayout,
-    skin: &wgpu::BindGroupLayout,
+    layouts: [&wgpu::BindGroupLayout; 3],
     highlight: Option<SceneHighlight>,
     index: usize,
     shadow_layout: Option<&wgpu::BindGroupLayout>,
     shadow_cast: bool,
 ) -> wgpu::RenderPipeline {
+    let [view, material, skin] = layouts;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
         source: wgpu::ShaderSource::Wgsl(

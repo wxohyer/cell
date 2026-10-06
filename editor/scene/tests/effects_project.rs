@@ -365,11 +365,13 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         }
         let snapshot = SceneResourceSnapshot::load(
             &s,
-            project,
             scene,
-            s.revision(),
-            Default::default(),
-            context(),
+            scene_editor::SceneSnapshotRequest {
+                project: project,
+                revision: s.revision(),
+                limits: Default::default(),
+                context: context(),
+            },
             None,
         )
         .await
@@ -382,12 +384,14 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         };
         let preview = AssetResourceSnapshot::load(
             &s,
-            project,
             version,
             effect_asset_kind(),
-            s.revision(),
-            Default::default(),
-            context(),
+            scene_editor::SceneSnapshotRequest {
+                project: project,
+                revision: s.revision(),
+                limits: Default::default(),
+                context: context(),
+            },
             None,
         )
         .await
@@ -454,11 +458,13 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
         register(&reopened);
         let snapshot = SceneResourceSnapshot::load(
             &reopened,
-            project,
             scene,
-            reopened.revision(),
-            Default::default(),
-            context(),
+            scene_editor::SceneSnapshotRequest {
+                project: project,
+                revision: reopened.revision(),
+                limits: Default::default(),
+                context: context(),
+            },
             None,
         )
         .await

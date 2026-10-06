@@ -546,22 +546,21 @@ impl BlueprintInspectorRows {
                 }
             }
             Err(error) => {
-                if action.kind == UiActionKind::Submitted {
-                    if let Some(row) = self.rows.row(&key)
-                        && let Some(id) = row.id("blueprint-row-text")
-                    {
-                        // Keep the current draft and focus; only show the validation result.
-                        ui.runtime_mut()
-                            .scene_mut()
-                            .with_widget_mut_preserving_structure(id, |widget| {
-                                widget
-                                    .as_any_mut()
-                                    .downcast_mut::<eui::TextInput>()
-                                    .unwrap()
-                                    .set_error(error);
-                            });
-                        ui.runtime_mut().scene_mut().request_focus(id);
-                    }
+                if action.kind == UiActionKind::Submitted
+                    && let Some(row) = self.rows.row(&key)
+                    && let Some(id) = row.id("blueprint-row-text")
+                {
+                    // Keep the current draft and focus; only show the validation result.
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TextInput>()
+                                .unwrap()
+                                .set_error(error);
+                        });
+                    ui.runtime_mut().scene_mut().request_focus(id);
                 }
             }
         }

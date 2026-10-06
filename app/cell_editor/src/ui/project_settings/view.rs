@@ -275,7 +275,8 @@ impl CellEditor {
             ids.reload,
             external && writable && !busy,
         );
-        for (id, shown) in [(ids.reload_visible, external)] {
+        {
+            let (id, shown) = (ids.reload_visible, external);
             visible(&mut self.declarative, id, shown);
         }
         let notice = if self.project_settings.read_failed || self.project_settings.stale {

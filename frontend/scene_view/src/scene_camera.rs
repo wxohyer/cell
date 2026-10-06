@@ -88,8 +88,7 @@ impl EditorViewSnapshot {
             },
             camera.field_of_view.to_radians(),
             camera.orthographic_height,
-            camera.near,
-            camera.far,
+            [camera.near, camera.far],
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {

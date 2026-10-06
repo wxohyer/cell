@@ -114,7 +114,7 @@ fn retained_proxy_hit_uses_overlay_order_and_retires_geometry_source() {
     let mut root = OverlayPanel::new();
     let proxy = root
         .add_child(
-            UiResourceProxy::new(view.clone()),
+            UiResourceProxy::new_widget(view.clone()),
             OverlaySlot {
                 horizontal: eui::Align::Stretch,
                 vertical: eui::Align::Stretch,
@@ -234,7 +234,7 @@ fn retained_proxy_readonly_hit_respects_scroll_clip_without_focus_side_effects()
     let mut content = OverlayPanel::new();
     let proxy = content
         .add_child(
-            UiResourceProxy::new(view),
+            UiResourceProxy::new_widget(view),
             OverlaySlot {
                 item: eui::ItemLayout {
                     size: eui::LayoutSize {
@@ -301,17 +301,17 @@ fn author_reference_has_readonly_placeholder_and_runtime_has_only_real_mount_pro
     assert!(size.x >= 160. && size.y >= 48.);
     let tree = author.scene.semantics_tree().unwrap();
     fn labels(node: &eui::SemanticsNode, out: &mut Vec<String>) {
-        if let Some(label) = &node.semantics.label {
-            if label.contains("UI 资源引用") {
-                assert!(node.semantics.read_only);
-                assert!(
-                    node.semantics
-                        .actions
-                        .iter()
-                        .all(|action| *action == eui::SemanticsActionKind::ScrollIntoView)
-                );
-                out.push(label.clone());
-            }
+        if let Some(label) = &node.semantics.label
+            && label.contains("UI 资源引用")
+        {
+            assert!(node.semantics.read_only);
+            assert!(
+                node.semantics
+                    .actions
+                    .iter()
+                    .all(|action| *action == eui::SemanticsActionKind::ScrollIntoView)
+            );
+            out.push(label.clone());
         }
         for child in &node.children {
             labels(child, out);

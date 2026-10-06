@@ -63,7 +63,7 @@ enum Finished {
         expected_revision: cell_project::ProjectRevision,
         check: Result<(), BridgeError>,
     },
-    ImportPrepared(Result<scene_editor::PreparedGltfImport, BridgeError>),
+    ImportPrepared(Box<Result<scene_editor::PreparedGltfImport, BridgeError>>),
     ImportCleaned {
         handle: String,
         result: Result<(), BridgeError>,
@@ -247,23 +247,22 @@ impl Automation {
             if let Finished::Value(result) = &completion.result {
                 self.finish_import_apply(&completion.id, result);
             }
-            if let Finished::Value(Ok(value)) = &completion.result {
-                if let Ok(result) =
+            if let Finished::Value(Ok(value)) = &completion.result
+                && let Ok(result) =
                     serde_json::from_value::<cell_project::ProjectCommandResult>(value.clone())
-                {
-                    self.completed_results.push(CompletedProjectResult {
-                        project: completion.project,
-                        session_generation: completion.generation,
-                        result,
-                    });
-                }
+            {
+                self.completed_results.push(CompletedProjectResult {
+                    project: completion.project,
+                    session_generation: completion.generation,
+                    result,
+                });
             }
             let state = match completion.result {
                 Finished::PrivateReadback { .. } => {
                     unreachable!("private reads never replace original receipts")
                 }
                 Finished::ImportPrepared(result) => {
-                    self.complete_import(&completion.id, completion.generation, result, &ctx)
+                    self.complete_import(&completion.id, completion.generation, *result, &ctx)
                 }
                 Finished::ImportCleaned { .. } => {
                     unreachable!("cleanup completions use their dedicated receipt identity")
@@ -493,16 +492,13 @@ impl Automation {
                 }
                 state => state,
             };
-            if let OperationState::Completed { result } = &state {
-                if let Some(header) = self.private_debug_receipts.get_mut(&completion.id) {
-                    if let Some(stamp) = result.get("private_debug_context") {
-                        if stamp["run"] == json!(header.run)
-                            && stamp["session_generation"] == json!(header.generation)
-                        {
-                            header.host_generation = stamp["host_generation"].as_u64();
-                        }
-                    }
-                }
+            if let OperationState::Completed { result } = &state
+                && let Some(header) = self.private_debug_receipts.get_mut(&completion.id)
+                && let Some(stamp) = result.get("private_debug_context")
+                && stamp["run"] == json!(header.run)
+                && stamp["session_generation"] == json!(header.generation)
+            {
+                header.host_generation = stamp["host_generation"].as_u64();
             }
             if let Some(receipt) = self.receipts.get_mut(&completion.id) {
                 receipt.bytes = serde_json::to_vec(&state).map_or(MAX_RESULT_BYTES, |v| v.len());
@@ -1105,20 +1101,19 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
                     "Blueprint business bindings are outside this implementation",
                 ));
             }
-            if operation == "ui.property_set" {
-                if let Some(cell_semantics::SemanticValue::Text(property)) =
+            if operation == "ui.property_set"
+                && let Some(cell_semantics::SemanticValue::Text(property)) =
                     request.arguments.get(&"ui.property_name".parse().unwrap())
+            {
+                let property = property.to_ascii_lowercase();
+                let attribute = property.strip_prefix("attribute.").unwrap_or(&property);
+                if attribute.starts_with("bind")
+                    || attribute.starts_with("on")
+                    || attribute.starts_with("command")
                 {
-                    let property = property.to_ascii_lowercase();
-                    let attribute = property.strip_prefix("attribute.").unwrap_or(&property);
-                    if attribute.starts_with("bind")
-                        || attribute.starts_with("on")
-                        || attribute.starts_with("command")
-                    {
-                        return Err(BridgeError::unsupported(
-                            "behavior attributes are excluded from this bridge",
-                        ));
-                    }
+                    return Err(BridgeError::unsupported(
+                        "behavior attributes are excluded from this bridge",
+                    ));
                 }
             }
             if operation == "ui.widget_paste"

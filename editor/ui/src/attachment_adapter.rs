@@ -175,19 +175,17 @@ impl UiProjectAdapter {
                 document: owner,
                 path,
             } = &node.reference.identity
+                && *owner == context.owner.into_raw()
+                && node.reference.kind.as_str().starts_with("blueprint.")
             {
-                if *owner == context.owner.into_raw()
-                    && node.reference.kind.as_str().starts_with("blueprint.")
-                {
-                    semantic_mapping.insert(
-                        node.reference.clone(),
-                        SemanticRef::document_path(
-                            node.reference.kind.clone(),
-                            context.new_asset.into_raw(),
-                            path.clone(),
-                        ),
-                    );
-                }
+                semantic_mapping.insert(
+                    node.reference.clone(),
+                    SemanticRef::document_path(
+                        node.reference.kind.clone(),
+                        context.new_asset.into_raw(),
+                        path.clone(),
+                    ),
+                );
             }
         }
         Ok(cell_project::ProjectDomainExtraction {

@@ -453,17 +453,16 @@ impl CellEditor {
             && (self.debugger_ui.start_graph != self.project_controller.blueprint_edit_context()
                 || self.debugger_ui.start_session
                     != self.project_controller.application_session_generation())
+            && self.mount_runtime_debugger().is_ok()
         {
-            if self.mount_runtime_debugger().is_ok() {
-                self.sync_runtime_debugger();
-            }
+            self.sync_runtime_debugger();
         }
         if self.debugger_ui.proof.is_none() {
-            if self.application_run_ui.shared.borrow().is_some() {
-                if let Err(error) = self.refresh_runtime_debugger(true) {
-                    self.debugger_ui.status = error;
-                    self.sync_runtime_debugger();
-                }
+            if self.application_run_ui.shared.borrow().is_some()
+                && let Err(error) = self.refresh_runtime_debugger(true)
+            {
+                self.debugger_ui.status = error;
+                self.sync_runtime_debugger();
             }
             return self.debugger_ui.needs_frame();
         }
@@ -472,12 +471,12 @@ impl CellEditor {
             if self.debugger_ui.proof != Some(proof) {
                 return Err("调试运行已退休".into());
             }
-            if self.debugger_ui.needs_frame() {
-                if let Err(error) = self.authorize_debug_access(DebugAccess::Control) {
-                    self.debugger_ui.status = error;
-                    self.sync_runtime_debugger();
-                    return Ok(());
-                }
+            if self.debugger_ui.needs_frame()
+                && let Err(error) = self.authorize_debug_access(DebugAccess::Control)
+            {
+                self.debugger_ui.status = error;
+                self.sync_runtime_debugger();
+                return Ok(());
             }
             if let Some(permit) = self.debugger_ui.pending_install.as_ref() {
                 if !self.application_debug_install_ready(permit)? {

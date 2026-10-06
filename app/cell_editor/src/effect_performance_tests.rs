@@ -69,11 +69,13 @@ fn saved_main_scene_cache_probe() -> Result<()> {
             let start = Instant::now();
             let snapshot = SceneResourceSnapshot::load_with_cache(
                 port,
-                project,
                 asset.id,
-                revision,
-                limits,
-                OperationContext::default(),
+                scene_editor::SceneSnapshotRequest {
+                    project,
+                    revision,
+                    limits,
+                    context: OperationContext::default(),
+                },
                 None,
                 cell_3d::display::ResourceDemand::FLAT,
                 Some(cache.clone()),
@@ -168,14 +170,16 @@ async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand)
     let started = Instant::now();
     let snapshot = SceneResourceSnapshot::load_with_demand(
         port,
-        project,
         main.id,
-        revision,
-        SceneSnapshotLimits {
-            max_resource_bytes: 768 * 1024 * 1024,
-            ..Default::default()
+        scene_editor::SceneSnapshotRequest {
+            project,
+            revision,
+            limits: SceneSnapshotLimits {
+                max_resource_bytes: 768 * 1024 * 1024,
+                ..Default::default()
+            },
+            context: OperationContext::default(),
         },
-        OperationContext::default(),
         None,
         demand,
     )
@@ -557,14 +561,16 @@ fn current_main_scene_shared_cpu_resources() -> Result<()> {
         let load = || {
             SceneResourceSnapshot::load_with_cache(
                 port.as_ref(),
-                port.manifest().project_id,
                 scene,
-                revision,
-                SceneSnapshotLimits {
-                    max_resource_bytes: 768 * 1024 * 1024,
-                    ..Default::default()
+                scene_editor::SceneSnapshotRequest {
+                    project: port.manifest().project_id,
+                    revision,
+                    limits: SceneSnapshotLimits {
+                        max_resource_bytes: 768 * 1024 * 1024,
+                        ..Default::default()
+                    },
+                    context: OperationContext::default(),
                 },
-                OperationContext::default(),
                 None,
                 cell_3d::display::ResourceDemand::FULL,
                 Some(cache.clone()),
@@ -689,14 +695,16 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
             .id;
         let snapshot = SceneResourceSnapshot::load_with_cache(
             port.as_ref(),
-            port.manifest().project_id,
             scene,
-            revision,
-            SceneSnapshotLimits {
-                max_resource_bytes: 768 * 1024 * 1024,
-                ..Default::default()
+            scene_editor::SceneSnapshotRequest {
+                project: port.manifest().project_id,
+                revision,
+                limits: SceneSnapshotLimits {
+                    max_resource_bytes: 768 * 1024 * 1024,
+                    ..Default::default()
+                },
+                context: OperationContext::default(),
             },
-            OperationContext::default(),
             None,
             cell_3d::display::ResourceDemand::FULL,
             Some(Arc::new(

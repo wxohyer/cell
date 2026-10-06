@@ -1408,7 +1408,9 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
         schema_version: 1,
         attachment: BehaviorAttachment {
             slot_id: ids.generate(),
-            source: BehaviorSource::Inline { definition: def },
+            source: BehaviorSource::Inline {
+                definition: Box::new(def),
+            },
             slot: BehaviorSlot::default(),
         },
         main_graph: g,
@@ -1416,6 +1418,14 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
     let bytes = encode_program(&program).unwrap();
     assert_eq!(decode_program(&bytes).unwrap(), program);
     let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        json["attachment"]["source"],
+        serde_json::json!({
+            "kind": "inline",
+            "definition": program.attachment.inline_definition().unwrap(),
+        }),
+        "indirect definition storage must preserve the inline source wire shape",
+    );
     let nodes = json["attachment"]["source"]["definition"]["graphs"][0]["data"]["nodes"]
         .as_array()
         .unwrap();

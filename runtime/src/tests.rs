@@ -120,9 +120,11 @@ fn tiny_slices_keep_owner_sync_segment_and_are_fair_to_other_owners() {
     let mut ids = SequenceIdGenerator::new(71_100_000);
     let (program, var, event, _) = counter(&mut ids);
     let mut host = NullHost;
-    let mut limits = RunLimits::default();
-    limits.frame_steps = 1;
-    limits.owner_slice_steps = 1;
+    let limits = RunLimits {
+        frame_steps: 1,
+        owner_slice_steps: 1,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
     let b = instance(&mut session, &mut host, OwnerKind::Ui, program);
@@ -298,8 +300,10 @@ fn waiter_does_not_replay_prequeued_event_and_fanout_is_not_partial() {
     let mut ids = SequenceIdGenerator::new(71_500_000);
     let (p, var, event, wait) = wait_counter(&mut ids);
     let mut host = NullHost;
-    let mut limits = RunLimits::default();
-    limits.events_per_tick = 1;
+    let limits = RunLimits {
+        events_per_tick: 1,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let a = instance(&mut session, &mut host, OwnerKind::Ui, p.clone());
     session.start(a, wait, Default::default()).unwrap();
@@ -312,8 +316,10 @@ fn waiter_does_not_replay_prequeued_event_and_fanout_is_not_partial() {
     session.emit(a, event, Default::default()).unwrap();
     drain(&mut session, &mut host);
     assert_eq!(session.variable(a, var).unwrap(), Value::Int(4));
-    let mut limits = RunLimits::default();
-    limits.ready_items = 2;
+    let limits = RunLimits {
+        ready_items: 2,
+        ..Default::default()
+    };
     let mut s = RunSession::new(limits, Default::default()).unwrap();
     let b = instance(&mut s, &mut host, OwnerKind::Ui, p);
     s.start(b, wait, Default::default()).unwrap();
@@ -494,8 +500,10 @@ fn unsupported_specs_and_capacity_failures_do_not_publish_half_instances_or_moun
     let mut ids = SequenceIdGenerator::new(71_800_000);
     let (p, _, _) = host_task_program(&mut ids);
     let mut host = NullHost;
-    let mut limits = RunLimits::default();
-    limits.owners = 1;
+    let limits = RunLimits {
+        owners: 1,
+        ..Default::default()
+    };
     let mut s = RunSession::new(limits, Default::default()).unwrap();
     let o = s.create_owner(OwnerKind::Ui, None).unwrap();
     assert!(
@@ -972,8 +980,10 @@ fn host_multi_event_group_reserves_acceptance_and_complete_fanout_without_partia
     second.event = second_event;
     second.order = 1;
     program.handlers.push(second);
-    let mut limits = RunLimits::default();
-    limits.tasks = 1;
+    let limits = RunLimits {
+        tasks: 1,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let mut host = NullHost;
     let instance = instance(
@@ -995,8 +1005,10 @@ fn host_multi_event_group_reserves_acceptance_and_complete_fanout_without_partia
     );
     assert_eq!(session.observe().tasks, 0);
     assert_eq!(session.observe().queued_events, 0);
-    let mut limits = RunLimits::default();
-    limits.events_per_tick = 1;
+    let limits = RunLimits {
+        events_per_tick: 1,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let instance = self::instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
     let before = session.events.last_sequence;
@@ -1063,8 +1075,10 @@ fn host_group_payloads_use_stable_ports_and_defer_as_a_whole_at_the_frame_bounda
         events.push(event);
         variables.push(variable);
     }
-    let mut limits = RunLimits::default();
-    limits.events_per_tick = 2;
+    let limits = RunLimits {
+        events_per_tick: 2,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let mut host = NullHost;
     let instance = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
@@ -1358,9 +1372,11 @@ fn synchronous_close_step_budget_is_shared_and_failure_still_retires() {
         host_event: "ui.unmount".into(),
         target: None,
     });
-    let mut limits = RunLimits::default();
-    limits.frame_steps = 1;
-    limits.owner_slice_steps = 1;
+    let limits = RunLimits {
+        frame_steps: 1,
+        owner_slice_steps: 1,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let mut host = BoundaryHost::default();
     let handle = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(program));
@@ -2073,7 +2089,9 @@ fn host_install_failure_is_exact_invocation_and_preserves_independent_scene_owne
     let caller = instance(&mut session, &mut host, OwnerKind::Scene, program);
     session.start(caller, entry, Default::default()).unwrap();
     session.tick(Duration::ZERO, &mut host).unwrap();
-    let scope = session.scheduler.tasks.values().next().unwrap().scope;
+    let task = session.scheduler.tasks.values().next().unwrap();
+    let scope = task.scope;
+    let source = task.vm.source_location();
     let mut wrong = scope;
     wrong.invocation = ids.generate();
     assert!(
@@ -2090,8 +2108,26 @@ fn host_install_failure_is_exact_invocation_and_preserves_independent_scene_owne
     assert_eq!(session.observe().tasks, 0);
     assert_eq!(session.variable(caller, var).unwrap(), Value::Int(0));
     assert_eq!(
-        session.observe().diagnostics.last().unwrap().scope,
+        session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .scope
+            .as_deref()
+            .copied(),
         Some(scope)
+    );
+    assert_eq!(
+        session
+            .observe()
+            .diagnostics
+            .last()
+            .unwrap()
+            .source
+            .as_deref(),
+        source.as_ref(),
+        "the fault keeps the exact VM source alongside its invocation scope",
     );
     assert!(
         session
@@ -3087,8 +3123,10 @@ fn retired_message_scope_is_rejected_and_debug_never_discloses_text_or_key() {
 fn debug_stop_world_single_task_step_preserves_other_owner_fifo_and_clock() {
     let mut ids = SequenceIdGenerator::new(98_000_000);
     let (program, var, _, key) = counter(&mut ids);
-    let mut limits = RunLimits::default();
-    limits.owner_slice_steps = 1;
+    let limits = RunLimits {
+        owner_slice_steps: 1,
+        ..Default::default()
+    };
     let mut session = RunSession::new(limits, Default::default()).unwrap();
     let mut host = NullHost;
     let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());

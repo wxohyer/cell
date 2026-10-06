@@ -71,14 +71,13 @@ impl Widget for Visibility {
     }
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.bounds = rect;
-        if self.state.participates_in_layout() {
-            if let Some(child) = self
+        if self.state.participates_in_layout()
+            && let Some(child) = self
                 .child
                 .as_mut()
                 .filter(|c| c.visibility().participates_in_layout())
-            {
-                child.arrange_in_slot(rect);
-            }
+        {
+            child.arrange_in_slot(rect);
         }
         self.dirty = false;
     }
@@ -89,14 +88,13 @@ impl Widget for Visibility {
         self.bounds
     }
     fn render(&self, renderer: &mut Renderer) {
-        if self.state.is_visible() {
-            if let Some(child) = self
+        if self.state.is_visible()
+            && let Some(child) = self
                 .child
                 .as_ref()
                 .filter(|child| child.visibility().is_visible())
-            {
-                renderer.render_widget(child.as_ref());
-            }
+        {
+            renderer.render_widget(child.as_ref());
         }
     }
     fn is_dirty(&self) -> bool {

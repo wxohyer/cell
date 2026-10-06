@@ -220,9 +220,11 @@ impl LabScene {
             .encode_with_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                &target,
-                camera,
-                [0.032, 0.038, 0.052, 1.],
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera: camera,
+                    clear: [0.032, 0.038, 0.052, 1.],
+                },
                 None,
                 |pass| {
                     if let Some(prepared) = &prepared {

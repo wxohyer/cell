@@ -548,7 +548,7 @@ impl Fixture {
     fn host(&self) -> RuntimeUiHost {
         let mut host = RuntimeUiHost::new(
             self.prepared.clone(),
-            Arc::new(WidgetFactoryRegistry::default()),
+            WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             Theme::default(),
@@ -1583,7 +1583,7 @@ fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
         assert!(input.programs.is_empty());
         let mut host = RuntimeUiHost::new(
             input.clone(),
-            Arc::new(WidgetFactoryRegistry::default()),
+            WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             Theme::default(),

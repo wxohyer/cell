@@ -265,7 +265,7 @@ mod tests {
                 .unwrap();
                 assert_eq!(clock.playing, playing);
                 assert_eq!(clock.sample(), before);
-                assert_eq!(plan.actual.editor_overlay, true);
+                assert!(plan.actual.editor_overlay);
                 assert_eq!(
                     plan.actual.shadows,
                     matches!(

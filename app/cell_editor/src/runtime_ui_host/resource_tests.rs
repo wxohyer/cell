@@ -274,7 +274,7 @@ fn fixture_setup(
     });
     let mut host = RuntimeUiHost::new(
         input,
-        Arc::new(registry),
+        registry,
         eui::FontAtlas::default_shared(),
         eui::UiTextureAtlas::default_shared(),
         Theme::default(),

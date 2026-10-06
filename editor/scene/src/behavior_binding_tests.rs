@@ -157,7 +157,6 @@ fn attached_inline_and_shared_bound_subtrees_reject_copy_without_changing_format
 fn scene_fragment_cannot_inject_owner_attachment() {
     let (asset, scene, _, _) = fixture();
     let mut ids = SequenceIdGenerator::new(66_001_290);
-    let scene = scene;
     let payload = serde_json::json!({
         "format_generation": cell_3d::FORMAT_GENERATION,
         "schema_id": "cell.scene_fragment",

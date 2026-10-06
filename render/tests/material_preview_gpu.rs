@@ -479,7 +479,7 @@ async fn read_pixels_with_camera(
     buffer.unmap();
     if clear[3] == 1. {
         assert!(
-            rgba.chunks_exact(4).all(|p| p[3] == 255),
+            rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
             "thumbnail output must stay opaque"
         );
     }
@@ -502,8 +502,10 @@ fn same_pixels(actual: &[u8], expected: &[u8], label: &str, tolerance: u8) {
 }
 fn different_pixels(a: &[u8], b: &[u8], label: &str) {
     let count = a
-        .chunks_exact(4)
-        .zip(b.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) >= 3))
         .count();
     assert!(
@@ -1779,7 +1781,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
         "margin is independent of content background"
     );
     assert_eq!(pixel(&white, 32, 48), pixel(&transparent, 32, 48));
-    assert!(white.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(white.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     assert!(
         view.set_preview_display(PreviewDisplay {
             content_size: Some((0, 256)),

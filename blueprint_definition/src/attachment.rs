@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BehaviorSource<R> {
     Inline {
-        definition: BlueprintDefinition,
+        definition: Box<BlueprintDefinition>,
     },
     Shared {
         resource: R,
@@ -48,7 +48,7 @@ impl<R, L> BehaviorAttachment<R, L> {
         Self {
             slot_id,
             source: BehaviorSource::Inline {
-                definition: inline.definition,
+                definition: Box::new(inline.definition),
             },
             slot: inline.slot,
         }
@@ -409,7 +409,7 @@ pub fn extract_inline_attachment<R: Clone, L: Clone, LibraryR>(
         format_generation: FORMAT_GENERATION.into(),
         schema_id: BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
         schema_version: BLUEPRINT_LIBRARY_SCHEMA_VERSION,
-        definition: definition.clone(),
+        definition: definition.as_ref().clone(),
         requirements,
     };
     library.validate(Default::default())?;

@@ -401,10 +401,9 @@ pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<
                 _ => {
                     let (axis, suffix) = if let Some(suffix) = key.strip_prefix("anchor.x.") {
                         (x, suffix)
-                    } else if let Some(suffix) = key.strip_prefix("anchor.y.") {
-                        (y, suffix)
                     } else {
-                        return None;
+                        let suffix = key.strip_prefix("anchor.y.")?;
+                        (y, suffix)
                     };
                     match (axis, suffix) {
                         (StoredAnchorAxis::Point { at, .. }, "point.at") => *at = number()?,

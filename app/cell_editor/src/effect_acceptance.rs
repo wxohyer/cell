@@ -308,12 +308,14 @@ async fn generate(
         };
         let snapshot = AssetResourceSnapshot::load(
             port,
-            project,
             version,
             scene_editor::effect_asset_kind(),
-            saved_revision,
-            limits,
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: saved_revision,
+                limits,
+                context: OperationContext::default(),
+            },
             None,
         )
         .await?;
@@ -341,11 +343,13 @@ async fn generate(
     for fixture in &scenes {
         let snapshot = SceneResourceSnapshot::load(
             port,
-            project,
             fixture.asset,
-            saved_revision,
-            limits,
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: saved_revision,
+                limits,
+                context: OperationContext::default(),
+            },
             previous.as_ref(),
         )
         .await?;

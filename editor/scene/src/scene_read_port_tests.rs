@@ -126,11 +126,13 @@ impl FrozenReader {
     fn load<'a>(&'a self) -> ProjectSessionFuture<'a, crate::SceneLoadPlan> {
         Box::pin(crate::SceneLoadPlan::describe_with_reader(
             self,
-            self.project,
             self.root,
-            self.revision,
-            Default::default(),
-            OperationContext::default(),
+            crate::SceneSnapshotRequest {
+                project: self.project,
+                revision: self.revision,
+                limits: Default::default(),
+                context: OperationContext::default(),
+            },
             ResourceDemand::FULL,
             None,
         ))
@@ -361,13 +363,15 @@ fn malformed_provenance_stale_rev_revoked_permissions_and_corrupt_bytes_are_reje
         assert_eq!(
             crate::SceneLoadPlan::describe_with_reader(
                 &reader,
-                reader.project,
                 reader.root,
-                reader.revision,
-                Default::default(),
-                context,
+                crate::SceneSnapshotRequest {
+                    project: reader.project,
+                    revision: reader.revision,
+                    limits: Default::default(),
+                    context: context
+                },
                 ResourceDemand::FULL,
-                None
+                None,
             )
             .await
             .unwrap_err()
@@ -382,13 +386,15 @@ fn malformed_provenance_stale_rev_revoked_permissions_and_corrupt_bytes_are_reje
         assert_eq!(
             crate::SceneLoadPlan::describe_with_reader(
                 &reader,
-                reader.project,
                 reader.root,
-                reader.revision,
-                limits,
-                OperationContext::default(),
+                crate::SceneSnapshotRequest {
+                    project: reader.project,
+                    revision: reader.revision,
+                    limits: limits,
+                    context: OperationContext::default()
+                },
                 ResourceDemand::FULL,
-                None
+                None,
             )
             .await
             .unwrap_err()

@@ -651,7 +651,7 @@ mod tests {
     fn slot_arrangement_expands_button_and_recenters_text_without_changing_legacy_size() {
         let mut button = Button::new("OK");
         let preferred = button.preferred_size();
-        let style = button.style.clone();
+        let style = button.style;
         let id = button.id();
         let origin = Vec2::new(12.0, 18.0);
         button.layout(origin, Vec2::new(400.0, 120.0));

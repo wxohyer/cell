@@ -81,9 +81,11 @@ async fn compiled_stages_drive_overlay_and_target_submission_lifetime() {
         .encode_with_linear_overlay(
             &mut view,
             &mut commands,
-            &output,
-            camera(),
-            [0.1, 0.2, 0.3, 0.5],
+            render::three_d::StaticSceneFrame {
+                target: &output,
+                camera: camera(),
+                clear: [0.1, 0.2, 0.3, 0.5],
+            },
             None,
             |_| calls.set(calls.get() + 1),
         )

@@ -15,10 +15,10 @@ pub(super) struct EnvironmentImageBinding {
 }
 impl StaticSceneView {
     pub(super) fn retire_environment_image(&mut self) {
-        if let Some(old) = self.environment_image.take() {
-            if self.frame_unpinned {
-                self.pending_frame_leases.push(old.lease);
-            }
+        if let Some(old) = self.environment_image.take()
+            && self.frame_unpinned
+        {
+            self.pending_frame_leases.push(old.lease);
         }
     }
 }

@@ -38,7 +38,7 @@ enum Phase {
 }
 enum Reply {
     Assets(cell_project::ProjectAssetPage),
-    Contract(cell_project::ProjectDomainView),
+    Contract(Box<cell_project::ProjectDomainView>),
 }
 struct Read {
     context: UiResourceAuthorContext,
@@ -491,7 +491,10 @@ impl CellEditor {
         let dispatched = self.ui_resource_author.tasks.dispatch(move || async move {
             let result = match phase {
                 Phase::Assets(q) => session.query_assets(q).await.map(Reply::Assets),
-                Phase::Contract(q) => session.query_domain(q).await.map(Reply::Contract),
+                Phase::Contract(q) => session
+                    .query_domain(q)
+                    .await
+                    .map(|view| Reply::Contract(Box::new(view))),
             };
             (context, sequence, result)
         });
@@ -532,15 +535,15 @@ impl CellEditor {
             && self.ui_resource_author.read.is_none()
             && !self.project_controller.has_pending_author_operation()
             && current.is_some()
+            && let Err(error) = self.refresh_ui_resource_author()
         {
-            if let Err(error) = self.refresh_ui_resource_author() {
-                self.ui_resource_author.status = error;
-            }
+            self.ui_resource_author.status = error;
         }
-        if self.ui_resource_author.read.is_some() && !self.ui_resource_author.tasks.is_pending() {
-            if let Err(error) = self.dispatch_ui_resource_read() {
-                self.ui_resource_author.status = error;
-            }
+        if self.ui_resource_author.read.is_some()
+            && !self.ui_resource_author.tasks.is_pending()
+            && let Err(error) = self.dispatch_ui_resource_read()
+        {
+            self.ui_resource_author.status = error;
         }
         if let Some(task) = self.ui_resource_author.tasks.poll() {
             let Ok((context, sequence, result)) = task else {
@@ -656,6 +659,7 @@ impl CellEditor {
                 self.dispatch_ui_resource_read()
             }
             Reply::Contract(view) => {
+                let view = *view;
                 if view.project != read.context.project
                     || view.asset != read.context.asset
                     || view.project_revision != read.context.project_revision
@@ -1275,12 +1279,10 @@ impl CellEditor {
                         .properties
                         .as_mut()
                         .and_then(|p| p.take_rebuild(&self.declarative.theme()))
+                        && let Some(id) = self.ui_resource_author.id("resource-properties")
+                        && let Err(error) = self.replace_resource_panel(id, root)
                     {
-                        if let Some(id) = self.ui_resource_author.id("resource-properties") {
-                            if let Err(error) = self.replace_resource_panel(id, root) {
-                                self.ui_resource_author.status = error;
-                            }
-                        }
+                        self.ui_resource_author.status = error;
                     }
                     self.sync_ui_resource_form();
                     return true;

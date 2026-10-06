@@ -638,13 +638,13 @@ impl CellEditor {
                     workbench.set_exclusive_body(None);
                 });
             }
-            if !ui_test {
-                if let Some(outcome) = self.editor_documents.restore_author_after_runtime(
+            if !ui_test
+                && let Some(outcome) = self.editor_documents.restore_author_after_runtime(
                     &mut self.declarative,
                     &mut self.project_controller,
-                ) {
-                    self.apply_project_outcome(outcome);
-                }
+                )
+            {
+                self.apply_project_outcome(outcome);
             }
         }
         self.sync_editor_titlebar();
@@ -862,39 +862,36 @@ impl CellEditor {
             let active_read = self.application_run_ui.scene_read_active.take();
             match completion {
                 Ok((run, sequence, result)) => {
-                    if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
-                        if live.run.observe().run == run {
-                            if let Err(error) =
-                                live.host.scene_host.deliver_preparation(sequence, result)
-                            {
-                                retain_application_failure(
-                                    &mut self.run_output,
-                                    &mut visible_diagnostic,
-                                    Some(run),
-                                    "场景准备回执失败",
-                                    error,
-                                );
-                            }
-                        }
+                    if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()
+                        && live.run.observe().run == run
+                        && let Err(error) =
+                            live.host.scene_host.deliver_preparation(sequence, result)
+                    {
+                        retain_application_failure(
+                            &mut self.run_output,
+                            &mut visible_diagnostic,
+                            Some(run),
+                            "场景准备回执失败",
+                            error,
+                        );
                     }
                 }
                 Err(error) => {
-                    if let Some((run, sequence)) = active_read {
-                        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
-                            if live.run.observe().run == run {
-                                retain_application_failure(
-                                    &mut self.run_output,
-                                    &mut visible_diagnostic,
-                                    Some(run),
-                                    "场景准备任务失败",
-                                    &error,
-                                );
-                                let _ = live
-                                    .host
-                                    .scene_host
-                                    .deliver_preparation(sequence, Err(error.to_string()));
-                            }
-                        }
+                    if let Some((run, sequence)) = active_read
+                        && let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()
+                        && live.run.observe().run == run
+                    {
+                        retain_application_failure(
+                            &mut self.run_output,
+                            &mut visible_diagnostic,
+                            Some(run),
+                            "场景准备任务失败",
+                            &error,
+                        );
+                        let _ = live
+                            .host
+                            .scene_host
+                            .deliver_preparation(sequence, Err(error.to_string()));
                     }
                 }
             }
@@ -956,32 +953,31 @@ impl CellEditor {
                     );
                     live.run.stop(&mut live.host);
                 }
-                if live.run.observe().state == RunState::Running {
-                    if let Err(error) = live
+                if live.run.observe().state == RunState::Running
+                    && let Err(error) = live
                         .host
                         .scene_host
                         .advance(live.run.session(), f64::from(delta.max(0.)))
-                    {
-                        retain_application_failure(
-                            &mut self.run_output,
-                            &mut visible_diagnostic,
-                            Some(live.run.observe().run),
-                            "场景采样失败",
-                            error,
-                        );
-                        let _ = live.run.pause();
-                    }
+                {
+                    retain_application_failure(
+                        &mut self.run_output,
+                        &mut visible_diagnostic,
+                        Some(live.run.observe().run),
+                        "场景采样失败",
+                        error,
+                    );
+                    let _ = live.run.pause();
                 }
                 let dt = Duration::try_from_secs_f32(delta.max(0.)).unwrap_or(Duration::ZERO);
                 if live.run.observe().state == RunState::Running {
                     let tick = live.run.tick(dt, &mut live.host);
-                    if let Ok(report) = &tick {
-                        if self.application_run_ui.event_once_started.is_some() {
-                            self.application_run_ui.event_once_steps = self
-                                .application_run_ui
-                                .event_once_steps
-                                .saturating_add(report.steps);
-                        }
+                    if let Ok(report) = &tick
+                        && self.application_run_ui.event_once_started.is_some()
+                    {
+                        self.application_run_ui.event_once_steps = self
+                            .application_run_ui
+                            .event_once_steps
+                            .saturating_add(report.steps);
                     }
                     if let Err(error) = tick {
                         retain_application_failure(
@@ -994,17 +990,17 @@ impl CellEditor {
                         live.run.stop(&mut live.host);
                     }
                 }
-                if live.run.observe().state == RunState::Running {
-                    if let Err(error) = live.host.pump(live.run.session_mut()) {
-                        retain_application_failure(
-                            &mut self.run_output,
-                            &mut visible_diagnostic,
-                            Some(live.run.observe().run),
-                            "运行对象安装失败",
-                            error,
-                        );
-                        live.run.stop(&mut live.host);
-                    }
+                if live.run.observe().state == RunState::Running
+                    && let Err(error) = live.host.pump(live.run.session_mut())
+                {
+                    retain_application_failure(
+                        &mut self.run_output,
+                        &mut visible_diagnostic,
+                        Some(live.run.observe().run),
+                        "运行对象安装失败",
+                        error,
+                    );
+                    live.run.stop(&mut live.host);
                 }
             }
             let observation = live.run.observe();
@@ -1037,19 +1033,17 @@ impl CellEditor {
                     == Some(self.project_controller.application_session_generation())
                 && Some(live.run.frozen_input().project)
                     == self.project_controller.current_project_id()
-            {
-                if let Some(diagnostic) = observation
+                && let Some(diagnostic) = observation
                     .diagnostics
                     .last()
                     .filter(|_| visible_diagnostic.is_none())
-                {
-                    let message = super::automation_runtime::bounded_start_diagnostic(&format!(
-                        "运行诊断：{}",
-                        diagnostic.message
-                    ));
-                    self.application_run_ui.status = message.clone();
-                    visible_diagnostic = Some(message);
-                }
+            {
+                let message = super::automation_runtime::bounded_start_diagnostic(&format!(
+                    "运行诊断：{}",
+                    diagnostic.message
+                ));
+                self.application_run_ui.status = message.clone();
+                visible_diagnostic = Some(message);
             }
             for request in live.host.scene_host.take_preparation_requests() {
                 self.application_run_ui
@@ -1105,13 +1099,13 @@ impl CellEditor {
                             "场景准备派发失败",
                             &error,
                         );
-                        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
-                            if live.run.observe().run == run {
-                                let _ = live
-                                    .host
-                                    .scene_host
-                                    .deliver_preparation(sequence, Err(error));
-                            }
+                        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut()
+                            && live.run.observe().run == run
+                        {
+                            let _ = live
+                                .host
+                                .scene_host
+                                .deliver_preparation(sequence, Err(error));
                         }
                     }
                 }
@@ -1170,7 +1164,7 @@ impl CellEditor {
             .map_err(|error| error.to_string())?;
         let ui_host = crate::runtime_ui_host::RuntimeUiHost::new(
             input.clone(),
-            Arc::new(registry),
+            registry,
             self.declarative.runtime().scene().font_atlas(),
             self.declarative.runtime().scene().image_atlas(),
             self.declarative.theme(),
@@ -1253,7 +1247,7 @@ impl CellEditor {
             self.application_run_ui.event_once_steps = 0;
             format!("触发事件一次 · {source_name}")
         } else {
-            let surface = crate::application_run_surface::ApplicationRunSurface::new(
+            let surface = crate::application_run_surface::ApplicationRunSurface::widget(
                 self.application_run_ui.shared.clone(),
             );
             surface_id = Some(surface.id());
@@ -1299,14 +1293,12 @@ impl CellEditor {
             self.declarative.runtime_mut().focus_widget(id);
         }
         self.refresh_ui_test_layer_context();
-        if debug_on_start {
-            if let Err(error) = self.adopt_debug_start(debug_lease) {
-                // Runtime installation already succeeded and its real startup
-                // task remains paused. A transient inspection/panel failure
-                // cannot turn that accepted run into a failed startup receipt.
-                self.application_run_ui.status =
-                    format!("运行已在启动边界暂停，调试面板暂不可用：{error}");
-            }
+        if debug_on_start && let Err(error) = self.adopt_debug_start(debug_lease) {
+            // Runtime installation already succeeded and its real startup
+            // task remains paused. A transient inspection/panel failure
+            // cannot turn that accepted run into a failed startup receipt.
+            self.application_run_ui.status =
+                format!("运行已在启动边界暂停，调试面板暂不可用：{error}");
         }
         Ok(())
     }
@@ -1580,10 +1572,10 @@ impl CellEditor {
                     if let Some(previous) = live.focused.filter(|owner| *owner != intent.owner) {
                         let _ = live.host.blur_owner(previous);
                     }
-                    if let Ok(driver) = live.host.driver_mut(intent.owner) {
-                        if driver.set_host_focus(true).is_err() {
-                            continue;
-                        }
+                    if let Ok(driver) = live.host.driver_mut(intent.owner)
+                        && driver.set_host_focus(true).is_err()
+                    {
+                        continue;
                     }
                     live.focused = Some(intent.owner);
                     focus_outer = self.application_run_ui.view;

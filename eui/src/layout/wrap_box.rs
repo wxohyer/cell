@@ -11,6 +11,8 @@ use crate::{
     widgets::widget::{LayoutConstraints, LayoutParticipation, Widget, WidgetId, WidgetRef},
 };
 
+type WrapLayoutPlan = (Vec<Option<(Vec2, Vec2, bool)>>, Vec2);
+
 /// 根据可用空间自动换行的容器。
 pub struct WrapBox {
     id: WidgetId,
@@ -182,10 +184,7 @@ impl WrapBox {
 
     /// Computes the entire geometry before mutating any child. A finite max is
     /// only a wrapping limit; unresolved percentages contribute intrinsic size.
-    fn plan(
-        &self,
-        input: MeasureInput,
-    ) -> Result<(Vec<Option<(Vec2, Vec2, bool)>>, Vec2), LayoutError> {
+    fn plan(&self, input: MeasureInput) -> Result<WrapLayoutPlan, LayoutError> {
         input.validate()?;
         let padding = self.padding_insets();
         let max = Vec2::new(

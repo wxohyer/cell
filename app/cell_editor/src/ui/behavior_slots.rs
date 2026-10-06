@@ -20,7 +20,7 @@ enum SlotPhase {
     Assets(cell_project::ProjectAssetQuery),
 }
 pub(super) enum SlotReply {
-    Nodes(cell_project::ProjectDomainView),
+    Nodes(Box<cell_project::ProjectDomainView>),
     Assets(cell_project::ProjectAssetPage),
 }
 #[derive(Clone)]
@@ -162,23 +162,22 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
         }
     }
     for node in &read.nodes {
-        if node.kind.as_str() == "behavior.slot_binding" {
-            if let cell_semantics::SemanticIdentity::DocumentPath { path, .. } =
+        if node.kind.as_str() == "behavior.slot_binding"
+            && let cell_semantics::SemanticIdentity::DocumentPath { path, .. } =
                 &node.reference.identity
-            {
-                let id = path
-                    .as_str()
-                    .rsplit('/')
-                    .next()
-                    .ok_or("绑定目标缺失")?
-                    .parse()
-                    .map_err(|_| "绑定目标身份错误")?;
-                types.bindings.push((
-                    node.label.clone(),
-                    id,
-                    text_property(node, "behavior.binding_kind") == Some("resource"),
-                ));
-            }
+        {
+            let id = path
+                .as_str()
+                .rsplit('/')
+                .next()
+                .ok_or("绑定目标缺失")?
+                .parse()
+                .map_err(|_| "绑定目标身份错误")?;
+            types.bindings.push((
+                node.label.clone(),
+                id,
+                text_property(node, "behavior.binding_kind") == Some("resource"),
+            ));
         }
     }
     let mut result = vec![];
@@ -261,8 +260,8 @@ fn entries(read: &SlotRead) -> Result<Vec<SlotEntry>, String> {
 }
 impl CellEditor {
     pub(super) fn current_behavior_owner_context(&self) -> Option<BehaviorSourceContext> {
-        if let Some(context) = self.behavior_reuse.owner_context.as_ref() {
-            if self
+        if let Some(context) = self.behavior_reuse.owner_context.as_ref()
+            && self
                 .behavior_read_epoch(
                     context.project,
                     context.asset,
@@ -272,9 +271,8 @@ impl CellEditor {
                 )
                 .ok()
                 == Some(true)
-            {
-                return Some(context.clone());
-            }
+        {
+            return Some(context.clone());
         }
         self.project_controller.behavior_source_context()
     }
@@ -361,9 +359,10 @@ impl CellEditor {
             .slot_tasks
             .dispatch(move || async move {
                 let result = match phase {
-                    SlotPhase::Nodes(query) => {
-                        session.query_domain(query).await.map(SlotReply::Nodes)
-                    }
+                    SlotPhase::Nodes(query) => session
+                        .query_domain(query)
+                        .await
+                        .map(|view| SlotReply::Nodes(Box::new(view))),
                     SlotPhase::Assets(query) => {
                         session.query_assets(query).await.map(SlotReply::Assets)
                     }
@@ -460,14 +459,14 @@ impl CellEditor {
             {
                 return Err("实例参数来源已过期".into());
             }
-            if let Err(error) = &reply {
-                if error.code() == cell_project::ProjectSessionErrorCode::Busy {
-                    let read = self.behavior_reuse.slot_read.as_mut().unwrap();
-                    if read.retries < 8 {
-                        read.retries += 1;
-                        self.behavior_reuse.slot_retry = Some((read_retry_at(read.retries), true));
-                        return Ok(());
-                    }
+            if let Err(error) = &reply
+                && error.code() == cell_project::ProjectSessionErrorCode::Busy
+            {
+                let read = self.behavior_reuse.slot_read.as_mut().unwrap();
+                if read.retries < 8 {
+                    read.retries += 1;
+                    self.behavior_reuse.slot_retry = Some((read_retry_at(read.retries), true));
+                    return Ok(());
                 }
             }
             let reply = reply.map_err(|e| e.to_string())?;
@@ -479,6 +478,7 @@ impl CellEditor {
             }
             match reply {
                 SlotReply::Nodes(view) => {
+                    let view = *view;
                     if view.project != lease.project
                         || view.asset != lease.asset
                         || view.project_revision != lease.revision
@@ -674,10 +674,9 @@ impl CellEditor {
                     .slot_ui
                     .as_mut()
                     .and_then(|slot| slot.take_rebuild(&self.declarative.theme()))
+                    && let Err(error) = self.mount_behavior_slot_root(root)
                 {
-                    if let Err(error) = self.mount_behavior_slot_root(root) {
-                        self.behavior_reuse.slot_status = error;
-                    }
+                    self.behavior_reuse.slot_status = error;
                 }
                 self.sync_behavior_slots();
                 true

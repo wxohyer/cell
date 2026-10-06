@@ -106,10 +106,10 @@ fn option_semantic_ids(
     options: &[SelectOption],
     previous: Option<(&[SelectOption], &[WidgetId])>,
 ) -> Vec<WidgetId> {
-    if let Some((old, ids)) = previous {
-        if old == options {
-            return ids.to_vec();
-        }
+    if let Some((old, ids)) = previous
+        && old == options
+    {
+        return ids.to_vec();
     }
     let mut old = std::collections::BTreeMap::<&str, Vec<WidgetId>>::new();
     if let Some((options, ids)) = previous {
@@ -124,10 +124,10 @@ fn option_semantic_ids(
     options
         .iter()
         .map(|o| {
-            if counts[o.value.as_str()] == 1 {
-                if let Some(ids) = old.get(o.value.as_str()).filter(|ids| ids.len() == 1) {
-                    return ids[0];
-                }
+            if counts[o.value.as_str()] == 1
+                && let Some(ids) = old.get(o.value.as_str()).filter(|ids| ids.len() == 1)
+            {
+                return ids[0];
             }
             crate::virtual_semantics_id(owner, &format!("option:{}", Uuid::new_v4()))
         })

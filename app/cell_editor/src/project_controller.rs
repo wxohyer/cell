@@ -314,9 +314,11 @@ enum ProjectTaskEvent {
     },
     SceneLoadAdvanced {
         key: SceneRequestKey,
-        result: Result<
-            (scene_editor::SceneLoadPlan, scene_editor::SceneLoadProgress),
-            ProjectSessionPortError,
+        result: Box<
+            Result<
+                (scene_editor::SceneLoadPlan, scene_editor::SceneLoadProgress),
+                ProjectSessionPortError,
+            >,
         >,
     },
     SceneSnapshotLoaded {
@@ -594,7 +596,6 @@ impl ProjectController {
 
     /// Runtime has its own task host, but shares the Session's exclusive resource-read gate.
     /// Let cancelled/previous editor readers drain before starting the next runtime batch.
-
     #[cfg(test)]
     pub fn set_scene_payload_loading_suspended(&mut self, suspended: bool) {
         self.scene.payload_loading_suspended = suspended;
@@ -1233,11 +1234,13 @@ impl ProjectController {
                     asset_kind: AssetKind::Audio,
                 },
             ) => {
-                let mut source = cell_3d::audio::AudioSource::default();
-                source.clip = Some(cell_3d::asset::AssetRef {
-                    asset: id,
-                    revision: None,
-                });
+                let source = cell_3d::audio::AudioSource {
+                    clip: Some(cell_3d::asset::AssetRef {
+                        asset: id,
+                        revision: None,
+                    }),
+                    ..Default::default()
+                };
                 SceneEditRequest::CreateAudioSource {
                     parent: None,
                     name: name.clone(),
@@ -2814,12 +2817,12 @@ impl ProjectController {
 
     fn refresh(&mut self) {
         if let Some(session) = self.session.clone() {
-            if !self.tasks.is_pending() {
-                if let Ok(snapshot) = session.current_explorer_snapshot() {
-                    self.document_revision =
-                        Some(cell_project::ProjectRevision::new(snapshot.generation));
-                    self.document_metadata = document_metadata_from_snapshot(&snapshot);
-                }
+            if !self.tasks.is_pending()
+                && let Ok(snapshot) = session.current_explorer_snapshot()
+            {
+                self.document_revision =
+                    Some(cell_project::ProjectRevision::new(snapshot.generation));
+                self.document_metadata = document_metadata_from_snapshot(&snapshot);
             }
             self.refresh_image_cache();
             self.refresh_asset_thumbnails();
@@ -3365,7 +3368,7 @@ impl ProjectController {
                     }
                     Err(scene_editor::GltfImportError::NotApplied(result)) => self
                         .apply_task_event(ProjectTaskEvent::CommandCompleted {
-                            result,
+                            result: *result,
                             label: "导入 glTF".into(),
                             effects: CommandCompletionEffects::default(),
                         }),
@@ -3401,7 +3404,7 @@ impl ProjectController {
                 })
             }
             ProjectTaskEvent::SceneLoadAdvanced { key, result } => {
-                self.apply_scene_load_batch(key, result)
+                self.apply_scene_load_batch(key, *result)
             }
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
                 let cancelled = if self
@@ -4122,14 +4125,13 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
-    if let Err(error) = session.register_entrypoint_policy(entrypoints::main_entrypoint_policy()) {
-        if !(error.code() == ProjectSessionErrorCode::Unsupported
+    if let Err(error) = session.register_entrypoint_policy(entrypoints::main_entrypoint_policy())
+        && !(error.code() == ProjectSessionErrorCode::Unsupported
             && session
                 .access_mode()
                 .is_ok_and(|mode| mode == ProjectAccessMode::ReadOnly))
-        {
-            return Err(error.to_string());
-        }
+    {
+        return Err(error.to_string());
     }
     let registered = match session.registered_domain_names() {
         Ok(names) => names,

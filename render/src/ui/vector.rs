@@ -548,7 +548,7 @@ impl VectorRenderer {
         pixels: Arc<[u8]>,
         width: u32,
         height: u32,
-        mut batch_pins: Option<&mut FramePins>,
+        batch_pins: Option<&mut FramePins>,
     ) -> Result<Arc<PreparedVector>, VectorGpuError> {
         if self
             .scope
@@ -585,7 +585,7 @@ impl VectorRenderer {
         let allocation = self.allocate(ResourceClass::Texture, bytes)?;
         self.reserve_texture(true, bytes)?;
         let prepared = Arc::new(self.create_texture(ctx, width, height, allocation));
-        if let Some(pins) = batch_pins.as_deref_mut().or(own_pins.as_mut()) {
+        if let Some(pins) = batch_pins.or(own_pins.as_mut()) {
             prepared.pin_frame(pins)?;
         }
         ctx.queue().write_texture(
@@ -1239,8 +1239,10 @@ mod tests {
             .chunks_exact(stride as usize)
             .flat_map(|row| {
                 row[..image.width as usize * 4]
-                    .chunks_exact(4)
-                    .map(|pixel| <[u8; 4]>::try_from(pixel).unwrap())
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
             })
             .collect();
         drop(data);

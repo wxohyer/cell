@@ -418,18 +418,17 @@ impl Host for RuntimeHost<'_> {
             );
             return Err("host task returned a foreign instance ticket".into());
         }
-        if let HostTaskLifetime::Application(application) = lifetime {
-            if let Err(error) =
+        if let HostTaskLifetime::Application(application) = lifetime
+            && let Err(error) =
                 self.session
                     .accept_service(*scope, call.clone(), application, ticket)
-            {
-                self.dispatcher.cancel_task_with_disposition(
-                    scope,
-                    ticket,
-                    CancelDisposition::CancelWork,
-                );
-                return Err(error.to_string());
-            }
+        {
+            self.dispatcher.cancel_task_with_disposition(
+                scope,
+                ticket,
+                CancelDisposition::CancelWork,
+            );
+            return Err(error.to_string());
         }
         Ok(ticket)
     }

@@ -918,10 +918,9 @@ impl Widget for InputNumber {
             // blur or owner retirement. Only a routed Down may acquire a fresh pointer lease.
             if matches!(&event.kind,crate::UiEventKind::Pointer(p) if p.kind==crate::PointerEventKind::Move)
                 && self.active.is_none()
+                && let Some(pointer) = &mut interaction.pointer
             {
-                if let Some(pointer) = &mut interaction.pointer {
-                    pointer.pressed = false;
-                }
+                pointer.pressed = false;
             }
             let update = self.apply_event_state(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(update);
@@ -1537,11 +1536,9 @@ fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
                     has_dot = true;
                 }
             }
-            '-' => {
-                if cursor == 0 && !has_minus && result.is_empty() {
-                    result.push(ch);
-                    has_minus = true;
-                }
+            '-' if cursor == 0 && !has_minus && result.is_empty() => {
+                result.push(ch);
+                has_minus = true;
             }
             _ => {}
         }

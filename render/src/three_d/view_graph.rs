@@ -150,10 +150,10 @@ impl ViewGraph {
                 continue;
             }
             let p = pass(&mut graph, &mut stages, stage)?;
-            if matches!(stage, Stage::Opaque | Stage::Transparent) {
-                if let Some((h, d)) = &shadow {
-                    graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
-                }
+            if matches!(stage, Stage::Opaque | Stage::Transparent)
+                && let Some((h, d)) = &shadow
+            {
+                graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
             }
             hdr = graph.write_texture(
                 p,

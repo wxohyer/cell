@@ -184,12 +184,14 @@ impl Port {
     ) -> Result<AssetResourceSnapshot, Error> {
         AssetResourceSnapshot::load(
             self,
-            self.manifest.project_id,
             root,
             kind,
-            self.revision,
-            limits,
-            context,
+            scene_editor::SceneSnapshotRequest {
+                project: self.manifest.project_id,
+                revision: self.revision,
+                limits: limits,
+                context: context,
+            },
             previous,
         )
         .await
@@ -457,12 +459,14 @@ async fn load_model_demand(
 ) -> Result<AssetResourceSnapshot, Error> {
     AssetResourceSnapshot::load_with_demand(
         port,
-        port.manifest.project_id,
         port.root,
         AssetKind::Model,
-        port.revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest.project_id,
+            revision: port.revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         previous,
         demand,
     )
@@ -692,12 +696,14 @@ async fn load_shared_asset(
 ) -> Result<AssetResourceSnapshot, Error> {
     AssetResourceSnapshot::load_with_cache(
         port,
-        port.manifest.project_id,
         root,
         kind,
-        port.revision,
-        SceneSnapshotLimits::default(),
-        OperationContext::default(),
+        scene_editor::SceneSnapshotRequest {
+            project: port.manifest.project_id,
+            revision: port.revision,
+            limits: SceneSnapshotLimits::default(),
+            context: OperationContext::default(),
+        },
         previous,
         ResourceDemand::FULL,
         Some(cache.clone()),
@@ -1078,12 +1084,14 @@ fn shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout() {
         let load = |demand| {
             AssetResourceSnapshot::load_with_cache(
                 &port,
-                port.manifest.project_id,
                 port.root,
                 AssetKind::Model,
-                port.revision,
-                SceneSnapshotLimits::default(),
-                OperationContext::default(),
+                scene_editor::SceneSnapshotRequest {
+                    project: port.manifest.project_id,
+                    revision: port.revision,
+                    limits: SceneSnapshotLimits::default(),
+                    context: OperationContext::default(),
+                },
                 None,
                 demand,
                 Some(cache.clone()),
@@ -1557,24 +1565,28 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
         let before_revision = session.revision();
         let snapshot = AssetResourceSnapshot::load(
             &session,
-            project,
             model,
             AssetKind::Model,
-            before_revision,
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: project,
+                revision: before_revision,
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await
         .unwrap();
         let material_snapshot = AssetResourceSnapshot::load(
             &session,
-            project,
             material,
             AssetKind::Material,
-            before_revision,
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: project,
+                revision: before_revision,
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await
@@ -1619,12 +1631,14 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
             .unwrap();
         let loaded = AssetResourceSnapshot::load(
             &reopened,
-            project,
             model,
             AssetKind::Model,
-            reopened.revision(),
-            SceneSnapshotLimits::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: project,
+                revision: reopened.revision(),
+                limits: SceneSnapshotLimits::default(),
+                context: OperationContext::default(),
+            },
             Some(&snapshot),
         )
         .await

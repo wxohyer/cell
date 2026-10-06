@@ -289,9 +289,11 @@ impl EffectPreview {
             .encode_with_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                &target,
-                camera,
-                clear,
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera: camera,
+                    clear: clear,
+                },
                 environment.as_ref(),
                 |pass| gpu.effects.encode(&prepared, pass),
             )

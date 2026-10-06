@@ -394,7 +394,7 @@ mod tests {
                 // The geometric winding and supplied normals agree, including the arch legs
                 // and nonuniform halo/cylinder scaling. No degenerate boundary triangles.
                 let normals = g.normals.as_ref().unwrap();
-                for tri in g.indices.chunks_exact(3) {
+                for tri in g.indices.as_chunks::<3>().0 {
                     let a = g.positions[tri[0] as usize];
                     let b = g.positions[tri[1] as usize];
                     let c = g.positions[tri[2] as usize];

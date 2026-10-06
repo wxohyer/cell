@@ -419,12 +419,14 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
         assert_eq!(clip.clip.name, "Slide");
         let preview = scene_editor::AssetResourceSnapshot::load(
             &target,
-            catalog.project_id,
             version,
             AssetKind::Model,
-            target.revision(),
-            Default::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: catalog.project_id,
+                revision: target.revision(),
+                limits: Default::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await
@@ -482,12 +484,14 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
         assert_eq!(read_all(&reopened).await, contents);
         let preview = scene_editor::AssetResourceSnapshot::load(
             &reopened,
-            catalog.project_id,
             version,
             AssetKind::Model,
-            reopened.revision(),
-            Default::default(),
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: catalog.project_id,
+                revision: reopened.revision(),
+                limits: Default::default(),
+                context: OperationContext::default(),
+            },
             None,
         )
         .await

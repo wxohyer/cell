@@ -310,8 +310,10 @@ mod tests {
     #[test]
     fn position_and_scale_leave_rotation_untouched_and_reset_restores_exact_quaternion() {
         let mut ids = cell_id::SystemIdGenerator;
-        let mut original = SceneTransform::default();
-        original.rotation = math::core::quaternion_from_euler_xyz_f64([0.2, 0.4, 0.6]).unwrap();
+        let original = SceneTransform {
+            rotation: math::core::quaternion_from_euler_xyz_f64([0.2, 0.4, 0.6]).unwrap(),
+            ..Default::default()
+        };
         let mut draft = TransformDraft::new(
             (ids.generate(), ids.generate(), ProjectRevision::new(1), 2),
             ids.generate(),

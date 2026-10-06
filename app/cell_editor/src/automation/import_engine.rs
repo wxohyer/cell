@@ -164,7 +164,7 @@ impl Automation {
                 project,
                 generation,
                 operation: "resource.import3d.prepare".into(),
-                result: Finished::ImportPrepared(result),
+                result: Finished::ImportPrepared(Box::new(result)),
             });
             wake();
         });
@@ -444,14 +444,14 @@ impl Automation {
             lease.status = ImportStatus::CleanupFailed;
         }
         let state = terminal(result.map(|_| json!({"cancelled":true,"staging_cleaned":true})));
-        if let Some(operation) = self.import_cleanup_receipts.remove(&handle) {
-            if let Some(receipt) = self.receipts.get_mut(&operation) {
-                receipt.state = state.clone();
-                receipt.bytes = encode_bounded(&state, MAX_RESULT_BYTES)
-                    .map(|b| b.len())
-                    .unwrap_or(MAX_RESULT_BYTES);
-                receipt.changed = Instant::now();
-            }
+        if let Some(operation) = self.import_cleanup_receipts.remove(&handle)
+            && let Some(receipt) = self.receipts.get_mut(&operation)
+        {
+            receipt.state = state.clone();
+            receipt.bytes = encode_bounded(&state, MAX_RESULT_BYTES)
+                .map(|b| b.len())
+                .unwrap_or(MAX_RESULT_BYTES);
+            receipt.changed = Instant::now();
         }
         state
     }

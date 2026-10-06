@@ -399,18 +399,18 @@ pub fn run(
         let response = match method {
             "initialize" if !initialized => {
                 let version = message["params"]["protocolVersion"].as_str();
-                if version.is_none() {
-                    Err((-32602, "protocolVersion required"))
-                } else {
+                if let Some(version) = version {
                     initialized = true;
-                    let negotiated = if matches!(version, Some("2025-06-18" | "2025-11-25")) {
-                        version.unwrap()
+                    let negotiated = if matches!(version, "2025-06-18" | "2025-11-25") {
+                        version
                     } else {
                         MCP_VERSION
                     };
                     Ok(
                         json!({"protocolVersion":negotiated,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"cell-editor-bridge","version":env!("CARGO_PKG_VERSION")},"instructions":"Connect to the running editor; wait each operation and review Diff before apply. Unknown never means retry-safe. Typed author operations are discovered on the owner asset. Arbitrary behavior attributes remain unavailable."}),
                     )
+                } else {
+                    Err((-32602, "protocolVersion required"))
                 }
             }
             "ping" => Ok(json!({})),

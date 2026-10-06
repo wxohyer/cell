@@ -637,34 +637,33 @@ impl SlotInspector {
         }
         if Some(action.source) == self.template.id("slot-value")
             && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Text(text) = &action.value
         {
-            if let UiActionValue::Text(text) = &action.value {
-                if text.len() > 16384 {
-                    return Err("字段文本超出预算".into());
-                }
-                self.input = text.clone();
-                self.dirty = true;
-                let result = parse_scalar(self.current().ok_or("值已退休")?, text);
-                match result {
-                    Ok(value) => {
-                        let bytes = self
-                            .draft
-                            .as_ref()
-                            .map_or(0, AuthorValue::text_bytes)
-                            .saturating_sub(self.current().map_or(0, AuthorValue::text_bytes))
-                            .saturating_add(value.text_bytes());
-                        if bytes > 2 * 1024 * 1024 {
-                            self.error = Some("实例值文本超过 2 MiB 预算".into());
-                            return Ok(Some(None));
-                        }
-                        *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts)
-                            .unwrap() = value;
-                        self.error = None;
-                    }
-                    Err(error) => self.error = Some(error),
-                }
-                return Ok(Some(None));
+            if text.len() > 16384 {
+                return Err("字段文本超出预算".into());
             }
+            self.input = text.clone();
+            self.dirty = true;
+            let result = parse_scalar(self.current().ok_or("值已退休")?, text);
+            match result {
+                Ok(value) => {
+                    let bytes = self
+                        .draft
+                        .as_ref()
+                        .map_or(0, AuthorValue::text_bytes)
+                        .saturating_sub(self.current().map_or(0, AuthorValue::text_bytes))
+                        .saturating_add(value.text_bytes());
+                    if bytes > 2 * 1024 * 1024 {
+                        self.error = Some("实例值文本超过 2 MiB 预算".into());
+                        return Ok(Some(None));
+                    }
+                    *at_mut(self.draft.as_mut().unwrap(), &self.paths[self.path].parts).unwrap() =
+                        value;
+                    self.error = None;
+                }
+                Err(error) => self.error = Some(error),
+            }
+            return Ok(Some(None));
         }
         if action.kind != UiActionKind::Activated {
             return Ok(None);
@@ -776,6 +775,18 @@ impl SlotInspector {
             })));
         }
         Ok(None)
+    }
+}
+
+impl SlotInspector {
+    pub fn has_composition(&self, scene: &eui::UiScene) -> bool {
+        scene
+            .with_widget(self.template.id("slot-value").unwrap(), |w| {
+                w.as_any()
+                    .downcast_ref::<TextInput>()
+                    .is_some_and(|input| !input.preedit().is_empty())
+            })
+            .unwrap_or(false)
     }
 }
 
@@ -929,17 +940,5 @@ mod tests {
             .is_err()
         );
         assert_eq!(form.draft, Some(AuthorValue::Number(2.)));
-    }
-}
-
-impl SlotInspector {
-    pub fn has_composition(&self, scene: &eui::UiScene) -> bool {
-        scene
-            .with_widget(self.template.id("slot-value").unwrap(), |w| {
-                w.as_any()
-                    .downcast_ref::<TextInput>()
-                    .is_some_and(|input| !input.preedit().is_empty())
-            })
-            .unwrap_or(false)
     }
 }

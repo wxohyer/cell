@@ -457,19 +457,18 @@ impl StoredSlot {
             resizable,
             ..
         } = self
+            && region != StoredDockRegion::Center
         {
-            if region != StoredDockRegion::Center {
-                let size = match size {
-                    StoredDockSize::Pixels(v) => v.to_string(),
-                    StoredDockSize::Fraction(v) => format!("{v}fr"),
-                };
-                attributes.insert("size".into(), size);
-                attributes.insert("min-size".into(), min_size.to_string());
-                if let Some(max) = max_size {
-                    attributes.insert("max-size".into(), max.to_string());
-                }
-                attributes.insert("resizable".into(), resizable.to_string());
+            let size = match size {
+                StoredDockSize::Pixels(v) => v.to_string(),
+                StoredDockSize::Fraction(v) => format!("{v}fr"),
+            };
+            attributes.insert("size".into(), size);
+            attributes.insert("min-size".into(), min_size.to_string());
+            if let Some(max) = max_size {
+                attributes.insert("max-size".into(), max.to_string());
             }
+            attributes.insert("resizable".into(), resizable.to_string());
         }
         attributes
     }

@@ -212,8 +212,8 @@ fn u16x4_stream(
     let mut output = output_vec(stream.count)?;
     for chunk in &stream.chunks {
         let bytes = chunk_bytes(chunk, blocks)?;
-        let elements = bytes.chunks_exact(8);
-        require(elements.remainder().is_empty(), "split decoded joints")?;
+        let (elements, remainder) = bytes.as_chunks::<8>();
+        require(remainder.is_empty(), "split decoded joints")?;
         for element in elements {
             output.push(std::array::from_fn(|index| {
                 u16::from_le_bytes(element[index * 2..index * 2 + 2].try_into().unwrap())
@@ -276,12 +276,8 @@ fn float_stream<const N: usize>(
         require(elements.remainder().is_empty(), "split decoded attribute")?;
         for element in elements {
             let mut value = [0.0; N];
-            for (value, bytes) in value.iter_mut().zip(element.chunks_exact(4)) {
-                *value = f32::from_le_bytes(
-                    bytes
-                        .try_into()
-                        .map_err(|_| AssetError::Invalid("float bytes"))?,
-                );
+            for (value, bytes) in value.iter_mut().zip(element.as_chunks::<4>().0) {
+                *value = f32::from_le_bytes(*bytes);
             }
             output.push(value);
         }
@@ -297,14 +293,10 @@ fn index_stream(stream: &TypedStream, blocks: &BTreeMap<&str, &[u8]>) -> AssetRe
     let mut output = output_vec(stream.count)?;
     for chunk in &stream.chunks {
         let bytes = chunk_bytes(chunk, blocks)?;
-        let elements = bytes.chunks_exact(4);
-        require(elements.remainder().is_empty(), "split decoded index")?;
+        let (elements, remainder) = bytes.as_chunks::<4>();
+        require(remainder.is_empty(), "split decoded index")?;
         for bytes in elements {
-            output.push(u32::from_le_bytes(
-                bytes
-                    .try_into()
-                    .map_err(|_| AssetError::Invalid("index bytes"))?,
-            ));
+            output.push(u32::from_le_bytes(*bytes));
         }
     }
     require(output.len() as u64 == stream.count, "decoded index count")?;

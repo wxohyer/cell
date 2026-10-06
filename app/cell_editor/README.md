@@ -808,3 +808,9 @@ Run 使用授权冻结依赖，播放与实际 Owner 绑定；停止/替换/实�
 内燃机时序/动画 marker 属于后续第三阶段，本轮未接入。
 
 Demo 用法、实际验收与尚未验证项见[音频第一、第二阶段验收](docs/audio-stage12-acceptance.md)。
+
+蓝图图试跑与正式运行统一由 `ApplicationRun` / `RunSession` 推进，前端只展示共享输出和消息，
+没有独立的文档运行器或文档 toolbar 状态。TitleBar 是运行、停止和文档命令的呈现入口。
+正式冻结输入中，每个行为程序必须具有同键的 `InstanceBindingPlan` 和匹配的精确代码来源；
+缺失计划直接拒绝，不再回退到具体绑定登记。静态 UI/Scene/Prefab 没有行为程序时仍可准备、
+绑定对象和公开 UI slots。构造公开属性只消费已登记的类型化签名；不猜测标量兼容类型。

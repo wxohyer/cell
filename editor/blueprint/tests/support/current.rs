@@ -85,3 +85,20 @@ impl FixtureAdapter for BlueprintProjectAdapter {
         self.decode_graph(bytes, None).map(|(_, editor)| editor)
     }
 }
+
+/// Exact, deterministic code source for compiler fixtures; instance bindings stay outside code.
+pub fn fixture_source(owner: blueprint::SourceOwner) -> blueprint::DefinitionSourceKey {
+    blueprint::DefinitionSourceKey {
+        resource: blueprint::FrozenResourceRef {
+            project: owner.project,
+            resource: owner.resource,
+            kind: blueprint::ResourceKind::Blueprint,
+            version: blueprint::ResourceVersion::Author {
+                project_revision: 1,
+                document_revision: 1,
+                fingerprint: [7; 32],
+            },
+        },
+        definition: owner.definition,
+    }
+}

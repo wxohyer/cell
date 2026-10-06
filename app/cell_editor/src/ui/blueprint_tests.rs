@@ -421,7 +421,7 @@ fn trial_id(app: &CellEditor) -> ::blueprint::RunId {
 }
 fn advance_trial(app: &mut CellEditor, seconds: f32) {
     app.update_application_run(seconds);
-    app.sync_blueprint_runtime(0.);
+    app.sync_application_output();
 }
 
 fn drag_start(app: &mut CellEditor, template: NodeTemplate) -> UiInputCollector {

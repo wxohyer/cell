@@ -1,7 +1,7 @@
 use super::*;
 use crate::run_compile::prepare_run;
 use crate::run_input::{FrozenRunInput, RunReadPolicy};
-use blueprint::{HostOperation, HostOperationSpec, ObjectKind, SourceOwner};
+use blueprint::{HostOperation, HostOperationSpec, ObjectKind, RuntimeHandle, SourceOwner};
 use blueprint_editor::{
     AuthorValue, BehaviorSlot, BindingDeclaration, BindingKind, BlueprintDefinition,
     ConnectionData, EmbeddedBehavior, EventDeclaration, EventHandlerDeclaration, GraphData,
@@ -630,13 +630,46 @@ fn two_runs_have_independent_variables_and_reject_each_others_handles() {
 }
 
 #[test]
+fn behavior_programs_require_an_instance_plan_before_host_asset_preparation() {
+    for kind in [
+        RunEntryKind::Blueprint,
+        RunEntryKind::Ui,
+        RunEntryKind::Scene,
+        RunEntryKind::Prefab,
+    ] {
+        let mut f = fixture(kind, false);
+        let key = f.input.frozen.root;
+        Arc::get_mut(&mut f.input)
+            .unwrap()
+            .binding_plans
+            .remove(&key);
+        let mut host = TestHost::default();
+        let error = ApplicationRun::start(f.input, &mut host)
+            .err()
+            .expect("a compiled program without its instance plan must be rejected");
+        assert!(error.contains("行为程序缺少实例绑定计划"), "{error}");
+        assert!(
+            !host
+                .log
+                .iter()
+                .any(|event| event == "asset" || event == "bind")
+        );
+        assert!(host.seen.iter().all(|owner| host.retired.contains(owner)));
+    }
+}
+
+#[test]
 fn static_documents_without_behavior_mount_without_an_instance_and_keep_running() {
-    for kind in [RunEntryKind::Ui, RunEntryKind::Scene] {
+    for kind in [RunEntryKind::Ui, RunEntryKind::Scene, RunEntryKind::Prefab] {
         let f = fixture(kind, false);
         let mut frozen = (*f.input.frozen).clone();
         let asset = frozen.assets.get_mut(&frozen.root).unwrap();
         let mut json: serde_json::Value = serde_json::from_slice(&asset.bytes).unwrap();
-        json["attachment"] = serde_json::Value::Null;
+        if kind == RunEntryKind::Prefab {
+            json["scene"]["attachment"] = serde_json::Value::Null;
+        } else {
+            json["attachment"] = serde_json::Value::Null;
+        }
         let bytes = serde_json::to_vec(&json).unwrap();
         asset.fingerprint = BlobId::for_bytes(&bytes);
         asset.bytes = Arc::new(bytes);

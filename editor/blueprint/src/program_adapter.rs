@@ -316,7 +316,7 @@ pub fn duplicate(
                 destination.into_raw(),
                 identities,
                 |r| r.asset,
-                &map_resource,
+                map_resource,
                 |local| match *local {},
             )?;
         }

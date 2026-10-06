@@ -545,7 +545,7 @@ impl CellEditor {
                         .find(|n| n.kind.as_str() == "behavior.owner")
                         .map(|n| n.reference.clone())
                 })
-                .ok_or("宿主格式未提供行为来源；请显式迁移格式")?;
+                .ok_or("宿主未提供行为来源；请先为当前资源配置行为声明")?;
             self.behavior_reuse.owner_context = Some(BehaviorSourceContext {
                 project: lease.project,
                 asset: lease.asset,

@@ -28,24 +28,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        Self::configured(false, false).await
+        Self::configured(false).await
     }
-    async fn configured(definition_authoring: bool, empty: bool) -> Self {
-        Self::configured_mode(definition_authoring, empty, false).await
-    }
-    async fn configured_mode(
-        definition_authoring: bool,
-        empty: bool,
-        public_interfaces: bool,
-    ) -> Self {
-        Self::configured_all(definition_authoring, empty, public_interfaces, false).await
-    }
-    async fn configured_all(
-        definition_authoring: bool,
-        empty: bool,
-        public_interfaces: bool,
-        reuse: bool,
-    ) -> Self {
+    async fn configured(empty: bool) -> Self {
         let mut ids = SequenceIdGenerator::new(1_000);
         let project = ids.generate::<ProjectId>();
         let asset = ids.generate();
@@ -121,15 +106,7 @@ impl Fixture {
         .await
         .unwrap();
         session
-            .register_domain_adapter(Arc::new(if reuse {
-                BlueprintProjectAdapter::new()
-            } else if public_interfaces {
-                BlueprintProjectAdapter::new()
-            } else if definition_authoring {
-                BlueprintProjectAdapter::new()
-            } else {
-                BlueprintProjectAdapter::new()
-            }))
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
             .unwrap();
         Self {
             principal,
@@ -1246,7 +1223,7 @@ fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
 #[test]
 fn empty_project_directly_creates_its_first_current_program() {
     pollster::block_on(async {
-        let mut f = Fixture::configured(true, true).await;
+        let mut f = Fixture::configured(true).await;
         assert!(f.session.state().catalog.assets.is_empty());
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
@@ -1310,7 +1287,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
     use blueprint_editor::author_commands::BlueprintAuthorPlan;
     use blueprint_editor::{BlueprintEditKind, GraphTarget, inspector_schema};
     pollster::block_on(async {
-        let mut f = Fixture::configured(true, true).await;
+        let mut f = Fixture::configured(true).await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -1499,7 +1476,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
 #[test]
 fn nullable_reference_types_are_discoverable_and_create_through_project_command_then_reopen() {
     pollster::block_on(async {
-        let mut f = Fixture::configured(true, true).await;
+        let mut f = Fixture::configured(true).await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -1631,7 +1608,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
         public_interface::{public_interface_catalog, signature_value},
     };
     pollster::block_on(async {
-        let mut f = Fixture::configured_mode(true, true, true).await;
+        let mut f = Fixture::configured(true).await;
         for filename in ["Engine.blueprint", "Control.blueprint"] {
             f.execute(ProjectCommand::CreateAsset {
                 parent: ProjectEntryRef::Project {
@@ -1932,7 +1909,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
  {
     use blueprint_editor::{behavior::member_ref, public_interface::parse_signature_value};
     pollster::block_on(async {
-        let mut f = Fixture::configured_mode(true, true, true).await;
+        let mut f = Fixture::configured(true).await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -2190,7 +2167,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
 fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
     use blueprint_editor::{AuthorValue, GraphTarget, PinType};
     pollster::block_on(async {
-        let mut f = Fixture::configured_all(true, true, true, true).await;
+        let mut f = Fixture::configured(true).await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
@@ -2533,7 +2510,7 @@ mod color_command_tests;
 #[test]
 fn deleting_real_default_ready_is_one_history_step_and_survives_undo_redo_save_reopen() {
     pollster::block_on(async {
-        let mut f = Fixture::configured(true, true).await;
+        let mut f = Fixture::configured(true).await;
         f.execute(ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,

@@ -6,7 +6,6 @@ use blueprint_editor_frontend::blueprint_messages;
 #[cfg(test)]
 use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
-use blueprint_editor_frontend::blueprint_runtime;
 use blueprint_editor_frontend::blueprint_surface;
 pub mod application_run;
 mod application_run_control;

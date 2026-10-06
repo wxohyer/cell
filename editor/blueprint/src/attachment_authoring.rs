@@ -253,19 +253,19 @@ pub fn shared_attachment_snapshot<R: Clone + Serialize, L: Clone + Serialize>(
             false,
         ),
     );
-    if let Some(resolved) = resolved {
-        if matches!(current.source, BehaviorSource::Shared { .. }) {
-            attachment.properties.insert(
-                name("behavior.definition_source"),
-                prop(
-                    SemanticValue::Reference(Box::new(crate::behavior::definition_ref(
-                        resolved.document,
-                        resolved.definition.id,
-                    ))),
-                    false,
-                ),
-            );
-        }
+    if let Some(resolved) = resolved
+        && matches!(current.source, BehaviorSource::Shared { .. })
+    {
+        attachment.properties.insert(
+            name("behavior.definition_source"),
+            prop(
+                SemanticValue::Reference(Box::new(crate::behavior::definition_ref(
+                    resolved.document,
+                    resolved.definition.id,
+                ))),
+                false,
+            ),
+        );
     }
     if current.inline_definition().is_some() {
         attachment.affordances.push(
@@ -427,7 +427,6 @@ pub fn requested_attachment_source_requirements<R, L>(
     require_resource_sources(references, descriptors)
 }
 /// One candidate, one Project command; Shared selection never copies Library code.
-
 pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     revision: u64,
@@ -666,19 +665,18 @@ pub fn apply_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Se
             }
         }
     }
-    if let Some(requirements) = &source.requirements {
-        if validate_attachment_binding_requirements(
+    if let Some(requirements) = &source.requirements
+        && validate_attachment_binding_requirements(
             &candidate,
             requirements,
             descriptors,
             host,
             &reference,
         )? != cell_project::ProjectDomainRelationCheck::Complete
-        {
-            return Err(fail(
-                "source selection resource proof not loaded by Project",
-            ));
-        }
+    {
+        return Err(fail(
+            "source selection resource proof not loaded by Project",
+        ));
     }
     let nextsource = Some(ResolvedAttachmentDefinition {
         document: source.document,

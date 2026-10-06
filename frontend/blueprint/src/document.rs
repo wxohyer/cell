@@ -1,6 +1,6 @@
 //! Retained Blueprint document canvas, without author ownership.
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
-use eui::{DeclarativeUi, Theme, UiAction, WidgetRef};
+use eui::{Theme, WidgetRef};
 
 use crate::blueprint_surface::BlueprintViews;
 
@@ -15,19 +15,6 @@ thread_local! {
 pub struct BlueprintDocument {
     pub views: BlueprintViews,
     template: TemplateInstance,
-}
-
-pub struct BlueprintToolbarState<'a> {
-    // Current Host toolbar presentation state. The document has
-    // no local toolbar; all command presentation belongs to the window TitleBar.
-    pub active: bool,
-    pub ready: bool,
-    pub running: bool,
-    pub writable: bool,
-    pub dirty: bool,
-    pub can_undo: bool,
-    pub can_redo: bool,
-    pub run_status: &'a str,
 }
 
 impl BlueprintDocument {
@@ -54,12 +41,6 @@ impl BlueprintDocument {
     pub fn template_output_mut(&mut self) -> &mut eui::BuildOutput {
         self.template.output_mut()
     }
-
-    pub fn command_for(&self, _action: &UiAction) -> Option<&'static str> {
-        None
-    }
-
-    pub fn sync_toolbar(&self, _ui: &mut DeclarativeUi, _state: BlueprintToolbarState<'_>) {}
 }
 
 #[cfg(test)]
@@ -98,9 +79,5 @@ mod tests {
         ] {
             assert_eq!(document.template.id(name), None);
         }
-        assert_eq!(
-            document.command_for(&UiAction::new(root.id(), eui::UiActionKind::Activated)),
-            None
-        );
     }
 }

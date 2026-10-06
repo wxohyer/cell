@@ -134,7 +134,6 @@ pub const APPLICATION_NAME: &str = "Cell Editor";
 const LAYOUT_XML: &str = include_str!("../ui/cell_editor.eui.xml");
 const LAYOUT_CSS: &str = include_str!("../ui/cell_editor.eui.css");
 
-#[allow(dead_code)]
 #[derive(Clone, Copy)]
 struct CellEditorIds {
     application_layers: WidgetId,
@@ -149,11 +148,7 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
-    debugger_panel: WidgetId,
-    behavior_reuse_panel: WidgetId,
-    blueprint_variables_panel: WidgetId,
     ui_test_layer: WidgetId,
-    ui_resource_author_panel: WidgetId,
     project_name_input: WidgetId,
     project_list: WidgetId,
     project_dialog_cancel: WidgetId,
@@ -194,7 +189,6 @@ pub struct CellEditor {
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
-    blueprint_run: crate::blueprint_runtime::BlueprintRunState,
     run_output: crate::run_output::RunOutputPanel,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
     blueprint_maximize_project: Option<(db::ProjectId, db::AssetId)>,
@@ -511,7 +505,6 @@ impl CellEditor {
             hierarchy_views,
             hierarchy_sources: [None; 3],
             blueprint_palette,
-            blueprint_run: crate::blueprint_runtime::BlueprintRunState::default(),
             blueprint_view_key: None,
             blueprint_maximize_project: None,
             blueprint_navigation: Default::default(),
@@ -1628,7 +1621,7 @@ impl CellEditor {
                 }
             }
         }
-        self.sync_blueprint_runtime(0.);
+        self.sync_application_output();
         self.sync_editor_titlebar();
         self.refresh_scene_drop_target();
     }
@@ -3134,7 +3127,6 @@ impl EuiApplication for CellEditor {
             || self.behavior_reuse.needs_frame()
             || self.run_output.needs_frame()
             || self.ui_resource_author.needs_frame()
-            || self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
@@ -3389,7 +3381,7 @@ impl EuiApplication for CellEditor {
         }
         // Publish messages produced by this tick before an instantaneous UI event goes idle.
         self.update_application_run(input.delta_seconds());
-        self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
+        self.sync_application_output();
         self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
@@ -3949,10 +3941,7 @@ impl EuiApplication for CellEditor {
                 continue;
             }
 
-            if self
-                .scene_ui
-                .transform_action(action, &self.project_controller)
-            {
+            if self.scene_transform_action(action) {
                 changed = true;
                 continue;
             }
@@ -4263,11 +4252,6 @@ impl EuiApplication for CellEditor {
         }
         changed |= self.process_ui_widget_getter_requests();
         changed |= self.process_hierarchy_actions();
-        if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {
-            self.inspector_owner = InspectorOwner::Editor;
-            self.apply_project_outcome(result);
-            changed = true;
-        }
         if self.finish_scene_parameters() {
             changed = true;
         }
@@ -4372,11 +4356,7 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
-            debugger_panel: id("runtime-debugger-panel")?,
-            behavior_reuse_panel: id("behavior-reuse-panel")?,
-            blueprint_variables_panel: id("blueprint-variables-panel")?,
             ui_test_layer: id("ui-test-layer")?,
-            ui_resource_author_panel: id("ui-resource-author-panel")?,
             project_name_input: id("project-name-input")?,
             project_list: id("project-list")?,
             project_dialog_cancel: id("project-dialog-cancel")?,

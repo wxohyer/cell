@@ -1,6 +1,9 @@
 #[path = "support/current.rs"]
 mod current;
-use blueprint::{CompiledBinding, FrozenResourceRef, ResourceKind, ResourceVersion, SourceOwner};
+use blueprint::{
+    CompiledBindingRequirement, CompiledPublicSignature, FrozenResourceRef, ResourceKind,
+    ResourceVersion, SourceOwner,
+};
 use blueprint_editor::*;
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
 use current::*;
@@ -10,7 +13,7 @@ fn fixture() -> (
     BlueprintDefinition,
     BlueprintDefinition,
     FrozenResourceRef,
-    ResolvedPublicInterfaceCatalog,
+    BTreeMap<ImportId, CompiledPublicSignature>,
     BindingId,
     ImportId,
 ) {
@@ -61,7 +64,6 @@ fn fixture() -> (
             fingerprint: [4; 32],
         },
     };
-    let catalog = [((resource, qualified), signature.clone())].into();
     let mut caller = BlueprintDefinition::new(ids.generate());
     let graph = ids.generate();
     let entry = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
@@ -87,11 +89,30 @@ fn fixture() -> (
         binding,
         signature,
     });
-    (target, caller, resource, catalog, binding, import)
+    let target_source = blueprint::DefinitionSourceKey {
+        resource,
+        definition: target.id,
+    };
+    let target_program = compile_definition(CompileDefinitionInput {
+        owner: SourceOwner {
+            project,
+            resource: asset,
+            definition: target.id,
+        },
+        source: target_source,
+        definition: &target,
+        required_bindings: &BTreeMap::new(),
+        imports: &BTreeMap::new(),
+        host_specs: &[],
+        module: CompileModuleKind::Prefab,
+    })
+    .unwrap();
+    let imports = BTreeMap::from([(import, target_program.public_signatures[&export].clone())]);
+    (target, caller, resource, imports, binding, import)
 }
 #[test]
-fn public_import_compilation_requires_exact_frozen_catalog_and_full_port_source_identity() {
-    let (_, mut caller, resource, catalog, binding, import) = fixture();
+fn public_import_compilation_requires_typed_contract_and_full_port_source_identity() {
+    let (_, mut caller, resource, imports, binding, import) = fixture();
     let graph = caller.graphs[0].id;
     let mut ids = SequenceIdGenerator::new(7_100_000);
     let node = ids.generate();
@@ -128,33 +149,48 @@ fn public_import_compilation_requires_exact_frozen_catalog_and_full_port_source_
         to_node: node,
         to_pin: target_pin,
     });
-    let bindings = [(binding, CompiledBinding::Resource(resource))].into();
-    let values = BTreeMap::new();
-    let input = || CompileProgramInput {
-        owner: SourceOwner {
-            project: resource.project,
-            resource: cell_id::CellId::from_bytes([9; 16]).unwrap(),
-            definition: caller.id,
+    let required = BTreeMap::from([(
+        binding,
+        CompiledBindingRequirement::Resource {
+            resource_kind: resource.kind,
         },
-        definition: &caller,
-        initial_values: &values,
-        bindings: &bindings,
-        host_specs: &[],
-        module: CompileModuleKind::Blueprint { main_graph: graph },
+    )]);
+    let owner = SourceOwner {
+        project: resource.project,
+        resource: cell_id::CellId::from_bytes([9; 16]).unwrap(),
+        definition: caller.id,
     };
-    assert!(compile_program(input()).is_err());
-    let compiled = compile_program_with_interfaces(input(), &catalog).unwrap();
-    assert_eq!(compiled.imports[&import].resource, resource);
+    let compile = |imports: &BTreeMap<ImportId, CompiledPublicSignature>| {
+        compile_definition(CompileDefinitionInput {
+            owner,
+            source: fixture_source(owner),
+            definition: &caller,
+            required_bindings: &required,
+            imports,
+            host_specs: &[],
+            module: CompileModuleKind::Blueprint { main_graph: graph },
+        })
+    };
+    assert!(compile(&BTreeMap::new()).is_err());
+    let compiled = compile(&imports).unwrap();
+    assert_eq!(
+        compiled.import_signatures[&import]
+            .definition_source
+            .resource,
+        resource
+    );
+    assert_eq!(compiled.import_templates[&import].binding, binding);
+    assert!(
+        compiled.imports.is_empty(),
+        "compiled code must not retain a concrete endpoint"
+    );
     assert_eq!(compiled.sources.public_ports.len(), 1);
     let (q, p) = compiled.sources.public_ports.values().next().unwrap();
     assert_eq!(*q, caller.imports[0].signature.qualified);
     assert_eq!(*p, caller.imports[0].signature.outputs[0].id);
-    let mut old = resource;
-    old.version = ResourceVersion::Published {
-        revision: ids.next_raw(),
-    };
-    let historical = [((old, *q), caller.imports[0].signature.clone())].into();
-    assert!(compile_program_with_interfaces(input(), &historical).is_err());
+    let mut mismatched = imports.clone();
+    mismatched.get_mut(&import).unwrap().declaration.outputs[0].id = ids.generate();
+    assert!(compile(&mismatched).is_err());
 }
 #[test]
 fn public_signature_semantic_roundtrip_strict_fields_and_private_ports() {
@@ -563,11 +599,12 @@ fn destroy_prefab_typed_spec_is_discoverable_and_compiles() {
             to_pin: target,
         },
     ];
-    let program = compile_program(CompileProgramInput {
+    let program = compile_definition(CompileDefinitionInput {
         owner,
         definition: &d,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
+        source: fixture_source(owner),
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
         host_specs: &specs,
         module: CompileModuleKind::Blueprint { main_graph: graph },
     })

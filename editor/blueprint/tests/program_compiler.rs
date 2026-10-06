@@ -75,44 +75,42 @@ fn compile(
     module: CompileModuleKind,
 ) -> Result<CompiledProgram, ProgramCompileError> {
     let mut authored = def.clone();
-    if let CompileModuleKind::Blueprint { main_graph } = module {
-        if authored.handlers.is_empty()
-            && !authored
-                .interfaces
-                .iter()
-                .any(|i| i.graph == Some(main_graph))
-        {
-            if let Some(entry) = authored
-                .graph(main_graph)
-                .and_then(|g| g.nodes.iter().find(|n| n.template == T::BeginPlay))
-                .map(|n| n.id)
-            {
-                let mut ids = SequenceIdGenerator::new(89_910_000);
-                let event = ids.generate();
-                authored.main_event_graph = Some(main_graph);
-                authored.events.push(EventDeclaration {
-                    id: event,
-                    name: "Ready fixture".into(),
-                    parameters: vec![],
-                    host_event: Some("blueprint.ready".into()),
-                    entry: Some(entry),
-                });
-                authored.handlers.push(EventHandlerDeclaration {
-                    id: ids.generate(),
-                    event,
-                    graph: main_graph,
-                    entry,
-                    target: None,
-                    host_event: "blueprint.ready".into(),
-                });
-            }
-        }
+    if let CompileModuleKind::Blueprint { main_graph } = module
+        && authored.handlers.is_empty()
+        && !authored
+            .interfaces
+            .iter()
+            .any(|i| i.graph == Some(main_graph))
+        && let Some(entry) = authored
+            .graph(main_graph)
+            .and_then(|g| g.nodes.iter().find(|n| n.template == T::BeginPlay))
+            .map(|n| n.id)
+    {
+        let mut ids = SequenceIdGenerator::new(89_910_000);
+        let event = ids.generate();
+        authored.main_event_graph = Some(main_graph);
+        authored.events.push(EventDeclaration {
+            id: event,
+            name: "Ready fixture".into(),
+            parameters: vec![],
+            host_event: Some("blueprint.ready".into()),
+            entry: Some(entry),
+        });
+        authored.handlers.push(EventHandlerDeclaration {
+            id: ids.generate(),
+            event,
+            graph: main_graph,
+            entry,
+            target: None,
+            host_event: "blueprint.ready".into(),
+        });
     }
-    compile_program(CompileProgramInput {
+    compile_definition(CompileDefinitionInput {
         owner,
         definition: &authored,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
+        source: fixture_source(owner),
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
         host_specs: &builtin_operation_specs(),
         module,
     })
@@ -310,65 +308,6 @@ fn formal_ui_targeted_handler_rejects_missing_category_and_foreign_source_contra
     );
 }
 
-#[test]
-fn concrete_ui_targeted_handler_requires_resolved_binding_with_exact_owner_and_kind() {
-    let (definition, owner, _, binding) = formal_widget_handler_fixture();
-    let compile = |bindings: &BTreeMap<BindingId, CompiledBinding>| {
-        compile_program(CompileProgramInput {
-            owner,
-            definition: &definition,
-            initial_values: &BTreeMap::new(),
-            bindings,
-            host_specs: &[],
-            module: CompileModuleKind::Ui,
-        })
-    };
-    assert_eq!(
-        compile(&BTreeMap::new()).unwrap_err().message,
-        "handler target binding is unresolved"
-    );
-    let mut ids = cell_id::SystemIdGenerator;
-    let local = LocalSource {
-        owner,
-        kind: ObjectKind::UiWidget,
-        object: ids.next_raw(),
-    };
-    let resolved = BTreeMap::from([(binding, CompiledBinding::Local(local))]);
-    let program = compile(&resolved).unwrap();
-    assert_eq!(program.bindings, resolved);
-    assert!(program.required_bindings.is_empty());
-    assert!(program.definition_source.is_none());
-    assert_eq!(program.handlers[0].target, Some(binding));
-    let foreign = BTreeMap::from([(
-        binding,
-        CompiledBinding::Local(LocalSource {
-            owner: SourceOwner {
-                resource: ids.next_raw(),
-                ..owner
-            },
-            ..local
-        }),
-    )]);
-    assert_eq!(
-        compile(&foreign).unwrap_err().message,
-        "binding kind or source owner mismatch"
-    );
-    let resource = BTreeMap::from([(
-        binding,
-        CompiledBinding::Resource(FrozenResourceRef {
-            project: owner.project,
-            resource: ids.next_raw(),
-            kind: ResourceKind::Ui,
-            version: ResourceVersion::Published {
-                revision: ids.next_raw(),
-            },
-        }),
-    )]);
-    assert_eq!(
-        compile(&resource).unwrap_err().message,
-        "binding kind or source owner mismatch"
-    );
-}
 fn scope(ids: &mut SequenceIdGenerator) -> InvocationScope {
     let run = ids.generate();
     let owner = OwnerHandle {
@@ -553,17 +492,16 @@ fn partial_transform_presets_create_one_candidate_and_preserve_live_other_compon
             host_event: "blueprint.ready".into(),
         });
         let program = Arc::new(
-            compile_program(CompileProgramInput {
+            compile_definition(CompileDefinitionInput {
                 owner,
                 definition: &next.definition,
-                initial_values: &BTreeMap::new(),
-                bindings: &BTreeMap::from([(
+                source: fixture_source(owner),
+                imports: &BTreeMap::new(),
+                required_bindings: &BTreeMap::from([(
                     binding,
-                    CompiledBinding::Local(LocalSource {
-                        owner,
-                        kind: ObjectKind::Entity,
-                        object: author.object,
-                    }),
+                    CompiledBindingRequirement::Local {
+                        object_kind: ObjectKind::Entity,
+                    },
                 )]),
                 host_specs: &builtin_operation_specs(),
                 module: CompileModuleKind::Blueprint { main_graph: graph },
@@ -1270,7 +1208,7 @@ fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
             operation: Some(spec.operation),
             version: 2,
         }),
-        &[spec.clone()],
+        std::slice::from_ref(&spec),
     )
     .unwrap();
     let node = &def.graph(g).unwrap().nodes[0];
@@ -1282,12 +1220,13 @@ fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
             .message
             .contains("unavailable")
     );
-    let program = compile_program(CompileProgramInput {
+    let program = compile_definition(CompileDefinitionInput {
         owner,
         definition: &def,
-        initial_values: &BTreeMap::new(),
-        bindings: &BTreeMap::new(),
-        host_specs: &[spec.clone()],
+        source: fixture_source(owner),
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
+        host_specs: std::slice::from_ref(&spec),
         module: CompileModuleKind::Ui,
     })
     .unwrap();
@@ -1487,7 +1426,7 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
 }
 
 #[test]
-fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() {
+fn actual_host_three_outputs_reuse_one_query_and_code_keeps_abstract_binding() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
@@ -1555,20 +1494,19 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
     for (id, name) in out_ids.iter().zip(names) {
         wire(&mut def, g, query, name, ret, &id.to_string());
     }
-    let bindings = BTreeMap::from([(
+    let required_bindings = BTreeMap::from([(
         binding,
-        CompiledBinding::Local(LocalSource {
-            owner,
-            kind: ObjectKind::Entity,
-            object,
-        }),
+        CompiledBindingRequirement::Local {
+            object_kind: ObjectKind::Entity,
+        },
     )]);
     let program = Arc::new(
-        compile_program(CompileProgramInput {
+        compile_definition(CompileDefinitionInput {
             owner,
             definition: &def,
-            initial_values: &BTreeMap::new(),
-            bindings: &bindings,
+            source: fixture_source(owner),
+            imports: &BTreeMap::new(),
+            required_bindings: &required_bindings,
             host_specs: &specs,
             module: CompileModuleKind::Scene,
         })
@@ -1600,30 +1538,14 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
     assert_eq!(outputs[&out_ids[2]], Value::Vector([7., 8., 9.]));
     assert_eq!(host.queries, 1);
     assert_eq!(program.required_specs.len(), 1);
+    assert_eq!(program.required_bindings, required_bindings);
+    assert!(program.bindings.is_empty());
     for name in names {
         assert_eq!(
             program.sources.pins[&(g, format!("editor_{query}"), name.into())].pin,
             Some(pin(&def, g, query, name))
         );
     }
-    let mut foreign = bindings;
-    let CompiledBinding::Local(source) = foreign.get_mut(&binding).unwrap() else {
-        unreachable!()
-    };
-    source.owner.resource = ids.next_raw();
-    assert!(
-        compile_program(CompileProgramInput {
-            owner,
-            definition: &def,
-            initial_values: &BTreeMap::new(),
-            bindings: &foreign,
-            host_specs: &specs,
-            module: CompileModuleKind::Scene
-        })
-        .unwrap_err()
-        .message
-        .contains("source owner")
-    );
 }
 #[test]
 fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped_geometry() {
@@ -1675,8 +1597,7 @@ fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped
     assert!(bad.validate().is_err());
 }
 #[test]
-fn nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow_typed_binding_override()
- {
+fn nullable_handle_resource_defaults_roundtrip_and_require_abstract_binding_contracts() {
     for ty in [PinType::Handle, PinType::Resource] {
         let (mut ids, mut def, owner) = fixture();
         let g = ids.generate();
@@ -1718,45 +1639,49 @@ fn nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow
         let bytes = fixture_encode(&document).unwrap();
         assert_eq!(fixture_decode(&bytes).unwrap(), document);
 
-        let program = compile(&def, owner, CompileModuleKind::Blueprint { main_graph: g }).unwrap();
         let runtime_ty = if ty == PinType::Handle {
             ValueType::Handle
         } else {
             ValueType::Resource
         };
+        let requirement = if ty == PinType::Handle {
+            CompiledBindingRequirement::Local {
+                object_kind: ObjectKind::UiWidget,
+            }
+        } else {
+            CompiledBindingRequirement::Resource {
+                resource_kind: ResourceKind::Texture,
+            }
+        };
+        let required = BTreeMap::from([(binding, requirement)]);
+        let compile_defaults = |definition: &BlueprintDefinition| {
+            compile_definition(CompileDefinitionInput {
+                owner,
+                source: fixture_source(owner),
+                definition,
+                required_bindings: &required,
+                imports: &BTreeMap::new(),
+                host_specs: &[],
+                module: CompileModuleKind::Blueprint { main_graph: g },
+            })
+            .unwrap()
+        };
+        let program = compile_defaults(&def);
         assert_eq!(program.variables[&variable], (runtime_ty, Value::None));
         assert!(program.variable_bindings.is_empty());
         assert!(program.bindings.is_empty());
-        let resolved = if ty == PinType::Handle {
-            CompiledBinding::Local(LocalSource {
-                owner,
-                kind: ObjectKind::UiWidget,
-                object: ids.next_raw(),
-            })
-        } else {
-            CompiledBinding::Resource(FrozenResourceRef {
-                project: owner.project,
-                resource: ids.next_raw(),
-                kind: ResourceKind::Texture,
-                version: ResourceVersion::Published {
-                    revision: ids.next_raw(),
-                },
-            })
-        };
-        let bindings = BTreeMap::from([(binding, resolved.clone())]);
-        let initial = BTreeMap::from([(variable, AuthorValue::Binding(binding))]);
-        let overridden = compile_program(CompileProgramInput {
-            owner,
-            definition: &def,
-            initial_values: &initial,
-            bindings: &bindings,
-            host_specs: &[],
-            module: CompileModuleKind::Blueprint { main_graph: g },
-        })
-        .unwrap();
-        assert_eq!(overridden.variables[&variable], (runtime_ty, Value::None));
-        assert_eq!(overridden.variable_bindings[&variable], binding);
-        assert_eq!(overridden.bindings[&binding], resolved);
+        assert_eq!(program.required_bindings, required);
+        def.variables[0].default = AuthorValue::Binding(binding);
+        let bound_default = compile_defaults(&def);
+        assert_eq!(
+            bound_default.variables[&variable],
+            (runtime_ty, Value::None)
+        );
+        assert_eq!(bound_default.variable_bindings[&variable], binding);
+        assert!(
+            bound_default.bindings.is_empty(),
+            "code must not carry concrete objects"
+        );
         assert!(
             Value::Object("fake-id".into())
                 .cast_to(runtime_ty)
@@ -1836,7 +1761,35 @@ fn copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_ne
     assert_eq!(fixture_decode(&fixture_encode(&doc).unwrap()).unwrap(), doc);
 }
 #[test]
-fn compile_initial_value_aggregate_is_checked_before_materializing_runtime_defaults() {
+fn slot_initial_value_aggregate_is_checked_at_the_current_attachment_boundary() {
+    let (mut ids, mut def, _) = fixture();
+    let mut slot = BehaviorSlot::<(), ()>::default();
+    for i in 0..17 {
+        let variable = ids.generate();
+        def.variables.push(VariableDeclaration {
+            id: variable,
+            name: format!("value{i}"),
+            data_type: PinType::String,
+            default: AuthorValue::String(String::new()),
+        });
+        slot.initial_values
+            .insert(variable, AuthorValue::String("x".repeat(1024 * 1024)));
+    }
+    let attachment = BehaviorAttachment::from_inline(
+        ids.generate(),
+        EmbeddedBehavior {
+            definition: def,
+            slot,
+        },
+    );
+    assert_eq!(
+        attachment.validate_resolved(attachment.inline_definition().unwrap(), Default::default()),
+        Err(DefinitionError::Budget)
+    );
+}
+
+#[test]
+fn compile_author_default_aggregate_is_checked_before_materializing_runtime_defaults() {
     let (mut ids, mut def, owner) = fixture();
     let g = ids.generate();
     def.graphs.push(GraphDefinition {
@@ -1846,27 +1799,26 @@ fn compile_initial_value_aggregate_is_checked_before_materializing_runtime_defau
         data: GraphData::default(),
     });
     add(&mut ids, &mut def, g, T::BeginPlay);
-    let mut initial = BTreeMap::new();
     for i in 0..17 {
         let variable = ids.generate();
         def.variables.push(VariableDeclaration {
             id: variable,
             name: format!("value{i}"),
             data_type: PinType::String,
-            default: AuthorValue::String(String::new()),
+            default: AuthorValue::String("x".repeat(1024 * 1024)),
         });
-        initial.insert(variable, AuthorValue::String("x".repeat(1024 * 1024)));
     }
-    let error = compile_program(CompileProgramInput {
+    let error = compile_definition(CompileDefinitionInput {
         owner,
         definition: &def,
-        initial_values: &initial,
-        bindings: &BTreeMap::new(),
+        source: fixture_source(owner),
+        imports: &BTreeMap::new(),
+        required_bindings: &BTreeMap::new(),
         host_specs: &[],
         module: CompileModuleKind::Blueprint { main_graph: g },
     })
     .unwrap_err();
-    assert!(error.message.contains("aggregate"));
+    assert_eq!(error.message, DefinitionError::Budget.to_string());
 }
 #[test]
 fn synthetic_property_defaults_have_exact_author_node_and_pin_sources() {
@@ -2204,4 +2156,38 @@ fn direct_event_value_prints_numeric_payload_through_host_message_channel() {
                 && message.text == "0.375"
                 && message.source.node == Some(print))
     );
+}
+
+#[test]
+fn empty_public_inventory_and_zero_port_interface_are_valid_typed_programs() {
+    let (mut ids, mut definition, owner) = fixture();
+    let empty = compile(&definition, owner, CompileModuleKind::Ui).unwrap();
+    assert!(empty.public_signatures.is_empty());
+    assert_eq!(empty.definition_source, Some(fixture_source(owner)));
+    let graph = ids.generate();
+    definition.graphs.push(GraphDefinition {
+        locals: vec![],
+        id: graph,
+        name: "No arguments".into(),
+        data: GraphData::default(),
+    });
+    add(&mut ids, &mut definition, graph, T::BeginPlay);
+    let export = ids.generate();
+    definition.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: "Invoke".into(),
+        kind: InterfaceKind::Command,
+        inputs: vec![],
+        outputs: vec![],
+        graph: Some(graph),
+        variable: None,
+        event: None,
+    });
+    let program = compile(&definition, owner, CompileModuleKind::Ui).unwrap();
+    assert!(program.public_interfaces.contains_key(&export));
+    let signature = &program.public_signatures[&export];
+    assert!(signature.inputs.is_empty());
+    assert!(signature.outputs.is_empty());
+    assert_eq!(signature.definition_source, fixture_source(owner));
+    program.validate().unwrap();
 }

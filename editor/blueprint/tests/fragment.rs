@@ -200,8 +200,10 @@ fn batch_delete_validates_every_full_reference_before_mutation() {
     let mut ids = SequenceIdGenerator::new(300);
     let asset = ids.generate();
     let other_asset = ids.generate();
-    let mut source = BlueprintEditor::default();
-    source.selected_node = None;
+    let source = BlueprintEditor {
+        selected_node: None,
+        ..BlueprintEditor::default()
+    };
     let selected = source
         .nodes
         .iter()

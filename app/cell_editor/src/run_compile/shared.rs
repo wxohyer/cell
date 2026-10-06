@@ -576,7 +576,7 @@ pub(super) fn compile_attachment<R, L>(
         let resolved = signature(input, *endpoint, qualified, 0)?;
         let endpoint_binding_owner = read(input, asset_for_reference(input, *endpoint)?)?
             .and_then(|record| record.binding_owner)
-            .ok_or("公开导入端点缺少正式行为Slot身份，请显式迁移端点格式")?;
+            .ok_or("公开导入端点缺少行为 Slot 身份，请检查目标资源的当前行为声明")?;
         // A redirected endpoint must prove the same exact code source and ABI;
         // the cached concrete endpoint remains untouched in the author image.
         let original = contract_for_cache(input, &import.signature, 0)?;

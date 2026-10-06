@@ -421,6 +421,39 @@ fn formal_shared_ui_output_budget_counts_origin_and_rejects_batch_atomically() {
 }
 
 #[test]
+fn constructor_properties_require_the_registered_typed_signature() {
+    let (mut input, variable, _) = shared_children_fixture();
+    let key = *input.programs.keys().next().unwrap();
+    let program = &input.programs[&key];
+    let (&export, interface) = program.public_interfaces.iter().next().unwrap();
+    let mut signature = interface.signature.clone();
+    signature.qualified.owner_asset = key.asset.into_raw();
+    let properties = BTreeMap::from([(
+        export,
+        ui_editor::resource_instance::UiConstructorProperty {
+            signature,
+            value: AuthorValue::Number(11.),
+        },
+    )]);
+    let values = super::constructor_overrides(&input, key, &properties).unwrap();
+    assert_eq!(values[&variable], blueprint::Value::Float(11.));
+
+    let prepared = Arc::get_mut(&mut input).unwrap();
+    Arc::make_mut(prepared.programs.get_mut(&key).unwrap())
+        .public_signatures
+        .remove(&export);
+    assert_eq!(
+        super::constructor_overrides(&input, key, &properties).unwrap_err(),
+        "构造属性缺少类型化公开签名"
+    );
+    assert!(
+        super::constructor_overrides(&input, key, &BTreeMap::new())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn formal_shared_ui_children_install_ctor_slots_once_and_isolate_variables() {
     use crate::application_run::ApplicationHost;
     use blueprint::{RuntimeHandle, Value};

@@ -4,7 +4,8 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
-pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-energy-power-input-v1";
+pub const PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-compact4-mips-normal-certificate-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
 mod lights;
@@ -47,7 +48,7 @@ pub(super) struct GpuTextureBinding {
     pub image: [u32; 4],
     /// offset.xy, scale.xy
     pub transform: [f32; 4],
-    /// cos(rotation), sin(rotation), consecutive mip count, unused
+    /// cos(rotation), sin(rotation), consecutive mip count, generated near-unit normal certificate (0/1)
     pub rotation: [f32; 4],
     /// wrap_u, wrap_v; min (0/1); mag bit0, mip mode bits1..2 (0 none,1 nearest,2 linear)
     pub sampler: [u32; 4],
@@ -166,6 +167,21 @@ impl PreparedScene {
     pub fn name(&self) -> &str {
         &self.name
     }
+    /// Potentially supported material normal bindings, not a count of filtered hits.
+    pub fn normal_filter_binding_counts(&self) -> (usize, usize) {
+        let mut supported = 0;
+        let mut total = 0;
+        for material in &self.materials {
+            let normal = material.maps[2];
+            if normal.image[1] > 0 {
+                total += 1;
+                if normal.rotation[3] == 1. && material.factors[2] == 1. {
+                    supported += 1;
+                }
+            }
+        }
+        (supported, total)
+    }
     pub fn diagnostics(&self) -> &[String] {
         &self.diagnostics
     }
@@ -283,7 +299,7 @@ pub fn prepare_with_cancel(
             values
         },
     };
-    let mut texture_offsets = BTreeMap::<textures::TextureKey, (u32, u32, u32, u32)>::new();
+    let mut texture_offsets = BTreeMap::<textures::TextureKey, textures::TextureLayout>::new();
     let wrap = |w| match w {
         WrapMode::Repeat => 0,
         WrapMode::ClampToEdge => 1,
@@ -345,7 +361,7 @@ pub fn prepare_with_cancel(
                 .get(binding.texture)
                 .ok_or("missing texture")?;
             let key = textures::key(binding, usage, t);
-            let (offset, width, height, levels) = if let Some(value) = texture_offsets.get(&key) {
+            let layout = if let Some(value) = texture_offsets.get(&key) {
                 *value
             } else {
                 let value = textures::append(t, key.1, key.2, &mut out.texels, &check)?;
@@ -354,7 +370,12 @@ pub fn prepare_with_cancel(
             };
             let tr = binding.transform;
             gpu.maps[usage] = GpuTextureBinding {
-                image: [offset, width, height, binding.uv_set as u32],
+                image: [
+                    layout.offset,
+                    layout.width,
+                    layout.height,
+                    binding.uv_set as u32,
+                ],
                 transform: [
                     tr.offset[0] as f32,
                     tr.offset[1] as f32,
@@ -364,8 +385,12 @@ pub fn prepare_with_cancel(
                 rotation: [
                     tr.rotation.cos() as f32,
                     tr.rotation.sin() as f32,
-                    levels as f32,
-                    0.,
+                    layout.levels as f32,
+                    if usage == 2 && layout.normal_aa_certified {
+                        1.
+                    } else {
+                        0.
+                    },
                 ],
                 sampler: [
                     wrap(binding.sampler.wrap_u),
@@ -676,6 +701,8 @@ pub fn prepare_with_cancel(
             out.records.extend_from_slice(block);
         }
     }
+    let (normal_supported, normal_total) = out.normal_filter_binding_counts();
+    out.diagnostics.push(format!("Experimental normal-mip filter supports {normal_supported}/{normal_total} material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization."));
     out.diagnostics
         .push("Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.".into());
     if out.retained_cpu_bytes()? > estimate.retained_bytes {

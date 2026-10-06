@@ -117,9 +117,37 @@ impl RecipeSampling {
         Self::ALL.iter().copied().find(|v| v.key() == key)
     }
 }
+/// Optional primary normal-mip filtering. This is a derived quality policy, not authored roughness.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecipeNormalFilter {
+    #[default]
+    #[serde(rename = "renormalize-v1")]
+    Renormalize,
+    #[serde(rename = "unit-mean-vmf-ggx-code-v1")]
+    UnitMeanVmfGgx,
+}
+impl RecipeNormalFilter {
+    pub const ALL: &'static [Self] = &[Self::Renormalize, Self::UnitMeanVmfGgx];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Renormalize => "renormalize-v1",
+            Self::UnitMeanVmfGgx => "unit-mean-vmf-ggx-code-v1",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Renormalize => "原有滤波",
+            Self::UnitMeanVmfGgx => "高光抗锯齿 · 实验",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|v| v.key() == key)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeTrace {
+    pub normal_filter: RecipeNormalFilter,
     pub sampling: RecipeSampling,
     #[serde(deserialize_with = "required_optional")]
     pub shadow_catcher: Option<ShadowCatcher>,
@@ -317,6 +345,7 @@ mod tests {
                 far: Some(100.),
             },
             trace: RecipeTrace {
+                normal_filter: RecipeNormalFilter::default(),
                 sampling: RecipeSampling::CounterHash,
                 shadow_catcher: None,
                 grounded_background: Some(GroundedBackground {
@@ -354,6 +383,26 @@ mod tests {
                 metallic: 0.2,
                 roughness: 0.7,
             }],
+        }
+    }
+    #[test]
+    fn normal_filter_profiles_are_required_and_roundtrip_as_derived_trace_policy() {
+        for &profile in RecipeNormalFilter::ALL {
+            let mut p = parameters();
+            p.trace.normal_filter = profile;
+            let mut json = serde_json::to_value(&p).unwrap();
+            assert_eq!(
+                serde_json::from_value::<RenderRecipeParameters>(json.clone()).unwrap(),
+                p
+            );
+            assert_eq!(RecipeNormalFilter::from_key(profile.key()), Some(profile));
+            json["trace"]["normal_filter"] = serde_json::json!("unknown-normal-filter");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json.clone()).is_err());
+            json["trace"]
+                .as_object_mut()
+                .unwrap()
+                .remove("normal_filter");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
         }
     }
     #[test]

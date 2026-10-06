@@ -3,6 +3,17 @@
 use super::*;
 
 pub(super) type TextureKey = (usize, u8, bool);
+
+/// Runtime-only layout and eligibility, shared by every binding of this cached
+/// purpose/chain. It does not attest how authored mip levels were generated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TextureLayout {
+    pub offset: u32,
+    pub width: u32,
+    pub height: u32,
+    pub levels: u32,
+    pub normal_aa_certified: bool,
+}
 pub(super) fn key(
     binding: &TraceTextureBinding,
     usage: usize,
@@ -70,7 +81,7 @@ pub(super) fn append(
     generate: bool,
     texels: &mut Vec<[f32; 4]>,
     check: &dyn Fn() -> TraceResult<()>,
-) -> TraceResult<(u32, u32, u32, u32)> {
+) -> TraceResult<TextureLayout> {
     let (size, levels, count) = dimensions(texture, generate)?;
     if texels
         .len()
@@ -80,12 +91,25 @@ pub(super) fn append(
         return Err("texture chain exceeds admitted texel budget".into());
     }
     let offset = texels.len();
+    let mut normal_aa_certified = purpose == 1 && texture.mips.len() == 1 && generate && levels > 1;
+    // One signed RGBA8 component has a half-step uncertainty of 1/255.
+    // Check the actual decoded float values without modifying or normalizing
+    // them. This runs inside the one cache-miss decode pass, never per binding.
+    let unit_tolerance = 3f64.sqrt() / 255.;
     for mip in &texture.mips {
         for (i, rgba) in mip.rgba8.chunks_exact(4).enumerate() {
             if i % 4096 == 0 {
                 check()?;
             }
             let mut value = std::array::from_fn(|k| rgba[k] as f32 / 255.);
+            if normal_aa_certified {
+                let squared_length = value[..3]
+                    .iter()
+                    .map(|v| (2. * f64::from(*v) - 1.).powi(2))
+                    .sum::<f64>();
+                normal_aa_certified =
+                    rgba[2] >= 128 && (squared_length.sqrt() - 1.).abs() <= unit_tolerance;
+            }
             if purpose == 0 {
                 for v in &mut value[..3] {
                     *v = if *v <= 0.04045 {
@@ -135,7 +159,13 @@ pub(super) fn append(
             height = next[1];
         }
     }
-    Ok((offset as u32, size[0], size[1], levels))
+    Ok(TextureLayout {
+        offset: offset as u32,
+        width: size[0],
+        height: size[1],
+        levels,
+        normal_aa_certified,
+    })
 }
 
 #[cfg(test)]
@@ -163,7 +193,13 @@ mod tests {
             let mut output = memory::reserved(4).unwrap();
             assert_eq!(
                 append(&source, purpose, true, &mut output, &|| Ok(())).unwrap(),
-                (0, 3, 1, 2)
+                TextureLayout {
+                    offset: 0,
+                    width: 3,
+                    height: 1,
+                    levels: 2,
+                    normal_aa_certified: false,
+                }
             );
             for channel in 0..3 {
                 assert!((output[3][channel] - 1. / 3.).abs() < 1e-7);
@@ -205,5 +241,181 @@ mod tests {
         let mut output = memory::reserved(15).unwrap();
         assert!(append(&long, 2, true, &mut output, &|| Err("cancelled".into())).is_err());
         assert!(output.is_empty());
+    }
+
+    fn prepared_normal(texture: &TraceTexture, generate: bool) -> (TextureLayout, Vec<[f32; 4]>) {
+        let (_, _, count) = dimensions(texture, generate).unwrap();
+        let mut values = memory::reserved(count).unwrap();
+        let layout = append(texture, 1, generate, &mut values, &|| Ok(())).unwrap();
+        (layout, values)
+    }
+
+    #[test]
+    fn generated_flat_and_opposing_unit_normals_are_certified_without_renormalization() {
+        let flat = TraceTexture {
+            mips: vec![mip(2, 1, [128, 128, 255, 255].repeat(2))],
+        };
+        let (layout, values) = prepared_normal(&flat, true);
+        assert!(layout.normal_aa_certified);
+        assert_eq!(layout.levels, 2);
+        assert_eq!(values[0], values[2]);
+
+        // Approximately +/-36.9 degrees about +Z. Quantization retains the
+        // unit-base certificate but the generated mean must stay shorter than 1.
+        let pair = TraceTexture {
+            mips: vec![mip(2, 1, vec![204, 128, 230, 255, 51, 128, 230, 255])],
+        };
+        let (layout, values) = prepared_normal(&pair, true);
+        assert!(layout.normal_aa_certified);
+        let mean = values[2].map(|v| 2. * v - 1.);
+        let length = mean[..3].iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!(mean[0].abs() < 1e-6 && (0.8..0.81).contains(&length));
+        let mut data = memory::reserved(3).unwrap();
+        let data_layout = append(&pair, 2, true, &mut data, &|| Ok(())).unwrap();
+        assert!(!data_layout.normal_aa_certified);
+        assert_eq!(
+            values, data,
+            "certificate never changes actual pixels or alpha"
+        );
+    }
+
+    #[test]
+    fn ineligible_normal_inputs_remain_valid_without_a_certificate() {
+        for rgba in [
+            [128, 128, 192, 255], // Short decoded vector.
+            [255, 255, 255, 255], // Long decoded vector.
+            [255, 128, 127, 255], // Near-unit but negative encoded Z.
+        ] {
+            let source = TraceTexture {
+                mips: vec![mip(2, 1, rgba.repeat(2))],
+            };
+            let (layout, values) = prepared_normal(&source, true);
+            assert!(!layout.normal_aa_certified);
+            assert_eq!(values.len(), 3, "fallback still generates its ordinary mip");
+        }
+        let source = TraceTexture {
+            mips: vec![mip(2, 1, [128, 128, 255, 255].repeat(2))],
+        };
+        let (layout, values) = prepared_normal(&source, false);
+        assert!(!layout.normal_aa_certified);
+        assert_eq!(values.len(), 2);
+        let single = TraceTexture {
+            mips: vec![mip(1, 1, vec![128, 128, 255, 255])],
+        };
+        assert!(!prepared_normal(&single, true).0.normal_aa_certified);
+        let explicit = TraceTexture {
+            mips: vec![
+                mip(4, 1, [128, 128, 255, 255].repeat(4)),
+                mip(2, 1, [128, 128, 255, 255].repeat(2)),
+            ],
+        };
+        let (layout, values) = prepared_normal(&explicit, true);
+        assert!(!layout.normal_aa_certified);
+        assert_eq!(
+            layout.levels, 2,
+            "authored partial chain is never completed"
+        );
+        assert_eq!(values.len(), 6);
+    }
+
+    #[test]
+    fn certification_scan_is_cancellable_and_ineligibility_is_not_rejection() {
+        use std::cell::Cell;
+        let mut source = TraceTexture {
+            mips: vec![mip(8192, 1, [128, 128, 255, 255].repeat(8192))],
+        };
+        let (_, _, count) = dimensions(&source, true).unwrap();
+        let mut output = memory::reserved(count).unwrap();
+        let checks = Cell::new(0);
+        let result = append(&source, 1, true, &mut output, &|| {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                Err("cancelled".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
+        assert_eq!(
+            output.len(),
+            4096,
+            "cancel occurs inside the base decode/qualification scan"
+        );
+        // A bad last texel must invalidate the entire cache certificate, not
+        // merely the mip or binding that happened to inspect that texel.
+        let last = source.mips[0].rgba8.len() - 4;
+        source.mips[0].rgba8[last..last + 4].copy_from_slice(&[128, 128, 192, 255]);
+        assert!(!prepared_normal(&source, true).0.normal_aa_certified);
+    }
+
+    #[test]
+    fn material_bindings_reuse_one_normal_certificate_and_do_not_mark_data_maps() {
+        use cell_3d::asset::{DecodedPrimitive, FilterMode, Sampler, TextureTransform, WrapMode};
+        let binding = TraceTextureBinding {
+            texture: 0,
+            uv_set: 0,
+            transform: TextureTransform {
+                offset: [0.; 2],
+                scale: [1.; 2],
+                rotation: 0.,
+            },
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: Some(FilterMode::Linear),
+            },
+        };
+        let mut material = TraceMaterial::default();
+        material.maps[2] = Some(binding.clone());
+        material.maps[1] = Some(binding);
+        let mut second = material.clone();
+        second.normal_scale = 2.; // Runtime scale gate does not change texture eligibility.
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "certificate fixture".into(),
+                geometry: DecodedPrimitive {
+                    positions: vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+                    indices: vec![0, 1, 2],
+                    normals: Some(vec![[0., 0., 1.]; 3]),
+                    tangents: Some(vec![[1., 0., 0., 1.]; 3]),
+                    texcoords: vec![vec![[0., 0.], [1., 0.], [0.5, 1.]]],
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                },
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            materials: vec![material, second],
+            textures: vec![TraceTexture {
+                mips: vec![mip(2, 1, vec![204, 128, 230, 255, 51, 128, 230, 255])],
+            }],
+            ..Default::default()
+        };
+        let estimate = estimate_preparation(&scene).unwrap();
+        assert_eq!(estimate.texture_variants, 2);
+        let prepared = prepare(&scene).unwrap();
+        let first = &prepared.materials[0].maps[2];
+        let second = &prepared.materials[1].maps[2];
+        assert_eq!(
+            first.image, second.image,
+            "cached decode/qualification is shared across materials"
+        );
+        assert_eq!(first.rotation[3], 1.);
+        assert_eq!(second.rotation[3], 1.);
+        assert_eq!(prepared.materials[0].maps[1].rotation[3], 0.);
+        assert_eq!(prepared.materials[1].maps[1].rotation[3], 0.);
+        let normal_start = first.image[0] as usize;
+        let data_start = prepared.materials[0].maps[1].image[0] as usize;
+        assert_eq!(
+            &prepared.texels[normal_start..normal_start + 3],
+            &prepared.texels[data_start..data_start + 3]
+        );
+        assert!(prepared.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
     }
 }

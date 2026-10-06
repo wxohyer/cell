@@ -147,8 +147,9 @@ fn texture_transform(binding:TextureBinding,uv:vec2<f32>)->vec2<f32> {
     let scaled=uv*binding.transform.zw;
     return vec2<f32>(binding.rotation.x*scaled.x-binding.rotation.y*scaled.y,binding.rotation.y*scaled.x+binding.rotation.x*scaled.y);
 }
-fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->vec4<f32> {
-    if binding.image.y==0u {return vec4<f32>(1.0);}
+struct TextureSample { value:vec4<f32>, mip_lod:f32 }
+fn texture_sample_detail(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->TextureSample {
+    if binding.image.y==0u {return TextureSample(vec4<f32>(1.0),0.0);}
     let source=uv_of(t,bary,binding.image.w);
     var uv=texture_transform(binding,source)+binding.transform.xy;
     var rho=0.0;var spatial_filter=binding.sampling.z;var lod=0.0;
@@ -164,9 +165,15 @@ fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFoot
     // Derivatives precede wrap; only the sample coordinate is reduced.
     if binding.sampling.x==0u {uv.x=fract(uv.x);} else if binding.sampling.x==2u {uv.x=uv.x-2.0*floor(uv.x*0.5);} else {uv.x=clamp(uv.x,0.0,1.0);}
     if binding.sampling.y==0u {uv.y=fract(uv.y);} else if binding.sampling.y==2u {uv.y=uv.y-2.0*floor(uv.y*0.5);} else {uv.y=clamp(uv.y,0.0,1.0);}
-    if mip!=2u {return texture_level(binding,uv,u32(floor(lod+0.5)),spatial_filter);}
+    if mip!=2u {
+        let selected=u32(floor(lod+0.5));
+        return TextureSample(texture_level(binding,uv,selected,spatial_filter),f32(selected));
+    }
     let low=u32(floor(lod));let high=min(low+1u,u32(binding.rotation.z)-1u);
-    return mix(texture_level(binding,uv,low,spatial_filter),texture_level(binding,uv,high,spatial_filter),fract(lod));
+    return TextureSample(mix(texture_level(binding,uv,low,spatial_filter),texture_level(binding,uv,high,spatial_filter),fract(lod)),lod);
+}
+fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->vec4<f32> {
+    return texture_sample_detail(binding,t,bary,f).value;
 }
 fn opacity(t:Triangle,m:Material,bary:vec2<f32>,f:TextureFootprint)->f32 {
     let w=vec3<f32>(1.0-bary.x-bary.y,bary.x,bary.y);
@@ -332,12 +339,17 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     let ng=safe_normalize(vector(inst.normal,cross(triangle.positions[1].xyz-triangle.positions[0].xyz,triangle.positions[2].xyz-triangle.positions[0].xyz)));
     var normal=safe_normalize(vector(inst.normal,triangle.normals[0].xyz*w.x+triangle.normals[1].xyz*w.y+triangle.normals[2].xyz*w.z));
     if dot(normal,ng)<0.0 {normal=-normal;}
+    var normal_mean_length=1.0;var filter_normal_mean=false;
     if m.maps[2].image.y>0u {
         let tangent=triangle.tangents[0]*w.x+triangle.tangents[1]*w.y+triangle.tangents[2]*w.z;
         let wt=vector(inst.world,tangent.xyz); let t=safe_normalize(wt-normal*dot(wt,normal));
         let sign=select(1.0,-1.0,tangent.w<0.0)*select(1.0,-1.0,inst.header.z!=0u);
         let b=cross(normal,t)*sign;
-        let mapped=texture_sample(m.maps[2],triangle,hit.bary,f).xyz*2.0-vec3<f32>(1.0);
+        let sampled=texture_sample_detail(m.maps[2],triangle,hit.bary,f);
+        let mapped=sampled.value.xyz*2.0-vec3<f32>(1.0);
+        filter_normal_mean=p.sampling.y==1u && f.primary && sampled.mip_lod>0.0
+            && m.maps[2].rotation.w==1.0 && m.factors.z==1.0;
+        if filter_normal_mean {normal_mean_length=length(mapped);}
         normal=safe_normalize(t*mapped.x*m.factors.z+b*mapped.y*m.factors.z+normal*mapped.z);
         if dot(normal,ng)<0.0 {normal=-normal;}
     }
@@ -346,7 +358,9 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     let base=m.base_color*texture_sample(m.maps[0],triangle,hit.bary,f)*(triangle.colors[0]*w.x+triangle.colors[1]*w.y+triangle.colors[2]*w.z);
     let mr=texture_sample(m.maps[1],triangle,hit.bary,f);
     let emission=m.emission.xyz*texture_sample(m.maps[3],triangle,hit.bary,f).xyz;
-    return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),clamp(m.factors.y*mr.y,0.0,1.0));
+    var roughness=clamp(m.factors.y*mr.y,0.0,1.0);
+    if filter_normal_mean {roughness=unit_mean_roughness(roughness,normal_mean_length);}
+    return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),roughness);
 }
 fn basis(n:vec3<f32>)->mat3x3<f32> {
     var helper=vec3<f32>(0.0,0.0,1.0); if abs(n.z)>0.999 {helper=vec3<f32>(0.0,1.0,0.0);}

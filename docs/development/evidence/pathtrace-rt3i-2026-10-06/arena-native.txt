@@ -1,0 +1,12 @@
+    Finished `test` profile [optimized] target(s) in 0.52s
+     Running unittests src/lib.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-d6981f421b95c268)
+
+running 5 tests
+test app::catcher_controls::gpu_tests::published_receiver_blocks_split_until_compatible_frame_and_replays_controller_capture ... ok
+test app::snapshot_controls::gpu_tests::accepted_controller_capture_matches_reopened_custom_recipe_gpu ... ok
+test denoise::tests::native_storage_growth_and_image_aliases_keep_admitted_charges ... ok
+test loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ok
+test raster::tests::native_raster_eight_stages_and_eight_rigs_share_host_device_without_surface ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 98 filtered out; finished in 4.72s
+

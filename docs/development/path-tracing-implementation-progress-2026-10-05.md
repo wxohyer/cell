@@ -605,3 +605,17 @@ Cell更亮、颗粒更多；外部transfer／HDR与OIDN模式尚不同，不归�
 排除相机label保留但pose已变、以及一次与历史已过滤PNG完全相同的“Off”导出，保留排除证据。
 Native导出后一次AX／屏幕不一致未闭合，用户正在操作窗口后保留其设置；未猜测修改Host。
 UI计时含空闲，不能充当GPU基准。RT3剩余细节／闪烁、RT4–RT9继续。
+
+## RT3i 第二十七段：可选生成 normal mip 高光过滤
+
+基线`00cf9606`。在一次用途链解码内缓存近单位／正Z资格，复用binding／uniform reserved字段，
+无新贴图／storage；64位缓存节点布局上界568字节，scratch明确收费，不提高预算。
+仅primary非零mip、normalScale1的合格生成链使用作者代码1/kappa约定及量化死区；其余回退。
+有效roughness共享BSDF eval／sample／PDF／LUT，作者参数与guides不改。GUI／CLI／严格配方同档案。
+
+[实际证据](evidence/pathtrace-rt3i-2026-10-06/README.md)：参数7、资格／预算5、helper168组、Job3
+及对齐白炉18组均值通过；核心Job17／prepare9、feature-off144、Arena98、Native GPU5通过。
+153次多seed对照在大／中起伏减少假高光，但残余误差仍大；小起伏MSE约3.10倍、seed方差+39.7%
+退化，因此默认保持原有。M26执行文件与当前默认HDR／guides／计数／PNG逐字节一致，严格重放通过。
+新档控件实际Native视觉、运动、真实模型及一般normal-map能量并未验收；未操作用户窗口。
+Mask coverage、secondary／shadow／emitter过滤合同及RT4–RT9继续。

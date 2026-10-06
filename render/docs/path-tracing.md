@@ -278,3 +278,18 @@ ACES Filmic；外部UI的Linear选项也不能单凭名字证明相同transfer�
 Host NPY导出另附实际`<u4`样本图、完整有内容限定的配方和逐文件SHA manifest；所有NPY保持
 线性结果，metadata最后发布，未完成目录不表示有效整套捕获。
 数值／实际显示／严格回放与DropMesh观测见[RT3h](../../docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md)。
+
+## 可选法线 mip 高光过滤
+
+`RecipeTrace.normal_filter`必填；缺省运行选择`renormalize-v1`，实验档为
+`unit-mean-vmf-ggx-code-v1`。后者只用于primary非零mip、Core生成且base解码向量近单位／正Z、
+normalScale==1的normal binding。CPU资格缓存不改源字节或mip；GPU复用reserved证书与uniform位。
+长度来自归一化之前的纹理均值，像素guide仍保留自己的coverage／AA混合语义。
+
+vMF到GGX使用作者代码的1/kappa约定，带RGB8保守死区、近零／不适用回退，有效roughness统一
+进入BSDF所有路径。它是isotropic近似，不能恢复作者已归一化mip或源缩图丢失的统计。
+资格缓存的实际inline value计入CPU布局，64位节点上界568字节，预算上限不变。
+
+[RT3i证据](../../docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md)包含168组f64／CPU／GPU、
+真实Job回退／对齐白炉、153次三种策略多seed对照。小起伏案例MSE约3.1倍退化，默认继续关闭；
+高光展宽不是通用画质／无偏证明。作者字段不变，实际GUI／运动及其它footprint验收继续。

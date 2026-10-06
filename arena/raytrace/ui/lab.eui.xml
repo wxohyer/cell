@@ -335,6 +335,14 @@
                         <Option value="linear-clamp-srgb-v1" label="线性检查" />
                       </Select>
                     </HBox>
+                    <HBox class="parameter-row">
+                      <Label class="field-label" text="光追法线高光滤波" />
+                      <Select id="normal-filter" class="field-select" value="renormalize-v1">
+                        <Option value="renormalize-v1" label="原有滤波" />
+                        <Option value="unit-mean-vmf-ggx-code-v1" label="高光抗锯齿 · 实验" />
+                      </Select>
+                    </HBox>
+                    <Label class="muted" bind="lab.normal-filter-support" />
                     <Checkbox id="denoise" class="field-checkbox" text="OIDN 降噪 · 停止操作后" checked="true" />
                     <Checkbox id="denoise-prefilter" class="field-checkbox" text="预滤波辅助图 · 增加耗时" checked="false" />
                     <HBox class="parameter-row">

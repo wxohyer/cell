@@ -1,6 +1,6 @@
 //! Checked layout accounting for this preparation algorithm, independent of a GPU/Host.
 use super::*;
-use std::mem::size_of;
+use std::mem::{align_of, size_of};
 
 /// Successful preparation's managed allocation bounds. Input ownership, allocator
 /// bookkeeping, recursive stacks, decoder working sets and GPU resources are excluded.
@@ -37,6 +37,29 @@ fn mul(a: usize, b: usize) -> TraceResult<usize> {
 }
 fn sum(values: &[usize]) -> TraceResult<usize> {
     values.iter().try_fold(0, |total, value| add(total, *value))
+}
+
+/// Locked Rust B=6: 11 key/value slots, one parent pointer, 12 child
+/// pointers, two u16 counters, plus conservative per-field alignment padding.
+/// Values are inline and own no heap. The typed certificate enlarges the value;
+/// compute this bound from its actual Rust layout rather than keeping 512 fixed.
+fn texture_cache_node_bytes() -> TraceResult<usize> {
+    let alignment = align_of::<textures::TextureKey>()
+        .max(align_of::<textures::TextureLayout>())
+        .max(align_of::<usize>());
+    sum(&[
+        mul(
+            11,
+            add(
+                size_of::<textures::TextureKey>(),
+                size_of::<textures::TextureLayout>(),
+            )?,
+        )?,
+        mul(13, size_of::<usize>())?,
+        4,
+        mul(8, alignment)?,
+    ])
+    .map(|bytes| bytes.max(512))
 }
 
 /// Allocate exactly the planned layout and reject any surplus reported by Vec.
@@ -220,12 +243,11 @@ pub fn estimate_preparation_with_cancel(
     {
         return Err("prepared scene exceeds CPU or 128 MiB storage binding budget".into());
     }
-    // BTreeMap uses at most one node per entry plus one empty/root node. On the
-    // pinned standard library, a (usize,u8,bool)->(u32,u32,u32,u32) internal node fits
-    // within 512 bytes on supported 32/64-bit targets. No reliance on Vec growth.
+    // At most one node per entry plus one root. Include the inline eligibility
+    // certificate and conservative alignment; overall admission limits do not grow.
     let common = sum(&[
         mul(scene.meshes.len(), size_of::<(u32, usize, usize, Bounds)>())?,
-        mul(add(variants, 1)?, 512)?,
+        mul(add(variants, 1)?, texture_cache_node_bytes()?)?,
         mul(lights, size_of::<f64>())?,
     ])?;
     let phase = mul(max_raw, size_of::<(Bounds, GpuTriangle)>())?
@@ -269,4 +291,23 @@ pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
             .iter()
             .try_fold(0, |n, s| add(n, s.capacity()))?,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texture_cache_bound_includes_the_typed_certificate_without_changing_limits() {
+        let slots = 11 * (size_of::<textures::TextureKey>() + size_of::<textures::TextureLayout>());
+        let pointers_and_counters = 13 * size_of::<usize>() + 4;
+        let upper = texture_cache_node_bytes().unwrap();
+        assert!(upper >= slots + pointers_and_counters);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(upper, 568);
+        #[cfg(target_pointer_width = "32")]
+        assert_eq!(upper, 512);
+        assert_eq!(MAX_CPU_BYTES, 512 * 1024 * 1024);
+        assert_eq!(MAX_STORAGE_BYTES, 128 * 1024 * 1024);
+    }
 }

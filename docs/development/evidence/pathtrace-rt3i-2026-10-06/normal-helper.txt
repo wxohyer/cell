@@ -1,0 +1,13 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 16.76s
+     Running tests/pathtrace_normal_filter.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_normal_filter-647ff37c2997c3b0)
+
+running 2 tests
+test cpu_unit_mean_profile_matches_f64_bounds_monotonicity_and_exact_plateaus ... normal-filter CPU: f64 max error=4.335e-8, bounded, monotone active-L/rho, exact fallbacks and flat plateau
+ok
+test production_normal_filter_wgsl_matches_independent_f64_grid_and_cpu ... normal-filter adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+normal-filter GPU: 168 cases, f64 max error=6.279e-8, CPU max error=5.960e-8; no scene or BSDF energy inference
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+

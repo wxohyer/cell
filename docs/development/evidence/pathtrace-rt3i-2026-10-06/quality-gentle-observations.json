@@ -1,0 +1,197 @@
+{
+  "note": "Finite point-filtered reference estimates the existing implemented normal-map shader. It is not physical displacement truth or an exact GGX convolution. Three paths use different filtering policies.",
+  "reference": {
+    "original": 3.9026386737823486,
+    "filtered": 3.5532119274139404,
+    "point": 3.8271167278289795
+  },
+  "groups": {
+    "16": {
+      "original": {
+        "mean_rgb": 3.905565636625397,
+        "mean_sem": 0.0014673478677167072,
+        "seed_variance_mean": 0.12354443013840732,
+        "mse_to_point1024": 0.1317567575397047,
+        "per_seed_means": [
+          3.902961087995209,
+          3.9011785297770984,
+          3.901343327597715,
+          3.906195808434859,
+          3.9132035989314318,
+          3.90666005120147,
+          3.903746469761245,
+          3.909236219304148
+        ]
+      },
+      "filtered": {
+        "mean_rgb": 3.557865867507644,
+        "mean_sem": 0.0012774352246931158,
+        "seed_variance_mean": 0.1742233921751173,
+        "mse_to_point1024": 0.24928501788403182,
+        "per_seed_means": [
+          3.555118163989391,
+          3.5559319740277715,
+          3.557386970031075,
+          3.555529534642119,
+          3.556396685540676,
+          3.5613129866542295,
+          3.555874772137031,
+          3.5653758530388586
+        ]
+      },
+      "point": {
+        "mean_rgb": 3.829835827818897,
+        "mean_sem": 0.0017393464709023702,
+        "seed_variance_mean": 0.12499490389218121,
+        "mse_to_point1024": 0.12673044736103842,
+        "per_seed_means": [
+          3.8290854423539713,
+          3.822509537800215,
+          3.823766099405475,
+          3.8303566034301184,
+          3.8353212583460845,
+          3.8347467470448464,
+          3.8283970546908677,
+          3.8345038794795983
+        ]
+      }
+    },
+    "64": {
+      "original": {
+        "mean_rgb": 3.9029246279096697,
+        "mean_sem": 0.0007136517633764152,
+        "seed_variance_mean": 0.030619038231874552,
+        "mse_to_point1024": 0.03850089866345991,
+        "per_seed_means": [
+          3.9031616246211343,
+          3.901822322572116,
+          3.9048006304656155,
+          3.901094858185388,
+          3.9041393445804715,
+          3.8992507429793477,
+          3.9044302610564046,
+          3.9046972388168797
+        ]
+      },
+      "filtered": {
+        "mean_rgb": 3.554367302414903,
+        "mean_sem": 0.0013452428736521482,
+        "seed_variance_mean": 0.04277008475413491,
+        "mse_to_point1024": 0.11922124664625468,
+        "per_seed_means": [
+          3.554092019388918,
+          3.5524936199653894,
+          3.555676952295471,
+          3.5507050228770822,
+          3.5513801658526063,
+          3.5524449793738313,
+          3.5554863438592292,
+          3.5626593157066964
+        ]
+      },
+      "point": {
+        "mean_rgb": 3.8280672359105665,
+        "mean_sem": 0.0007588364535110378,
+        "seed_variance_mean": 0.031220208706216415,
+        "mse_to_point1024": 0.033314181409404266,
+        "per_seed_means": [
+          3.8290728064603172,
+          3.8259434794308618,
+          3.8288237047963776,
+          3.8262716355384327,
+          3.8265382245881483,
+          3.8262100871652365,
+          3.8317815102636814,
+          3.8298964390414767
+        ]
+      }
+    }
+  },
+  "guides_equal": {
+    "16-81": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-82": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-83": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-84": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-85": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-86": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-87": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "16-88": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-81": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-82": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-83": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-84": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-85": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-86": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-87": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    },
+    "64-88": {
+      "normal-rgb.npy": true,
+      "albedo-rgb.npy": true,
+      "samples.npy": true
+    }
+  },
+  "reference_mse": {
+    "original": 0.006262614714170084,
+    "filtered": 0.07649368571962531,
+    "point": 0.0
+  }
+}

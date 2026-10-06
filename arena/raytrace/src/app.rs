@@ -17,7 +17,9 @@ use crate::{
     stage::{LightingPreset, StageKind, StageOptions},
     tracer::{TraceImage, TraceSettings},
 };
-use cell_3d::render_recipe::{RecipeDisplayProfile, StageRecipe, StudioLight, StudioRecipe};
+use cell_3d::render_recipe::{
+    RecipeDisplayProfile, RecipeNormalFilter, StageRecipe, StudioLight, StudioRecipe,
+};
 use eui::{
     DeclarativeUi, FontAtlas, ThemeDefinition, UiAction, UiActionKind, UiActionValue, UiFrame,
     UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
@@ -338,7 +340,21 @@ impl RaytraceApp {
             ),
             self.display_profile.key(),
         );
+        let support = self
+            .prepared
+            .as_ref()
+            .map(|scene| scene.normal_filter_binding_counts());
+        self.set_text(
+            "lab.normal-filter-support",
+            match support {
+                Some((supported, total)) => {
+                    format!("实验可用 {supported}/{total} 个法线绑定；其余回退")
+                }
+                None => "实验滤波适用范围将在模型加载后显示".into(),
+            },
+        );
         self.select("sampling", None, self.settings.sampling.key());
+        self.select("normal-filter", None, self.settings.normal_filter.key());
         self.select("resolution", None, &self.resolution.to_string());
         self.select("texture-quality", None, &self.texture_edge.to_string());
         self.select("stage", None, self.stage.stage.key());
@@ -1204,6 +1220,7 @@ impl RaytraceApp {
             "background",
             "samples",
             "sampling",
+            "normal-filter",
             "display-profile",
             "resolution",
             "texture-quality",
@@ -1383,6 +1400,17 @@ impl RaytraceApp {
                             self.reset_job();
                         }
                     }
+                }
+                Some("normal-filter") => {
+                    if let Some(filter) = RecipeNormalFilter::from_key(&v) {
+                        if filter != self.settings.normal_filter {
+                            self.settings.normal_filter = filter;
+                            // This changes the effective BSDF, so retire derived
+                            // results and reset the trace exactly once.
+                            self.reset_job();
+                        }
+                    }
+                    self.select("normal-filter", None, self.settings.normal_filter.key());
                 }
                 Some("display-profile") => {
                     if let Some(profile) = RecipeDisplayProfile::from_key(&v) {
@@ -1836,6 +1864,148 @@ impl Drop for RaytraceApp {
 #[cfg(test)]
 mod denoise_controls_tests {
     use super::*;
+    #[test]
+    fn normal_filter_selection_resets_only_changed_known_profile_and_retires_denoise() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        assert_eq!(app.settings.normal_filter, RecipeNormalFilter::Renormalize);
+        let widget = app.ui.output().id("normal-filter").unwrap();
+        app.runtime()
+            .scene()
+            .with_widget(widget, |widget| {
+                let select = widget.as_any().downcast_ref::<eui::Select>().unwrap();
+                assert_eq!(select.options().len(), RecipeNormalFilter::ALL.len());
+                for (option, filter) in select.options().iter().zip(RecipeNormalFilter::ALL) {
+                    assert_eq!(option.value(), filter.key());
+                    assert_eq!(option.label(), filter.label());
+                }
+            })
+            .unwrap();
+        let source = Arc::new(TraceScene::default());
+        app.base = Some(source.clone());
+        let scene = TraceScene::default();
+        let source_bytes = crate::cpu_scene::retained_scene_bytes(&scene).unwrap();
+        let source_budget = crate::cpu_budget::CpuBudget::new(source_bytes);
+        let mut phase = source_budget.reserve(source_bytes).unwrap();
+        app.source = Some(phase.own(scene, source_bytes).unwrap());
+        drop(phase);
+        let source_pixels = app.source.as_ref().unwrap().environment.pixels.as_ptr();
+        app.settings.seed = 173;
+        app.settings.sampling = cell_3d::render_recipe::RecipeSampling::Sobol4;
+        app.material_parameters = [0.17, 0.61];
+        app.material_overrides = vec![(0, 0.17, 0.61)];
+        app.display_profile = RecipeDisplayProfile::LinearClamp;
+        let tag = DenoiseTag {
+            generation: app.generation,
+            epoch: 3,
+            snapshot: 5,
+            prefilter: false,
+            options_revision: app.denoise_options_revision,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag,
+            receiver,
+            cancel: cancel.clone(),
+        });
+        let derived = Arc::new(TraceImage {
+            width: 1,
+            height: 1,
+            epoch: tag.epoch,
+            pixels: vec![[0.1, 0.2, 0.3, 1.]],
+            samples: vec![16],
+            albedo: Some(vec![[0.4; 3]]),
+            normals: Some(vec![[0., 0., 1.]]),
+            shadow_catcher: None,
+            invalid_samples: 0,
+            debug_mode: 0,
+            background_mode: 4,
+        });
+        app.denoised = Some((tag, derived.clone()));
+        app.denoise_failed = Some(tag);
+        let settings = app.settings;
+        let camera = app.camera;
+        let generation = app.generation;
+        let revision = app.denoise_options_revision;
+        let started = app.started;
+        let target = app.target_spp;
+        let knobs = app.material_parameters;
+        let patches = app.material_overrides.clone();
+        let choose = |app: &mut RaytraceApp, key: &str| {
+            app.adjust(
+                &UiAction::new(widget, UiActionKind::SelectionChanged).with_value(
+                    UiActionValue::Selection {
+                        index: 0,
+                        key: Some(UiSelectionKey::Text(key.into())),
+                    },
+                ),
+            );
+        };
+        for key in [
+            RecipeNormalFilter::Renormalize.key(),
+            "unknown-normal-filter",
+        ] {
+            choose(&mut app, key);
+            assert_eq!(app.settings, settings);
+            assert_eq!(app.denoise_options_revision, revision);
+            assert_eq!(app.started, started);
+            assert_eq!(app.denoise_failed, Some(tag));
+            assert!(!cancel.load(Ordering::Acquire));
+            assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &derived));
+        }
+        choose(&mut app, RecipeNormalFilter::UnitMeanVmfGgx.key());
+        assert_eq!(
+            app.settings,
+            TraceSettings {
+                normal_filter: RecipeNormalFilter::UnitMeanVmfGgx,
+                ..settings
+            }
+        );
+        assert_eq!(
+            app.denoise_options_revision,
+            revision + 1,
+            "exactly one reset"
+        );
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(app.denoised.is_none());
+        assert!(app.denoise_failed.is_none());
+        let changed_started = app.started;
+        for key in [
+            RecipeNormalFilter::UnitMeanVmfGgx.key(),
+            "unknown-normal-filter",
+        ] {
+            choose(&mut app, key);
+            assert_eq!(
+                app.settings.normal_filter,
+                RecipeNormalFilter::UnitMeanVmfGgx
+            );
+            assert_eq!(app.denoise_options_revision, revision + 1);
+            assert_eq!(app.started, changed_started);
+        }
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.generation, generation);
+        assert_eq!(app.target_spp, target);
+        assert_eq!(app.material_parameters, knobs);
+        assert_eq!(app.material_overrides, patches);
+        assert_eq!(app.display_profile, RecipeDisplayProfile::LinearClamp);
+        assert_eq!(
+            app.source.as_ref().unwrap().environment.pixels.as_ptr(),
+            source_pixels
+        );
+        assert_eq!(source_budget.stats().unwrap().used, source_bytes);
+        assert!(Arc::ptr_eq(app.base.as_ref().unwrap(), &source));
+        assert!(app.loading.is_none() && app.next_source.is_none());
+    }
     #[test]
     fn display_profile_selection_repaints_without_retiring_raw_or_denoise_work() {
         let mut app = RaytraceApp::with_catalog(

@@ -9,7 +9,7 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 async fn run() -> anyhow::Result<()> {
     use anyhow::{Context, bail};
-    use cell_3d::render_recipe::{RecipeDenoise, RecipeDisplayProfile};
+    use cell_3d::render_recipe::{RecipeDenoise, RecipeDisplayProfile, RecipeNormalFilter};
     use raytrace::{
         job::RenderJob,
         loader::{self, EnvironmentSource, LoadRequest, ModelSource},
@@ -34,6 +34,7 @@ async fn run() -> anyhow::Result<()> {
   --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
   --sampling counter-hash-v1|sobol4-shuffled-scrambled-v1  Progressive fixed-address profile
   --display-profile narkowicz-fit-srgb-v1|linear-clamp-srgb-v1  Output-only display curve
+  --normal-filter renormalize-v1|unit-mean-vmf-ggx-code-v1  Experimental primary generated normal-mip profile
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
@@ -57,6 +58,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                 "--tile",
                 "--seed",
                 "--sampling",
+                "--normal-filter",
                 "--display-profile",
                 "--bounces",
                 "--exposure",
@@ -116,6 +118,8 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     let display_profile =
         RecipeDisplayProfile::from_key(get("--display-profile", "narkowicz-fit-srgb-v1"))
             .context("Unknown display profile")?;
+    let normal_filter = RecipeNormalFilter::from_key(get("--normal-filter", "renormalize-v1"))
+        .context("Unknown normal filter profile")?;
     let timeout: u64 = get("--timeout", "900").parse()?;
     if !(16..=2048).contains(&size)
         || !(1..=65536).contains(&spp)
@@ -248,6 +252,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         .transpose()
         .map_err(anyhow::Error::msg)?
         .unwrap_or(raytrace::tracer::TraceSettings {
+            normal_filter,
             seed,
             sampling: options
                 .get("--sampling")

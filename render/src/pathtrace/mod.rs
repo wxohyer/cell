@@ -6,11 +6,13 @@ pub use camera::{CameraClipAdjustment, CameraSnapshot};
 pub mod denoise_oidn;
 pub mod input;
 pub mod job;
+pub mod normal_filter;
 pub mod prepare;
 pub mod tracer;
 
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/normal_filter.wgsl"),
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl")

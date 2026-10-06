@@ -1,0 +1,220 @@
+{
+  "baseline": "00cf9606ab7723b93d8cb31679b2ce21be1224fb",
+  "platform": "Apple M4 / Metal",
+  "headless_sha256": "45b5ef33085e35c11d435d432213b241686e064550ce754542d190afbd1e22fb",
+  "logs": [
+    {
+      "path": "arena-cpu-repair.txt",
+      "bytes": 10856,
+      "sha256": "744d850c6ce4bc57e6f64b9cf5874821dda972ee3414091df937ed020a781f12",
+      "tail": "_imported_node_mappings ... ok\ntest source_camera::tests::source_camera_shear_reflection_and_degenerate_pose_are_unavailable ... ok\ntest source_camera::tests::source_metadata_output_bound_covers_maximum_utf8_labels_and_camera_slots ... ok\ntest stage::tests::cancellation_after_admission_releases_all_composition_bytes ... ok\ntest stage::tests::composition_forecasts_cover_presets_and_legacy_capacity ... ok\ntest stage::tests::custom_parts_and_source_lights_survive_recomposition ... ok\ntest stage::tests::every_recipe_prepares_without_mutating_frozen_source ... ok\ntest stage::tests::omitted_hdr_and_failed_composition_keep_old_source_and_charge ... ok\n\ntest result: ok. 98 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 4.41s\n\n"
+    },
+    {
+      "path": "arena-cpu.txt",
+      "bytes": 11802,
+      "sha256": "aefd161bc399ed72433c69a563830047c9d99a56313bfa3c51820d97557a72e7",
+      "tail": "tion_keep_old_source_and_charge ... ok\n\nfailures:\n\n---- app::denoise_controls_tests::normal_filter_selection_resets_only_changed_known_profile_and_retires_denoise stdout ----\n\nthread 'app::denoise_controls_tests::normal_filter_selection_resets_only_changed_known_profile_and_retires_denoise' (494288) panicked at src/app.rs:1889:21:\nassertion `left == right` failed\n  left: \"\u9ad8\u5149\u6297\u952f\u9f7f\u00b7\u5b9e\u9a8c\"\n right: \"\u9ad8\u5149\u6297\u952f\u9f7f \u00b7 \u5b9e\u9a8c\"\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    app::denoise_controls_tests::normal_filter_selection_resets_only_changed_known_profile_and_retires_denoise\n\ntest result: FAILED. 97 passed; 1 failed; 5 ignored; 0 measured; 0 filtered out; finished in 5.07s\n\nerror: test failed, to rerun pass `--lib`\n"
+    },
+    {
+      "path": "arena-fmt.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tail": ""
+    },
+    {
+      "path": "arena-native.txt",
+      "bytes": 811,
+      "sha256": "b56803435ee752f634bbbec627bb00955ab8983097ad782a8b0d3643c25d13f7",
+      "tail": "   Running unittests src/lib.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-d6981f421b95c268)\n\nrunning 5 tests\ntest app::catcher_controls::gpu_tests::published_receiver_blocks_split_until_compatible_frame_and_replays_controller_capture ... ok\ntest app::snapshot_controls::gpu_tests::accepted_controller_capture_matches_reopened_custom_recipe_gpu ... ok\ntest denoise::tests::native_storage_growth_and_image_aliases_keep_admitted_charges ... ok\ntest loader::tests::frozen_canonical_cold_streamed_raster_upload_uses_verified_data ... ok\ntest raster::tests::native_raster_eight_stages_and_eight_rigs_share_host_device_without_surface ... ok\n\ntest result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 98 filtered out; finished in 4.72s\n\n"
+    },
+    {
+      "path": "arena-wasm.txt",
+      "bytes": 592,
+      "sha256": "83a358711358e7d67b05a6e1df9911fdd4d0ccef86c09f388797d72a978b605d",
+      "tail": "    Blocking waiting for file lock on package cache\n    Blocking waiting for file lock on package cache\n    Blocking waiting for file lock on package cache\n    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)\n    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)\n    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)\n    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 22.21s\n"
+    },
+    {
+      "path": "core-regressions.txt",
+      "bytes": 2709,
+      "sha256": "d390477afdb633a8279a69b51fb2e9fb6137a0fb5f859a0a65cdda9d5d215495",
+      "tail": "ncellation_does_not_prepare_or_modify_the_source ... ok\ntest forecast_cancellation_and_bad_references_are_errors_without_source_mutation ... ok\ntest forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants ... ok\ntest forecast_covers_capacities_and_counts_shared_geometry_and_emissive_instances ... ok\ntest forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage ... ok\ntest forecast_preserves_filtered_triangle_admission_and_checks_resource_limits ... ok\ntest invalid_identity_indices_nonfinite_geometry_and_singular_transform_are_rejected ... ok\ntest shared_instances_keep_one_triangle_and_distinct_transforms ... ok\n\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s\n\n"
+    },
+    {
+      "path": "core-wasm.txt",
+      "bytes": 906,
+      "sha256": "08a5d8e8bb062c40145500a46bee61e06eb02cee63fb842201e48491190247c7",
+      "tail": "    Blocking waiting for file lock on build directory\n    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)\n    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\nwarning: function `fitted_preview_preserves_camera_aspect_and_display_background_coverage` is never used\n    --> render/tests/material_preview_gpu.rs:1731:10\n     |\n1731 | async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage() {\n     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n     |\n     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `render` (test \"material_preview_gpu\") generated 1 warning\n    Finished `dev` profile [unoptimized] target(s) in 40.30s\n"
+    },
+    {
+      "path": "dependencies.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tail": ""
+    },
+    {
+      "path": "docs.txt",
+      "bytes": 50,
+      "sha256": "63e30a5dab3d425b46ffa7cc790d9fd8804fc3cb5d426abd1674b99efa274e15",
+      "tail": "Documentation checks passed (445 Markdown files).\n"
+    },
+    {
+      "path": "feature-off-lib.txt",
+      "bytes": 16405,
+      "sha256": "47418df844eba26003b6742bc79f2bd3e0bec7673379f443c9d19f6ed188b479",
+      "tail": "test altas::sdf::tests::sdf_ui_assets_have_visible_content ... ok\ntest altas::sdf::tests::circle_stroke_has_hollow_center ... ok\ntest altas::ui_assets::tests::cpu_atlas_builder_places_assets ... ok\ntest altas::atlas::tests::atlas_insert_and_save_png ... ok\ntest three_d::studio_environment::tests::external_environment_preserves_half_subnormal_radiance ... ok\ntest altas::sdf::tests::sdf_circle_fill_has_partial_edge_alpha ... ok\ntest three_d::studio_environment::tests::studio_convolution_preserves_constant_radiance_and_hdr_bounds ... ok\ntest three_d::studio_environment::tests::external_environment_constant_hdr_is_bounded_and_content_keyed ... ok\n\ntest result: ok. 144 passed; 0 failed; 15 ignored; 0 measured; 0 filtered out; finished in 1.64s\n\n"
+    },
+    {
+      "path": "formats.txt",
+      "bytes": 153,
+      "sha256": "14ee5770a4b4b0ec3a0aaef74d571f6af96e65afe93795c42ea416f1e2b4d798",
+      "tail": "Current Cell baseline verified: 59 format families, 69 envelope/codec header types; explicit generation, current version and automation inventory agree.\n"
+    },
+    {
+      "path": "gentle-filtered-ev-2.txt",
+      "bytes": 2136,
+      "sha256": "709b9d9aab480e45d16194618090fdd6a876faeb092fc95bcaf181c2043289e2",
+      "tail": "materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.15s\n64/64 SPP \u00b7 0.29s\nSaved /Volumes/App/Cell-RT3i-QA/gentle-filtered-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.302s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "gentle-original-ev-2.txt",
+      "bytes": 2136,
+      "sha256": "6f35838deea6eefd94053c085fb63f50a57753193123a973e49513e0599a48b3",
+      "tail": "materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.13s\n64/64 SPP \u00b7 0.35s\nSaved /Volumes/App/Cell-RT3i-QA/gentle-original-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.357s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "gentle-point-ev-2.txt",
+      "bytes": 2133,
+      "sha256": "612a0d957eb90f40244512e883ffc3fd614619934599b0a005f8d078b38c5aec",
+      "tail": " 1 materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 0/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.13s\n64/64 SPP \u00b7 0.36s\nSaved /Volumes/App/Cell-RT3i-QA/gentle-point-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.371s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "m26-default.txt",
+      "bytes": 1928,
+      "sha256": "da65eb7eeff4d67c55a135e536b06eb31cfe5a409cab085ffbd905b5d5cdc9ef",
+      "tail": "r color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.\nScene: Converted base texels: 256; full-mip admission still includes the actual HDR.\nScene: Prepared 2 triangles, 1 materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.67s\n64/64 SPP \u00b7 0.84s\nSaved /Volumes/App/Cell-RT3i-QA/m26-default.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.882s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "m26-recipe-rejected.txt",
+      "bytes": 49,
+      "sha256": "9c7a5134b1c10cac85a07562f182bcfc1f61c90fd0421f0fe272add1889545c0",
+      "tail": "Error: invalid render recipe parameter structure\n"
+    },
+    {
+      "path": "moderate-filtered-ev-2.txt",
+      "bytes": 2138,
+      "sha256": "2b0efe27b1fed6048e4a1194789595652392a09b328d8e089b6f5973ca32cbd0",
+      "tail": "terials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.14s\n64/64 SPP \u00b7 0.39s\nSaved /Volumes/App/Cell-RT3i-QA/moderate-filtered-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.402s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "moderate-original-ev-2.txt",
+      "bytes": 2138,
+      "sha256": "b6d8f8c49fc3b9d01e41107467ccbac6adb1d9c9c0a240c9f075d353cccdf9c9",
+      "tail": "terials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.15s\n64/64 SPP \u00b7 0.43s\nSaved /Volumes/App/Cell-RT3i-QA/moderate-original-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.439s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "moderate-point-ev-2.txt",
+      "bytes": 2135,
+      "sha256": "61cbc9dd842e6f45f2229c1e9fadea20e9bda5cf4f6bd5ea2206c6662678284b",
+      "tail": " materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 0/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.14s\n64/64 SPP \u00b7 0.41s\nSaved /Volumes/App/Cell-RT3i-QA/moderate-point-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.422s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "native-build-repair.txt",
+      "bytes": 138,
+      "sha256": "9a183f2bef54f6e02f1021912afb7c262ee2dfc2e8259a7450e99f60754e83a3",
+      "tail": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 33.80s\n"
+    },
+    {
+      "path": "native-build.txt",
+      "bytes": 138,
+      "sha256": "f9602d2db29977db1aa9cbfdf78d43eefd4d52aa84a35aa1b2bcc6a6abc29136",
+      "tail": "   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)\n    Finished `dev` profile [optimized] target(s) in 35.07s\n"
+    },
+    {
+      "path": "normal-helper.txt",
+      "bytes": 1042,
+      "sha256": "33a35ac1b11b3aa8fa795611bd639ef27cf0d306f25459dc623ec25c1cd47b71",
+      "tail": "cpu_unit_mean_profile_matches_f64_bounds_monotonicity_and_exact_plateaus ... normal-filter CPU: f64 max error=4.335e-8, bounded, monotone active-L/rho, exact fallbacks and flat plateau\nok\ntest production_normal_filter_wgsl_matches_independent_f64_grid_and_cpu ... normal-filter adapter: AdapterInfo { name: \"Apple M4\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }\nnormal-filter GPU: 168 cases, f64 max error=6.279e-8, CPU max error=5.960e-8; no scene or BSDF energy inference\nok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s\n\n"
+    },
+    {
+      "path": "normal-job.txt",
+      "bytes": 13438,
+      "sha256": "26805f912dcb8e63279490f255a33de2ca8474acad25817f90b2ff8acf9e7017",
+      "tail": "l, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }\nnormal-filter exact fallback: constant unit vector / quantization dead zone\nnormal-filter exact fallback: scale zero\nnormal-filter exact fallback: scale half\nnormal-filter exact fallback: scale two\nnormal-filter exact fallback: explicit nonunit authored mip has no provenance certificate\nnormal-filter exact fallback: mip disabled\nnormal-filter exact fallback: nonunit base\nnormal-filter exact fallback: normal map absent\nnormal-filter exact fallback: near-zero certified mean\nnormal-filter exact fallback: primary magnification uses level zero\nok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.11s\n\n"
+    },
+    {
+      "path": "parameters.txt",
+      "bytes": 1132,
+      "sha256": "2311a781f40957d9b759342b289f032ecebe38920354e825354ab3b10bd58045",
+      "tail": "r_recipe::parameters::tests::auxiliary_prefilter_is_explicit_and_roundtrips_without_backend_support ... ok\ntest render_recipe::parameters::tests::unknown_fields_and_invalid_parameters_are_rejected ... ok\ntest render_recipe::parameters::tests::display_profiles_are_required_versioned_output_policy ... ok\ntest render_recipe::parameters::tests::normal_filter_profiles_are_required_and_roundtrip_as_derived_trace_policy ... ok\ntest render_recipe::parameters::tests::parameters_roundtrip_preserve_exact_frame_and_explicit_nullability ... ok\ntest render_recipe::parameters::tests::versioned_sampling_roundtrips_and_rejects_missing_or_unknown_profiles ... ok\n\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 0.00s\n\n"
+    },
+    {
+      "path": "prepare-cpu.txt",
+      "bytes": 1834,
+      "sha256": "96f53ea27f63ab7fccd1b941122017e5359bb6fb7022b7be8f486f4434a459e7",
+      "tail": "bindings_reuse_one_normal_certificate_and_do_not_mark_data_maps ... ok\ntest pathtrace::prepare::lights::tests::consistent_scene_and_point_power_scaling_preserves_proposal_ratios ... ok\ntest pathtrace::prepare::textures::tests::certification_scan_is_cancellable_and_ineligibility_is_not_rejection ... ok\ntest pathtrace::prepare::lights::tests::emitter_estimate_follows_uv_alpha_and_preserves_missed_support ... ok\ntest pathtrace::prepare::lights::tests::extreme_power_and_max_count_have_finite_strictly_positive_stored_masses ... ok\ntest pathtrace::prepare::lights::gpu_tests::production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor ... ok\n\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 164 filtered out; finished in 2.08s\n\n"
+    },
+    {
+      "path": "probe-replay.txt",
+      "bytes": 2196,
+      "sha256": "da14821daa5a4eee17b53d9ecb730fc9af5c9fd9abfdb911a8ba11cdfef0eea9",
+      "tail": " original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nSnapshot written /Volumes/App/Cell-RT3i-QA/probe-replay-recipe.json\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 16 SPP\n1/16 SPP \u00b7 0.16s\n16/16 SPP \u00b7 0.23s\nSaved /Volumes/App/Cell-RT3i-QA/probe-replay.png \u00b7 min/mean SPP 16/16.00 \u00b7 0.271s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "probe.txt",
+      "bytes": 2320,
+      "sha256": "90b51900aa76abec402775b84839d5c67bf0144f53928302dcd87675f158c8cd",
+      "tail": "d0eb7d2c4676419f0031ac2b620e578c5ca51-29863-0.log\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nSnapshot written /Volumes/App/Cell-RT3i-QA/probe-recipe.json\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 16 SPP\n1/16 SPP \u00b7 2.62s\n16/16 SPP \u00b7 2.68s\nSaved /Volumes/App/Cell-RT3i-QA/probe.png \u00b7 min/mean SPP 16/16.00 \u00b7 3.431s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "root-fmt.txt",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "tail": ""
+    },
+    {
+      "path": "shader.txt",
+      "bytes": 425,
+      "sha256": "999dfbd1eaa9602ebe57324b0a4133bfd5ba374f6a90a36c5b005fe4226bf23e",
+      "tail": "   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)\n    Finished `test` profile [unoptimized] target(s) in 15.21s\n     Running tests/shader_validation.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/shader_validation-c5f3b0d3892fa92b)\n\nrunning 1 test\ntest production_shaders_pass_backend_validation ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s\n\n"
+    },
+    {
+      "path": "steep-filtered-ev-2.txt",
+      "bytes": 2135,
+      "sha256": "23f0faaf527381d5b060705147ada12b72b6bddd046e66bf4d20aaf8abd920a2",
+      "tail": " materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.17s\n64/64 SPP \u00b7 0.32s\nSaved /Volumes/App/Cell-RT3i-QA/steep-filtered-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.332s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "steep-original-ev-2.txt",
+      "bytes": 2135,
+      "sha256": "6b77f6d6358917b66b30a642645010cf2124d3183da84ef503770885dde34324",
+      "tail": " materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 1/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.19s\n64/64 SPP \u00b7 0.34s\nSaved /Volumes/App/Cell-RT3i-QA/steep-original-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.343s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "steep-point-ev-2.txt",
+      "bytes": 2132,
+      "sha256": "78a0fb43d547229806ce58afcfb82eef3407694202a9669387f863ad8747c8be",
+      "tail": ", 1 materials, 1676 GLB bytes.\nScene: Derived preview cache hit; original source remains unchanged.\nScene: \u4e34\u65f6\u821e\u53f0\uff1a\u65e0\u821e\u53f0\uff1b\u706f\u7ec4\uff1a\u65e0\u89e3\u6790\u706f\u3002\u73af\u5883\u548c\u6750\u8d28\u81ea\u53d1\u5149\u4fdd\u7559\uff1b\u539f\u59cb\u6a21\u578b\u4e0e\u8d44\u6e90\u6587\u4ef6\u672a\u6539\u53d8\u3002\nScene: \u4e34\u65f6\u73af\u5883\uff1a/Volumes/App/Cell-RT3i-QA/peaked.hdr\uff1b16\u00d78 \u7ebf\u6027 HDR/EXR\uff0c\u6e90\u6587\u4ef6\u53ea\u8bfb\u3002\nScene: Experimental normal-mip filter supports 0/1 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.\nScene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.\nApple M4 / Metal \u00b7 Imported Prefab \u00b7 64\u00d764 \u00b7 64 SPP\n1/64 SPP \u00b7 0.13s\n64/64 SPP \u00b7 0.45s\nSaved /Volumes/App/Cell-RT3i-QA/steep-point-ev-2.png \u00b7 min/mean SPP 64/64.00 \u00b7 0.461s total (CPU + GPU + readback; not GPU timestamp)\n"
+    },
+    {
+      "path": "unknown-filter.txt",
+      "bytes": 37,
+      "sha256": "74f49fa73094b74359a178978bc0931b997cf6fe2d75814af219fd7f769ddb9d",
+      "tail": "Error: Unknown normal filter profile\n"
+    }
+  ],
+  "local_npys": "/Volumes/App/Cell-RT3i-QA",
+  "native_gui": "Not driven: user was operating the prior QA window; no GUI visual acceptance for the new profile.",
+  "fixture_source_sha256": {
+    "normal-point.glb": "249ff82e385673fba436d3d87bd05e0cf5eaad0ca15c4c0974506b8daf7582ee",
+    "normal-mips.glb": "3e53750fd58386419fcfc6776f2bde578db49b8f022bbcab96707568fd972dd5",
+    "moderate-point.glb": "8985745f9cf8e0c89ceed819c74e7377908153f264c68be48baee65b3dae6605",
+    "gentle-point.glb": "d0e7c8e1836e64490d936f2461d3486235e7360c2797fa8c77cd837417d08fab",
+    "moderate-mips.glb": "fe6bffa69ebd92095f22c9986417f7456d2dfc2c5d699d26bf1dbbeffd834ecb",
+    "gentle-mips.glb": "e1f7a58bb0308de183f3cc70a8ec633acb9dd1365464c2a304b4c544906cb35e"
+  },
+  "hdr_sha256": "33027a0f1a99e479b56dc75fe01bdc8ade52b6586b2ebcd6ffb97f1c7b3a478a",
+  "renderer_source_sha256": {
+    "trace.wgsl": "8733abe4a3c7e94453334a0e736dc14425444c4f8f9e06a7fc219c711ceee96d",
+    "normal_filter.wgsl": "a55e1b118a0c8abeace223abfd318cc3af9665eb2a64ccb6492c55125d9dfcd5"
+  }
+}

@@ -21,6 +21,11 @@ NPY捕获包含`<u4`实际样本图、冻结配方、逐文件SHA及最后发布
 未完成目录不表示有效捕获，诊断图明确标为非辐射数据。详见
 [显示与对照证据](../../docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md)。
 
+输出页“光追法线高光滤波”提供原有／实验两档，默认原有；CLI为`--normal-filter`。
+实验只覆盖合格生成mip的primary缩小采样，界面显示潜在绑定数量，其它回退。
+它改变有效积分粗糙度，切换重置Raw；作者材质粗糙度不改。量化、数据资格与明显退化见
+[法线滤波证据](../../docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md)，不能把开启视作普遍改善。
+
 - [设计](design.md) · [上游源码参考](source-analysis.md)
 - [工作台交互原型](../../design/products/raytrace-workbench/README.md) · [升级实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
 - [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)

@@ -1,0 +1,9 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)
+    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+    Finished `dev` profile [optimized] target(s) in 22.21s

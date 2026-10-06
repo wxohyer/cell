@@ -19,6 +19,7 @@ use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
+    pub normal_filter: cell_3d::render_recipe::RecipeNormalFilter,
     pub sampling: cell_3d::render_recipe::RecipeSampling,
     pub shadow_catcher: Option<cell_3d::render_recipe::ShadowCatcher>,
     pub grounded_background: Option<cell_3d::render_recipe::GroundedBackground>,
@@ -37,6 +38,7 @@ pub struct TraceSettings {
 impl Default for TraceSettings {
     fn default() -> Self {
         Self {
+            normal_filter: cell_3d::render_recipe::RecipeNormalFilter::default(),
             sampling: cell_3d::render_recipe::RecipeSampling::CounterHash,
             seed: 1,
             shadow_catcher: None,
@@ -1588,7 +1590,10 @@ impl PathTracer {
                     cell_3d::render_recipe::RecipeSampling::CounterHash => 0,
                     cell_3d::render_recipe::RecipeSampling::Sobol4 => 1,
                 },
-                0,
+                match settings.normal_filter {
+                    cell_3d::render_recipe::RecipeNormalFilter::Renormalize => 0,
+                    cell_3d::render_recipe::RecipeNormalFilter::UnitMeanVmfGgx => 1,
+                },
                 0,
                 0,
             ],

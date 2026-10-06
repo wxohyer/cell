@@ -7,6 +7,17 @@ fn main() -> anyhow::Result<()> {
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
+const MAX_REPORT_ARGS: usize = 128;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_REPORT_ARG_BYTES: usize = 64 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_REPORT_PATH_BYTES: usize = 8192;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_REPORT_BYTES: usize = raytrace::snapshot::MAX_SNAPSHOT_BYTES + 64 * 1024 + 64 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const REPORT_CPU_PHASE_BYTES: usize = 16 * 1024 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
 async fn run() -> anyhow::Result<()> {
     use anyhow::{Context, bail};
     use cell_3d::render_recipe::{
@@ -24,7 +35,14 @@ async fn run() -> anyhow::Result<()> {
         sync::Arc,
         time::{Duration, Instant},
     };
+    let performance_started = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|argument| argument == "--performance-report")
+    {
+        validate_performance_argv(&args)?;
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
             "raytrace headless\n  --scene cornell|materials  --glb FILE  --source-scene INDEX  --camera NODE_INDEX  --hdr HDR_OR_EXR\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
@@ -42,7 +60,8 @@ async fn run() -> anyhow::Result<()> {
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
-With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and --write-recipe may also be supplied."
+  --performance-report NEW_JSON  Optional wall-clock stage report; refuses overwrite; not GPU timestamps
+With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --write-recipe and --performance-report may also be supplied."
         );
         return Ok(());
     }
@@ -78,6 +97,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                 "--capture-filtered-npy",
                 "--recipe",
                 "--write-recipe",
+                "--performance-report",
                 "--grounded",
                 "--shadow-catcher",
             ]
@@ -98,11 +118,16 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                 "--timeout",
                 "--capture-npy",
                 "--capture-filtered-npy",
+                "--performance-report",
             ]
             .contains(key)
         })
     {
         bail!("A snapshot replay cannot mix current rendering flags with frozen parameters");
+    }
+    let performance_path = options.get("--performance-report").map(PathBuf::from);
+    if let Some(path) = &performance_path {
+        ensure_new_performance_report(path)?;
     }
     let recipe_path = options.get("--recipe").map(PathBuf::from);
     let recipe = recipe_path
@@ -160,6 +185,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         light_key
     })
     .context("Invalid lighting")?;
+    let load_started = Instant::now();
     let loaded = if let (Some(recipe), Some(path)) = (&recipe, &recipe_path) {
         recipe
             .load(
@@ -197,6 +223,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         )
         .map_err(anyhow::Error::msg)?
     };
+    let load_wall_seconds = load_started.elapsed().as_secs_f64();
     let prepared = &loaded.prepared;
     for diagnostic in prepared.diagnostics() {
         eprintln!("Scene: {diagnostic}");
@@ -352,9 +379,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     let patches = patch_phase
         .own(patches, patch_bytes)
         .map_err(anyhow::Error::msg)?;
+    let snapshot_started = Instant::now();
     let output_snapshot = if options.contains_key("--write-recipe")
         || options.contains_key("--capture-npy")
         || options.contains_key("--capture-filtered-npy")
+        || performance_path.is_some()
     {
         let capture = SnapshotCapture::new(raytrace::cpu_budget::host_cpu_budget(), || {
             let model =
@@ -461,8 +490,15 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     } else {
         None
     };
+    let snapshot_wall_seconds = output_snapshot
+        .as_ref()
+        .map(|_| snapshot_started.elapsed().as_secs_f64());
+    // An Arc alias does not duplicate geometry. Defer report-only statistics and
+    // their temporary allocation until the separately admitted reporting phase.
+    let performance_prepared = performance_path.as_ref().map(|_| Arc::clone(prepared));
     let scene = loaded.scene;
     let prepared = loaded.prepared;
+    let device_setup_started = Instant::now();
     let instance = Arc::new(wgpu::Instance::new(
         wgpu::InstanceDescriptor::new_without_display_handle(),
     ));
@@ -490,9 +526,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         })
         .await?;
     let domain = DeviceResources::new(instance, device, queue, Default::default());
+    let device_setup_wall_seconds = device_setup_started.elapsed().as_secs_f64();
     let scope = domain
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
+    let job_new_started = Instant::now();
     let mut job = RenderJob::new_with_priority(
         domain.clone(),
         prepared,
@@ -503,9 +541,12 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         render::core::gpu_work::GpuWorkPriority::Background,
     )
     .map_err(anyhow::Error::msg)?;
+    let job_new_wall_seconds = job_new_started.elapsed().as_secs_f64();
+    let pipeline_validation_started = Instant::now();
     if let Some(error) = scope.pop().await {
         bail!("GPU pipeline validation: {error}");
     }
+    let pipeline_validation_wall_seconds = pipeline_validation_started.elapsed().as_secs_f64();
     let scope = domain
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -521,6 +562,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         info.name, info.backend, scene.name, job.width, job.height, spp
     );
     let mut last_spp = 0;
+    let sampling_started = Instant::now();
     while !job.is_complete() {
         if started.elapsed() > Duration::from_secs(timeout) {
             job.cancel();
@@ -540,40 +582,54 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+    // is_complete requires a completed image at target SPP. advance() interleaves
+    // sampling, submission retirement and readback; these cannot be timed apart
+    // here without changing the existing pump or adding lower-level timestamps.
+    let sampling_and_final_readback_wall_seconds = sampling_started.elapsed().as_secs_f64();
+    let completion_validation_started = Instant::now();
     if let Some(error) = scope.pop().await {
         bail!("GPU validation: {error}");
     }
+    let completion_validation_wall_seconds = completion_validation_started.elapsed().as_secs_f64();
     let image = job.image.as_ref().context("missing completed output")?;
+    let mut raw_capture_wall_seconds = None;
     if let Some(directory) = options.get("--capture-npy") {
+        let capture_started = Instant::now();
         raytrace::capture::capture_snapshot_with_metadata(
             PathBuf::from(directory).as_path(),
             image,
             output_snapshot.as_deref().expect("capture context"),
             raytrace::capture::CaptureKind::Raw,
         )?;
+        raw_capture_wall_seconds = Some(capture_started.elapsed().as_secs_f64());
     }
+    let mut oidn_wall_seconds = None;
     let denoised = if denoise_mode != RecipeDenoise::Off {
-        Some(
-            raytrace::denoise::denoise_with_options(
-                image,
-                &std::sync::atomic::AtomicBool::new(false),
-                render::pathtrace::denoise_oidn::OidnOptions {
-                    prefilter_auxiliary: denoise_mode == RecipeDenoise::OidnPrefiltered,
-                },
-            )
-            .map_err(anyhow::Error::msg)?,
+        let oidn_started = Instant::now();
+        let filtered = raytrace::denoise::denoise_with_options(
+            image,
+            &std::sync::atomic::AtomicBool::new(false),
+            render::pathtrace::denoise_oidn::OidnOptions {
+                prefilter_auxiliary: denoise_mode == RecipeDenoise::OidnPrefiltered,
+            },
         )
+        .map_err(anyhow::Error::msg)?;
+        oidn_wall_seconds = Some(oidn_started.elapsed().as_secs_f64());
+        Some(filtered)
     } else {
         None
     };
     let image = denoised.as_ref().unwrap_or(image);
+    let mut filtered_capture_wall_seconds = None;
     if let Some(directory) = options.get("--capture-filtered-npy") {
+        let capture_started = Instant::now();
         raytrace::capture::capture_snapshot_with_metadata(
             PathBuf::from(directory).as_path(),
             image,
             output_snapshot.as_deref().expect("capture context"),
             raytrace::capture::CaptureKind::Oidn,
         )?;
+        filtered_capture_wall_seconds = Some(capture_started.elapsed().as_secs_f64());
     }
     anyhow::ensure!(
         image.invalid_samples == 0,
@@ -591,8 +647,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
+    let display_transform_started = Instant::now();
     let rgba = raytrace::cpu_image::tone_mapped_profile(image, exposure, display_profile)
         .map_err(anyhow::Error::msg)?;
+    let display_transform_wall_seconds = display_transform_started.elapsed().as_secs_f64();
+    let png_started = Instant::now();
     snapshot::write_artifact_new(&out, |file| {
         image::ImageEncoder::write_image(
             image::codecs::png::PngEncoder::new(file),
@@ -604,6 +663,8 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         .map_err(|e| e.to_string())
     })
     .map_err(anyhow::Error::msg)?;
+    let png_wall_seconds = png_started.elapsed().as_secs_f64();
+    let run_to_png_wall_seconds = performance_started.elapsed().as_secs_f64();
     println!(
         "Saved {} · min/mean SPP {}/{:.2} · {:.3}s total (CPU + GPU + readback; not GPU timestamp)",
         out.display(),
@@ -611,5 +672,323 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         image.mean_spp(),
         started.elapsed().as_secs_f64()
     );
+    if let Some(path) = &performance_path {
+        // Frozen parameters already obey the strict snapshot metadata bounds,
+        // and argv is limited to 128 strings / 64 KiB. This conservative fixed
+        // allowance covers report statistics, JSON tree/string copies and stream
+        // serialization. RenderJobSnapshot::encode has its own separate budget
+        // and owned byte buffer; neither it nor the host's total limit is raised.
+        // Admission begins after run_to_png_wall_seconds was captured above.
+        let _report_phase = raytrace::cpu_budget::host_cpu_budget()
+            .reserve(REPORT_CPU_PHASE_BYTES)
+            .map_err(anyhow::Error::msg)?;
+        let frozen = output_snapshot
+            .as_deref()
+            .expect("performance capture context");
+        let encoded = frozen
+            .encode(raytrace::cpu_budget::host_cpu_budget())
+            .map_err(anyhow::Error::msg)?;
+        let frozen_recipe_sha256 = db::BlobId::for_bytes(&encoded).hex();
+        let shaders = render::pathtrace::shader_sources();
+        let prepared = performance_prepared
+            .as_ref()
+            .expect("performance geometry context");
+        let performance_geometry = serde_json::json!({
+            "triangles": prepared.triangle_count(),
+            "instances": prepared.instance_count(),
+            "referenced_blas": prepared.blas_count(),
+            "retained_cpu_layout_bytes": prepared.retained_cpu_bytes().map_err(anyhow::Error::msg)?,
+        });
+        let accounted_wall_seconds = load_wall_seconds
+            + snapshot_wall_seconds.unwrap_or(0.)
+            + device_setup_wall_seconds
+            + job_new_wall_seconds
+            + pipeline_validation_wall_seconds
+            + sampling_and_final_readback_wall_seconds
+            + completion_validation_wall_seconds
+            + raw_capture_wall_seconds.unwrap_or(0.)
+            + oidn_wall_seconds.unwrap_or(0.)
+            + filtered_capture_wall_seconds.unwrap_or(0.)
+            + display_transform_wall_seconds
+            + png_wall_seconds;
+        let report = serde_json::json!({
+            "schema_id": "cell.raytrace_headless_performance",
+            "schema_version": 1,
+            "profile": "wall-clock-stages-v1",
+            "complete": true,
+            "report_limits": {
+                "argv_count": MAX_REPORT_ARGS, "argv_utf8_bytes": MAX_REPORT_ARG_BYTES,
+                "output_bytes": MAX_REPORT_BYTES, "cpu_phase_bytes": REPORT_CPU_PHASE_BYTES,
+            },
+            "argv": args,
+            "identity": {
+                "executable_path": std::env::current_exe().ok().map(|value| value.to_string_lossy().into_owned()),
+                "renderer_profile": snapshot::RENDERER_PROFILE,
+                "prepared_input_profile": raytrace::prepare::PREPARED_INPUT_PROFILE,
+                "trace_shader_sha256": db::BlobId::for_bytes(shaders[0].1.as_bytes()).hex(),
+                "resolve_shader_sha256": db::BlobId::for_bytes(shaders[1].1.as_bytes()).hex(),
+                "frozen_recipe_sha256": frozen_recipe_sha256,
+                "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+                "base_prepared_input_sha256": frozen.base_prepared_input_sha256,
+                "input_recipe_path": recipe_path,
+            },
+            "frozen_parameters": frozen.parameters,
+            "adapter": {
+                "name": info.name, "vendor": info.vendor, "device": info.device,
+                "backend": format!("{:?}", info.backend),
+                "device_type": format!("{:?}", info.device_type),
+                "driver": info.driver, "driver_info": info.driver_info,
+            },
+            "geometry": performance_geometry,
+            "actual_output": {
+                "width": image.width, "height": image.height,
+                "target_spp": spp, "min_spp": image.min_spp(), "mean_spp": image.mean_spp(),
+                "max_spp": image.samples.iter().copied().max().unwrap_or(0),
+                "invalid_samples": image.invalid_samples, "png": out,
+            },
+            "wall_seconds": {
+                "source_load_and_prepare": load_wall_seconds,
+                "snapshot_freeze_and_optional_recipe_write": snapshot_wall_seconds,
+                "adapter_device_setup": device_setup_wall_seconds,
+                "render_job_new_host_call": job_new_wall_seconds,
+                "pipeline_validation_wait": pipeline_validation_wall_seconds,
+                "sampling_to_target_and_final_readback": sampling_and_final_readback_wall_seconds,
+                "completion_validation_wait": completion_validation_wall_seconds,
+                "raw_npy_capture": raw_capture_wall_seconds,
+                "oidn": oidn_wall_seconds,
+                "filtered_npy_capture": filtered_capture_wall_seconds,
+                "display_transform_and_rgba8": display_transform_wall_seconds,
+                "png_encode_and_publish": png_wall_seconds,
+                "run_entry_to_png_publication": run_to_png_wall_seconds,
+                "other_setup_and_bookkeeping": (run_to_png_wall_seconds - accounted_wall_seconds).max(0.),
+                "final_readback_separate": null,
+            },
+            "stage_scope": {
+                "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time",
+                "render_job_new_host_call": "Whole RenderJob::new_with_priority call: GPU allocation, pipeline construction and queued buffer uploads; not GPU-completed upload time",
+                "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
+                "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
+                "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
+            },
+            "limitations": [
+                "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
+                "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
+                "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
+                "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+                "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
+                "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file",
+            ],
+        });
+        write_performance_report_new(path, &report)?;
+        println!("Performance report written {}", path.display());
+    }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn validate_performance_argv(args: &[String]) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    ensure!(
+        args.len() <= MAX_REPORT_ARGS,
+        "Performance report argv exceeds {MAX_REPORT_ARGS} arguments"
+    );
+    let bytes = args
+        .iter()
+        .try_fold(0usize, |total, argument| total.checked_add(argument.len()))
+        .context("Performance report argv byte count overflow")?;
+    ensure!(
+        bytes <= MAX_REPORT_ARG_BYTES,
+        "Performance report argv exceeds {MAX_REPORT_ARG_BYTES} UTF-8 bytes"
+    );
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_new_performance_report(path: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::{Context, bail};
+    // Snapshot's locator helper is private; mirror the existing
+    // write_artifact_new MAX_LOCATOR bound without adding a public API.
+    if path.as_os_str().as_encoded_bytes().len() > MAX_REPORT_PATH_BYTES {
+        bail!("Performance report path exceeds {MAX_REPORT_PATH_BYTES} bytes");
+    }
+    if path.file_name().is_none() {
+        bail!("--performance-report requires a new file path");
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => bail!(
+            "Performance report destination already exists: {}",
+            path.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "Cannot inspect performance report destination {}",
+                path.display()
+            )
+        }),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct BoundedReportWriter<W> {
+    inner: W,
+    written: usize,
+    limit: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<W: std::io::Write> std::io::Write for BoundedReportWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.limit.saturating_sub(self.written) {
+            return Err(std::io::Error::other(
+                "Performance report exceeds output byte budget",
+            ));
+        }
+        let count = self.inner.write(bytes)?;
+        self.written += count;
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_performance_report_new(
+    path: &std::path::Path,
+    report: &serde_json::Value,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use std::io::Write;
+    ensure_new_performance_report(path)?;
+    if let Some(parent) = path.parent().filter(|value| !value.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "Cannot create performance report directory {}",
+                parent.display()
+            )
+        })?;
+    }
+    raytrace::snapshot::write_artifact_new(path, |file| {
+        let mut writer = BoundedReportWriter {
+            inner: file,
+            written: 0,
+            limit: MAX_REPORT_BYTES,
+        };
+        serde_json::to_writer_pretty(&mut writer, report).map_err(|error| error.to_string())?;
+        writer.write_all(b"\n").map_err(|error| error.to_string())
+    })
+    .map_err(anyhow::Error::msg)
+    .with_context(|| format!("Cannot publish performance report {}", path.display()))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod performance_report_tests {
+    use super::*;
+    use std::{
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    struct TemporaryDirectory(PathBuf);
+    impl TemporaryDirectory {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "cell-headless-performance-test-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TemporaryDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn performance_report_is_valid_json_and_existing_output_is_never_overwritten() {
+        let directory = TemporaryDirectory::new();
+        let path = directory.0.join("report.json");
+        ensure_new_performance_report(&path).unwrap();
+        let report = serde_json::json!({
+            "profile": "wall-clock-stages-v1",
+            "wall_seconds": { "oidn": null, "source_load_and_prepare": 0.25 },
+        });
+        write_performance_report_new(&path, &report).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            report
+        );
+        assert!(ensure_new_performance_report(&path).is_err());
+        assert!(
+            write_performance_report_new(&path, &serde_json::json!({"different": true})).is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn invalid_report_destinations_return_errors_without_a_success_artifact() {
+        let directory = TemporaryDirectory::new();
+        assert!(ensure_new_performance_report(&directory.0).is_err());
+        assert!(ensure_new_performance_report(std::path::Path::new("")).is_err());
+        let parent_file = directory.0.join("not-a-directory");
+        std::fs::write(&parent_file, b"preserve").unwrap();
+        let report_path = parent_file.join("report.json");
+        assert!(write_performance_report_new(&report_path, &serde_json::json!({})).is_err());
+        assert_eq!(std::fs::read(&parent_file).unwrap(), b"preserve");
+        assert!(!report_path.exists());
+    }
+
+    #[test]
+    fn performance_argv_limits_count_and_total_utf8_bytes_before_rendering() {
+        assert!(validate_performance_argv(&vec![String::new(); MAX_REPORT_ARGS]).is_ok());
+        assert!(validate_performance_argv(&vec![String::new(); MAX_REPORT_ARGS + 1]).is_err());
+        assert!(validate_performance_argv(&["x".repeat(MAX_REPORT_ARG_BYTES)]).is_ok());
+        assert!(
+            validate_performance_argv(&["x".repeat(MAX_REPORT_ARG_BYTES), "y".into()]).is_err()
+        );
+        assert!(validate_performance_argv(&["界".repeat(MAX_REPORT_ARG_BYTES / 3 + 1)]).is_err());
+        assert!(
+            ensure_new_performance_report(std::path::Path::new(
+                &"x".repeat(MAX_REPORT_PATH_BYTES + 1)
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn bounded_report_writer_rejects_surplus_and_does_not_publish_partial_json() {
+        use std::io::Write;
+        let mut writer = BoundedReportWriter {
+            inner: Vec::new(),
+            written: 0,
+            limit: 3,
+        };
+        writer.write_all(b"abc").unwrap();
+        assert!(writer.write_all(b"d").is_err());
+        assert_eq!(writer.written, 3);
+        assert_eq!(writer.inner, b"abc");
+
+        let directory = TemporaryDirectory::new();
+        let path = directory.0.join("too-large.json");
+        let report = serde_json::json!({"oversize": "x".repeat(MAX_REPORT_BYTES)});
+        let error = write_performance_report_new(&path, &report).unwrap_err();
+        assert!(format!("{error:#}").contains("output byte budget"));
+        assert!(
+            !path.exists(),
+            "failed encoding must not publish the destination"
+        );
+        assert_eq!(
+            std::fs::read_dir(&directory.0).unwrap().count(),
+            0,
+            "atomic publication must clean its rejected staging file"
+        );
+    }
 }

@@ -1,0 +1,87 @@
+{
+  "base_prepared_input_sha256": "3659cb07baf9254288e1c32edccf47a9316be188cc8eda2fa29e0e47614c2140",
+  "camera_selection": {
+    "kind": "fit"
+  },
+  "environment": {
+    "kind": "original"
+  },
+  "format_generation": "cell-baseline-1",
+  "model": {
+    "fixture": "cornell-v1",
+    "kind": "builtin"
+  },
+  "parameters": {
+    "camera": {
+      "aspect_ratio": null,
+      "far": null,
+      "fov_y_degrees": 40.0,
+      "near": 0.0,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "3ff0000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        0.0,
+        0.0,
+        3.4000000953674316
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "source"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 16,
+      "size": [
+        256,
+        256
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 6,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 6,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 81,
+      "shadow_catcher": null
+    }
+  },
+  "renderer": {
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1",
+    "profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "c42ef50ee5cc4fc1873adb9fbc4e94313e4c77d8955ba8c9de40a11acaac6827"
+  },
+  "schema_id": "cell.render_job_snapshot",
+  "schema_version": 1
+}

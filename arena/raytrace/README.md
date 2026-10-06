@@ -115,6 +115,12 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
 `--capture-npy`导出降噪前HDR，`--capture-filtered-npy`导出实际降噪后HDR；两者guides仍为原始样本均值。
 输出PNG为显示映射后的sRGB，`TraceImage.pixels`保留线性HDR及独立coverage。
 
+`--performance-report /Volumes/App/codex/Cell-raytrace/report.json` 可选输出有界 Host 墙钟分段，
+记录实际配方、shader摘要、设备与结果，拒绝覆盖已有文件。它可随严格配方回放使用；
+加载段包含导入／准备，采样段包含 Host pump 与最终读回，不能当纯 BVH／GPU timestamp。
+新报告不改变 Raw／PNG／配方结果；口径、33 次真实重复及限制见
+[RT4a 基线](../../docs/development/evidence/pathtrace-rt4a-2026-10-07/README.md)。
+
 ## 核心能力与资源适配
 
 导入同时保留不可变规范资源、Model owner、一次生成的 ModelProjection 和已验证的

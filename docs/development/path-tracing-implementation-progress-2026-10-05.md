@@ -13,7 +13,7 @@
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
 | RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
-| RT4 性能 | 开始分段基线与有界优化审计；当前仍中位数BVH2/Compact4 | SAH、布局、8槽、refit及性能矩阵尚未完成 |
+| RT4 性能 | M33有界性能报告、三场景33次Metal基线；当前仍中位数BVH2/Compact4 | SAH、布局、8槽、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
 | RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
 
 ## RT0／RT1 已完成的实现
@@ -682,3 +682,15 @@ aux约-15.0%／+17.8%，不能宣称运动改善。Host UI preparation重试缺�
 [证据](evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)：Host37 CPU、显式真实GPU1、
 wasm编译通过，同一输入的修复后GPU像素从blue恢复red并返回idle。当前Native故障频率、
 浏览器运行与物理device loss未验；不能将该交错作为M26截图停滞已确认根因。RT4分段基线开始。
+
+## RT4a 第三十三段：有界 Host 性能报告与三场景基线
+
+基线`ec5fc02b`。CLI可选性能报告在原流程计时，报告额外16 MiB阶段、384 KiB输出、argv／路径
+有界且拒绝覆盖；冻结身份／实际结果，不改变采样／读回。加载含导入／BVH／纹理等，采样含
+Host pump／GPU／读回，未拆纯BVH、上传完成或GPU timestamp。
+
+[证据](evidence/pathtrace-rt4a-2026-10-07/README.md)：CPU4、Native构建、wasm通过；真实Metal
+33次，Cornell旧／新关闭／新开启报告的PNG／NPY／配方逐字节一致，三个场景各10次输出稳定。
+Cornell／Rover／100共享实例的严格回放采样墙钟p50约1.629／0.955／0.342秒（256²16SPP）。
+来源首次转换与cache-hit分列，未宣称OS／GPU冷启动；没有性能优化或GUI p95验收。
+RT4继续GPU遍历正确性与有界SAH，RT3其余及RT5–RT9尚未完成。

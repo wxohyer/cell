@@ -716,7 +716,9 @@ mod tests {
 
     #[test]
     fn system_menu_replaces_the_three_layout_control_rows() {
-        let demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        let mut demo = WorkbenchDemo::new_with_size(INITIAL_SIZE);
+        demo.platform = PlatformCapabilities::for_platform(eui_winit::PlatformKind::MacOs);
+        demo.configure_platform_commands();
         let groups = demo.native_menu_groups();
         assert_eq!(
             groups
@@ -727,6 +729,47 @@ mod tests {
         );
         assert!(!WORKBENCH_XML.contains("wb-layout-toolbar"));
         assert!(!WORKBENCH_XML.contains("wb-toolbar-button"));
+
+        // Linux exposes the same commands through Quick Access, not a global menu.
+        let menu_commands = groups
+            .iter()
+            .flat_map(|group| {
+                group.items.iter().map(move |item| {
+                    (
+                        format!("command:{}", item.command),
+                        item.title.clone(),
+                        Some(group.title.clone()),
+                        false,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        demo.platform = PlatformCapabilities::for_platform(eui_winit::PlatformKind::Linux);
+        demo.configure_platform_commands();
+        assert!(demo.native_menu_groups().is_empty());
+        let quick_access_commands = demo
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(demo.ids.workspace_search, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<AutoComplete>()
+                    .unwrap()
+                    .options()
+                    .iter()
+                    .map(|option| {
+                        (
+                            option.value().to_owned(),
+                            option.label().to_owned(),
+                            option.secondary().map(str::to_owned),
+                            option.is_disabled(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(quick_access_commands, menu_commands);
     }
 
     #[test]

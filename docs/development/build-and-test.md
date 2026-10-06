@@ -26,6 +26,7 @@ CI 也需要执行或等效落实上述准备，不能把“配置了格式/测�
 
 ```bash
 python3 scripts/check_docs.py
+python3 -m unittest discover -s scripts -p 'test_*.py' -v
 python3 scripts/workspace_dependencies.py --check
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
@@ -104,6 +105,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 | Windows | DB / Storage / Project 测试和统一编辑器库测试 |
 | Chrome | Storage、Project、Scene Editor、3D、3D Tools、Blueprint、Render、Gaussian 的全部 43 个已声明浏览器 integration targets；另跑 Project 内存作者变体和 pathtrace shader 变体 |
 | wasm32 编译 | Storage / Project / App、Input 两种 feature、Animation、Render pathtrace |
+| Python 工具 | Linux / macOS / Windows 运行 scripts 下全部 unittest；macOS 包发布测试在 macOS 实际执行，其它平台保留明确的平台跳过 |
 | 依赖 | 锁文件安全公告检查 |
 
 Chrome 使用匹配的 driver 和显式 binary。GPU 目标在 CI 中指定 SwiftShader 软件适配器，

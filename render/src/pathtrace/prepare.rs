@@ -8,6 +8,8 @@ pub const PREPARED_INPUT_PROFILE: &str =
     "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod bvh_gpu_tests;
 mod lights;
 mod memory;
 mod textures;

@@ -694,3 +694,11 @@ Host pump／GPU／读回，未拆纯BVH、上传完成或GPU timestamp。
 Cornell／Rover／100共享实例的严格回放采样墙钟p50约1.629／0.955／0.342秒（256²16SPP）。
 来源首次转换与cache-hit分列，未宣称OS／GPU冷启动；没有性能优化或GUI p95验收。
 RT4继续GPU遍历正确性与有界SAH，RT3其余及RT5–RT9尚未完成。
+
+## RT4b 第三十四段：GPU遍历对照与SAH实施前审计
+
+基线`7ad5cb22`。[真实Metal2项](evidence/pathtrace-rt4b-2026-10-07/README.md)通过，
+2598射线比较生产closest／BLAS／shadow与同Prepared布局全扫描，含共享实例、负scale、薄面、
+Mask／Blend与距离平局；另4个f64简单参考用例。仍共用primitive solver，不能外推全watertight。
+独立审计确认median精确预算不能沿用SAH、empty union需中性、重排会改变Alpha噪声与emitter CDF；
+生产算法未改。后续先处理来源随机身份，再测有界SAH；RT3及RT5–RT9继续。

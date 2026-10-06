@@ -30,6 +30,11 @@ cargo check --locked -p render --no-default-features
 cargo check --locked -p render --features pathtrace --target wasm32-unknown-unknown --lib
 ```
 
+新增显式 GPU 遍历门禁：`cargo test --locked -p render --features pathtrace --lib`
+`pathtrace::prepare::bvh_gpu_tests -- --ignored --nocapture --test-threads=1`。它对照生产
+closest／BLAS／shadow与同Prepared布局全primitive扫描；平局验证合法集合，另有4个简单f64用例。
+范围、2598射线与实际Metal结果见[RT4b](../../docs/development/evidence/pathtrace-rt4b-2026-10-07/README.md)。
+
 真实 GPU、GUI、浏览器、性能和场景接入分别验收。后续任务与所有权见
 [实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)。
 

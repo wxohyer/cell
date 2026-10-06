@@ -1111,6 +1111,14 @@ fn independent_receiver_preserves_beauty_and_guides_with_blend_and_both_projecti
 }
 
 fn resolve_pixels(job: &mut RenderJob, edge: u32) -> Vec<[u8; 4]> {
+    resolve_profile_pixels(job, edge, 0., Default::default())
+}
+fn resolve_profile_pixels(
+    job: &mut RenderJob,
+    edge: u32,
+    ev: f32,
+    profile: cell_3d::render_recipe::RecipeDisplayProfile,
+) -> Vec<[u8; 4]> {
     let domain = job.domain.clone();
     let texture = domain.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("receiver resolve acceptance"),
@@ -1137,14 +1145,15 @@ fn resolve_pixels(job: &mut RenderJob, edge: u32) -> Vec<[u8; 4]> {
     let mut pins = domain.new_frame().unwrap();
     let mut budget = FrameResourceBudget::default();
     job.tracer
-        .encode_resolve(
+        .encode_resolve_profile(
             &mut encoder,
             &mut pins,
             &mut budget,
             &texture.create_view(&Default::default()),
             wgpu::TextureFormat::Rgba8Unorm,
             (edge, edge),
-            0.,
+            ev,
+            profile,
         )
         .unwrap();
     encoder.copy_texture_to_buffer(
@@ -1514,5 +1523,79 @@ fn float_guides_zero_background_and_invalid_beauty_then_reset_without_residue() 
             .all(|v| *v == [0.; 3]),
         "invalid radiance cannot leave partial guides"
     );
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn display_profiles_resolve_published_hdr_without_reset_and_match_cpu_composition() {
+    use cell_3d::render_recipe::{RecipeDisplayProfile, ShadowCatcher};
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut job = job(domain, 2);
+    let camera = job.camera;
+    for background_mode in [0, 1, 2, 3, 4] {
+        let settings = pathtrace::tracer::TraceSettings {
+            background_mode,
+            shadow_catcher: (background_mode != 0).then_some(ShadowCatcher {
+                ground_height: -1.5,
+            }),
+            ..Default::default()
+        };
+        job.set_view(camera, settings, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let mut image = (**job.image.as_ref().unwrap()).clone();
+        image.albedo = None;
+        image.normals = None;
+        image.pixels.fill([0.2, 0.01, 0.05, 0.25]);
+        image.shadow_catcher = (background_mode != 0).then(|| vec![[2., 1., 0.75]; 1024]);
+        // Valid finite HDR is allowed to overflow after conditionalization/EV;
+        // the output curve must saturate, rather than inf/inf -> black.
+        for i in 0..32 {
+            image.pixels[i] = [f32::MAX, 1e20, 1e18, 0.25];
+        }
+        image.samples.fill(1); // Keep the finite mean representable in the synthetic presentation sum.
+        let raw = image.pixels.clone();
+        let samples = image.samples.clone();
+        job.tracer
+            .queue_denoised_image(Arc::new(image.clone()))
+            .unwrap();
+        until(&mut job, &admission, |j| !j.tracer.has_pending_denoise());
+        for &profile in RecipeDisplayProfile::ALL {
+            for ev in [-20., 0., 20.] {
+                let cpu = image
+                    .tone_mapped_rgba8_profile_admitted(ev, profile, |_| Ok(()))
+                    .unwrap()
+                    .0;
+                let gpu = resolve_profile_pixels(&mut job, 32, ev, profile);
+                for (i, pixel) in gpu.iter().enumerate() {
+                    let alpha = cpu[i * 4 + 3] as f32 / 255.;
+                    for c in 0..3 {
+                        let v = cpu[i * 4 + c] as f32 / 255.;
+                        let linear = if v <= 0.04045 {
+                            v / 12.92
+                        } else {
+                            ((v + 0.055) / 1.055).powf(2.4)
+                        };
+                        let expected = linear * if background_mode == 4 { alpha } else { 1. };
+                        assert!(
+                            (pixel[c] as f32 / 255. - expected).abs() < 0.009,
+                            "bg{background_mode}/{profile:?}/ev{ev}/pixel{i} {pixel:?} != {expected}"
+                        );
+                    }
+                    assert_eq!(pixel[3], cpu[i * 4 + 3]);
+                }
+                assert!(job.is_complete());
+                assert!(!job.tracer.has_pending_denoise());
+                assert_eq!(image.pixels, raw);
+                assert_eq!(image.samples, samples);
+                assert_eq!(job.settings, settings);
+            }
+        }
+    }
     assert!(pollster::block_on(scope.pop()).is_none());
 }

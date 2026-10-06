@@ -10,6 +10,8 @@ pub enum PreviewBackground {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PreviewDisplay {
+    /// Output-only mapping of scene-linear HDR; default preserves the existing curve.
+    pub display_profile: cell_3d::render_recipe::RecipeDisplayProfile,
     /// Fit this frozen source extent into the target, matching trace resolve.
     pub content_size: Option<(u32, u32)>,
     pub background: Option<PreviewBackground>,
@@ -61,6 +63,7 @@ mod tests {
             content_size: Some((256, 256)),
             background: Some(PreviewBackground::Opaque([1.; 3])),
             grounded_environment: None,
+            display_profile: Default::default(),
         };
         display.validate().unwrap();
         assert_eq!(display.rect((64, 96)), Some([0., 16., 64., 64.]));

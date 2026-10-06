@@ -588,3 +588,20 @@ Cornell64／256约-22%／-32%，16SPP+14.5%退化保留，默认counter不变。
 Cornell256均值差约2.8SEM，有限样本不作无偏结论；解析正入射测量另报告边界。
 Native实际切换、导出Rover256²64SPP Sobol，CLI PNG／配方重导出逐字节相同，旧快照无输出拒绝。
 参数／CPU／Metal／Native／feature-off／wasm与原始错误分列，输出与RT4–RT9继续。
+
+## RT3h 第二十六段：共享显示曲线与数值捕获
+
+基线`4b05a380`。CPU PNG／光追resolve／光栅HDR共用显示函数，两种必填版本进入GUI、CLI与
+严格配方。普通拟合保持，极大HDR避免inf/inf；EV统一[-20,20]，不重置Raw或重新过滤。
+Host NPY增加实际uint样本图、有内容限定的完整配方与流式SHA manifest，最后发布；预算受限。
+
+[分层证据](evidence/pathtrace-rt3h-2026-10-06/README.md)：参数6、feature-off库144、共享显示2、
+图像4、Job17、实际光栅1、shader1、Arena97及Native GPU5通过。曲线切换的HDR／guides／计数
+逐字节相同，实际GUI导出Rover256²64SPP线性图，CLI PNG／配方逐字节回放；旧配方无输出拒绝。
+核心／Arena wasm编译分列；广域wasm tests受既有两处Native pollster用例阻断，未伪称通过。
+
+DropMesh重选源相机后的512²270SPP Linear Off／On实际PNG已对照，面积接近且仍约半像素偏移。
+Cell更亮、颗粒更多；外部transfer／HDR与OIDN模式尚不同，不归因成能量比或通用画质评分。
+排除相机label保留但pose已变、以及一次与历史已过滤PNG完全相同的“Off”导出，保留排除证据。
+Native导出后一次AX／屏幕不一致未闭合，用户正在操作窗口后保留其设置；未猜测修改Host。
+UI计时含空闲，不能充当GPU基准。RT3剩余细节／闪烁、RT4–RT9继续。

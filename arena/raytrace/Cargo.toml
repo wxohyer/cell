@@ -17,6 +17,7 @@ pollster = "=0.4.0"
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 env_logger = "=0.11.11"
 serde_json = "=1.0.151"
+sha2 = "=0.10.9"
 serde = { version = "=1.0.229", features = ["derive"] }
 cell_3d = { path = "../../three_d" }
 cell_3d_tools = { path = "../../three_d_tools" }
@@ -32,6 +33,7 @@ eui_winit = { path = "../../eui_winit" }
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 serde.workspace = true
 bytemuck.workspace = true
 image.workspace = true

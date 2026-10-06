@@ -328,6 +328,13 @@
                         <Option value="sobol4-shuffled-scrambled-v1" label="低差异 · Sobol" />
                       </Select>
                     </HBox>
+                    <HBox class="parameter-row">
+                      <Label class="field-label" text="输出曲线" />
+                      <Select id="display-profile" class="field-select" value="narkowicz-fit-srgb-v1">
+                        <Option value="narkowicz-fit-srgb-v1" label="高光压缩" />
+                        <Option value="linear-clamp-srgb-v1" label="线性检查" />
+                      </Select>
+                    </HBox>
                     <Checkbox id="denoise" class="field-checkbox" text="OIDN 降噪 · 停止操作后" checked="true" />
                     <Checkbox id="denoise-prefilter" class="field-checkbox" text="预滤波辅助图 · 增加耗时" checked="false" />
                     <HBox class="parameter-row">

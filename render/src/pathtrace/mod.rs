@@ -16,14 +16,16 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/bsdf.wgsl")
 );
 
+pub(super) const RESOLVE_SOURCE: &str = concat!(
+    include_str!("../shaders/display.wgsl"),
+    include_str!("shaders/resolve.wgsl")
+);
+
 /// Production shader text, also used by backend validation.
 pub fn shader_sources() -> [(&'static str, &'static str); 2] {
     [
         ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
-        (
-            "render.pathtrace.resolve",
-            include_str!("shaders/resolve.wgsl"),
-        ),
+        ("render.pathtrace.resolve", RESOLVE_SOURCE),
     ]
 }
 

@@ -1,0 +1,176 @@
+Browser tab: 1849940741, Title: "DropMesh Studio", URL: "https://www.dropmesh.app/editor".
+0 AXWebArea DropMesh Studio, URL: dropmesh.app/editor
+	1 container
+		2 container root
+			3 container
+				4 link Description: DropMesh home, Value: dropmesh.app/
+				5 button Description: 撤销, ID: react-aria2043821236-:r0:
+				6 button (disabled) Description: 重做, ID: react-aria2043821236-:r2:
+				7 button Description: 重置全部, ID: react-aria2043821236-:r4:
+				8 button (collapsed) 打开模型, ID: react-aria2043821236-:r7:, Secondary Actions: Expand
+				9 pop up button (collapsed) 导出, ID: react-aria2043821236-:ra:, Secondary Actions: Expand
+				10 button (collapsed) Description: 光追设置, ID: react-aria2043821236-:r26:, Secondary Actions: Expand
+					11 text 已完成
+					12 text 270 / 270 Samples
+					13 text 渲染时间
+					14 text  · 
+					15 text 0.9 s
+				16 button Description: 查看渲染信息与切换后端, ID: react-aria2043821236-:re:
+			17 container
+				18 container viewer-scene-panel
+					19 heading shader-ball-common, Value: 1
+						20 text shader-ball-common
+					21 text 9
+					22 button Description: 收起场景层级面板, ID: react-aria2043821236-:r14:
+					23 button 全部展开, ID: react-aria2043821236-:r16:
+					24 button 全部收起, ID: react-aria2043821236-:r18:
+					25 table Description: 场景物体, ID: react-aria2043821236-:r1b:
+						26 row (selectable, collapsed) Description: AuxScene, ID: react-aria2043821236-:r1b:-48ae1c0e-3d70-40f5-8cac-48cb402200b7, Secondary Actions: Expand
+							27 cell
+								28 button 扩展 AuxScene, ID: react-aria2043821236-:r6n:
+								29 text AuxScene 67,838
+								30 button Description: 隐藏物体: AuxScene, ID: react-aria2043821236-:r6s:
+						31 row (selectable, expanded) Description: 灯光, ID: react-aria2043821236-:r1b:-__viewer_lights__, Secondary Actions: Collapse
+							32 cell
+								33 button 折叠 灯光, ID: react-aria2043821236-:r70:
+								34 text 灯光
+						35 row (selectable) Description: Three-Point Key, ID: react-aria2043821236-:r1b:-686c9012-dc48-431b-8ef1-f2cc5a5db823
+							36 cell
+								37 text Three-Point Key
+								38 button Description: 显示物体: Three-Point Key, ID: react-aria2043821236-:r1f3:
+						39 row (selectable) Description: Three-Point Fill, ID: react-aria2043821236-:r1b:-2844426e-5af1-4c98-9217-0b082c4dbdc0
+							40 cell
+								41 text Three-Point Fill
+								42 button Description: 显示物体: Three-Point Fill, ID: react-aria2043821236-:r1fa:
+						43 row (selectable) Description: Three-Point Rim, ID: react-aria2043821236-:r1b:-8eea99cd-52c4-4e73-9d06-526d9968a4b3
+							44 cell
+								45 text Three-Point Rim
+								46 button Description: 显示物体: Three-Point Rim, ID: react-aria2043821236-:r1fh:
+						47 row (expanded) Description: 展示构件, ID: react-aria2043821236-:r1b:-__viewer_backdrop_components__, Secondary Actions: Collapse
+							48 cell
+								49 button 折叠 展示构件, ID: react-aria2043821236-:r182:
+								50 text 展示构件 416
+						51 row (selected) Description: 无缝背景, ID: react-aria2043821236-:r1b:-00c6c138-e6af-4122-886c-2f6f07c1e6dd
+							52 cell
+								53 text 无缝背景 416
+								54 button Description: 显示物体: 无缝背景, ID: react-aria2043821236-:r1ch:
+					55 button (collapsed) 模型缓存 1 个模型 · 122 MB, ID: react-aria2043821236-:r1c:, Secondary Actions: Expand
+						56 text 模型缓存
+						57 text 1 个模型 · 122 MB
+					58 button 清理缓存, ID: react-aria2043821236-:r1e:
+				59 splitter Description: 拖拽调整场景面板宽度, Value: 50
+				60 button 拖拽上传 3D 模型, ID: react-aria2043821236-:r1h:
+				61 tab group react-aria2043821236-:r1j:
+					62 tab (selectable, settable, boolean) 实时, Value: 0, ID: react-aria2043821236-:r1j:-tab-realtime
+					63 tab (selected, settable, boolean) 光追, Value: 1, ID: react-aria2043821236-:r1j:-tab-pathtrace
+					64 tab (selectable, settable, boolean) 分屏, Value: 0, ID: react-aria2043821236-:r1j:-tab-split
+				65 button Description: 展开模型尺寸, ID: react-aria2043821236-:r6j:
+					66 container
+						67 text 10.26 × 7.557 × 8.5 m
+				68 container
+					69 text 宽度
+					70 æ°å­å­æ®µ (settable) 宽度 宽度, Value: 512, ID: react-aria2043821236-:rgn:
+					71 text 高度
+					72 æ°å­å­æ®µ (settable) 高度 高度, Value: 512, ID: react-aria2043821236-:rgv:
+				73 container
+					74 toolbar 常用视角
+						75 container 前视图
+						76 checkbox Description: 前视图, Value: 1, ID: react-aria2043821236-:r2m:
+						77 checkbox Description: 后视图, Value: 0, ID: react-aria2043821236-:r2o:
+						78 checkbox Description: 左视图, Value: 0, ID: react-aria2043821236-:r2q:
+						79 checkbox Description: 右视图, Value: 0, ID: react-aria2043821236-:r2s:
+						80 checkbox Description: 顶视图, Value: 0, ID: react-aria2043821236-:r2u:
+						81 checkbox Description: 底视图, Value: 0, ID: react-aria2043821236-:r30:
+						82 checkbox Description: 等轴测视图, Value: 0, ID: react-aria2043821236-:r32:
+					83 button Description: 开启画中画后台渲染（需在切出页面前点击）, ID: react-aria2043821236-:r1l:
+					84 toolbar 视口工具
+						85 checkbox (collapsed) Description: 显示网格, Value: 0, ID: react-aria2043821236-:r3f:, Secondary Actions: Expand
+						86 button Description: 聚焦整个场景, ID: react-aria2043821236-:r1n:
+				87 button Description: 操作提示, ID: react-aria2043821236-:r1p:
+				88 splitter Description: 拖拽调整检查器面板宽度, Value: 50
+				89 container viewer-inspector-panel
+					90 container
+						91 container 检查器类别
+							92 checkbox 对象, Value: 0, ID: react-aria2043821236-:r1r:
+							93 checkbox 场景, Value: 0, ID: react-aria2043821236-:r1t:
+							94 checkbox 输出, Value: 1, ID: react-aria2043821236-:r1v:
+						95 tab group react-aria2043821236-:r22:
+							96 tab (selected, settable, boolean) 渲染, Value: 1, ID: react-aria2043821236-:r22:-tab-render
+					97 container Description: 渲染, ID: react-aria2043821236-:r22:-tabpanel-render
+						98 text 渲染设置
+						99 text 光追
+						100 text 共享参数与当前渲染模式的专属设置。
+						101 button 重置渲染, ID: react-aria2043821236-:r22e:
+						102 container
+							103 text 常用设置 材质预览与相机的共享基础设置。 全局 材质显示
+							104 Description: 材质显示, ID: react-aria2043821236-:r22g:
+								105 container
+									106 radio button (settable, integer) Description: 原始材质, Value: 1
+									107 text 原始材质
+								108 container
+									109 radio button (settable, integer) Description: 白模, Value: 0
+									110 text 白模
+							111 text 使用统一的中性白色材质显示几何，同时保留灯光、阴影和几何位移。不会修改原始材质。 相机设置 相机列表
+							112 pop up button (collapsed) Cell-DropMesh_comparison_camera45.0° 相机列表, ID: react-aria2043821236-:r22q:, Secondary Actions: Expand
+								113 container react-aria2043821236-:r22v:
+									114 text Cell-DropMesh_comparison_camera 45.0°
+							115 text 投影方式
+							116 Description: 投影方式, ID: react-aria2043821236-:r232:
+								117 container
+									118 radio button (settable, integer) Description: 透视, Value: 1
+									119 text 透视
+								120 container
+									121 radio button (settable, integer) Description: 正交, Value: 0
+									122 text 正交
+							123 container Description: 视场角（FOV） 视场角（FOV）, ID: react-aria2043821236-:r23a:
+								124 text 视场角（FOV）
+								125 æ°å­å­æ®µ (settable) Description: 视场角（FOV）, Value: 45, ID: react-aria2043821236-:r23d:
+								126 container
+									127 slider (settable, integer) 视场角（FOV）, Value: 45, ID: react-aria2043821236-:r23a:-0
+						128 container
+							129 text 色彩管理 统一控制实时预览与最终渲染的高光映射和画面风格。 全局 色调映射
+							130 pop up button (collapsed) Linear 色调映射, ID: react-aria2043821236-:r23q:, Secondary Actions: Expand
+								131 text Linear
+							132 text AgX 更接近 Blender 的高动态范围观感，但不等同于 Blender 的完整 OCIO 色彩配置。
+							133 container Description: 曝光 曝光, ID: react-aria2043821236-:r242:
+								134 text 曝光
+								135 æ°å­å­æ®µ (settable) Description: 曝光, Value: 1, ID: react-aria2043821236-:r245:
+								136 container
+									137 slider (settable, integer) 曝光, Value: 1, ID: react-aria2043821236-:r242:-0
+							138 container Description: 对比度 对比度, ID: react-aria2043821236-:r24g:
+								139 text 对比度
+								140 æ°å­å­æ®µ (settable) Description: 对比度, Value: 1, ID: react-aria2043821236-:r24j:
+								141 container
+									142 slider (settable, integer) 对比度, Value: 1, ID: react-aria2043821236-:r24g:-0
+							143 container Description: 饱和度 饱和度, ID: react-aria2043821236-:r24u:
+								144 text 饱和度
+								145 æ°å­å­æ®µ (settable) Description: 饱和度, Value: 1, ID: react-aria2043821236-:r251:
+								146 container
+									147 slider (settable, integer) 饱和度, Value: 1, ID: react-aria2043821236-:r24u:-0
+							148 button (collapsed) 高级调色, Secondary Actions: Expand
+								149 text 高级调色
+						150 container
+							151 text 后处理 集中控制镜头景深与高光光晕。 光追 景深
+							152 switch (settable, boolean) Description: 启用景深, Value: 0
+							153 text 启用景深
+							154 container Description: 光圈值（f-stop） 光圈值（f-stop）, ID: react-aria2043821236-:r26o:
+								155 text 光圈值（f-stop）
+								156 æ°å­å­æ®µ (disabled) Description: 光圈值（f-stop）, Value: 2.8, ID: react-aria2043821236-:r26r:
+								157 container
+									158 slider (disabled, settable, float) 光圈值（f-stop）, Value: 2.799999952316284, Details: 2.8, ID: react-aria2043821236-:r26o:-0
+							159 container Description: 焦点距离 焦点距离, ID: react-aria2043821236-:r276:
+								160 text 焦点距离
+								161 æ°å­å­æ®µ (settable) Description: 焦点距离, Value: 7.07, ID: react-aria2043821236-:r279:
+								162 container
+									163 slider (settable, float) 焦点距离, Value: 7.070000171661377, Details: 7.07, ID: react-aria2043821236-:r276:-0
+							164 text 数值越小，背景虚化越强。 也可以使用视口工具栏中的点选聚焦，直接点击模型表面。 光晕（BLOOM）
+							165 container Description: 光晕强度 光晕强度, ID: react-aria2043821236-:r27k:
+								166 text 光晕强度
+								167 æ°å­å­æ®µ (settable) Description: 光晕强度, Value: 0, ID: react-aria2043821236-:r27n:
+								168 container
+									169 slider (settable, integer) 光晕强度, Value: 0, ID: react-aria2043821236-:r27k:-0
+							170 button (collapsed) Bloom 形态, Secondary Actions: Expand
+								171 text Bloom 形态
+							172 text 强度为 0 时关闭；仅应用于光追最终效果。
+
+The focused UI element is 9 pop up button (collapsed) 导出, ID: react-aria2043821236-:ra:, Secondary Actions: Expand

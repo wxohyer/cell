@@ -5,6 +5,7 @@ use crate::{
     cpu_resources::{ARC_HEADER, add},
     tracer::TraceImage,
 };
+use cell_3d::render_recipe::RecipeDisplayProfile;
 use std::{mem::size_of, sync::Arc};
 
 pub(crate) fn freeze(
@@ -20,14 +21,30 @@ pub(crate) fn freeze(
 pub fn tone_mapped(image: &TraceImage, exposure: f32) -> Result<CpuOwned<Vec<u8>>, String> {
     tone_mapped_with_budget(image, exposure, host_cpu_budget())
 }
+pub fn tone_mapped_profile(
+    image: &TraceImage,
+    exposure: f32,
+    profile: RecipeDisplayProfile,
+) -> Result<CpuOwned<Vec<u8>>, String> {
+    tone_mapped_profile_with_budget(image, exposure, profile, host_cpu_budget())
+}
 pub(crate) fn tone_mapped_with_budget(
     image: &TraceImage,
     exposure: f32,
     budget: &CpuBudget,
 ) -> Result<CpuOwned<Vec<u8>>, String> {
-    let (rgba, mut phase) = image.tone_mapped_rgba8_admitted(exposure, |bytes| {
-        budget.reserve(bytes).map_err(|e| e.to_string())
-    })?;
+    tone_mapped_profile_with_budget(image, exposure, RecipeDisplayProfile::NarkowiczFit, budget)
+}
+fn tone_mapped_profile_with_budget(
+    image: &TraceImage,
+    exposure: f32,
+    profile: RecipeDisplayProfile,
+    budget: &CpuBudget,
+) -> Result<CpuOwned<Vec<u8>>, String> {
+    let (rgba, mut phase) =
+        image.tone_mapped_rgba8_profile_admitted(exposure, profile, |bytes| {
+            budget.reserve(bytes).map_err(|e| e.to_string())
+        })?;
     let bytes = add(size_of::<Vec<u8>>(), rgba.capacity())?;
     phase.own(rgba, bytes).map_err(|e| e.to_string())
 }
@@ -78,6 +95,36 @@ mod tests {
         assert_eq!(budget.stats().unwrap().used, bytes);
         assert!(tone_mapped_with_budget(&image, 0., &budget).is_err());
         drop(rgba);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn profile_output_preserves_raw_channels_and_keeps_the_same_admission_charge() {
+        let image = image();
+        let raw = image.pixels.clone();
+        let samples = image.samples.clone();
+        let guides = (image.albedo.clone(), image.normals.clone());
+        let bytes = size_of::<Vec<u8>>() + image.pixels.len() * 4;
+        let budget = CpuBudget::new(bytes);
+        let fitted = tone_mapped_profile_with_budget(
+            &image,
+            0.,
+            RecipeDisplayProfile::NarkowiczFit,
+            &budget,
+        )
+        .unwrap();
+        let fitted_bytes = fitted.to_vec();
+        assert_eq!(budget.stats().unwrap().used, bytes);
+        drop(fitted);
+        let linear =
+            tone_mapped_profile_with_budget(&image, 0., RecipeDisplayProfile::LinearClamp, &budget)
+                .unwrap();
+        assert_ne!(&*linear, fitted_bytes.as_slice());
+        assert_eq!(linear[3], fitted_bytes[3]);
+        assert_eq!(budget.stats().unwrap().used, bytes);
+        assert_eq!(image.pixels, raw);
+        assert_eq!(image.samples, samples);
+        assert_eq!((&image.albedo, &image.normals), (&guides.0, &guides.1));
+        drop(linear);
         assert_eq!(budget.stats().unwrap().used, 0);
     }
 }

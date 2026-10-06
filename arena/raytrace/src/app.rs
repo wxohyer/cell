@@ -17,7 +17,7 @@ use crate::{
     stage::{LightingPreset, StageKind, StageOptions},
     tracer::{TraceImage, TraceSettings},
 };
-use cell_3d::render_recipe::{StageRecipe, StudioLight, StudioRecipe};
+use cell_3d::render_recipe::{RecipeDisplayProfile, StageRecipe, StudioLight, StudioRecipe};
 use eui::{
     DeclarativeUi, FontAtlas, ThemeDefinition, UiAction, UiActionKind, UiActionValue, UiFrame,
     UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
@@ -150,6 +150,7 @@ pub struct RaytraceApp {
     target_spp: u32,
     frame_budget: u32,
     exposure: f32,
+    display_profile: RecipeDisplayProfile,
     material_parameters: [f32; 2],
     material_overrides: Vec<(usize, f32, f32)>,
     paused: bool,
@@ -327,6 +328,16 @@ impl RaytraceApp {
         );
     }
     fn sync_view_controls(&mut self) {
+        self.select(
+            "display-profile",
+            Some(
+                RecipeDisplayProfile::ALL
+                    .iter()
+                    .map(|profile| eui::SelectOption::new(profile.key(), profile.label()))
+                    .collect(),
+            ),
+            self.display_profile.key(),
+        );
         self.select("sampling", None, self.settings.sampling.key());
         self.select("resolution", None, &self.resolution.to_string());
         self.select("texture-quality", None, &self.texture_edge.to_string());
@@ -1143,6 +1154,7 @@ impl RaytraceApp {
             return;
         };
         let exposure = self.exposure;
+        let display_profile = self.display_profile;
         let wake = self.wake.clone();
         let (tx, rx) = mpsc::channel();
         self.export_result = Some(rx);
@@ -1153,7 +1165,8 @@ impl RaytraceApp {
                     .set_file_name("raytrace.png")
                     .save_file()
                     .ok_or("已取消导出")?;
-                let rgba = crate::cpu_image::tone_mapped(&image, exposure)?;
+                let rgba =
+                    crate::cpu_image::tone_mapped_profile(&image, exposure, display_profile)?;
                 crate::snapshot::write_artifact_new(&path, |file| {
                     image::ImageEncoder::write_image(
                         image::codecs::png::PngEncoder::new(file),
@@ -1191,6 +1204,7 @@ impl RaytraceApp {
             "background",
             "samples",
             "sampling",
+            "display-profile",
             "resolution",
             "texture-quality",
             "frame-budget",
@@ -1369,6 +1383,17 @@ impl RaytraceApp {
                             self.reset_job();
                         }
                     }
+                }
+                Some("display-profile") => {
+                    if let Some(profile) = RecipeDisplayProfile::from_key(&v) {
+                        if profile != self.display_profile {
+                            self.display_profile = profile;
+                            // Resolve the retained HDR/denoised front again.
+                            // Sampling and OIDN ownership stay intact.
+                            self.pending_ui = true;
+                        }
+                    }
+                    self.select("display-profile", None, self.display_profile.key());
                 }
                 Some("texture-quality") => {
                     if let Ok(edge) = v.parse::<u32>() {
@@ -1642,6 +1667,7 @@ impl RaytraceApp {
             target_spp: if denoise_enabled { 16 } else { 64 },
             frame_budget: 262144,
             exposure: 0.,
+            display_profile: RecipeDisplayProfile::NarkowiczFit,
             material_parameters: [0.8, 0.25],
             material_overrides: vec![],
             paused: false,
@@ -1811,6 +1837,97 @@ impl Drop for RaytraceApp {
 mod denoise_controls_tests {
     use super::*;
     #[test]
+    fn display_profile_selection_repaints_without_retiring_raw_or_denoise_work() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        let image = Arc::new(TraceImage {
+            width: 1,
+            height: 1,
+            epoch: 3,
+            pixels: vec![[0.4, 0.2, 0.1, 0.5]],
+            samples: vec![16],
+            albedo: Some(vec![[0.2; 3]]),
+            normals: Some(vec![[0., 0., 0.5]]),
+            shadow_catcher: None,
+            invalid_samples: 0,
+            debug_mode: 0,
+            background_mode: 4,
+        });
+        let tag = DenoiseTag {
+            generation: app.generation,
+            epoch: image.epoch,
+            snapshot: 5,
+            prefilter: false,
+            options_revision: app.denoise_options_revision,
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag,
+            receiver,
+            cancel: cancel.clone(),
+        });
+        app.denoised = Some((tag, image.clone()));
+        app.denoise_failed = Some(tag);
+        let settings = app.settings;
+        let camera = app.camera;
+        let generation = app.generation;
+        let target = app.target_spp;
+        let revision = app.denoise_options_revision;
+        let before = image.pixels.clone();
+        for profile in [
+            RecipeDisplayProfile::LinearClamp,
+            RecipeDisplayProfile::NarkowiczFit,
+        ] {
+            app.pending_ui = false;
+            app.adjust(
+                &UiAction::new(
+                    app.ui.output().id("display-profile").unwrap(),
+                    UiActionKind::SelectionChanged,
+                )
+                .with_value(UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text(profile.key().into())),
+                }),
+            );
+            assert_eq!(app.display_profile, profile);
+            assert!(app.pending_ui);
+            assert_eq!(app.settings, settings);
+            assert_eq!(app.camera, camera);
+            assert_eq!(app.generation, generation);
+            assert_eq!(app.target_spp, target);
+            assert_eq!(app.denoise_options_revision, revision);
+            assert_eq!(app.denoise_work.as_ref().unwrap().tag, tag);
+            assert!(!cancel.load(Ordering::Acquire));
+            assert!(app.denoise_enabled);
+            assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &image));
+            assert_eq!(app.denoise_failed, Some(tag));
+            assert_eq!(image.pixels, before);
+        }
+        app.adjust(
+            &UiAction::new(
+                app.ui.output().id("display-profile").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("unknown-output-profile".into())),
+            }),
+        );
+        assert_eq!(app.display_profile, RecipeDisplayProfile::NarkowiczFit);
+        assert_eq!(app.denoise_options_revision, revision);
+        assert!(!cancel.load(Ordering::Acquire));
+    }
+    #[test]
     fn sampling_selection_changes_only_trace_profile_and_retires_derived_state() {
         let mut app = RaytraceApp::with_catalog(
             AssetCatalog {
@@ -1921,6 +2038,7 @@ mod denoise_controls_tests {
             4,
             4096,
             0.,
+            app.display_profile,
             cell_3d::render_recipe::RecipeDenoise::OidnPrefiltered,
             &app.stage,
             &[],

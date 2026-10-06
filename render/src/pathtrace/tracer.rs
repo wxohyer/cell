@@ -9,6 +9,7 @@ use crate::core::{
     },
 };
 use bytemuck::{Pod, Zeroable};
+use cell_3d::render_recipe::RecipeDisplayProfile;
 use std::collections::BTreeMap;
 use std::sync::{
     Arc, Mutex,
@@ -149,7 +150,7 @@ impl TraceImage {
             self.samples.iter().map(|v| *v as f64).sum::<f64>() / self.samples.len() as f64
         }
     }
-    /// Same ACES fitted curve as resolve.wgsl, followed by sRGB encoding for PNG.
+    /// Default Narkowicz fitted curve, followed by sRGB encoding for straight-alpha PNG.
     pub fn tone_mapped_rgba8(&self, exposure: f32) -> Vec<u8> {
         self.tone_mapped_rgba8_admitted(exposure, |_| Ok(()))
             .expect("tone map allocation")
@@ -162,6 +163,19 @@ impl TraceImage {
         exposure: f32,
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<(Vec<u8>, G), String> {
+        self.tone_mapped_rgba8_profile_admitted(exposure, RecipeDisplayProfile::default(), admit)
+    }
+    /// Display policy changes never mutate the HDR, coverage or guide channels.
+    pub fn tone_mapped_rgba8_profile_admitted<G>(
+        &self,
+        exposure: f32,
+        profile: RecipeDisplayProfile,
+        admit: impl FnOnce(usize) -> Result<G, String>,
+    ) -> Result<(Vec<u8>, G), String> {
+        let scale = crate::display::exposure_gain(exposure)?;
+        if self.invalid_samples != 0 || self.pixels.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("invalid or non-finite HDR image".into());
+        }
         if let Some(catcher) = &self.shadow_catcher {
             if catcher.len() != self.pixels.len() || self.background_mode == 0 {
                 return Err("invalid shadow receiver image layout or background".into());
@@ -177,7 +191,6 @@ impl TraceImage {
             .and_then(|n| n.checked_add(std::mem::size_of::<Vec<u8>>()))
             .ok_or("tone map layout overflow")?;
         let guard = admit(bytes)?;
-        let scale = 2.0f32.powf(exposure.clamp(-20.0, 20.0));
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(self.pixels.len() * 4)
             .map_err(|_| "tone map allocation failed")?;
@@ -205,7 +218,7 @@ impl TraceImage {
                 };
                 let x = (foreground * scale).max(0.0);
                 let mut linear = if self.debug_mode == 0 {
-                    ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0)
+                    crate::display::map_channel(x, profile)
                 } else {
                     value.clamp(0.0, 1.0)
                 };
@@ -735,7 +748,7 @@ impl PathTracer {
         });
         let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace display"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/resolve.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::RESOLVE_SOURCE.into()),
         });
         let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("raytrace display layout"),
@@ -1662,9 +1675,30 @@ impl PathTracer {
         output_size: (u32, u32),
         exposure: f32,
     ) -> Result<(), String> {
-        if !exposure.is_finite() {
-            return Err("Exposure must be finite".into());
-        }
+        self.encode_resolve_profile(
+            encoder,
+            pins,
+            budget,
+            target,
+            format,
+            output_size,
+            exposure,
+            RecipeDisplayProfile::default(),
+        )
+    }
+    /// Re-resolve the published HDR front using an output-only display policy.
+    pub fn encode_resolve_profile(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        output_size: (u32, u32),
+        exposure: f32,
+        profile: RecipeDisplayProfile,
+    ) -> Result<(), String> {
+        let gain = crate::display::exposure_gain(exposure)?;
         if output_size.0 == 0 || output_size.1 == 0 {
             return Err("Display target dimensions must be nonzero".into());
         }
@@ -1725,10 +1759,10 @@ impl PathTracer {
                 u32::from(self.presentation.is_some()),
             ],
             display: [
-                2f32.powf(exposure.clamp(-20., 20.)),
+                gain,
                 front.debug_mode as f32,
                 front.background_mode as f32,
-                0.,
+                crate::display::profile_index(profile) as f32,
             ],
             output: [output_size.0, output_size.1, 0, 0],
         };

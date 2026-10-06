@@ -16,8 +16,8 @@
     var rgb = max(color.rgb / color.a, vec3<f32>(0.0));
     if camera.settings.x == 1.0 { rgb *= camera.settings.y; }
     if camera.settings.w > 0.0 {
-        // ACES fitted display curve; scene radiance is blended in linear HDR before this pass.
-        rgb = clamp((rgb*(2.51*rgb+0.03))/(rgb*(2.43*rgb+0.59)+0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+        // Scene radiance is blended in linear HDR before this output-only shared curve.
+        rgb = display_map(rgb, u32(camera.settings.w) - 1u);
     }
     if camera.display_background.w >= 0.0 {
         let coverage = clamp(color.a, 0.0, 1.0);

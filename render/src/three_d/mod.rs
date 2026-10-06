@@ -45,7 +45,7 @@ pub use scene::{
     PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
     StreamedResourceError, StreamedResourceStatus,
 };
-pub use shader_source::static_preview_shader_source;
+pub use shader_source::{static_preview_shader_source, tonemap_shader_source};
 pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};
 pub use shared_resources::StaticPreparationStats;
 pub use studio_environment::{EnvironmentPrepareLimits, PreparedEnvironment, StudioEnvironment};

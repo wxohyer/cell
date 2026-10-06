@@ -184,7 +184,7 @@ impl RaytraceApp {
             .as_mut()
             .ok_or("光追来源尚未就绪")?
             .tracer
-            .encode_resolve(
+            .encode_resolve_profile(
                 frame.encoder,
                 frame.pins,
                 frame.resources,
@@ -192,6 +192,7 @@ impl RaytraceApp {
                 target.format(),
                 target.size(),
                 self.exposure,
+                self.display_profile,
             )
     }
     pub(super) fn encode_trace_candidate(
@@ -332,7 +333,14 @@ impl RaytraceApp {
             } else {
                 host.set_source(base, self.material_generation, &self.material_overrides)?;
             }
-            if !host.encode(frame, &raster, camera, settings, self.exposure)? {
+            if !host.encode(
+                frame,
+                &raster,
+                camera,
+                settings,
+                self.exposure,
+                self.display_profile,
+            )? {
                 return Ok(false);
             }
             let old_raster = frame.images.get(raster_id).cloned();

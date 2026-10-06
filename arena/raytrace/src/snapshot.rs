@@ -29,7 +29,7 @@ use std::{
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub const RENDERER_PROFILE: &str =
-    "cell-pathtrace-ggx-ms-power-fixed-sampling-primary-mips-float-guides-compact4-v1";
+    "cell-pathtrace-ggx-ms-power-fixed-sampling-display-v1-primary-mips-float-guides-compact4-v1";
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
 /// payloads have independent owners; neither is charged to this phase.
@@ -960,6 +960,7 @@ pub fn parameters(
     spp: u32,
     batch: u32,
     exposure: f32,
+    display_profile: RecipeDisplayProfile,
     denoise: RecipeDenoise,
     options: &StageOptions,
     patches: &[(usize, f32, f32)],
@@ -1046,6 +1047,7 @@ pub fn parameters(
             },
         },
         output: RecipeOutput {
+            display_profile,
             size: [size.0, size.1],
             samples_per_pixel: spp,
             batch_pixels: batch,
@@ -1171,6 +1173,7 @@ mod tests {
                     2,
                     4096,
                     0.5,
+                    RecipeDisplayProfile::default(),
                     RecipeDenoise::Off,
                     &StageOptions::default(),
                     &[(1, 0.4, 0.7)],

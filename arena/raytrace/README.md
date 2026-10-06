@@ -15,6 +15,12 @@ CLI用`--sampling counter-hash-v1|sobol4-shuffled-scrambled-v1`，严格配方�
 默认保留独立随机，低SPP与不同场景收益／退化见
 [采样证据](../../docs/development/evidence/pathtrace-rt3g-2026-10-06/README.md)。
 
+输出页“输出曲线”可选高光压缩与线性检查，CLI用`--display-profile`选择对应版本。
+显示变化复用Raw／已降噪前景，不重新采样。严格配方必须包含该字段；旧配方或未知档案明确拒绝。
+NPY捕获包含`<u4`实际样本图、冻结配方、逐文件SHA及最后发布的metadata；显示曲线／EV不应用到NPY。
+未完成目录不表示有效捕获，诊断图明确标为非辐射数据。详见
+[显示与对照证据](../../docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md)。
+
 - [设计](design.md) · [上游源码参考](source-analysis.md)
 - [工作台交互原型](../../design/products/raytrace-workbench/README.md) · [升级实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
 - [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)

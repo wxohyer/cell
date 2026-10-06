@@ -138,11 +138,39 @@ pub struct RecipeTrace {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeOutput {
+    pub display_profile: RecipeDisplayProfile,
     pub size: [u32; 2],
     pub samples_per_pixel: u32,
     pub batch_pixels: u32,
     pub exposure_ev: f32,
     pub denoise: RecipeDenoise,
+}
+/// Working RGB is linear; these profiles produce display-linear RGB before sRGB encoding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecipeDisplayProfile {
+    #[default]
+    #[serde(rename = "narkowicz-fit-srgb-v1")]
+    NarkowiczFit,
+    #[serde(rename = "linear-clamp-srgb-v1")]
+    LinearClamp,
+}
+impl RecipeDisplayProfile {
+    pub const ALL: &'static [Self] = &[Self::NarkowiczFit, Self::LinearClamp];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::NarkowiczFit => "narkowicz-fit-srgb-v1",
+            Self::LinearClamp => "linear-clamp-srgb-v1",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NarkowiczFit => "高光压缩",
+            Self::LinearClamp => "线性检查",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|v| v.key() == key)
+    }
 }
 /// Simple floor/pedestal identify the existing model-bound compositions. Parts
 /// is an explicitly edited recipe; no preset is reapplied during replay.
@@ -308,6 +336,7 @@ mod tests {
                 background: RecipeBackground::Transparent,
             },
             output: RecipeOutput {
+                display_profile: RecipeDisplayProfile::NarkowiczFit,
                 size: [128, 64],
                 samples_per_pixel: 16,
                 batch_pixels: 4096,
@@ -325,6 +354,26 @@ mod tests {
                 metallic: 0.2,
                 roughness: 0.7,
             }],
+        }
+    }
+    #[test]
+    fn display_profiles_are_required_versioned_output_policy() {
+        for &profile in RecipeDisplayProfile::ALL {
+            let mut p = parameters();
+            p.output.display_profile = profile;
+            let mut json = serde_json::to_value(&p).unwrap();
+            assert_eq!(
+                serde_json::from_value::<RenderRecipeParameters>(json.clone()).unwrap(),
+                p
+            );
+            assert_eq!(RecipeDisplayProfile::from_key(profile.key()), Some(profile));
+            json["output"]["display_profile"] = serde_json::json!("aces-filmic");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json.clone()).is_err());
+            json["output"]
+                .as_object_mut()
+                .unwrap()
+                .remove("display_profile");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
         }
     }
     #[test]

@@ -55,7 +55,7 @@ fn receiver_pixel(coordinate:vec2<i32>)->vec3<f32> {
     var foreground = vec3<f32>(0.0);
     if coverage > 0.0 { foreground = mean.xyz / coverage; }
     let x = max(foreground * params.display.x, vec3<f32>(0.0));
-    var color = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    var color = display_map(x, u32(params.display.w));
     if composite {
         var background = vec3<f32>(0.0);
         if params.display.z == 1.0 { background = vec3<f32>(1.0); }

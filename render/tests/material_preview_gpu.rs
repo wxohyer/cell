@@ -1745,6 +1745,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
         content_size: Some((256, 256)),
         background: Some(PreviewBackground::Transparent),
         grounded_environment: None,
+        display_profile: Default::default(),
     })
     .unwrap();
     let transparent =
@@ -1766,6 +1767,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
         content_size: Some((256, 256)),
         background: Some(PreviewBackground::Opaque([1.; 3])),
         grounded_environment: None,
+        display_profile: Default::default(),
     })
     .unwrap();
     let white =
@@ -1953,6 +1955,89 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 assert_eq!(coverage, 0);
             } else {
                 assert!(coverage > 300);
+            }
+        }
+        validation(scope).await;
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shared_display_profile_maps_raster_emission_and_preserves_alpha_without_reprepare_native() {
+    use cell_3d::render_recipe::RecipeDisplayProfile;
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+        let mut view = StaticSceneView::new(&renderer, Default::default());
+        let mut fixture = Fixture::new();
+        let emission = [2., 0.18, 0.01];
+        let mut material = pbr();
+        material.alpha = AlphaMode::Blend;
+        if let MaterialModel::Pbr {
+            base_color,
+            metallic,
+            emissive,
+            ..
+        } = &mut material.model
+        {
+            *base_color = [0., 0., 0., 0.5];
+            *metallic = 1.;
+            *emissive = emission;
+        }
+        fixture.material(material);
+        renderer
+            .update_model(&fixture.projection, &fixture.source)
+            .unwrap();
+        let reads = fixture.source.reads.get();
+        let stats = renderer.stats();
+        let output = target(&ctx);
+        let encode = |v: f32| {
+            if v <= 0.0031308 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1. / 2.4) - 0.055
+            }
+        };
+        for &profile in RecipeDisplayProfile::ALL {
+            view.set_preview_display(PreviewDisplay {
+                display_profile: profile,
+                background: Some(PreviewBackground::Transparent),
+                ..Default::default()
+            })
+            .unwrap();
+            for ev in [-20., 0., 20.] {
+                let gain = render::display::exposure_gain(ev).unwrap();
+                view.set_shading(ShadingSettings {
+                    mode: ShadingMode::MaterialPreview,
+                    exposure: gain,
+                    tone_mapping: true,
+                });
+                let bytes =
+                    read_pixels_with_camera(&ctx, &renderer, &mut view, &output, camera(), [0.; 4])
+                        .await;
+                let pixel = &bytes[(32 * 64 + 32) * 4..(32 * 64 + 33) * 4];
+                assert_eq!(pixel[3], 128);
+                for c in 0..3 {
+                    let expected = (encode(
+                        render::display::map_channel(emission[c] as f32 * gain, profile) * 0.5,
+                    ) * 255.
+                        + 0.5) as i32;
+                    assert!(
+                        (i32::from(pixel[c]) - expected).abs() <= 2,
+                        "raster {profile:?}/{ev}/c{c}: {pixel:?} != {expected}"
+                    );
+                }
+                assert_eq!(
+                    fixture.source.reads.get(),
+                    reads,
+                    "display policy must not read author blocks again"
+                );
+                assert_eq!(
+                    renderer.stats(),
+                    stats,
+                    "display policy must not reprepare source geometry/materials"
+                );
             }
         }
         validation(scope).await;

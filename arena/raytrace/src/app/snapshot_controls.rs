@@ -76,6 +76,7 @@ impl RaytraceApp {
                 self.target_spp,
                 self.frame_budget,
                 self.exposure,
+                self.display_profile,
                 if !self.denoise_enabled {
                     cell_3d::render_recipe::RecipeDenoise::Off
                 } else if self.denoise_prefilter {
@@ -256,6 +257,8 @@ mod gpu_tests {
         app.settings.seed = 43;
         app.settings.environment_rotation = 0.8;
         app.exposure = 0.5;
+        app.display_profile = RecipeDisplayProfile::LinearClamp;
+        let display_profile = app.display_profile;
         let prepared = app.prepared.clone().unwrap();
         let pose = app.camera;
         let settings = app.settings;
@@ -266,8 +269,13 @@ mod gpu_tests {
         // A subsequent requested view cannot mutate the asynchronous capture.
         app.settings.seed = 44;
         app.camera.position[0] += 0.5;
+        app.display_profile = RecipeDisplayProfile::NarkowiczFit;
         let snapshot = capture.freeze(budget).unwrap();
         assert_eq!(snapshot.parameters.trace.seed, 43);
+        assert_eq!(
+            snapshot.parameters.output.display_profile,
+            RecipeDisplayProfile::LinearClamp
+        );
         let directory = std::env::temp_dir().join(format!(
             "cell-controller-recipe-gpu-{}",
             std::time::SystemTime::now()
@@ -279,6 +287,10 @@ mod gpu_tests {
         let path = directory.join("recipe.json");
         crate::snapshot::write_snapshot_new(&path, &snapshot, budget).unwrap();
         let reopened = crate::snapshot::read_snapshot(&path, budget, &|| false).unwrap();
+        assert_eq!(
+            reopened.parameters.output.display_profile,
+            RecipeDisplayProfile::LinearClamp
+        );
         let reloaded = reopened.load(&directory, &|| false).unwrap();
         let domain = pollster::block_on(async {
             let instance = Arc::new(wgpu::Instance::new(
@@ -345,9 +357,13 @@ mod gpu_tests {
             bytemuck::cast_slice::<_, u8>(second.normals.as_deref().unwrap())
         );
         assert_eq!(
-            &*crate::cpu_image::tone_mapped(&image, 0.5).unwrap(),
-            &*crate::cpu_image::tone_mapped(&second, reopened.parameters.output.exposure_ev)
-                .unwrap()
+            &*crate::cpu_image::tone_mapped_profile(&image, 0.5, display_profile).unwrap(),
+            &*crate::cpu_image::tone_mapped_profile(
+                &second,
+                reopened.parameters.output.exposure_ev,
+                reopened.parameters.output.display_profile,
+            )
+            .unwrap()
         );
         assert!(pollster::block_on(errors.pop()).is_none());
         std::fs::remove_dir_all(directory).unwrap();

@@ -127,3 +127,49 @@ fn receiver_composition_keeps_foreground_tone_map_separate_and_checks_statistics
         "invalid stats rejected before output allocation"
     );
 }
+
+#[test]
+fn output_only_profiles_preserve_raw_alpha_and_reject_invalid_before_admission() {
+    use cell_3d::render_recipe::RecipeDisplayProfile;
+    let mut frame = image();
+    let before = frame.clone();
+    let mapped = frame
+        .tone_mapped_rgba8_profile_admitted::<()>(
+            0.,
+            RecipeDisplayProfile::NarkowiczFit,
+            |_| Ok(()),
+        )
+        .unwrap()
+        .0;
+    let linear = frame
+        .tone_mapped_rgba8_profile_admitted::<()>(0., RecipeDisplayProfile::LinearClamp, |_| Ok(()))
+        .unwrap()
+        .0;
+    assert_ne!(mapped, linear);
+    assert_eq!(mapped[3], linear[3]);
+    assert_eq!(frame.pixels, before.pixels);
+    assert_eq!(frame.samples, before.samples);
+    assert_eq!(frame.albedo, before.albedo);
+    assert_eq!(frame.normals, before.normals);
+    for ev in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(
+            frame
+                .tone_mapped_rgba8_profile_admitted::<()>(
+                    ev,
+                    RecipeDisplayProfile::default(),
+                    |_| panic!("invalid EV must precede allocation")
+                )
+                .is_err()
+        );
+    }
+    frame.pixels[0][0] = f32::INFINITY;
+    assert!(
+        frame
+            .tone_mapped_rgba8_profile_admitted::<()>(
+                0.,
+                RecipeDisplayProfile::default(),
+                |_| panic!("invalid HDR must precede allocation")
+            )
+            .is_err()
+    );
+}

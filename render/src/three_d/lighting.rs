@@ -50,6 +50,16 @@ pub(super) struct CameraUniform {
     pub(super) grounded_center: [f32; 4],
     lights: [LightUniform; super::area_lighting::MAX_RENDER_LIGHTS],
 }
+impl CameraUniform {
+    pub(super) fn apply_display_profile(
+        &mut self,
+        profile: cell_3d::render_recipe::RecipeDisplayProfile,
+    ) {
+        if self.settings[3] > 0. {
+            self.settings[3] = (crate::display::profile_index(profile) + 1) as f32;
+        }
+    }
+}
 pub(super) const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
 pub(super) fn camera_uniform(
     camera: StaticCamera,
@@ -60,7 +70,7 @@ pub(super) fn camera_uniform(
 ) -> Result<CameraUniform, StaticRenderError> {
     if !settings.exposure.is_finite()
         || settings.exposure <= 0.
-        || settings.exposure > 1e6
+        || settings.exposure > crate::display::MAX_EXPOSURE_GAIN
         || lights.len() > super::area_lighting::MAX_RENDER_LIGHTS
     {
         return Err(StaticRenderError::NonFinite);

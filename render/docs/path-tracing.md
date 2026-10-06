@@ -80,7 +80,7 @@ HDR 立体角积分／irradiance 乘场景包围球的投影面积；这是一�
 HDR 与灯的功率在 f64 中共同归一化，只上传两个比例；运行时环境倍率调整两类选择概率，
 同时在有效环境和已声明灯之间保留各 2% 支持。黑 HDR／关闭环境的概率为 0，无灯时为 1。
 NEE、续射的环境和发光命中使用同一个类别概率。有效 HDR 乘积和旋转和溢出在上传前拒绝。
-Parameters 现在为 15 个 vec4（240 字节），仍使用四个 storage binding；没有增加纹理或整图数组。
+Parameters 当前为16个vec4（256字节，包含固定采样档案），仍使用四个storage binding；没有增加纹理或整图数组。
 功率临时数组复用既有 `lights × f64` 布局预算；Prepared／Renderer 档案随算法更新。
 
 ## 固定采样地址
@@ -257,3 +257,24 @@ Mask／Blend可见性、surface和实际primary guides共用此入口。
 Mask覆盖率补偿、normal方差驱动roughness补偿，预处理缩图仍可能丢失细节。
 质量档与其余路径footprint继续实施。[实际CPU／Metal／Rover证据](../../docs/development/evidence/pathtrace-rt3c-2026-10-06/README.md)
 分别说明解析fixture、同尺寸参考、成本与尚未完成的GUI验收。
+
+## 线性结果与显示曲线
+
+`TraceImage` 保留曝光／显示之前的HDR、实际样本计数、coverage及原始guide均值。
+显示策略不属于`TraceSettings`，不重置Raw或重新执行OIDN。CPU PNG、光追resolve与光栅HDR pass
+共用[显示模块](../src/display.rs)及其实际WGSL；`RecipeOutput.display_profile`为必填的版本化字段：
+
+- `narkowicz-fit-srgb-v1`：保留当前拟合曲线的普通值运算顺序；极大HDR用等价倒数形式避免`inf/inf`。
+- `linear-clamp-srgb-v1`：曝光之后直接夹到[0,1]，供显示检查；PNG仍执行一次sRGB编码。
+
+EV只乘输出，支持[-20,20]；非有限EV及原始非有限像素在CPU导出准入前拒绝。
+有限HDR在coverage条件化或EV后溢出时饱和为白色，不把溢出后的NaN当有效黑色。
+GPU生产者输出显示线性预乘RGB，sRGB目标执行一次编码；CPU PNG是直alpha。
+透明阴影receiver仍独立合成，diagnostic绕过辐射曲线与曝光。
+默认光栅显示策略保留原曲线，不将临时比较选项写入Scene或Material。
+
+当前working RGB按linear sRGB解释，未执行ICC／OCIO适配。该拟合档案不等同DropMesh的
+ACES Filmic；外部UI的Linear选项也不能单凭名字证明相同transfer。
+Host NPY导出另附实际`<u4`样本图、完整有内容限定的配方和逐文件SHA manifest；所有NPY保持
+线性结果，metadata最后发布，未完成目录不表示有效整套捕获。
+数值／实际显示／严格回放与DropMesh观测见[RT3h](../../docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md)。

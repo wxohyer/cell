@@ -1,0 +1,79 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling serde_core v1.0.229
+   Compiling serde_json v1.0.151
+   Compiling wasm-bindgen-test-macro v0.3.78
+   Compiling async-trait v0.1.92
+    Checking nu-ansi-term v0.50.3
+    Checking wasm-bindgen-test-shared v0.2.128
+    Checking cast v0.3.0
+    Checking oorandom v11.1.5
+    Checking serde v1.0.229
+    Checking bitflags v2.13.1
+    Checking uuid v1.26.0
+    Checking wgpu-types v30.0.1
+    Checking naga v30.0.1
+    Checking png v0.18.1
+    Checking cell_id v0.1.0 (/Volumes/App/worktrees/ca75/Cell/id)
+    Checking smol_str v0.2.2
+    Checking dpi v0.1.2
+    Checking cursor-icon v1.2.0
+    Checking chrono v0.4.45
+    Checking ron v0.8.1
+    Checking cell_permission v0.1.0 (/Volumes/App/worktrees/ca75/Cell/permission)
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/ca75/Cell/blueprint_definition)
+    Checking animation v0.1.0 (/Volumes/App/worktrees/ca75/Cell/animation)
+    Checking wasm-bindgen-test v0.3.78
+    Checking winit v0.30.13
+    Checking cell_core v0.1.0 (/Volumes/App/worktrees/ca75/Cell/core)
+    Checking image v0.25.10
+    Checking db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+    Checking cell_icons v0.1.0 (/Volumes/App/worktrees/ca75/Cell/icons)
+    Checking input v0.1.0 (/Volumes/App/worktrees/ca75/Cell/input)
+    Checking eui v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui)
+    Checking wgpu-naga-bridge v30.0.1
+    Checking wgpu-hal v30.0.1
+    Checking wgpu-core-deps-wasm v30.0.1
+    Checking wgpu-core v30.0.1
+    Checking wgpu v30.0.1
+    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0433]: cannot find module or crate `pollster` in this scope
+   --> render/src/altas/atlas.rs:591:9
+    |
+591 |         pollster::block_on(async {
+    |         ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+    |
+    = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+error[E0433]: cannot find module or crate `pollster` in this scope
+    --> render/src/ui/vector.rs:1137:9
+     |
+1137 |         pollster::block_on(async {
+     |         ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+     |
+     = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+warning: function `fitted_preview_preserves_camera_aspect_and_display_background_coverage` is never used
+    --> render/tests/material_preview_gpu.rs:1731:10
+     |
+1731 | async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage() {
+     |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (test "material_preview_gpu") generated 1 warning
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `render` (lib test) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+warning: function `gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native_async` is never used
+   --> render/tests/static_scene_gpu.rs:671:10
+    |
+671 | async fn gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native_async() {
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `render` (test "static_scene_gpu") generated 1 warning

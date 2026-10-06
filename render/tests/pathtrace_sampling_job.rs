@@ -526,7 +526,10 @@ fn analytic_image(
     seed: u32,
     spp: u32,
 ) -> Arc<TraceImage> {
-    let settings = TraceSettings { seed, ..job.settings };
+    let settings = TraceSettings {
+        seed,
+        ..job.settings
+    };
     job.set_view(job.camera, settings, (ANALYTIC_SIZE, ANALYTIC_SIZE));
     until(job, admission, RenderJob::is_complete);
     let image = job.image.as_ref().unwrap().clone();
@@ -535,8 +538,7 @@ fn analytic_image(
     assert_eq!(image.invalid_samples, 0, "analytic fixture seed {seed}");
     assert!(image.samples.iter().all(|count| *count == spp));
     assert!(image.pixels.iter().all(|pixel| {
-        pixel.iter().all(|value| value.is_finite() && *value >= 0.)
-            && pixel[3] <= 1.
+        pixel.iter().all(|value| value.is_finite() && *value >= 0.) && pixel[3] <= 1.
     }));
     assert!(image.shadow_catcher.is_none());
     image
@@ -556,7 +558,10 @@ fn assert_analytic_mean(label: &str, values: &[f64], expected: f64) {
     assert_eq!(values.len(), ANALYTIC_SEEDS.len());
     assert!(values.iter().all(|value| value.is_finite()));
     let mean = values.iter().sum::<f64>() / values.len() as f64;
-    let variance = values.iter().map(|value| (value - mean).powi(2)).sum::<f64>()
+    let variance = values
+        .iter()
+        .map(|value| (value - mean).powi(2))
+        .sum::<f64>()
         / (values.len() - 1) as f64;
     let sem = (variance / values.len() as f64).sqrt();
     let tolerance = 0.005 + 6. * sem;
@@ -573,8 +578,12 @@ fn assert_analytic_mean(label: &str, values: &[f64], expected: f64) {
 #[test]
 fn both_sampling_profiles_white_furnace_mean_matches_unit_environment_across_roughness() {
     let domain = domain();
-    let errors = domain.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    let admission = domain.shared(GpuWorkScheduler::default).register(GpuWorkPriority::Background);
+    let errors = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
     const SPP: u32 = 64;
     // Values 0.031 and 0.032 bracket the production alpha=roughness^2<0.001
     // discrete-mirror boundary. Both sides keep the full reflection estimator.
@@ -591,11 +600,21 @@ fn both_sampling_profiles_white_furnace_mean_matches_unit_environment_across_rou
                 let mut means = Vec::with_capacity(ANALYTIC_SEEDS.len());
                 for seed in ANALYTIC_SEEDS {
                     let image = analytic_image(&mut job, &admission, seed, SPP);
-                    assert!(image.pixels.iter().all(|pixel| pixel[3].to_bits() == 1f32.to_bits()),
-                        "white furnace must cover every jittered camera sample");
-                    assert!(image.albedo.as_ref().unwrap().iter().all(|v| {
-                        v.iter().all(|channel| (*channel - 1.).abs() <= 1e-6)
-                    }));
+                    assert!(
+                        image
+                            .pixels
+                            .iter()
+                            .all(|pixel| pixel[3].to_bits() == 1f32.to_bits()),
+                        "white furnace must cover every jittered camera sample"
+                    );
+                    assert!(
+                        image
+                            .albedo
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .all(|v| { v.iter().all(|channel| (*channel - 1.).abs() <= 1e-6) })
+                    );
                     assert!(image.normals.as_ref().unwrap().iter().all(|v| {
                         v[0].abs() <= 1e-6 && v[1].abs() <= 1e-6 && (v[2] - 1.).abs() <= 1e-6
                     }));
@@ -604,7 +623,9 @@ fn both_sampling_profiles_white_furnace_mean_matches_unit_environment_across_rou
                 for channel in 0..3 {
                     let values: Vec<_> = means.iter().map(|mean| mean[channel]).collect();
                     assert_analytic_mean(
-                        &format!("white-furnace profile={profile:?} metallic={metallic} roughness={roughness} spp={SPP} channel={channel}"),
+                        &format!(
+                            "white-furnace profile={profile:?} metallic={metallic} roughness={roughness} spp={SPP} channel={channel}"
+                        ),
                         &values,
                         1.,
                     );
@@ -618,8 +639,12 @@ fn both_sampling_profiles_white_furnace_mean_matches_unit_environment_across_rou
 #[test]
 fn both_sampling_profiles_blend_layers_match_analytic_coverage_without_alpha_squared() {
     let domain = domain();
-    let errors = domain.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    let admission = domain.shared(GpuWorkScheduler::default).register(GpuWorkPriority::Background);
+    let errors = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
     const SPP: u32 = 128;
     for alpha in [0.25f32, 0.5, 0.75] {
         for layers in [1u32, 2] {
@@ -638,7 +663,11 @@ fn both_sampling_profiles_blend_layers_match_analytic_coverage_without_alpha_squ
             if layers == 2 {
                 let mut world = IDENTITY;
                 world[3][2] = -0.5;
-                input.instances.push(TraceInstance { mesh: 0, material: 0, world });
+                input.instances.push(TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world,
+                });
             }
             // Parallel +Z emitters do not illuminate each other's front faces;
             // black environment and one bounce isolate accepted primary emission.
@@ -652,15 +681,19 @@ fn both_sampling_profiles_blend_layers_match_analytic_coverage_without_alpha_squ
                     let image = analytic_image(&mut job, &admission, seed, SPP);
                     for pixel in &image.pixels {
                         for channel in 0..3 {
-                            assert_eq!(pixel[channel].to_bits(), pixel[3].to_bits(),
-                                "accepted emission is one; never multiply stochastic alpha twice");
+                            assert_eq!(
+                                pixel[channel].to_bits(),
+                                pixel[3].to_bits(),
+                                "accepted emission is one; never multiply stochastic alpha twice"
+                            );
                         }
                     }
                     let means = image_means(&image);
                     coverage.push(means[3]);
                     radiance.push(means[0]);
                 }
-                let label = format!("blend profile={profile:?} alpha={alpha} layers={layers} spp={SPP}");
+                let label =
+                    format!("blend profile={profile:?} alpha={alpha} layers={layers} spp={SPP}");
                 assert_analytic_mean(&format!("{label} coverage"), &coverage, expected);
                 assert_analytic_mean(&format!("{label} raw-radiance"), &radiance, expected);
             }

@@ -20,9 +20,11 @@ async fn validate_shaders() {
         .expect("GPU device");
     let scene = render::three_d::static_preview_shader_source(false);
     let shadow_scene = render::three_d::static_preview_shader_source(true);
+    let tonemap = render::three_d::tonemap_shader_source();
     let sources = [
         ("render.ui.shader", include_str!("../src/shaders/ui.wgsl")),
         ("render.scene.shader", scene.as_str()),
+        ("render.scene.display.shader", tonemap.as_str()),
         ("render.scene.shadow.shader", shadow_scene.as_str()),
     ];
     let sources = sources.into_iter();

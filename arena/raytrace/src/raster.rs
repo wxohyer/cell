@@ -113,6 +113,7 @@ impl RasterHost {
         camera: render::pathtrace::CameraSnapshot,
         settings: TraceSettings,
         exposure: f32,
+        display_profile: cell_3d::render_recipe::RecipeDisplayProfile,
     ) -> Result<bool, String> {
         if self.renderer.streamed_status().pending {
             let cap = frame.resources.cpu_prepare_remaining();
@@ -164,7 +165,7 @@ impl RasterHost {
         self.view.set_preview_lights(Some(source.lights()));
         self.view.set_shading(ShadingSettings {
             mode: ShadingMode::Scene,
-            exposure: 2f32.powf(exposure.clamp(-20., 19.)),
+            exposure: render::display::exposure_gain(exposure)?,
             tone_mapping: true,
         });
         let background = match settings.background_mode {
@@ -180,6 +181,7 @@ impl RasterHost {
                 content_size: Some(camera.output_size()),
                 grounded_environment: settings.grounded_background,
                 background,
+                display_profile,
             })
             .map_err(|e| e.to_string())?;
         let upload = self
@@ -307,6 +309,7 @@ mod tests {
                             ..Default::default()
                         },
                         0.,
+                        cell_3d::render_recipe::RecipeDisplayProfile::NarkowiczFit,
                     )
                     .unwrap();
             }
@@ -361,7 +364,8 @@ mod tests {
                         background_mode: 4,
                         ..Default::default()
                     },
-                    0.
+                    0.,
+                    cell_3d::render_recipe::RecipeDisplayProfile::NarkowiczFit,
                 )
                 .unwrap()
         );

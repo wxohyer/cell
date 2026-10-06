@@ -1,0 +1,15 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0282]: type annotations needed for `Result<_, String>`
+   --> render/tests/pathtrace_image.rs:156:21
+    |
+156 |                     |_| panic!("invalid EV must precede allocation")
+    |                     ^^^
+    |
+help: try giving this closure an explicit return type
+    |
+156 |                     |_| -> Result<G, _> panic!("invalid EV must precede allocation")
+    |                         +++++++++++++++
+
+For more information about this error, try `rustc --explain E0282`.
+error: could not compile `render` (test "pathtrace_image") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

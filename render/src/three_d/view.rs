@@ -755,6 +755,7 @@ impl StaticSceneRenderer {
             view.preview_light_intensity,
         )?;
         view.preview_display.validate()?;
+        camera_data.apply_display_profile(view.preview_display.display_profile);
         let content_rect = view.preview_display.rect(target.size());
         camera_data.display_background = view.preview_display.background_uniform();
         let dome = view
@@ -1748,14 +1749,7 @@ pub(super) fn tonemap_pipeline(
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.tonemap.shader"),
-        source: wgpu::ShaderSource::Wgsl(
-            format!(
-                "{}\n{}",
-                include_str!("view_types.wgsl"),
-                include_str!("tonemap.wgsl")
-            )
-            .into(),
-        ),
+        source: wgpu::ShaderSource::Wgsl(super::tonemap_shader_source().into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("render.three_d.tonemap.layout"),

@@ -9,7 +9,7 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 async fn run() -> anyhow::Result<()> {
     use anyhow::{Context, bail};
-    use cell_3d::render_recipe::RecipeDenoise;
+    use cell_3d::render_recipe::{RecipeDenoise, RecipeDisplayProfile};
     use raytrace::{
         job::RenderJob,
         loader::{self, EnvironmentSource, LoadRequest, ModelSource},
@@ -33,6 +33,7 @@ async fn run() -> anyhow::Result<()> {
   --texture-edge 512|1024|2048|0  Derived GLB texture quality; 0 preserves original
   --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
   --sampling counter-hash-v1|sobol4-shuffled-scrambled-v1  Progressive fixed-address profile
+  --display-profile narkowicz-fit-srgb-v1|linear-clamp-srgb-v1  Output-only display curve
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
@@ -56,6 +57,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                 "--tile",
                 "--seed",
                 "--sampling",
+                "--display-profile",
                 "--bounces",
                 "--exposure",
                 "--debug",
@@ -111,6 +113,9 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     let seed: u32 = get("--seed", "1").parse()?;
     let bounces: u32 = get("--bounces", "6").parse()?;
     let exposure: f32 = get("--exposure", "0").parse()?;
+    let display_profile =
+        RecipeDisplayProfile::from_key(get("--display-profile", "narkowicz-fit-srgb-v1"))
+            .context("Unknown display profile")?;
     let timeout: u64 = get("--timeout", "900").parse()?;
     if !(16..=2048).contains(&size)
         || !(1..=65536).contains(&spp)
@@ -307,6 +312,10 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         .as_ref()
         .map(|r| r.parameters.output.exposure_ev)
         .unwrap_or(exposure);
+    let display_profile = recipe
+        .as_ref()
+        .map(|r| r.parameters.output.display_profile)
+        .unwrap_or(display_profile);
     let denoise_mode = recipe
         .as_ref()
         .map(|r| r.parameters.output.denoise)
@@ -331,7 +340,10 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     let patches = patch_phase
         .own(patches, patch_bytes)
         .map_err(anyhow::Error::msg)?;
-    if let Some(path) = options.get("--write-recipe") {
+    let output_snapshot = if options.contains_key("--write-recipe")
+        || options.contains_key("--capture-npy")
+        || options.contains_key("--capture-filtered-npy")
+    {
         let capture = SnapshotCapture::new(raytrace::cpu_budget::host_cpu_budget(), || {
             let model =
                 if let (Some(frozen), Some(views)) = (&loaded.frozen_model, &loaded.source_views) {
@@ -402,6 +414,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                     spp,
                     tile,
                     exposure,
+                    display_profile,
                     denoise_mode,
                     &StageOptions {
                         stage,
@@ -423,14 +436,19 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
         let fresh = capture
             .freeze(raytrace::cpu_budget::host_cpu_budget())
             .map_err(anyhow::Error::msg)?;
-        let path = PathBuf::from(path);
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
+        if let Some(path) = options.get("--write-recipe") {
+            let path = PathBuf::from(path);
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            snapshot::write_snapshot_new(&path, &fresh, raytrace::cpu_budget::host_cpu_budget())
+                .map_err(anyhow::Error::msg)?;
+            println!("Snapshot written {}", path.display());
         }
-        snapshot::write_snapshot_new(&path, &fresh, raytrace::cpu_budget::host_cpu_budget())
-            .map_err(anyhow::Error::msg)?;
-        println!("Snapshot written {}", path.display());
-    }
+        Some(fresh)
+    } else {
+        None
+    };
     let scene = loaded.scene;
     let prepared = loaded.prepared;
     let instance = Arc::new(wgpu::Instance::new(
@@ -515,7 +533,12 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     }
     let image = job.image.as_ref().context("missing completed output")?;
     if let Some(directory) = options.get("--capture-npy") {
-        raytrace::capture::capture_snapshot(PathBuf::from(directory).as_path(), image)?;
+        raytrace::capture::capture_snapshot_with_metadata(
+            PathBuf::from(directory).as_path(),
+            image,
+            output_snapshot.as_deref().expect("capture context"),
+            raytrace::capture::CaptureKind::Raw,
+        )?;
     }
     let denoised = if denoise_mode != RecipeDenoise::Off {
         Some(
@@ -533,7 +556,12 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     };
     let image = denoised.as_ref().unwrap_or(image);
     if let Some(directory) = options.get("--capture-filtered-npy") {
-        raytrace::capture::capture_snapshot(PathBuf::from(directory).as_path(), image)?;
+        raytrace::capture::capture_snapshot_with_metadata(
+            PathBuf::from(directory).as_path(),
+            image,
+            output_snapshot.as_deref().expect("capture context"),
+            raytrace::capture::CaptureKind::Oidn,
+        )?;
     }
     anyhow::ensure!(
         image.invalid_samples == 0,
@@ -551,7 +579,8 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    let rgba = raytrace::cpu_image::tone_mapped(image, exposure).map_err(anyhow::Error::msg)?;
+    let rgba = raytrace::cpu_image::tone_mapped_profile(image, exposure, display_profile)
+        .map_err(anyhow::Error::msg)?;
     snapshot::write_artifact_new(&out, |file| {
         image::ImageEncoder::write_image(
             image::codecs::png::PngEncoder::new(file),

@@ -91,7 +91,7 @@ Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分�
 Host已分别登记规范输出、原始TraceScene深副本、来源元数据与冻结输入的实际所有者。
 
 - 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
-- Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、LOD0最近/双线性过滤。
+- Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、完整mip与primary最近／双线性／trilinear过滤；secondary仍LOD0。
 - Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。
 - 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
 - 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
@@ -150,7 +150,7 @@ File/Dialog来源预处理增加144MiB阶段额度，覆盖原始／转换GLB的
 
 明确限制：Native/Metal优先；wasm仅核心编译，未接入浏览器宿主。外部glTF/动画/蒙皮、玻璃与
 复杂材质扩展、烘焙、正式Project预览服务、wavefront优化尚未接入。当前目录选择器会排除已知不支持格式。
-纹理只采LOD0；预览缩图会损失纹理细节。OIDN原始guides与beauty共用实际抖动样本；透明worker采用相同coverage条件化，
+primary已接入mip／footprint，secondary／shadow／emitter仍LOD0；预览缩图会损失纹理细节。OIDN原始guides与beauty共用实际抖动样本；透明worker采用相同coverage条件化，
 默认使用 `cleanAux=false`；可选辅助预滤波成功后才使用 `cleanAux=true`，复杂细边/透明覆盖仍需更多对照。
 
 预算仍明确生效：GLB64MiB、20万输入三角形、65536实例、4096材质、累计8388608 texture/HDR texel、
@@ -308,3 +308,15 @@ Rover固定源／镜头／灯光，16／64／256SPP各8个seed的24组raw beauty
 [实际画质／成本与回归](../../docs/development/evidence/pathtrace-rt3b-2026-10-06/README.md)记录
 Rover256²、16／64／256SPP各8seed的对照；默认保持关闭。误差改善不代表所有细节、运动场景
 或独立物理偏差已验收，完整RT3继续推进。
+
+
+### RT3c 完整来源链与primary纹理过滤
+
+只读Trace适配保留所有正式mip；显式作者多级链不补尾。base-only且sampler开启mip时按用途派生，
+min／mag独立，mip=None保持level0。所有用途变体的完整float链与HDR共同受8,388,608 texel限额。
+primary alpha可见性、surface与guides共用相机邻接射线的footprint；不增加随机数消费。
+
+[CPU／实际Metal／Rover对照](../../docs/development/evidence/pathtrace-rt3c-2026-10-06/README.md)
+含NPOT面积盒、作者链共享、trilinear、Mask／Blend、透视／正交及非均匀缩放的细长三角。
+secondary／shadow／emitter仍LOD0，无Mask coverage或normal方差补偿；质量档和完整RT3继续。
+桌面锁屏仍阻止实际GUI验收。

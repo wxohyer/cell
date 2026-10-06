@@ -9,8 +9,9 @@ render = { path = "../render", features = ["pathtrace"] }
 ```
 
 入口为 `render::pathtrace::{input, prepare, tracer, job}`。材质、几何与着色器来自 Arena 的
-等价提升；本阶段保持四个 storage binding、Lambert/GGX、既有 NEE/MIS、LOD0 与 guide
-表示。原算法限制仍然存在，不能因模块提升声称已有玻璃、mip、生产烘焙或浏览器宿主。
+等价提升；保持四个 storage binding、Lambert/GGX 与既有 NEE/MIS。guides来自实际primary样本，
+纹理接入完整来源mip及primary footprint；secondary／shadow／emitter仍LOD0。
+玻璃、生产烘焙与浏览器宿主尚未接入。
 
 `PathTracer` 使用现有 DeviceResources、consumer lease、FramePins 和预算。
 GUI/CLI 的任务 pump、库位置发现、CPU 来源转换和样例仍属于上层调用方。
@@ -157,4 +158,31 @@ OIDN保留既有前景条件颜色兼容策略：纯色／透明时beauty RGB和
 
 [RT3a证据](../../docs/development/evidence/pathtrace-rt3a-2026-10-06/README.md)记录解析层覆盖、
 混合短法线、背景／invalid／resize、OIDN和Rover多个seed对照。原始beauty不变；这个数据集上
-降噪误差改善，但固定镜头seed方差增加；不证明普遍画质、闪烁改善或能量无偏。mip／footprint及BSDF修正仍在后续子阶段。
+降噪误差改善，但固定镜头seed方差增加；不证明普遍画质、闪烁改善或能量无偏。RT3c接入mip／primary footprint，BSDF与其余路径footprint继续实施。
+
+
+## RT3c 来源mip与primary footprint
+
+`TraceTexture.mips`复用规范`DecodedTextureMip`，验证1–15个连续RGBA8级别；没有另一份作者纹理格式。
+Arena核对完整proof指纹并复制全部级别，Host按各Vec实际capacity收费，派生场景深复制也覆盖全部链。
+单来源base仍最多16MiB，完整RGBA8链最多32MiB，累计解码128MiB；核心按各用途链加HDR计数，
+保持8,388,608 float texels／128MiB单storage／512MiB准备输出上限。
+
+显式多级作者链保留并在最后级clamp，不重建或补尾。仅base且sampler请求mip时生成至1×1：
+NPOT面积box包含奇数边；Color先解sRGB后线性平均，alpha线性平均；Normal保留signed向量均值，
+消费时归一化；MR在线性通道平均。Normal与MR分开去重，BaseColor／Emissive共享Color表示。
+生成直接追加已准入的float texel数组，不另建整链scratch。采样模式不改变同一显式作者链的共享。
+
+每个binding保持min／mag／mip、wrap、四UV与transform。mip=None限制level0；primary footprint
+仍决定min或mag。Nearest mip取最近级，Linear mip跨级插值。紧凑binding保存连续级数，GPU由
+尺寸推导逐级offset，仍是四个storage。prepared／renderer profile随实际表示更新，旧配方严格拒绝。
+
+相邻primary rays共用当前jitter与seed，不增加RNG维度；透视／正交和near-plane使用同一camera函数。
+射线经实例inverse转换后在命中三角平面求barycentric导数，cross-product求解避免细长三角Gram抵消；
+异常求解有独立保守LOD标志。UV导数经过scale／rotation后计算texel footprint，wrap只作用于采样点。
+Mask／Blend可见性、surface和实际primary guides共用此入口。
+
+这是isotropic primary过滤。secondary／shadow／NEE emitter仍LOD0；没有anisotropic、
+Mask覆盖率补偿、normal方差驱动roughness补偿，预处理缩图仍可能丢失细节。
+质量档与其余路径footprint继续实施。[实际CPU／Metal／Rover证据](../../docs/development/evidence/pathtrace-rt3c-2026-10-06/README.md)
+分别说明解析fixture、同尺寸参考、成本与尚未完成的GUI验收。

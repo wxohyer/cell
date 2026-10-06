@@ -89,7 +89,7 @@ pub fn estimate_preparation_with_cancel(
     let key_slots = mul(materials, 4)?;
     let preflight_bytes = sum(&[
         mul(scene.meshes.len(), size_of::<usize>())?,
-        mul(key_slots, size_of::<(usize, bool)>())?,
+        mul(key_slots, size_of::<textures::TextureKey>())?,
     ])?;
     let mut counts = reserved(scene.meshes.len())?;
     let mut triangles = 0usize;
@@ -160,7 +160,11 @@ pub fn estimate_preparation_with_cancel(
         check()?;
         for (role, binding) in material.maps.iter().enumerate() {
             if let Some(binding) = binding {
-                keys.push((binding.texture, role == 0 || role == 3));
+                let texture = scene
+                    .textures
+                    .get(binding.texture)
+                    .ok_or("missing texture")?;
+                keys.push(textures::key(binding, role, texture));
             }
         }
     }
@@ -168,21 +172,13 @@ pub fn estimate_preparation_with_cancel(
     keys.dedup();
     let variants = keys.len();
     let mut texels = 0;
-    for (texture, _) in keys {
+    for (texture, _, generate) in keys {
         check()?;
         let t = scene.textures.get(texture).ok_or("missing texture")?;
-        let pixels = mul(t.width as usize, t.height as usize)?;
-        if t.width == 0
-            || t.height == 0
-            || t.width > 16384
-            || t.height > 16384
-            || t.rgba8.len() != mul(pixels, 4)?
-        {
-            return Err("texture dimensions/bytes/budget invalid".into());
-        }
+        let (_, _, pixels) = textures::dimensions(t, generate)?;
         texels = add(texels, pixels)?;
         if texels > MAX_TEXELS {
-            return Err("texture dimensions/bytes/budget invalid".into());
+            return Err("texture chain budget invalid".into());
         }
     }
     let env = &scene.environment;
@@ -224,7 +220,7 @@ pub fn estimate_preparation_with_cancel(
         return Err("prepared scene exceeds CPU or 128 MiB storage binding budget".into());
     }
     // BTreeMap uses at most one node per entry plus one empty/root node. On the
-    // pinned standard library, a (usize,bool)->(u32,u32,u32) internal node fits
+    // pinned standard library, a (usize,u8,bool)->(u32,u32,u32,u32) internal node fits
     // within 512 bytes on supported 32/64-bit targets. No reliance on Vec growth.
     let common = sum(&[
         mul(scene.meshes.len(), size_of::<(u32, usize, usize, Bounds)>())?,

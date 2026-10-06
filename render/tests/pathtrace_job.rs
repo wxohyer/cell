@@ -104,6 +104,227 @@ fn until(job: &mut RenderJob, admission: &GpuWorkClient, done: impl Fn(&RenderJo
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+#[test]
+fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
+    use cell_3d::asset::{DecodedTextureMip, FilterMode, Sampler, TextureTransform, WrapMode};
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut source = scene_input();
+    source.default_camera = TraceCamera {
+        position: [0., 0., 3.],
+        target: [0.; 3],
+        projection: TraceProjection::Orthographic { half_height: 1. },
+        up: [0., 1., 0.],
+        ..Default::default()
+    };
+    source.environment.intensity = 0.;
+    source.materials[0].emissive = [1.; 3];
+    source.materials[0].base_color = [1.; 4];
+    source.meshes[0].geometry.texcoords = vec![vec![[0., 0.], [64., 0.], [32., 64.]]];
+    let checker: Vec<u8> = (0..16)
+        .flat_map(|i| {
+            let v = if (i % 4 + i / 4) % 2 == 0 { 0 } else { 255 };
+            [v, v, v, v]
+        })
+        .collect();
+    source.textures = vec![TraceTexture {
+        mips: vec![DecodedTextureMip {
+            width: 4,
+            height: 4,
+            rgba8: checker,
+        }],
+    }];
+    let mut binding = TraceTextureBinding {
+        texture: 0,
+        uv_set: 0,
+        transform: TextureTransform {
+            offset: [0.; 2],
+            scale: [1.; 2],
+            rotation: 0.,
+        },
+        sampler: Sampler {
+            min: FilterMode::Nearest,
+            mag: FilterMode::Nearest,
+            mip: Some(FilterMode::Linear),
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+        },
+    };
+    let render = |source: &TraceScene| {
+        let prepared = Arc::new(prepare::prepare(source).unwrap());
+        let camera = prepared.default_camera();
+        let mut job = RenderJob::new(domain.clone(), prepared, camera, 32, 32, 1).unwrap();
+        job.tile_pixels = 1024;
+        job.set_view(
+            camera,
+            pathtrace::tracer::TraceSettings {
+                background_mode: 4,
+                environment_intensity: 0.,
+                max_bounces: 1,
+                ..Default::default()
+            },
+            (32, 32),
+        );
+        until(&mut job, &admission, RenderJob::is_complete);
+        job.image.take().unwrap()
+    };
+    source.materials[0].maps[3] = Some(binding.clone());
+    for mip in [FilterMode::Nearest, FilterMode::Linear] {
+        source.materials[0].maps[3].as_mut().unwrap().sampler.mip = Some(mip);
+        let image = render(&source);
+        let mut count = 0;
+        for pixel in &image.pixels {
+            if pixel[3] > 0. {
+                count += 1;
+                assert!((pixel[0] - 0.5).abs() < 1e-6, "{mip:?}: {pixel:?}");
+            }
+        }
+        assert!(count > 400);
+    }
+    source.default_camera.projection = TraceProjection::Perspective;
+    source.default_camera.near = 0.5;
+    let perspective = render(&source);
+    assert!(perspective.pixels.iter().filter(|p| p[3] > 0.).count() > 250);
+    assert!(
+        perspective
+            .pixels
+            .iter()
+            .filter(|p| p[3] > 0.)
+            .all(|p| (p[0] - 0.5).abs() < 1e-6)
+    );
+    source.default_camera.projection = TraceProjection::Orthographic { half_height: 1. };
+    source.default_camera.near = 0.;
+    source.materials[0].maps[3].as_mut().unwrap().sampler.mip = None;
+    let image = render(&source);
+    assert!(image.pixels.iter().any(|p| p[3] > 0. && p[0] == 0.));
+    assert!(image.pixels.iter().any(|p| p[3] > 0. && p[0] == 1.));
+    // Coverage samples the same coarse alpha=0.5 as the shaded primary hit.
+    source.materials[0].maps[0] = Some(binding.clone());
+    source.materials[0].maps[3] = Some(binding.clone());
+    source.materials[0].alpha_cutoff = Some(0.6);
+    assert!(render(&source).pixels.iter().all(|p| p[3] == 0.));
+    source.materials[0].alpha_cutoff = Some(0.4);
+    let opaque = render(&source);
+    assert!(opaque.pixels.iter().filter(|p| p[3] > 0.).count() > 400);
+    for (pixel, guide) in opaque.pixels.iter().zip(opaque.albedo.as_ref().unwrap()) {
+        if pixel[3] > 0. {
+            assert!((guide[0] - 0.5).abs() < 1e-6);
+        }
+    }
+    source.materials[0].alpha_cutoff = None;
+    source.materials[0].alpha_blend = true;
+    let blend = render(&source);
+    let ratio = blend.pixels.iter().filter(|p| p[3] > 0.).count() as f32
+        / opaque.pixels.iter().filter(|p| p[3] > 0.).count() as f32;
+    assert!(
+        (0.35..0.65).contains(&ratio),
+        "filtered stochastic coverage {ratio}"
+    );
+    for (pixel, guide) in blend.pixels.iter().zip(blend.albedo.as_ref().unwrap()) {
+        assert_eq!(pixel[3] > 0., guide[0] > 0.);
+        if pixel[3] > 0. {
+            assert!((guide[0] - 0.5).abs() < 1e-6);
+        }
+    }
+    source.materials[0].alpha_blend = false;
+    // Explicit 4x4→2x2 source chain ends at authored red; never append generated 1x1.
+    source.materials[0].alpha_cutoff = None;
+    source.materials[0].maps[0] = None;
+    source.textures[0].mips.push(DecodedTextureMip {
+        width: 2,
+        height: 2,
+        rgba8: [255, 0, 0, 255].repeat(4),
+    });
+    let authored = render(&source);
+    assert!(
+        authored
+            .pixels
+            .iter()
+            .filter(|p| p[3] > 0.)
+            .all(|p| p[..3] == [1., 0., 0.])
+    );
+    // Trilinear interpolation at lambda=0.25, between constant authored red and blue.
+    source.textures[0].mips = vec![
+        DecodedTextureMip {
+            width: 4,
+            height: 1,
+            rgba8: [255, 0, 0, 255].repeat(4),
+        },
+        DecodedTextureMip {
+            width: 2,
+            height: 1,
+            rgba8: [0, 0, 255, 255].repeat(2),
+        },
+    ];
+    let span = 8. * 2f32.powf(0.25);
+    source.meshes[0].geometry.texcoords = vec![vec![[0., 0.], [span, 0.], [span * 0.5, 0.]]];
+    let blended = render(&source);
+    assert!(
+        blended
+            .pixels
+            .iter()
+            .filter(|p| p[3] > 0.)
+            .all(|p| (p[0] - 0.75).abs() < 1e-5 && (p[2] - 0.25).abs() < 1e-5)
+    );
+    // Legal skinny local geometry becomes screen-sized under a nonuniform instance.
+    source.textures[0].mips = vec![DecodedTextureMip {
+        width: 4,
+        height: 4,
+        rgba8: (0..16)
+            .flat_map(|i| {
+                let v = if (i % 4 + i / 4) % 2 == 0 { 0 } else { 255 };
+                [v, v, v, 255]
+            })
+            .collect(),
+    }];
+    source.meshes[0].geometry.positions = vec![[-1., -1e-4, 0.], [1., -1e-4, 0.], [1., 1e-4, 0.]];
+    source.instances[0].world[1][1] = 10000.;
+    source.meshes[0].geometry.texcoords = vec![vec![[0., 0.], [64., 0.], [-64., 0.]]];
+    let skinny = render(&source);
+    assert!(skinny.pixels.iter().filter(|p| p[3] > 0.).count() > 400);
+    assert!(
+        skinny
+            .pixels
+            .iter()
+            .filter(|p| p[3] > 0.)
+            .all(|p| (p[0] - 0.5).abs() < 1e-6)
+    );
+    // Magnification chooses mag independently, and mip=None does not force nearest min.
+    source.textures[0].mips = vec![DecodedTextureMip {
+        width: 2,
+        height: 1,
+        rgba8: vec![255, 0, 0, 255, 0, 0, 255, 255],
+    }];
+    source.meshes[0].geometry.texcoords = vec![vec![[0.5, 0.5]; 3]];
+    binding.sampler.mag = FilterMode::Linear;
+    binding.sampler.mip = None;
+    source.materials[0].maps[3] = Some(binding.clone());
+    let linear = render(&source);
+    assert!(
+        linear
+            .pixels
+            .iter()
+            .filter(|p| p[3] > 0.)
+            .all(|p| p[..3] == [0.5, 0., 0.5])
+    );
+    binding.sampler.mag = FilterMode::Nearest;
+    source.materials[0].maps[3] = Some(binding);
+    let nearest = render(&source);
+    assert!(
+        nearest
+            .pixels
+            .iter()
+            .filter(|p| p[3] > 0.)
+            .all(|p| p[..3] == [0., 0., 1.])
+    );
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
 #[test]
 fn primary_orthographic_and_clip_planes_use_the_real_gpu_projection() {
     let domain = domain();

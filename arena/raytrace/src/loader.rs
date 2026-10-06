@@ -686,7 +686,7 @@ mod tests {
             assert_eq!(proof[0].rgba8, [128, 64, 32, 255]);
         }
         assert_eq!(imported.scene.textures.len(), 1);
-        assert_eq!(imported.scene.textures[0].rgba8, [128, 64, 32, 255]);
+        assert_eq!(imported.scene.textures[0].mips[0].rgba8, [128, 64, 32, 255]);
         let proof = source.decoded_primitive(&draw.geometry).unwrap();
         assert_eq!(proof.texcoords, imported.scene.meshes[0].geometry.texcoords);
         assert!(

@@ -12,7 +12,7 @@
 | RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f 已实现资源／相机、EXR、8 灯组／8 展示、同镜头分屏、严格快照、接地背景与直接光透明接收层 | Native锁屏后的真实GUI验收、复杂室内与接收层反射／间接光仍未完成 |
-| RT3 质量 | RT3a实际primary浮点guides与透明条件化已实现并量化 | mip／footprint、BSDF／选光／采样档案、其余输出质量仍在实施 |
+| RT3 质量 | RT3a/b实际guides与可选OIDN预过滤、RT3c完整mip与primary footprint已实现并量化 | 质量档／其余路径footprint、BSDF／选光／采样档案、其余输出质量仍在实施 |
 | RT4–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
 
 ## RT0／RT1 已完成的实现
@@ -486,3 +486,29 @@ resize均有回归。三例原始6份PNG／beauty与RT2f相同，12份当前输�
 临时对照构建仅stash8个本任务文件，恢复逐字节校验后移除任务stash；现有用户数据未改变。
 Native／default／wasm及格式／文档／依赖分别记录；RT3a QA未在受限桌面下启动。
 后续进入用途正确mip、footprint和质量档，保持每项前后对照，不合并宣称RT3完成。
+
+
+## RT3b 第十九段：可选OIDN辅助预过滤
+
+基线`f475d3e2`，提交`bc12cffe`。保持默认关闭；同一worker依次预滤波albedo／normal，再beauty。
+每次从原始guides重拷贝，全部成功才cleanAux=true；失败／取消销毁所有filters并清回调。
+不增加Rust图像数组，SDK／driver／allocator内存不算Rust预算。选项revision和derived/raw发布竞态
+补齐回归。[48次原图／降噪与成本记录](evidence/pathtrace-rt3b-2026-10-06/README.md)仅证明
+当前Rover固定镜头数据的误差改善；高SPP seed方差增加，不能宣称运动闪烁已修复。
+
+## RT3c 第二十段：完整mip链与primary footprint
+
+基线`bc12cffe`。TraceTexture复用正式DecodedTextureMip并保留全部源链；Host复制／驻留账本
+覆盖每一级和容器。显式多级链不补尾，只对base-only、mip-enabled按用途派生NPOT面积box。
+Color线性RGB、linear alpha；Normal向量均值消费时归一化；MR线性；后两者不共用去重key。
+同一作者Color链的sampler模式仍独立，共享GPU链，不能重复记入预算导致误拒绝。
+完整用途链加HDR保持8,388,608 texels，生成直接追加已准入array，不新增整链scratch。
+
+primary邻接射线共用jitter／seed／projection／near-plane，用cross-product平面bary求导，
+nonuniform实例的细长局部三角仍可用；失败显式选保守LOD。opacity、surface、guides同入口，
+min／mag独立，mip=None限0，Nearest／Linear mip遵从作者sampler。保持Compact4 binding。
+prepared与renderer profiles变更后严格拒绝旧配方，不并存旧算法。
+
+[实际CPU／Metal／Rover与回放记录](evidence/pathtrace-rt3c-2026-10-06/README.md)
+分别报告解析fixture、同尺寸多seed、Native／wasm编译与GUI限制。secondary／shadow／emitter
+仍LOD0；Mask coverage／normal方差补偿、质量档与其它RT3工作继续，不能宣称整个RT3验收完成。

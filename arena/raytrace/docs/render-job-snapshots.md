@@ -77,3 +77,8 @@ source Scene／camera／HDR与来源变更拒绝。无Window运行不能证明Na
 新元数据、编码Vec和文件读取先准入CPU预算，原始reader Value独立登记；typed参数借用已准入
 Value解码。PreparedScene由原owner保活，不深复制。这个口径排除allocator、stack、FileDialog、
 编解码库内部和GPU／driver；原有typed glTF及renderer scratch尚未全面纳入，不能宣称RSS上限。
+
+
+RT3c的renderer profile为`cell-pathtrace-lambert-ggx-vndf-primary-mips-float-guides-compact4-v1`，
+prepared profile为`cell-pathtrace-compact4-mips-input-v1`。完整链、用途派生与primary采样改变实际输入，
+RT3b及更早快照明确拒绝；重新导出必须来自当前完整请求，不按旧profile静默回放。

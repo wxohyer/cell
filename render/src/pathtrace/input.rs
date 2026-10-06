@@ -1,5 +1,5 @@
 //! Immutable, CPU-only tracing input. No project writes, window or GPU ownership.
-use cell_3d::asset::{DecodedPrimitive, Sampler, TextureTransform};
+use cell_3d::asset::{DecodedPrimitive, DecodedTextureMip, Sampler, TextureTransform};
 
 pub type TraceResult<T> = Result<T, String>;
 pub type Matrix4 = [[f64; 4]; 4]; // Column-major affine matrix.
@@ -69,9 +69,8 @@ pub struct TraceInstance {
 }
 #[derive(Clone, Debug)]
 pub struct TraceTexture {
-    pub width: u32,
-    pub height: u32,
-    pub rgba8: Vec<u8>,
+    /// Exact consecutive source levels. Derived rendering mips never become author data.
+    pub mips: Vec<DecodedTextureMip>,
 }
 #[derive(Clone, Debug)]
 pub struct TraceTextureBinding {

@@ -54,7 +54,42 @@ fn load_light(index:u32)->Light {
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
-struct Ray { origin:vec3<f32>, direction:vec3<f32>, alpha_seed:u32 }
+struct Ray {
+    origin:vec3<f32>, direction:vec3<f32>, alpha_seed:u32,
+    origin_x:vec3<f32>, origin_y:vec3<f32>, direction_x:vec3<f32>, direction_y:vec3<f32>, primary:bool
+}
+struct TextureFootprint { dx:vec2<f32>, dy:vec2<f32>, primary:bool, conservative:bool }
+fn point_ray(origin:vec3<f32>,direction:vec3<f32>,seed:u32)->Ray {
+    return Ray(origin,direction,seed,vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),vec3<f32>(0.0),false);
+}
+fn local_ray(ray:Ray,inst:Instance)->Ray {
+    var local=point_ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
+    if ray.primary {
+        local.origin_x=point(inst.inverse,ray.origin_x);local.origin_y=point(inst.inverse,ray.origin_y);
+        local.direction_x=vector(inst.inverse,ray.direction_x);local.direction_y=vector(inst.inverse,ray.direction_y);local.primary=true;
+    }
+    return local;
+}
+fn plane_bary(t:Triangle,origin:vec3<f32>,direction:vec3<f32>)->vec3<f32> {
+    let e1=t.positions[1].xyz-t.positions[0].xyz;let e2=t.positions[2].xyz-t.positions[0].xyz;
+    let scale=max(length(e1),length(e2));let a=e1/scale;let b=e2/scale;
+    let n=safe_normalize(cross(a,b));let denominator=dot(n,direction);
+    if abs(denominator)<=1e-7*length(direction) {return vec3<f32>(0.0);}
+    let distance=dot(n,t.positions[0].xyz-origin)/denominator;
+    let delta=(origin+distance*direction-t.positions[0].xyz)/scale;
+    // Cross products avoid catastrophic aa*bb-ab*ab cancellation for skinny local
+    // triangles made visible by nonuniform instance scales. Do not square area.
+    let divisor=dot(cross(a,b),n);
+    if divisor<=0.0 {return vec3<f32>(0.0);}
+    let bary=vec2<f32>(dot(cross(delta,b),n),dot(cross(a,delta),n))/divisor;
+    if !all(abs(bary)<vec2<f32>(1e25)) {return vec3<f32>(0.0);}
+    return vec3<f32>(bary,1.0);
+}
+fn footprint(t:Triangle,local:Ray,bary:vec2<f32>)->TextureFootprint {
+    if !local.primary {return TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false);}
+    let x=plane_bary(t,local.origin_x,local.direction_x);let y=plane_bary(t,local.origin_y,local.direction_y);
+    return TextureFootprint(x.xy-bary,y.xy-bary,true,x.z==0.0 || y.z==0.0);
+}
 struct Hit { distance:f32, bary:vec2<f32>, triangle:u32, instance:u32, light:u32, kind:u32 }
 struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32 }
 struct Bsdf { value:vec3<f32>, pdf:f32 }
@@ -82,31 +117,57 @@ fn uv_of(t:Triangle,bary:vec2<f32>,uv_set:u32)->vec2<f32> {
     if uv_set<2u { let q=t.uv01[0]*w.x+t.uv01[1]*w.y+t.uv01[2]*w.z; if uv_set==0u {return q.xy;} return q.zw; }
     let q=t.uv23[0]*w.x+t.uv23[1]*w.y+t.uv23[2]*w.z; if uv_set==2u {return q.xy;} return q.zw;
 }
+fn uv_derivative(t:Triangle,d:vec2<f32>,uv_set:u32)->vec2<f32> {
+    let base=uv_of(t,vec2<f32>(0.0),uv_set);
+    return (uv_of(t,vec2<f32>(1.0,0.0),uv_set)-base)*d.x+(uv_of(t,vec2<f32>(0.0,1.0),uv_set)-base)*d.y;
+}
 fn wrapped_index(value:i32,size:i32,mode:u32)->i32 {
     if mode==1u { return clamp(value,0,size-1); }
     if mode==2u { let period=2*size; let q=((value%period)+period)%period; return select(q,period-1-q,q>=size); }
     return ((value%size)+size)%size;
 }
-fn texture_fetch(binding:TextureBinding,xy:vec2<i32>)->vec4<f32> {
-    let x=wrapped_index(xy.x,i32(binding.image.y),binding.sampling.x);
-    let y=wrapped_index(xy.y,i32(binding.image.z),binding.sampling.y);
-    return texels[binding.image.x+u32(y)*binding.image.y+u32(x)];
+fn texture_fetch(binding:TextureBinding,image:vec3<u32>,xy:vec2<i32>)->vec4<f32> {
+    let x=wrapped_index(xy.x,i32(image.y),binding.sampling.x);
+    let y=wrapped_index(xy.y,i32(image.z),binding.sampling.y);
+    return texels[image.x+u32(y)*image.y+u32(x)];
 }
-fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>)->vec4<f32> {
-    if binding.image.y==0u { return vec4<f32>(1.0); }
-    let scaled=uv_of(t,bary,binding.image.w)*binding.transform.zw;
-    var uv=vec2<f32>(binding.rotation.x*scaled.x-binding.rotation.y*scaled.y,binding.rotation.y*scaled.x+binding.rotation.x*scaled.y)+binding.transform.xy;
-    // Reduce huge repeating coordinates before conversion to a bounded integer texel index.
+fn texture_level(binding:TextureBinding,uv:vec2<f32>,level:u32,spatial_filter:u32)->vec4<f32> {
+    var image=binding.image.xyz;
+    for(var i=0u;i<level;i++) {image=vec3<u32>(image.x+image.y*image.z,max(image.yz/2u,vec2<u32>(1u)));}
+    let coordinate=uv*vec2<f32>(image.yz)-vec2<f32>(0.5);
+    if spatial_filter==0u {return texture_fetch(binding,image,vec2<i32>(floor(coordinate+vec2<f32>(0.5))));}
+    let low=vec2<i32>(floor(coordinate));let f=fract(coordinate);
+    return mix(mix(texture_fetch(binding,image,low),texture_fetch(binding,image,low+vec2<i32>(1,0)),f.x),
+        mix(texture_fetch(binding,image,low+vec2<i32>(0,1)),texture_fetch(binding,image,low+vec2<i32>(1,1)),f.x),f.y);
+}
+fn texture_transform(binding:TextureBinding,uv:vec2<f32>)->vec2<f32> {
+    let scaled=uv*binding.transform.zw;
+    return vec2<f32>(binding.rotation.x*scaled.x-binding.rotation.y*scaled.y,binding.rotation.y*scaled.x+binding.rotation.x*scaled.y);
+}
+fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->vec4<f32> {
+    if binding.image.y==0u {return vec4<f32>(1.0);}
+    let source=uv_of(t,bary,binding.image.w);
+    var uv=texture_transform(binding,source)+binding.transform.xy;
+    var rho=0.0;var spatial_filter=binding.sampling.z;var lod=0.0;
+    let mip=(binding.sampling.w>>1u)&3u;
+    if f.primary {
+        let dx=texture_transform(binding,uv_derivative(t,f.dx,binding.image.w))*vec2<f32>(binding.image.yz);
+        let dy=texture_transform(binding,uv_derivative(t,f.dy,binding.image.w))*vec2<f32>(binding.image.yz);
+        rho=max(length(dx),length(dy));
+        if f.conservative || !(rho>=0.0 && rho<1e25) {rho=1e25;}
+        if rho<=1.0 {spatial_filter=binding.sampling.w&1u;}
+        if mip>0u {lod=clamp(log2(max(rho,1e-20)),0.0,binding.rotation.z-1.0);}
+    }
+    // Derivatives precede wrap; only the sample coordinate is reduced.
     if binding.sampling.x==0u {uv.x=fract(uv.x);} else if binding.sampling.x==2u {uv.x=uv.x-2.0*floor(uv.x*0.5);} else {uv.x=clamp(uv.x,0.0,1.0);}
     if binding.sampling.y==0u {uv.y=fract(uv.y);} else if binding.sampling.y==2u {uv.y=uv.y-2.0*floor(uv.y*0.5);} else {uv.y=clamp(uv.y,0.0,1.0);}
-    let coordinate=uv*vec2<f32>(binding.image.yz)-vec2<f32>(0.5);
-    if binding.sampling.z==0u { return texture_fetch(binding,vec2<i32>(floor(coordinate+vec2<f32>(0.5)))); }
-    let low=vec2<i32>(floor(coordinate)); let f=fract(coordinate);
-    return mix(mix(texture_fetch(binding,low),texture_fetch(binding,low+vec2<i32>(1,0)),f.x),mix(texture_fetch(binding,low+vec2<i32>(0,1)),texture_fetch(binding,low+vec2<i32>(1,1)),f.x),f.y);
+    if mip!=2u {return texture_level(binding,uv,u32(floor(lod+0.5)),spatial_filter);}
+    let low=u32(floor(lod));let high=min(low+1u,u32(binding.rotation.z)-1u);
+    return mix(texture_level(binding,uv,low,spatial_filter),texture_level(binding,uv,high,spatial_filter),fract(lod));
 }
-fn opacity(t:Triangle,m:Material,bary:vec2<f32>)->f32 {
+fn opacity(t:Triangle,m:Material,bary:vec2<f32>,f:TextureFootprint)->f32 {
     let w=vec3<f32>(1.0-bary.x-bary.y,bary.x,bary.y);
-    return m.base_color.w*(t.colors[0].w*w.x+t.colors[1].w*w.y+t.colors[2].w*w.z)*texture_sample(m.maps[0],t,bary).w;
+    return m.base_color.w*(t.colors[0].w*w.x+t.colors[1].w*w.y+t.colors[2].w*w.z)*texture_sample(m.maps[0],t,bary,f).w;
 }
 // Returns the unchanged ray parameter at box entry, or -1 for a miss.
 fn box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
@@ -159,20 +220,21 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
     if candidate.x>0.0 && (visibility.alpha_mode>=0.0 || visibility.alpha_mode==-2.0) {
         // Defer the large value loads and texture sampling to confirmed Mask/Blend hits.
         let tri=triangles[triangle_index];let material=load_material(material_index);
+        let f=footprint(tri,ray,candidate.yz);
         if visibility.alpha_mode>=0.0 {
-            if opacity(tri,material,candidate.yz)<visibility.alpha_mode {return vec3<f32>(-1.0);}
+            if opacity(tri,material,candidate.yz,f)<visibility.alpha_mode {return vec3<f32>(-1.0);}
         } else {
             // Stable per query/primitive, independent between layers and BVH traversal order.
             let seed=hash(ray.alpha_seed^hash(triangle_index^0x68bc21ebu)^hash(instance_index^0x02e5be93u));
             let threshold=f32(seed>>8u)*(1.0/16777216.0);
-            if threshold>=clamp(opacity(tri,material,candidate.yz),0.0,1.0) {return vec3<f32>(-1.0);}
+            if threshold>=clamp(opacity(tri,material,candidate.yz,f),0.0,1.0) {return vec3<f32>(-1.0);}
         }
     }
     return candidate;
 }
 fn trace_blas(ray:Ray,instance_index:u32,current:Hit)->Hit {
     let inst=load_instance(instance_index);
-    let local=Ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
+    let local=local_ray(ray,inst);
     let near=box_near(local,load_node(inst.header.x),current.distance);
     if near<0.0 {return current;}
     let visibility=load_visibility_material(inst.header.y);
@@ -191,7 +253,7 @@ fn trace_blas(ray:Ray,instance_index:u32,current:Hit)->Hit {
 }
 fn shadow_blas(ray:Ray,instance_index:u32,maximum:f32)->bool {
     let inst=load_instance(instance_index);
-    let local=Ray(point(inst.inverse,ray.origin),vector(inst.inverse,ray.direction),ray.alpha_seed);
+    let local=local_ray(ray,inst);
     let near=box_near(local,load_node(inst.header.x),maximum);
     if near<0.0 {return false;}
     let visibility=load_visibility_material(inst.header.y);
@@ -263,6 +325,7 @@ fn shadow_scene(ray:Ray,maximum:f32)->bool {
 fn surface(hit:Hit,ray:Ray)->Surface {
     let triangle=triangles[hit.triangle]; let inst=load_instance(hit.instance); let m=load_material(inst.header.y);
     let w=vec3<f32>(1.0-hit.bary.x-hit.bary.y,hit.bary.x,hit.bary.y);
+    let f=footprint(triangle,local_ray(ray,inst),hit.bary);
     let ng=safe_normalize(vector(inst.normal,cross(triangle.positions[1].xyz-triangle.positions[0].xyz,triangle.positions[2].xyz-triangle.positions[0].xyz)));
     var normal=safe_normalize(vector(inst.normal,triangle.normals[0].xyz*w.x+triangle.normals[1].xyz*w.y+triangle.normals[2].xyz*w.z));
     if dot(normal,ng)<0.0 {normal=-normal;}
@@ -271,15 +334,15 @@ fn surface(hit:Hit,ray:Ray)->Surface {
         let wt=vector(inst.world,tangent.xyz); let t=safe_normalize(wt-normal*dot(wt,normal));
         let sign=select(1.0,-1.0,tangent.w<0.0)*select(1.0,-1.0,inst.header.z!=0u);
         let b=cross(normal,t)*sign;
-        let mapped=texture_sample(m.maps[2],triangle,hit.bary).xyz*2.0-vec3<f32>(1.0);
+        let mapped=texture_sample(m.maps[2],triangle,hit.bary,f).xyz*2.0-vec3<f32>(1.0);
         normal=safe_normalize(t*mapped.x*m.factors.z+b*mapped.y*m.factors.z+normal*mapped.z);
         if dot(normal,ng)<0.0 {normal=-normal;}
     }
     var geometric=ng; if dot(geometric,ray.direction)>0.0 {geometric=-geometric;normal=-normal;}
     if dot(normal,-ray.direction)<=0.0 {normal=geometric;}
-    let base=m.base_color*texture_sample(m.maps[0],triangle,hit.bary)*(triangle.colors[0]*w.x+triangle.colors[1]*w.y+triangle.colors[2]*w.z);
-    let mr=texture_sample(m.maps[1],triangle,hit.bary);
-    let emission=m.emission.xyz*texture_sample(m.maps[3],triangle,hit.bary).xyz;
+    let base=m.base_color*texture_sample(m.maps[0],triangle,hit.bary,f)*(triangle.colors[0]*w.x+triangle.colors[1]*w.y+triangle.colors[2]*w.z);
+    let mr=texture_sample(m.maps[1],triangle,hit.bary,f);
+    let emission=m.emission.xyz*texture_sample(m.maps[3],triangle,hit.bary,f).xyz;
     return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),clamp(m.factors.y*mr.y,0.0,1.0));
 }
 fn basis(n:vec3<f32>)->mat3x3<f32> {
@@ -378,11 +441,11 @@ fn sample_light(position:vec3<f32>,rng:ptr<function,u32>)->LightSample {
         light_position=light.p0.xyz*(1.0-bary.x-bary.y)+light.p1.xyz*bary.x+light.p2.xyz*bary.y;
         let tri=triangles[light.header.z];let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
         normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
-        double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary).xyz;
-        if m.factors.w>=0.0 && opacity(tri,m,bary)<m.factors.w {emission=vec3<f32>(0.0);}
+        double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)).xyz;
+        if m.factors.w>=0.0 && opacity(tri,m,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false))<m.factors.w {emission=vec3<f32>(0.0);}
         // NEE samples the full triangle area; include expected emitter coverage here.
         // BSDF-hit emission is already selected by accepted_triangle and is not scaled again.
-        if m.factors.w==-2.0 {emission*=clamp(opacity(tri,m,bary),0.0,1.0);}
+        if m.factors.w==-2.0 {emission*=clamp(opacity(tri,m,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)),0.0,1.0);}
     }
     let delta=light_position-position;let distance=length(delta);let direction=delta/max(distance,1e-20);var cosine=dot(normal,-direction);
     if double_sided {cosine=abs(cosine);}
@@ -411,7 +474,7 @@ fn emissive_pdf(hit:Hit,ray:Ray)->f32 {
     return 0.0;
 }
 // Projection extents are CPU validated. Clip distances are measured along camera -Z.
-fn primary_ray(screen:vec2<f32>,seed:u32)->Ray {
+fn camera_ray(screen:vec2<f32>,seed:u32)->Ray {
     var origin=p.origin.xyz;
     var direction=safe_normalize(p.forward.xyz+screen.x*p.right.xyz-screen.y*p.up.xyz);
     if p.origin.w==1.0 {
@@ -419,7 +482,14 @@ fn primary_ray(screen:vec2<f32>,seed:u32)->Ray {
         origin+=screen.x*p.right.xyz-screen.y*p.up.xyz;
     }
     if p.right.w>0.0 {origin+=direction*(p.right.w/max(dot(direction,p.forward.xyz),1e-20));}
-    return Ray(origin,direction,seed);
+    return point_ray(origin,direction,seed);
+}
+fn primary_ray(screen:vec2<f32>,seed:u32)->Ray {
+    var ray=camera_ray(screen,seed);
+    let x=camera_ray(screen+vec2<f32>(2.0/f32(p.image.x),0.0),seed);
+    let y=camera_ray(screen+vec2<f32>(0.0,2.0/f32(p.image.y)),seed);
+    ray.origin_x=x.origin;ray.origin_y=y.origin;ray.direction_x=x.direction;ray.direction_y=y.direction;ray.primary=true;
+    return ray;
 }
 fn primary_maximum(direction:vec3<f32>)->f32 {
     if p.up.w==0.0 {return FAR;}
@@ -460,7 +530,7 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
             let b=evaluate_bsdf(s,wo,direct.direction,allow_diffuse,allow_glossy);
             if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
                 let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                let shadow=Ray(s.position+s.geometric*epsilon,direct.direction,hash(*rng^hash(depth)^0xa511e9b3u));
+                let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,hash(*rng^hash(depth)^0xa511e9b3u));
                 let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
                 if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
             }
@@ -477,7 +547,7 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
         if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return PathSample(vec4<f32>(-1.0),albedo,normal);}
         if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if random(rng)>=probability {break;}throughput/=probability;}
         let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-        ray=Ray(s.position+s.geometric*epsilon,safe_normalize(wi),hash(*rng^hash(depth)^0x63d83595u));
+        ray=point_ray(s.position+s.geometric*epsilon,safe_normalize(wi),hash(*rng^hash(depth)^0x63d83595u));
     }
     return PathSample(vec4<f32>(radiance,1.0),albedo,normal);
 }
@@ -499,7 +569,7 @@ fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
     let weight=luminance(direct.radiance)*direct.direction.y/(PI*direct.pdf);
     if !(weight>=0.0 && weight<1e25) {return vec4<f32>(0.0,0.0,0.0,1.0);}
     let epsilon=max(p.environment.w,max(max(abs(position.x),abs(position.y)),abs(position.z))*2e-6);
-    let shadow=Ray(position+vec3<f32>(0.0,epsilon,0.0),direct.direction,hash(rng^0xb5297a4du));
+    let shadow=point_ray(position+vec3<f32>(0.0,epsilon,0.0),direct.direction,hash(rng^0xb5297a4du));
     result.x=weight;
     if shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {result.y=weight;}
     return result;

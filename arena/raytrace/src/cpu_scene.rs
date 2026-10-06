@@ -92,7 +92,11 @@ fn layout(
     }
     for texture in &scene.textures {
         check(cancelled)?;
-        bytes = add(bytes, vector(&texture.rgba8, retained)?)?;
+        bytes = add(bytes, vector(&texture.mips, retained)?)?;
+        for mip in &texture.mips {
+            check(cancelled)?;
+            bytes = add(bytes, vector(&mip.rgba8, retained)?)?;
+        }
     }
     for diagnostic in &scene.diagnostics {
         check(cancelled)?;
@@ -227,11 +231,15 @@ pub(crate) fn copy_scene_with_capacity(
     }
     let mut textures = reserve(source.textures.len())?;
     for texture in &source.textures {
-        textures.push(TraceTexture {
-            width: texture.width,
-            height: texture.height,
-            rgba8: copy(&texture.rgba8, cancelled)?,
-        });
+        let mut mips = reserve(texture.mips.len())?;
+        for mip in &texture.mips {
+            mips.push(cell_3d::asset::DecodedTextureMip {
+                width: mip.width,
+                height: mip.height,
+                rgba8: copy(&mip.rgba8, cancelled)?,
+            });
+        }
+        textures.push(TraceTexture { mips });
     }
     let mut lights = reserve(add(source.lights.len(), extra.lights)?)?;
     for light in &source.lights {
@@ -275,6 +283,22 @@ mod tests {
         let mut source = crate::samples::material_spheres();
         source.name.reserve(100);
         source.meshes.reserve(10);
+        source.textures.push(TraceTexture {
+            mips: vec![
+                cell_3d::asset::DecodedTextureMip {
+                    width: 2,
+                    height: 1,
+                    rgba8: vec![31; 8],
+                },
+                cell_3d::asset::DecodedTextureMip {
+                    width: 1,
+                    height: 1,
+                    rgba8: vec![63; 4],
+                },
+            ],
+        });
+        source.textures[0].mips.reserve(5);
+        source.textures[0].mips[0].rgba8.reserve(30);
         source.environment = TraceEnvironment {
             width: 8,
             height: 4,
@@ -289,6 +313,7 @@ mod tests {
         assert_eq!(copied.meshes[0].geometry, source.meshes[0].geometry);
         assert_eq!(copied.environment.pixels, source.environment.pixels);
         assert_eq!(copied.default_camera, source.default_camera);
+        assert_eq!(copied.textures[0].mips, source.textures[0].mips);
         let omitted = copy_scene(&source, false, &|| false).unwrap();
         assert_eq!(
             retained_scene_bytes(&omitted).unwrap(),

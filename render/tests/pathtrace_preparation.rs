@@ -97,9 +97,11 @@ fn forecast_covers_capacities_and_counts_shared_geometry_and_emissive_instances(
 fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage() {
     let mut scene = triangle_scene();
     scene.textures.push(TraceTexture {
-        width: 2,
-        height: 1,
-        rgba8: vec![128; 8],
+        mips: vec![cell_3d::asset::DecodedTextureMip {
+            width: 2,
+            height: 1,
+            rgba8: vec![128; 8],
+        }],
     });
     let binding = TraceTextureBinding {
         texture: 0,
@@ -133,6 +135,70 @@ fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage
     assert_eq!(forecast.texels, 2 * 2 + 21);
     let result = prepare::prepare(&scene).unwrap();
     assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
+}
+
+#[test]
+fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
+    let mut scene = triangle_scene();
+    scene.textures.push(TraceTexture {
+        mips: vec![cell_3d::asset::DecodedTextureMip {
+            width: 1,
+            height: 8,
+            rgba8: vec![128; 32],
+        }],
+    });
+    let binding = TraceTextureBinding {
+        texture: 0,
+        uv_set: 0,
+        transform: cell_3d::asset::TextureTransform {
+            offset: [0.; 2],
+            scale: [1.; 2],
+            rotation: 0.,
+        },
+        sampler: cell_3d::asset::Sampler {
+            wrap_u: cell_3d::asset::WrapMode::Repeat,
+            wrap_v: cell_3d::asset::WrapMode::ClampToEdge,
+            min: cell_3d::asset::FilterMode::Linear,
+            mag: cell_3d::asset::FilterMode::Nearest,
+            mip: Some(cell_3d::asset::FilterMode::Linear),
+        },
+    };
+    scene.materials[0].maps = std::array::from_fn(|_| Some(binding.clone()));
+    scene.meshes[0].geometry.texcoords = vec![vec![[0.; 2]; 3]];
+    scene.meshes[0].geometry.tangents = Some(vec![[1., 0., 0., 1.]; 3]);
+    scene.meshes[0].geometry.normals = Some(vec![[0., 0., 1.]; 3]);
+    scene.environment = TraceEnvironment::default();
+    let estimate = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(estimate.texture_variants, 3);
+    assert_eq!(estimate.texels, 3 * 15 + 1);
+    let output = prepare::prepare(&scene).unwrap();
+    assert!(output.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
+    scene.textures[0]
+        .mips
+        .push(cell_3d::asset::DecodedTextureMip {
+            width: 1,
+            height: 4,
+            rgba8: vec![255; 16],
+        });
+    let estimate = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(estimate.texels, 3 * 12 + 1); // Preserve explicit partial chain, no tail.
+    let output = prepare::prepare(&scene).unwrap();
+    assert!(output.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
+    scene.materials[0].maps[0].as_mut().unwrap().sampler.mip = None;
+    let shared = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(shared.texture_variants, 3);
+    assert_eq!(shared.texels, estimate.texels);
+    // Base fits the old eight-million budget; role variants plus generated mips do not.
+    scene.textures[0].mips = vec![cell_3d::asset::DecodedTextureMip {
+        width: 2048,
+        height: 2048,
+        rgba8: vec![0; 2048 * 2048 * 4],
+    }];
+    assert!(
+        prepare::estimate_preparation(&scene)
+            .unwrap_err()
+            .contains("chain budget")
+    );
 }
 
 #[test]

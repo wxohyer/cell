@@ -715,12 +715,11 @@ impl TraceAllocation {
             }
             heap = layout::add(
                 heap,
-                proof
-                    .first()
-                    .ok_or("texture proof has no base mip")?
-                    .rgba8
-                    .capacity(),
+                layout::multiply(proof.len(), size_of::<DecodedTextureMip>())?,
             )?;
+            for mip in proof.iter() {
+                heap = layout::add(heap, mip.rgba8.capacity())?;
+            }
         }
         for (_, asset) in source.assets.values() {
             if cancelled() {
@@ -1099,31 +1098,46 @@ fn adapt_material(
         } else {
             let t = source.texture(version).ok_or("missing frozen texture")?;
             t.validate().map_err(|e| e.to_string())?;
-            let mip = t.mips.first().ok_or("texture without base mip")?;
-            let bytes = mip.width as u64 * mip.height as u64 * 4;
+            let bytes = t.mips.iter().try_fold(0u64, |sum, mip| {
+                sum.checked_add(mip.width as u64 * mip.height as u64 * 4)
+                    .ok_or("texture byte overflow")
+            })?;
             *decoded = decoded.checked_add(bytes).ok_or("texture byte overflow")?;
-            if *decoded > MAX_DECODED_BYTES || bytes > 16 * 1024 * 1024 {
+            let base = t.mips.first().ok_or("texture without base mip")?;
+            let base_bytes = base.width as u64 * base.height as u64 * 4;
+            if *decoded > MAX_DECODED_BYTES
+                || base_bytes > 16 * 1024 * 1024
+                || bytes > 32 * 1024 * 1024
+            {
                 return Err("texture decode budget exceeded".into());
             }
-            let image = if let Some(verified) = source.decoded_mips(version) {
+            let proof = source.decoded_mips(version);
+            if let Some(verified) = &proof {
                 if verified.fingerprint() != t.mip_fingerprint().map_err(|e| e.to_string())? {
                     return Err("frozen mip proof does not match Texture".into());
                 }
-                verified
-                    .first()
-                    .ok_or("frozen texture proof has no base mip")?
-                    .as_ref()
-                    .clone()
-            } else {
-                t.decode_mip(0, bytes, |b| source.block(b))
-                    .map_err(|e| e.to_string())?
-            };
+            }
+            let mut mips = Vec::new();
+            mips.try_reserve_exact(t.mips.len())
+                .map_err(|_| "texture chain allocation failed")?;
+            for level in 0..t.mips.len() {
+                if cancelled() {
+                    return Err("texture adaptation cancelled".into());
+                }
+                let image = if let Some(verified) = &proof {
+                    verified
+                        .get(level)
+                        .ok_or("frozen texture proof has missing mip")?
+                        .as_ref()
+                        .clone()
+                } else {
+                    t.decode_mip(level, bytes, |b| source.block(b))
+                        .map_err(|e| e.to_string())?
+                };
+                mips.push(image);
+            }
             let i = scene.textures.len();
-            scene.textures.push(TraceTexture {
-                width: image.width,
-                height: image.height,
-                rgba8: image.rgba8,
-            });
+            scene.textures.push(TraceTexture { mips });
             textures.insert(version, i);
             i
         };

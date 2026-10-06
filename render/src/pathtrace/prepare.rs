@@ -4,8 +4,9 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
-pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-input-v1";
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-input-v1";
 mod memory;
+mod textures;
 pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
 
 #[repr(C)]
@@ -43,9 +44,9 @@ pub(super) struct GpuTextureBinding {
     pub image: [u32; 4],
     /// offset.xy, scale.xy
     pub transform: [f32; 4],
-    /// cos(rotation), sin(rotation), unused, unused
+    /// cos(rotation), sin(rotation), consecutive mip count, unused
     pub rotation: [f32; 4],
-    /// wrap_u,wrap_v (0 repeat,1 clamp,2 mirror), filter (0 nearest/1 linear), unused
+    /// wrap_u, wrap_v; min (0/1); mag bit0, mip mode bits1..2 (0 none,1 nearest,2 linear)
     pub sampler: [u32; 4],
 }
 #[repr(C)]
@@ -272,7 +273,7 @@ pub fn prepare_with_cancel(
             values
         },
     };
-    let mut texture_offsets = BTreeMap::<(usize, bool), (u32, u32, u32)>::new();
+    let mut texture_offsets = BTreeMap::<textures::TextureKey, (u32, u32, u32, u32)>::new();
     let wrap = |w| match w {
         WrapMode::Repeat => 0,
         WrapMode::ClampToEdge => 1,
@@ -318,12 +319,6 @@ pub fn prepare_with_cancel(
         };
         for (usage, binding) in material.maps.iter().enumerate() {
             let Some(binding) = binding else { continue };
-            if binding.sampler.min != binding.sampler.mag {
-                let diagnostic = "Texture min/mag filters differ; this LOD0 experiment uses the minification filter for all samples.";
-                if !out.diagnostics.iter().any(|d| d == diagnostic) {
-                    out.diagnostics.push(diagnostic.into());
-                }
-            }
             if binding.uv_set >= 4
                 || !binding
                     .transform
@@ -335,51 +330,15 @@ pub fn prepare_with_cancel(
             {
                 return Err("invalid texture transform or UV set".into());
             }
-            let srgb = usage == 0 || usage == 3;
-            let key = (binding.texture, srgb);
-            let (offset, width, height) = if let Some(value) = texture_offsets.get(&key) {
+            let t = scene
+                .textures
+                .get(binding.texture)
+                .ok_or("missing texture")?;
+            let key = textures::key(binding, usage, t);
+            let (offset, width, height, levels) = if let Some(value) = texture_offsets.get(&key) {
                 *value
             } else {
-                let t = scene
-                    .textures
-                    .get(binding.texture)
-                    .ok_or("missing texture")?;
-                let pixels = (t.width as usize)
-                    .checked_mul(t.height as usize)
-                    .ok_or("texture overflow")?;
-                if t.width == 0
-                    || t.height == 0
-                    || t.width > 16384
-                    || t.height > 16384
-                    || pixels > MAX_TEXELS
-                    || t.rgba8.len() != pixels.checked_mul(4).ok_or("texture overflow")?
-                    || out.texels.len() + pixels > MAX_TEXELS
-                {
-                    return Err("texture dimensions/bytes/budget invalid".into());
-                }
-                let offset = out.texels.len() as u32;
-                for (i, p) in t.rgba8.chunks_exact(4).enumerate() {
-                    if i % 4096 == 0 {
-                        check()?;
-                    }
-                    let mut value = [
-                        p[0] as f32 / 255.,
-                        p[1] as f32 / 255.,
-                        p[2] as f32 / 255.,
-                        p[3] as f32 / 255.,
-                    ];
-                    if srgb {
-                        for v in &mut value[..3] {
-                            *v = if *v <= 0.04045 {
-                                *v / 12.92
-                            } else {
-                                ((*v + 0.055) / 1.055).powf(2.4)
-                            };
-                        }
-                    }
-                    out.texels.push(value);
-                }
-                let value = (offset, t.width, t.height);
+                let value = textures::append(t, key.1, key.2, &mut out.texels, &check)?;
                 texture_offsets.insert(key, value);
                 value
             };
@@ -392,12 +351,22 @@ pub fn prepare_with_cancel(
                     tr.scale[0] as f32,
                     tr.scale[1] as f32,
                 ],
-                rotation: [tr.rotation.cos() as f32, tr.rotation.sin() as f32, 0., 0.],
+                rotation: [
+                    tr.rotation.cos() as f32,
+                    tr.rotation.sin() as f32,
+                    levels as f32,
+                    0.,
+                ],
                 sampler: [
                     wrap(binding.sampler.wrap_u),
                     wrap(binding.sampler.wrap_v),
                     (binding.sampler.min == FilterMode::Linear) as u32,
-                    0,
+                    (binding.sampler.mag == FilterMode::Linear) as u32
+                        | match binding.sampler.mip {
+                            None => 0,
+                            Some(FilterMode::Nearest) => 2,
+                            Some(FilterMode::Linear) => 4,
+                        },
                 ],
             };
         }
@@ -718,7 +687,7 @@ pub fn prepare_with_cancel(
         }
     }
     out.diagnostics
-        .push("Texture filtering uses explicit LOD0; no automatic mip selection.".into());
+        .push("Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.".into());
     if out.retained_cpu_bytes()? > estimate.retained_bytes {
         return Err("prepared allocation exceeded its declared layout budget".into());
     }

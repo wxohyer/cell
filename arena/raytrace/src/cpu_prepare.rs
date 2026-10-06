@@ -21,7 +21,7 @@ pub fn prepare_with_budget(
             scene
                 .materials
                 .len()
-                .checked_mul(4 * size_of::<(usize, bool)>())
+                .checked_mul(4 * size_of::<(usize, u8, bool)>())
                 .and_then(|k| v.checked_add(k))
         })
         .ok_or("CPU counting layout overflow")?;

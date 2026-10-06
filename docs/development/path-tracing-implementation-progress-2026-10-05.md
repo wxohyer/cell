@@ -644,3 +644,16 @@ Mask 基础3／关联4、Job17、选光5、参数8、Arena99通过；Native构�
 QA metadata升v2，NPY数值/布局/预算保持；捕获CPU10项通过。重新输出当前共用材质球供视觉对照，
 Raw/OIDN与外部曲线差异分别记录。不能据有限解析用例宣称所有shading normals、MIS或多反弹无偏；
 新Native控件、Web、运动与其余RT3/RT4–RT9继续。
+
+## RT3l 第三十段：固定法线合同与光滑极限数值
+
+基线 `fd5d2483`。修复光滑极限中微小 `1-reflectance` 的消减；稳定Horner Schlick补量直接求
+解析能量耦合diffuse，选择权重同步。smooth两正类别的CDF阈值按实际u24网格量化，互补质量
+一致，避免 `p_mirror=1` 且diffuse PDF仍正的不可访问区间；原粗糙GGX与法线策略保持。
+
+[实际证据](evidence/pathtrace-rt3l-2026-10-06/README.md)：312固定法线配置、194白炉配置、
+解析3项、shader1、Job17、选光GPU1、Arena99通过；Native/核心wasm/Arena wasm编译通过。
+共用GLB128²64SPP结果与M29逐字节一致，严格回放通过。本镜头没有可见画质提升。
+34次面积采样实验仅约1%收益且未完成新增分布harness验收，候选撤出默认并保留证据。
+运行生成物集中至 `/Volumes/App/codex`，历史路径保留软链接。真实模型运动／新Native控件、
+一般shading-normal输运及剩余RT3／RT4–RT9未关闭。

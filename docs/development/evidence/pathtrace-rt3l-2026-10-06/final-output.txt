@@ -1,0 +1,8 @@
+{
+  "recipe_png_npy_strict_replay_equal": true,
+  "manifests_valid": true,
+  "alpha_guides_samples_equal_m29": true,
+  "hdr_max_absolute_difference_m29": 0.0,
+  "hdr_mean_absolute_difference_m29": 0.0,
+  "binary_sha256": "1ee4234a45a7f02d38804c3851f66948e750bfe0fef71bc50459e0b5953913a1"
+}

@@ -7,6 +7,11 @@ struct BsdfState {
     outgoing:vec4<f32>, average:vec4<f32>, probability:vec3<f32>, is_delta:bool
 }
 struct BsdfSample { direction:vec3<f32>, weight:vec3<f32>, pdf:f32, delta:bool, glossy:bool }
+fn schlick_complement(mu:f32)->f32 {
+    let x=clamp(mu,0.0,1.0);
+    // 1-(1-x)^5 in a form that retains small positive grazing residuals.
+    return clamp(x*(5.0+x*(-10.0+x*(10.0+x*(-5.0+x)))),0.0,1.0);
+}
 fn fresnel(f0:vec3<f32>,cosine:f32)->vec3<f32> {return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);}
 fn ggx_d(noh:f32,alpha:f32)->f32 {
     let a2=alpha*alpha;
@@ -42,11 +47,27 @@ fn prepare_bsdf(s:Surface,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bs
     let diffuse=s.base*(1.0-s.metallic);
     var weights=vec3<f32>(0.0);
     if allow_glossy {weights.x=luminance(f0*e.x+(vec3<f32>(1.0)-f0)*e.y);weights.y=luminance(ms*(1.0-e.x));}
-    if allow_diffuse {weights.z=luminance(diffuse*(vec3<f32>(1.0)-reflectance));}
+    if allow_diffuse {
+        var remaining=vec3<f32>(1.0)-reflectance;
+        if is_delta {remaining=(vec3<f32>(1.0)-f0)*schlick_complement(mu);}
+        weights.z=luminance(diffuse*remaining);
+    }
     // Sampling probabilities have no physical weighting role. Keep every positive
     // component supported; evaluator and sampler use this same view-dependent PMF.
     let sum=weights.x+weights.y+weights.z;
-    if sum>0.0 {weights/=sum;}
+    if sum>0.0 {
+        weights/=sum;
+        if is_delta {
+            // Smooth has only mirror and diffuse. Encode the threshold on the
+            // actual u24 lobe grid and derive the complementary mass from it:
+            // p_mirror must not round to one while p_diffuse remains positive.
+            if weights.x>0.0 && weights.z>0.0 {
+                let bins=clamp(round(weights.x*16777216.0),1.0,16777215.0);
+                weights.x=bins*(1.0/16777216.0);weights.z=1.0-weights.x;
+            } else if weights.x>0.0 {weights=vec3<f32>(1.0,0.0,0.0);}
+            else if weights.z>0.0 {weights=vec3<f32>(0.0,0.0,1.0);}
+        }
+    }
     return BsdfState(f0,ms,diffuse,e,vec4<f32>(average,0.0),weights,is_delta);
 }
 fn evaluate_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
@@ -56,10 +77,17 @@ fn evaluate_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,al
     if state.is_delta {incoming=vec4<f32>(1.0,pow(1.0-nol,5.0),1.0,1.0/21.0);}
     var value=vec3<f32>(0.0);var specular_pdf=0.0;
     if allow_diffuse {
-        let to=vec3<f32>(1.0)-bsdf_reflectance(state.f0,state.ms,state.outgoing.xy);
-        let ti=vec3<f32>(1.0)-bsdf_reflectance(state.f0,state.ms,incoming.xy);
-        let ta=vec3<f32>(1.0)-state.average.xyz;
-        value+=state.diffuse*to*ti/(PI*max(ta,vec3<f32>(1e-8)));
+        if state.is_delta {
+            // Algebraic smooth limit of the same energy-coupled diffuse lobe.
+            // Avoid subtracting two rounded reflectances close to one.
+            value+=state.diffuse*(vec3<f32>(1.0)-state.f0)
+                * ((21.0/(20.0*PI))*schlick_complement(nov)*schlick_complement(nol));
+        } else {
+            let to=vec3<f32>(1.0)-bsdf_reflectance(state.f0,state.ms,state.outgoing.xy);
+            let ti=vec3<f32>(1.0)-bsdf_reflectance(state.f0,state.ms,incoming.xy);
+            let ta=vec3<f32>(1.0)-state.average.xyz;
+            value+=state.diffuse*to*ti/(PI*max(ta,vec3<f32>(1e-8)));
+        }
     }
     if allow_glossy && !state.is_delta {
         let h=safe_normalize(wo+wi);let noh=max(dot(s.normal,h),0.0);let voh=max(dot(wo,h),0.0);

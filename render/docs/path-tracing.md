@@ -59,6 +59,10 @@ GGX 仍用未相关的 Smith `G1(wo)G1(wi)`。以单位 Fresnel 的方向反照�
 分开验证；最难掠射 quadrature 尚有收敛误差，因此观测差值不是严格 LUT 误差上界。
 数值、实际非零上传 offset 和镜面三类命中证据见[RT3e](../../docs/development/evidence/pathtrace-rt3e-2026-10-06/README.md)。
 白炉法线等于几何法线；不据此宣称所有 normal-map 情形能量精确。
+smooth/delta的漫反射余量使用稳定Schlick补量多项式，直接求原能量耦合模型的解析极限，
+避免掠射处 `1-reflectance` 消减。两正类别的选择阈值量化到u24网格，互补质量来自实际阈值，
+保证微小正diffuse仍可被选择；单一类别保持质量1。固定倾斜法线、独立f64、null概率与
+数值边界证据见[RT3l](../../docs/development/evidence/pathtrace-rt3l-2026-10-06/README.md)。
 分瓣反弹上限仍随采样分支计数，proposal 均值一致测试不触发这些上限。
 中性 shadow receiver 保持原白色 Lambert、单次选光 MIS=1。
 

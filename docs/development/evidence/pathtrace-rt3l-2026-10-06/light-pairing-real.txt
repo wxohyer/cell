@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized] target(s) in 0.17s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/render-2a84a48784509a9c)
+
+running 1 test
+test pathtrace::prepare::lights::gpu_tests::production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor ... light proposals adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+
+thread 'pathtrace::prepare::lights::gpu_tests::production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor' (702590) panicked at /Users/wcr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.1/src/backend/wgpu_core.rs:1084:30:
+wgpu error: Validation Error
+
+Caused by:
+  In Device::create_shader_module, label = 'production light PDF harness'
+    
+Shader 'production light PDF harness' parsing error: name `target` is a reserved keyword
+    ┌─ wgsl:998:17
+    │
+998 │             let target=pairing_position(light,kind,candidate.yz);
+    │                 ^^^^^^ definition of `target`
+
+
+
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    pathtrace::prepare::lights::gpu_tests::production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 176 filtered out; finished in 0.11s
+
+error: test failed, to rerun pass `-p render --lib`

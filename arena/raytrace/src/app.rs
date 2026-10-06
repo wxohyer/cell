@@ -4,6 +4,7 @@ mod catcher_controls;
 mod grounded_controls;
 mod raster_controls;
 mod recipe_controls;
+mod sampling_clock;
 mod snapshot_controls;
 mod source_views;
 mod startup_capabilities;
@@ -30,6 +31,7 @@ use eui_components::{
 };
 use eui_winit::{EuiApplication, FrameOutput, HostWaker, UiGpuFrame};
 use math::{Vec2, Vec3};
+use sampling_clock::SamplingClock;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -158,7 +160,7 @@ pub struct RaytraceApp {
     material_overrides: Vec<(usize, f32, f32)>,
     paused: bool,
     wake: Option<HostWaker>,
-    started: Instant,
+    sampling_clock: SamplingClock,
     last_navigation: Option<Instant>,
     export_requested: Option<(u64, u64)>,
     export_result: Option<Receiver<Result<String, String>>>,
@@ -525,6 +527,7 @@ impl RaytraceApp {
         if let Some(job) = &mut self.job {
             job.paused = true;
         }
+        self.sampling_clock.set_running_at(Instant::now(), false);
         self.next_source = Some(request);
         self.status("正在准备模型与环境…");
         self.fatal = false;
@@ -735,7 +738,7 @@ impl RaytraceApp {
                         self.job = None;
                         self.material_generation = self.material_generation.saturating_add(1);
                         self.last_navigation = None;
-                        self.started = Instant::now();
+                        self.sampling_clock.reset_at(Instant::now());
                         self.paused = false;
                         self.populate_catalog();
                         self.sync_view_controls();
@@ -939,11 +942,16 @@ impl RaytraceApp {
             j.target_spp = self.target_spp;
             j.tile_pixels = self.frame_budget;
         }
+        self.sync_sampling_clock(Instant::now());
         let result = if self.fatal {
             None
         } else {
             self.job.as_mut().map(RenderJob::advance)
         };
+        if matches!(&result, Some(Err(_))) {
+            self.fatal = true;
+        }
+        self.sync_sampling_clock(Instant::now());
         match result {
             Some(Err(e)) => {
                 self.fatal = true;
@@ -969,10 +977,10 @@ impl RaytraceApp {
                     self.set_text(
                         "lab.elapsed",
                         format!(
-                            "{} × {} · {:.1} 秒",
+                            "{} × {} · 采样 {:.1} 秒",
                             actual_size.0,
                             actual_size.1,
-                            self.started.elapsed().as_secs_f32()
+                            self.sampling_clock.elapsed_at(Instant::now()).as_secs_f32()
                         ),
                     );
                     if self.denoise_work.is_none() {
@@ -993,6 +1001,7 @@ impl RaytraceApp {
             self.fatal = true;
             self.export_requested = None;
             self.status(format!("渲染停止：{invalid} 个无效样本"));
+            self.sync_sampling_clock(Instant::now());
         }
         self.sync_comparison_source();
         self.pump_denoise();
@@ -1032,12 +1041,22 @@ impl RaytraceApp {
         self.retire_denoise();
         self.export_requested = None;
         self.fatal = false;
-        self.started = Instant::now();
+        let now = Instant::now();
+        self.sampling_clock.reset_at(now);
         if let Some(j) = &mut self.job {
             j.reset(self.camera, self.settings);
             j.paused = self.paused || self.loading.is_some() || self.next_source.is_some();
         }
         self.set_text("lab.spp", format!("0 / {} SPP", self.target_spp));
+        self.sync_sampling_clock(now);
+    }
+    fn sync_sampling_clock(&mut self, now: Instant) {
+        let running = !self.fatal
+            && !self.paused
+            && self.loading.is_none()
+            && self.next_source.is_none()
+            && self.job.as_ref().is_some_and(|job| job.active());
+        self.sampling_clock.set_running_at(now, running);
     }
     fn preset(&mut self, key: &str) {
         self.pending_model = None;
@@ -1107,6 +1126,7 @@ impl RaytraceApp {
                         j.snapshot();
                     }
                 }
+                self.sync_sampling_clock(Instant::now());
             }
             "cancel" => {
                 self.cancel_catalog();
@@ -1128,6 +1148,7 @@ impl RaytraceApp {
                 if let Some(j) = &mut self.job {
                     j.cancel();
                 }
+                self.sampling_clock.set_running_at(Instant::now(), false);
                 self.status("已取消 · 保留完整预览");
             }
             "reset" | "fit-view" => {
@@ -1395,6 +1416,7 @@ impl RaytraceApp {
                     if let Some(j) = &mut self.job {
                         j.target_spp = self.target_spp;
                     }
+                    self.sync_sampling_clock(Instant::now());
                 }
                 Some("sampling") => {
                     if let Some(sampling) = cell_3d::render_recipe::RecipeSampling::from_key(&v) {
@@ -1714,7 +1736,7 @@ impl RaytraceApp {
             material_overrides: vec![],
             paused: false,
             wake: None,
-            started: Instant::now(),
+            sampling_clock: SamplingClock::new(Instant::now()),
             last_navigation: None,
             export_requested: None,
             export_result: None,
@@ -1879,6 +1901,47 @@ impl Drop for RaytraceApp {
 mod denoise_controls_tests {
     use super::*;
     #[test]
+    fn paused_filter_reset_freezes_zero_before_a_delayed_host_pump() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            false,
+        );
+        app.paused = true;
+        let widget = app.ui.output().id("normal-filter").unwrap();
+        app.adjust(
+            &UiAction::new(widget, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text(
+                        RecipeNormalFilter::UnitMeanVmfGgx.key().into(),
+                    )),
+                },
+            ),
+        );
+        assert!(app.paused);
+        assert_eq!(
+            app.settings.normal_filter,
+            RecipeNormalFilter::UnitMeanVmfGgx
+        );
+        let delayed = Instant::now() + std::time::Duration::from_secs(870);
+        assert_eq!(
+            app.sampling_clock.elapsed_at(delayed),
+            std::time::Duration::ZERO
+        );
+        app.sync_sampling_clock(delayed);
+        assert_eq!(
+            app.sampling_clock.elapsed_at(delayed),
+            std::time::Duration::ZERO
+        );
+    }
+    #[test]
     fn mask_filter_selection_resets_only_changed_known_profile_and_retires_denoise() {
         let mut app = RaytraceApp::with_catalog(
             AssetCatalog {
@@ -1957,7 +2020,7 @@ mod denoise_controls_tests {
         let camera = app.camera;
         let generation = app.generation;
         let revision = app.denoise_options_revision;
-        let started = app.started;
+        let started = app.sampling_clock;
         let target = app.target_spp;
         let knobs = app.material_parameters;
         let patches = app.material_overrides.clone();
@@ -1975,7 +2038,7 @@ mod denoise_controls_tests {
             choose(&mut app, key);
             assert_eq!(app.settings, settings);
             assert_eq!(app.denoise_options_revision, revision);
-            assert_eq!(app.started, started);
+            assert_eq!(app.sampling_clock, started);
             assert_eq!(app.denoise_failed, Some(tag));
             assert!(!cancel.load(Ordering::Acquire));
             assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &derived));
@@ -1996,12 +2059,12 @@ mod denoise_controls_tests {
         assert!(cancel.load(Ordering::Acquire));
         assert!(app.denoised.is_none());
         assert!(app.denoise_failed.is_none());
-        let changed_started = app.started;
+        let changed_started = app.sampling_clock;
         for key in [RecipeMaskFilter::PrimaryBase.key(), "unknown-mask-filter"] {
             choose(&mut app, key);
             assert_eq!(app.settings.mask_filter, RecipeMaskFilter::PrimaryBase);
             assert_eq!(app.denoise_options_revision, revision + 1);
-            assert_eq!(app.started, changed_started);
+            assert_eq!(app.sampling_clock, changed_started);
         }
         assert_eq!(app.settings.seed, settings.seed);
         assert_eq!(app.settings.sampling, settings.sampling);
@@ -2097,7 +2160,7 @@ mod denoise_controls_tests {
         let camera = app.camera;
         let generation = app.generation;
         let revision = app.denoise_options_revision;
-        let started = app.started;
+        let started = app.sampling_clock;
         let target = app.target_spp;
         let knobs = app.material_parameters;
         let patches = app.material_overrides.clone();
@@ -2118,7 +2181,7 @@ mod denoise_controls_tests {
             choose(&mut app, key);
             assert_eq!(app.settings, settings);
             assert_eq!(app.denoise_options_revision, revision);
-            assert_eq!(app.started, started);
+            assert_eq!(app.sampling_clock, started);
             assert_eq!(app.denoise_failed, Some(tag));
             assert!(!cancel.load(Ordering::Acquire));
             assert!(Arc::ptr_eq(&app.denoised.as_ref().unwrap().1, &derived));
@@ -2139,7 +2202,7 @@ mod denoise_controls_tests {
         assert!(cancel.load(Ordering::Acquire));
         assert!(app.denoised.is_none());
         assert!(app.denoise_failed.is_none());
-        let changed_started = app.started;
+        let changed_started = app.sampling_clock;
         for key in [
             RecipeNormalFilter::UnitMeanVmfGgx.key(),
             "unknown-normal-filter",
@@ -2150,7 +2213,7 @@ mod denoise_controls_tests {
                 RecipeNormalFilter::UnitMeanVmfGgx
             );
             assert_eq!(app.denoise_options_revision, revision + 1);
-            assert_eq!(app.started, changed_started);
+            assert_eq!(app.sampling_clock, changed_started);
         }
         assert_eq!(app.camera, camera);
         assert_eq!(app.generation, generation);

@@ -1,0 +1,803 @@
+{
+  "schema": "cell-rt3m-camera-trajectory-plan-v1",
+  "repo": "/Volumes/App/worktrees/ca75/Cell",
+  "generation_git": {
+    "head": "2b875a58f89fd976b5419e572e4da62cba7b015f",
+    "status": ""
+  },
+  "canonical_root": "/Volumes/App/codex/Cell-raytrace-qa/rt3m",
+  "source_snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt3l/smooth-common-64.json",
+  "source_snapshot_sha256": "d2b90fd10f507327e242836e86376d3e90ca4c90424758128bd1b568cb9b79bc",
+  "preserved_source_snapshot": "source-snapshot.json",
+  "renderer": {
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1",
+    "profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "c42ef50ee5cc4fc1873adb9fbc4e94313e4c77d8955ba8c9de40a11acaac6827"
+  },
+  "base_prepared_input_sha256": "04fb45e32b01d75c29ea8afbbb5032d33829e8fe20e96773ec71b99146ddc322",
+  "camera_rule": {
+    "selection": "custom",
+    "pivot_world": [
+      0.0,
+      1.35,
+      0.0
+    ],
+    "radius": 6.5,
+    "coordinate_rule": "local f32 = requested world f64 minus unchanged origin_f64_bits",
+    "yaw_rule": "x=radius*sin(yaw); z=radius*cos(yaw); target=pivot; up=+Y"
+  },
+  "common_random_prefix": {
+    "low_spp_seed": 81,
+    "reference_seed": 7001,
+    "sampling": "counter-hash-v1",
+    "note": "Same low-SPP seed/settings preserves the declared progressive prefix; this is not a cross-SPP guide equality claim."
+  },
+  "cost": {
+    "main_jobs": 27,
+    "main_sample_passes": 19152,
+    "optional_extra_jobs": 9,
+    "optional_extra_sample_passes": 576,
+    "pixels_per_pass": 16384
+  },
+  "poses": [
+    {
+      "id": "yaw-m08",
+      "yaw_degrees": -8,
+      "requested_world_position": [
+        -0.9046251562404254,
+        1.35,
+        6.436742446820207
+      ],
+      "represented_world_position": [
+        -0.9046251773834229,
+        1.3500000333786009,
+        6.436742544174194
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-m06",
+      "yaw_degrees": -6,
+      "requested_world_position": [
+        -0.6794350112397476,
+        1.35,
+        6.4643923198937765
+      ],
+      "represented_world_position": [
+        -0.6794350147247314,
+        1.3500000333786009,
+        6.464392423629761
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-m04",
+      "yaw_degrees": -4,
+      "requested_world_position": [
+        -0.45341707933681447,
+        1.35,
+        6.484166326688857
+      ],
+      "represented_world_position": [
+        -0.4534170776605606,
+        1.3500000333786009,
+        6.484166383743286
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-m02",
+      "yaw_degrees": -2,
+      "requested_world_position": [
+        -0.2268467285662563,
+        1.35,
+        6.496040375624123
+      ],
+      "represented_world_position": [
+        -0.22684672859031707,
+        1.3500000333786009,
+        6.49604058265686
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-p00",
+      "yaw_degrees": 0,
+      "requested_world_position": [
+        0.0,
+        1.35,
+        6.5
+      ],
+      "represented_world_position": [
+        0.0,
+        1.3500000333786009,
+        6.500000238418579
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-p02",
+      "yaw_degrees": 2,
+      "requested_world_position": [
+        0.2268467285662563,
+        1.35,
+        6.496040375624123
+      ],
+      "represented_world_position": [
+        0.22684672474861145,
+        1.3500000333786009,
+        6.49604058265686
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-p04",
+      "yaw_degrees": 4,
+      "requested_world_position": [
+        0.45341707933681447,
+        1.35,
+        6.484166326688857
+      ],
+      "represented_world_position": [
+        0.4534170627593994,
+        1.3500000333786009,
+        6.484166383743286
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-p06",
+      "yaw_degrees": 6,
+      "requested_world_position": [
+        0.6794350112397476,
+        1.35,
+        6.4643923198937765
+      ],
+      "represented_world_position": [
+        0.6794350147247314,
+        1.3500000333786009,
+        6.464392423629761
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    },
+    {
+      "id": "yaw-p08",
+      "yaw_degrees": 8,
+      "requested_world_position": [
+        0.9046251562404254,
+        1.35,
+        6.436742446820207
+      ],
+      "represented_world_position": [
+        0.9046251773834229,
+        1.3500000333786009,
+        6.436742544174194
+      ],
+      "requested_world_target": [
+        0.0,
+        1.35,
+        0.0
+      ],
+      "represented_world_target": [
+        0.0,
+        1.3500000333786009,
+        0.0
+      ]
+    }
+  ],
+  "jobs": [
+    {
+      "id": "yaw-m08-raw16",
+      "pose": "yaw-m08",
+      "yaw_degrees": -8,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m08-raw16.json",
+      "recipe_sha256": "80c7922d39d9b30f9b471cce0322bc77fb4f92333fda6c670148b13b8e4afa7d",
+      "raw_capture": "captures/yaw-m08/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-m08-raw16.png",
+      "log": "logs/yaw-m08-raw16.log"
+    },
+    {
+      "id": "yaw-m08-raw64-oidn64",
+      "pose": "yaw-m08",
+      "yaw_degrees": -8,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-m08-raw64-oidn64.json",
+      "recipe_sha256": "07cc4aeff2d68b2ad71467dac42824a1f9709b6b4a2ae4ed5fa8bd0b58d9c74d",
+      "raw_capture": "captures/yaw-m08/raw64",
+      "filtered_capture": "captures/yaw-m08/oidn64",
+      "png": "images/yaw-m08-raw64-oidn64.png",
+      "log": "logs/yaw-m08-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-m08-reference2048",
+      "pose": "yaw-m08",
+      "yaw_degrees": -8,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m08-reference2048.json",
+      "recipe_sha256": "3d286f43ef1e700ef53717ac5c5d70d18ee5ec166e50a57f0b8decd7c307a07c",
+      "raw_capture": "captures/yaw-m08/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-m08-reference2048.png",
+      "log": "logs/yaw-m08-reference2048.log"
+    },
+    {
+      "id": "yaw-m08-raw64-oidn64-prefilter",
+      "pose": "yaw-m08",
+      "yaw_degrees": -8,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-m08-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "597659f757d90b4b008174315869e7a3a93024b2b055f5ccc9cd5e497891c820",
+      "raw_capture": "captures/yaw-m08/raw64-prefilter",
+      "filtered_capture": "captures/yaw-m08/oidn64-prefilter",
+      "png": "images/yaw-m08-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-m08-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-m06-raw16",
+      "pose": "yaw-m06",
+      "yaw_degrees": -6,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m06-raw16.json",
+      "recipe_sha256": "3268f5e6e83d1bd1d1370d94924d1a01051f92eefd5d2dfee92dcac6a09b2789",
+      "raw_capture": "captures/yaw-m06/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-m06-raw16.png",
+      "log": "logs/yaw-m06-raw16.log"
+    },
+    {
+      "id": "yaw-m06-raw64-oidn64",
+      "pose": "yaw-m06",
+      "yaw_degrees": -6,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-m06-raw64-oidn64.json",
+      "recipe_sha256": "26880871b03d3faa14289d7e73c477ac7944d8d1da0d551379ec23fb6c290b23",
+      "raw_capture": "captures/yaw-m06/raw64",
+      "filtered_capture": "captures/yaw-m06/oidn64",
+      "png": "images/yaw-m06-raw64-oidn64.png",
+      "log": "logs/yaw-m06-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-m06-reference2048",
+      "pose": "yaw-m06",
+      "yaw_degrees": -6,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m06-reference2048.json",
+      "recipe_sha256": "ff3a97317878acc59e7ac9835c1fa60de5e13deab03a30af508dfad544627cc8",
+      "raw_capture": "captures/yaw-m06/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-m06-reference2048.png",
+      "log": "logs/yaw-m06-reference2048.log"
+    },
+    {
+      "id": "yaw-m06-raw64-oidn64-prefilter",
+      "pose": "yaw-m06",
+      "yaw_degrees": -6,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-m06-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "f766be7c5be4d993b75d6dde68a720e1d6041ec519f2bf2cd019592f1bf8806f",
+      "raw_capture": "captures/yaw-m06/raw64-prefilter",
+      "filtered_capture": "captures/yaw-m06/oidn64-prefilter",
+      "png": "images/yaw-m06-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-m06-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-m04-raw16",
+      "pose": "yaw-m04",
+      "yaw_degrees": -4,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m04-raw16.json",
+      "recipe_sha256": "2cff1839c951dc9bd88a4ca2bf9c7983924fb00c0b2d520382ffbdca6d4d236f",
+      "raw_capture": "captures/yaw-m04/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-m04-raw16.png",
+      "log": "logs/yaw-m04-raw16.log"
+    },
+    {
+      "id": "yaw-m04-raw64-oidn64",
+      "pose": "yaw-m04",
+      "yaw_degrees": -4,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-m04-raw64-oidn64.json",
+      "recipe_sha256": "c66ce0a7c8a977cfa8c81c64d007b5e8192c6f66bc2bb49a8f252beb4010b061",
+      "raw_capture": "captures/yaw-m04/raw64",
+      "filtered_capture": "captures/yaw-m04/oidn64",
+      "png": "images/yaw-m04-raw64-oidn64.png",
+      "log": "logs/yaw-m04-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-m04-reference2048",
+      "pose": "yaw-m04",
+      "yaw_degrees": -4,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m04-reference2048.json",
+      "recipe_sha256": "5c4109583b373f8a2743a42fb6ae1ef059fc6097d39bec35ce99932bea803a1f",
+      "raw_capture": "captures/yaw-m04/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-m04-reference2048.png",
+      "log": "logs/yaw-m04-reference2048.log"
+    },
+    {
+      "id": "yaw-m04-raw64-oidn64-prefilter",
+      "pose": "yaw-m04",
+      "yaw_degrees": -4,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-m04-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "8a92398d66573df85c148bf5c534475b37380bb4fa6dc7a8f7f7e22b2f28cc10",
+      "raw_capture": "captures/yaw-m04/raw64-prefilter",
+      "filtered_capture": "captures/yaw-m04/oidn64-prefilter",
+      "png": "images/yaw-m04-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-m04-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-m02-raw16",
+      "pose": "yaw-m02",
+      "yaw_degrees": -2,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m02-raw16.json",
+      "recipe_sha256": "769a3420b174ccd0105bf06c519ea8f128b8f989426d8e89f3815e89894d6bca",
+      "raw_capture": "captures/yaw-m02/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-m02-raw16.png",
+      "log": "logs/yaw-m02-raw16.log"
+    },
+    {
+      "id": "yaw-m02-raw64-oidn64",
+      "pose": "yaw-m02",
+      "yaw_degrees": -2,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-m02-raw64-oidn64.json",
+      "recipe_sha256": "1e34f15f62c6154e00bd5f329e76a428413aff5fdd990242226326cb594ee6f4",
+      "raw_capture": "captures/yaw-m02/raw64",
+      "filtered_capture": "captures/yaw-m02/oidn64",
+      "png": "images/yaw-m02-raw64-oidn64.png",
+      "log": "logs/yaw-m02-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-m02-reference2048",
+      "pose": "yaw-m02",
+      "yaw_degrees": -2,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-m02-reference2048.json",
+      "recipe_sha256": "5f59817e76f7c80321f3c7ebdb3b520d3164e45289671e1e1bdd5140c799d03b",
+      "raw_capture": "captures/yaw-m02/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-m02-reference2048.png",
+      "log": "logs/yaw-m02-reference2048.log"
+    },
+    {
+      "id": "yaw-m02-raw64-oidn64-prefilter",
+      "pose": "yaw-m02",
+      "yaw_degrees": -2,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-m02-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "46b026e674ae6ac4ad975a312648481ab785a5983670eee7521362066eb07942",
+      "raw_capture": "captures/yaw-m02/raw64-prefilter",
+      "filtered_capture": "captures/yaw-m02/oidn64-prefilter",
+      "png": "images/yaw-m02-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-m02-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-p00-raw16",
+      "pose": "yaw-p00",
+      "yaw_degrees": 0,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p00-raw16.json",
+      "recipe_sha256": "14166951d97f7f8f04e102421c2428ee5be15728151562916c8ec2d1d58cdbca",
+      "raw_capture": "captures/yaw-p00/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-p00-raw16.png",
+      "log": "logs/yaw-p00-raw16.log"
+    },
+    {
+      "id": "yaw-p00-raw64-oidn64",
+      "pose": "yaw-p00",
+      "yaw_degrees": 0,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-p00-raw64-oidn64.json",
+      "recipe_sha256": "8f66d7c77eaba25f82b3a18738d5b4d06bcc4bb0d88487213079a165a420f27c",
+      "raw_capture": "captures/yaw-p00/raw64",
+      "filtered_capture": "captures/yaw-p00/oidn64",
+      "png": "images/yaw-p00-raw64-oidn64.png",
+      "log": "logs/yaw-p00-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-p00-reference2048",
+      "pose": "yaw-p00",
+      "yaw_degrees": 0,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p00-reference2048.json",
+      "recipe_sha256": "34d2cf997014bbf3e9ad34efc56b5147cc673597afd3244b86862e048062a934",
+      "raw_capture": "captures/yaw-p00/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-p00-reference2048.png",
+      "log": "logs/yaw-p00-reference2048.log"
+    },
+    {
+      "id": "yaw-p00-raw64-oidn64-prefilter",
+      "pose": "yaw-p00",
+      "yaw_degrees": 0,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-p00-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "bbf3b05092b4bebad67d1717f2beee58e37a3a93ee662553d194e7da4c19bd1d",
+      "raw_capture": "captures/yaw-p00/raw64-prefilter",
+      "filtered_capture": "captures/yaw-p00/oidn64-prefilter",
+      "png": "images/yaw-p00-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-p00-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-p02-raw16",
+      "pose": "yaw-p02",
+      "yaw_degrees": 2,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p02-raw16.json",
+      "recipe_sha256": "663bfb508ec02a7d833fc0895461a8af96b06f2f782c03a0cc1b5c6b1f452c14",
+      "raw_capture": "captures/yaw-p02/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-p02-raw16.png",
+      "log": "logs/yaw-p02-raw16.log"
+    },
+    {
+      "id": "yaw-p02-raw64-oidn64",
+      "pose": "yaw-p02",
+      "yaw_degrees": 2,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-p02-raw64-oidn64.json",
+      "recipe_sha256": "d035a9539a2b5e1c053564c6d1790d13f99b28519e2898f6e7c4463078357d31",
+      "raw_capture": "captures/yaw-p02/raw64",
+      "filtered_capture": "captures/yaw-p02/oidn64",
+      "png": "images/yaw-p02-raw64-oidn64.png",
+      "log": "logs/yaw-p02-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-p02-reference2048",
+      "pose": "yaw-p02",
+      "yaw_degrees": 2,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p02-reference2048.json",
+      "recipe_sha256": "e97a1cb58acf7676148e5ad7a32b99248d6fb91c3c27f2bc0fd710d453bdf3a9",
+      "raw_capture": "captures/yaw-p02/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-p02-reference2048.png",
+      "log": "logs/yaw-p02-reference2048.log"
+    },
+    {
+      "id": "yaw-p02-raw64-oidn64-prefilter",
+      "pose": "yaw-p02",
+      "yaw_degrees": 2,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-p02-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "ad6b0ddb0a45c13226b6f222b4809fada5bf75b9544b156bba4b5e170b788a93",
+      "raw_capture": "captures/yaw-p02/raw64-prefilter",
+      "filtered_capture": "captures/yaw-p02/oidn64-prefilter",
+      "png": "images/yaw-p02-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-p02-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-p04-raw16",
+      "pose": "yaw-p04",
+      "yaw_degrees": 4,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p04-raw16.json",
+      "recipe_sha256": "af9cfc86319185ce8fb53ee7a7fd3d386b3277b688f75ddbbda7698a29acbe32",
+      "raw_capture": "captures/yaw-p04/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-p04-raw16.png",
+      "log": "logs/yaw-p04-raw16.log"
+    },
+    {
+      "id": "yaw-p04-raw64-oidn64",
+      "pose": "yaw-p04",
+      "yaw_degrees": 4,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-p04-raw64-oidn64.json",
+      "recipe_sha256": "d1d483f6e79d820d213502977e6b5aeed4eaa09e9b913f22475cba334c599196",
+      "raw_capture": "captures/yaw-p04/raw64",
+      "filtered_capture": "captures/yaw-p04/oidn64",
+      "png": "images/yaw-p04-raw64-oidn64.png",
+      "log": "logs/yaw-p04-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-p04-reference2048",
+      "pose": "yaw-p04",
+      "yaw_degrees": 4,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p04-reference2048.json",
+      "recipe_sha256": "dd0be08bee102daedbc8ee10f9a672d2944654d73271a7f0e01f71165ef9dd39",
+      "raw_capture": "captures/yaw-p04/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-p04-reference2048.png",
+      "log": "logs/yaw-p04-reference2048.log"
+    },
+    {
+      "id": "yaw-p04-raw64-oidn64-prefilter",
+      "pose": "yaw-p04",
+      "yaw_degrees": 4,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-p04-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "3a6ae1beed0e88c926e4ed6d018b75ca17ce83216d34cdd095b94982b6a5e287",
+      "raw_capture": "captures/yaw-p04/raw64-prefilter",
+      "filtered_capture": "captures/yaw-p04/oidn64-prefilter",
+      "png": "images/yaw-p04-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-p04-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-p06-raw16",
+      "pose": "yaw-p06",
+      "yaw_degrees": 6,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p06-raw16.json",
+      "recipe_sha256": "d4960e0b388ace13b9d622dc2c8a69d0bffd4a6162ec1218ba083c4300b810ba",
+      "raw_capture": "captures/yaw-p06/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-p06-raw16.png",
+      "log": "logs/yaw-p06-raw16.log"
+    },
+    {
+      "id": "yaw-p06-raw64-oidn64",
+      "pose": "yaw-p06",
+      "yaw_degrees": 6,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-p06-raw64-oidn64.json",
+      "recipe_sha256": "2c6080fe2ca56485c924347474c961c224222b2358cfc997b8093e4d3fc80c4b",
+      "raw_capture": "captures/yaw-p06/raw64",
+      "filtered_capture": "captures/yaw-p06/oidn64",
+      "png": "images/yaw-p06-raw64-oidn64.png",
+      "log": "logs/yaw-p06-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-p06-reference2048",
+      "pose": "yaw-p06",
+      "yaw_degrees": 6,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p06-reference2048.json",
+      "recipe_sha256": "c838685213d474baaf2ea753212fe5351e50c9419381e92113b9a86f4b3b328a",
+      "raw_capture": "captures/yaw-p06/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-p06-reference2048.png",
+      "log": "logs/yaw-p06-reference2048.log"
+    },
+    {
+      "id": "yaw-p06-raw64-oidn64-prefilter",
+      "pose": "yaw-p06",
+      "yaw_degrees": 6,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-p06-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "321d9ebcb460a6d2b09b830cc528aa7322d3b214d34400693dbc65da57e282d4",
+      "raw_capture": "captures/yaw-p06/raw64-prefilter",
+      "filtered_capture": "captures/yaw-p06/oidn64-prefilter",
+      "png": "images/yaw-p06-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-p06-raw64-oidn64-prefilter.log"
+    },
+    {
+      "id": "yaw-p08-raw16",
+      "pose": "yaw-p08",
+      "yaw_degrees": 8,
+      "spp": 16,
+      "seed": 81,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p08-raw16.json",
+      "recipe_sha256": "77000ab1e5775e7365d7f0745ab4fcade701a6740f1093be5c91e6b8b1c63cb0",
+      "raw_capture": "captures/yaw-p08/raw16",
+      "filtered_capture": null,
+      "png": "images/yaw-p08-raw16.png",
+      "log": "logs/yaw-p08-raw16.log"
+    },
+    {
+      "id": "yaw-p08-raw64-oidn64",
+      "pose": "yaw-p08",
+      "yaw_degrees": 8,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn",
+      "optional": false,
+      "recipe": "inputs/yaw-p08-raw64-oidn64.json",
+      "recipe_sha256": "ade1b0d3bcf748f214f8012b61bd827e79b7764cd88682c3df8d4b5c433fea44",
+      "raw_capture": "captures/yaw-p08/raw64",
+      "filtered_capture": "captures/yaw-p08/oidn64",
+      "png": "images/yaw-p08-raw64-oidn64.png",
+      "log": "logs/yaw-p08-raw64-oidn64.log"
+    },
+    {
+      "id": "yaw-p08-reference2048",
+      "pose": "yaw-p08",
+      "yaw_degrees": 8,
+      "spp": 2048,
+      "seed": 7001,
+      "denoise": "off",
+      "optional": false,
+      "recipe": "inputs/yaw-p08-reference2048.json",
+      "recipe_sha256": "8349027903cee3a31a768d6711ddbbff9c7b57cead2a89540ef4a5f40434d139",
+      "raw_capture": "captures/yaw-p08/reference2048",
+      "filtered_capture": null,
+      "png": "images/yaw-p08-reference2048.png",
+      "log": "logs/yaw-p08-reference2048.log"
+    },
+    {
+      "id": "yaw-p08-raw64-oidn64-prefilter",
+      "pose": "yaw-p08",
+      "yaw_degrees": 8,
+      "spp": 64,
+      "seed": 81,
+      "denoise": "oidn_prefiltered",
+      "optional": true,
+      "recipe": "inputs/yaw-p08-raw64-oidn64-prefilter.json",
+      "recipe_sha256": "3848ad976292b8051a4dbe5fce5a9917eb8e5506aa532ca07534b54e7520bdcb",
+      "raw_capture": "captures/yaw-p08/raw64-prefilter",
+      "filtered_capture": "captures/yaw-p08/oidn64-prefilter",
+      "png": "images/yaw-p08-raw64-oidn64-prefilter.png",
+      "log": "logs/yaw-p08-raw64-oidn64-prefilter.log"
+    }
+  ]
+}

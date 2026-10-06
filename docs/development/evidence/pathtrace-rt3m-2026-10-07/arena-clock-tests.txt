@@ -1,0 +1,19 @@
+   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+error[E0599]: no associated function or constant named `active` found for struct `job::RenderJob` in the current scope
+    --> src/app.rs:1056:57
+     |
+1056 |             && self.job.as_ref().is_some_and(RenderJob::active);
+     |                                                         ^^^^^^ associated function or constant not found in `job::RenderJob`
+     |
+    ::: src/job.rs:16:1
+     |
+  16 | pub struct RenderJob {
+     | -------------------- associated function or constant `active` not found for this struct
+     |
+help: the function `active` is implemented on `render::pathtrace::job::RenderJob`
+     |
+1056 |             && self.job.as_ref().is_some_and(render::pathtrace::job::RenderJob::active);
+     |                                              ++++++++++++++++++++++++
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `raytrace` (lib test) due to 1 previous error

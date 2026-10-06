@@ -657,3 +657,16 @@ Raw/OIDN与外部曲线差异分别记录。不能据有限解析用例宣称所
 34次面积采样实验仅约1%收益且未完成新增分布harness验收，候选撤出默认并保留证据。
 运行生成物集中至 `/Volumes/App/codex`，历史路径保留软链接。真实模型运动／新Native控件、
 一般shading-normal输运及剩余RT3／RT4–RT9未关闭。
+
+## RT3m 第三十一段：Native补验收、采样计时与轨迹
+
+基线 `2b875a58`。Native直接复现完成后导出将3.3秒变为873.4秒的错误：snapshot与derived
+发布同样返回changed，旧Host按started.elapsed重算。改为单一活动段累计Clock，complete／pause／
+cancel／fatal／加载冻结；继续目标和正式尺寸恢复累计，reset清零并立即同步暂停状态。
+
+[实际验收](evidence/pathtrace-rt3m-2026-10-07/README.md)：108 CPU回归、Native构建及Arena wasm
+编译通过；独立窗口完成后闲置导出仍4.2秒，活动暂停895/1024的39.8秒不增长，暂停reset为0。
+两个实验控件、线性曲线与同镜头分屏实际呈现，GUI PNG/配方与CLI逐字节一致。
+36次9姿态Raw/OIDN/aux对照保留：OIDN单帧误差下降约9.8%，固定网格时间残差代理增加约29.8%；
+aux约-15.0%／+17.8%，不能宣称运动改善。Host UI preparation重试缺口仅源码审计、本轮未改；
+运动补偿、交互时延、真实模型与其余RT3／RT4–RT9继续。

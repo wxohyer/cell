@@ -619,3 +619,16 @@ UI计时含空闲，不能充当GPU基准。RT3剩余细节／闪烁、RT4–RT9
 退化，因此默认保持原有。M26执行文件与当前默认HDR／guides／计数／PNG逐字节一致，严格重放通过。
 新档控件实际Native视觉、运动、真实模型及一般normal-map能量并未验收；未操作用户窗口。
 Mask coverage、secondary／shadow／emitter过滤合同及RT4–RT9继续。
+
+## RT3j 第二十八段：Mask 基底超采样与透明度端点
+
+基线 `e317ebdd`。修复恒定顶点 alpha=1 在 cutoff=1 时因重心浮点舍入产生孔洞的问题，CPU
+发光面功率估计同步。新增可选 primary Mask 全材质 base 级超采样，保留贴图／孔洞关联；
+原 min/mag/UV/wrap 保留，无新增采样维度与存储。默认仍 mip-threshold，GUI/CLI/严格配方
+记录明确版本；不能恢复缩图信息，噪声与带宽可能增加。
+
+[证据](evidence/pathtrace-rt3j-2026-10-06/README.md)：19,194 组实际 WGSL 顶点插值通过，
+Mask 基础3／关联4、Job17、选光5、参数8、Arena99通过；Native构建及核心/Arena wasm编译通过。
+实际128²64SPP GLB不透明中心平均alpha由 .958903 修至1；半覆盖棋盘由消失恢复至 .499556。
+四个最终夹具及严格配方回放逐字节复现，旧配方／未知档案拒绝。未操作用户窗口，新增GUI
+视觉、Cell Web、真实模型运动／时间稳定性及RT4–RT9未关闭。

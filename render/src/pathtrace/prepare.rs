@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
 pub const PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-compact4-mips-normal-certificate-energy-power-input-v1";
+    "cell-pathtrace-compact4-mips-normal-certificate-stable-alpha-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
 mod lights;

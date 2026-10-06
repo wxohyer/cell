@@ -117,6 +117,33 @@ impl RecipeSampling {
         Self::ALL.iter().copied().find(|v| v.key() == key)
     }
 }
+/// Primary Mask material texture strategy; does not edit authored alpha or mip data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecipeMaskFilter {
+    #[default]
+    #[serde(rename = "mip-threshold-v1")]
+    MipThreshold,
+    #[serde(rename = "primary-base-material-v1")]
+    PrimaryBase,
+}
+impl RecipeMaskFilter {
+    pub const ALL: &'static [Self] = &[Self::MipThreshold, Self::PrimaryBase];
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::MipThreshold => "mip-threshold-v1",
+            Self::PrimaryBase => "primary-base-material-v1",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MipThreshold => "原有 mip",
+            Self::PrimaryBase => "基底超采样 · 实验",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|v| v.key() == key)
+    }
+}
 /// Optional primary normal-mip filtering. This is a derived quality policy, not authored roughness.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecipeNormalFilter {
@@ -147,6 +174,7 @@ impl RecipeNormalFilter {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeTrace {
+    pub mask_filter: RecipeMaskFilter,
     pub normal_filter: RecipeNormalFilter,
     pub sampling: RecipeSampling,
     #[serde(deserialize_with = "required_optional")]
@@ -345,6 +373,7 @@ mod tests {
                 far: Some(100.),
             },
             trace: RecipeTrace {
+                mask_filter: RecipeMaskFilter::default(),
                 normal_filter: RecipeNormalFilter::default(),
                 sampling: RecipeSampling::CounterHash,
                 shadow_catcher: None,
@@ -383,6 +412,23 @@ mod tests {
                 metallic: 0.2,
                 roughness: 0.7,
             }],
+        }
+    }
+    #[test]
+    fn mask_filter_profiles_are_required_and_versioned() {
+        for &profile in RecipeMaskFilter::ALL {
+            let mut p = parameters();
+            p.trace.mask_filter = profile;
+            let mut json = serde_json::to_value(&p).unwrap();
+            assert_eq!(
+                serde_json::from_value::<RenderRecipeParameters>(json.clone()).unwrap(),
+                p
+            );
+            assert_eq!(RecipeMaskFilter::from_key(profile.key()), Some(profile));
+            json["trace"]["mask_filter"] = serde_json::json!("unknown-mask-filter");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json.clone()).is_err());
+            json["trace"].as_object_mut().unwrap().remove("mask_filter");
+            assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
         }
     }
     #[test]

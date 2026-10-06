@@ -148,7 +148,7 @@ fn texture_transform(binding:TextureBinding,uv:vec2<f32>)->vec2<f32> {
     return vec2<f32>(binding.rotation.x*scaled.x-binding.rotation.y*scaled.y,binding.rotation.y*scaled.x+binding.rotation.x*scaled.y);
 }
 struct TextureSample { value:vec4<f32>, mip_lod:f32 }
-fn texture_sample_detail(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->TextureSample {
+fn texture_sample_query(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint,force_base:bool)->TextureSample {
     if binding.image.y==0u {return TextureSample(vec4<f32>(1.0),0.0);}
     let source=uv_of(t,bary,binding.image.w);
     var uv=texture_transform(binding,source)+binding.transform.xy;
@@ -160,7 +160,8 @@ fn texture_sample_detail(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:Text
         rho=max(length(dx),length(dy));
         if f.conservative || !(rho>=0.0 && rho<1e25) {rho=1e25;}
         if rho<=1.0 {spatial_filter=binding.sampling.w&1u;}
-        if mip>0u {lod=clamp(log2(max(rho,1e-20)),0.0,binding.rotation.z-1.0);}
+        // A forced base query still uses the original derivatives for min/mag selection.
+        if mip>0u && !force_base {lod=clamp(log2(max(rho,1e-20)),0.0,binding.rotation.z-1.0);}
     }
     // Derivatives precede wrap; only the sample coordinate is reduced.
     if binding.sampling.x==0u {uv.x=fract(uv.x);} else if binding.sampling.x==2u {uv.x=uv.x-2.0*floor(uv.x*0.5);} else {uv.x=clamp(uv.x,0.0,1.0);}
@@ -172,12 +173,29 @@ fn texture_sample_detail(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:Text
     let low=u32(floor(lod));let high=min(low+1u,u32(binding.rotation.z)-1u);
     return TextureSample(mix(texture_level(binding,uv,low,spatial_filter),texture_level(binding,uv,high,spatial_filter),fract(lod)),lod);
 }
+fn texture_sample_detail(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->TextureSample {
+    return texture_sample_query(binding,t,bary,f,false);
+}
 fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->vec4<f32> {
     return texture_sample_detail(binding,t,bary,f).value;
 }
-fn opacity(t:Triangle,m:Material,bary:vec2<f32>,f:TextureFootprint)->f32 {
+fn material_texture_sample(m:Material,map:u32,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->TextureSample {
+    // Apply the optional policy to every primary Mask binding, independent of the
+    // BaseColor LOD, so differently sized/transformed maps cannot toggle each other.
+    // Actual camera jitter samples the supplied base material with its declared
+    // spatial filters. This cannot restore source shrinkage or fix bilinear edge RGB.
+    let force_base=p.sampling.z==1u && f.primary && m.factors.w>=0.0;
+    return texture_sample_query(m.maps[map],t,bary,f,force_base);
+}
+fn vertex_color(t:Triangle,bary:vec2<f32>)->vec4<f32> {
+    // Preserve the convex attribute range, including constant alpha=1 at cutoff=1.
+    // Keep the weighted form: differences can cancel tiny nonconstant endpoints.
     let w=vec3<f32>(1.0-bary.x-bary.y,bary.x,bary.y);
-    return m.base_color.w*(t.colors[0].w*w.x+t.colors[1].w*w.y+t.colors[2].w*w.z)*texture_sample(m.maps[0],t,bary,f).w;
+    let value=t.colors[0]*w.x+t.colors[1]*w.y+t.colors[2]*w.z;
+    return clamp(value,min(t.colors[0],min(t.colors[1],t.colors[2])),max(t.colors[0],max(t.colors[1],t.colors[2])));
+}
+fn opacity(t:Triangle,m:Material,bary:vec2<f32>,f:TextureFootprint)->f32 {
+    return m.base_color.w*vertex_color(t,bary).w*material_texture_sample(m,0u,t,bary,f).value.w;
 }
 // Returns the unchanged ray parameter at box entry, or -1 for a miss.
 fn box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
@@ -345,7 +363,7 @@ fn surface(hit:Hit,ray:Ray)->Surface {
         let wt=vector(inst.world,tangent.xyz); let t=safe_normalize(wt-normal*dot(wt,normal));
         let sign=select(1.0,-1.0,tangent.w<0.0)*select(1.0,-1.0,inst.header.z!=0u);
         let b=cross(normal,t)*sign;
-        let sampled=texture_sample_detail(m.maps[2],triangle,hit.bary,f);
+        let sampled=material_texture_sample(m,2u,triangle,hit.bary,f);
         let mapped=sampled.value.xyz*2.0-vec3<f32>(1.0);
         filter_normal_mean=p.sampling.y==1u && f.primary && sampled.mip_lod>0.0
             && m.maps[2].rotation.w==1.0 && m.factors.z==1.0;
@@ -355,9 +373,9 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     }
     var geometric=ng; if dot(geometric,ray.direction)>0.0 {geometric=-geometric;normal=-normal;}
     if dot(normal,-ray.direction)<=0.0 {normal=geometric;}
-    let base=m.base_color*texture_sample(m.maps[0],triangle,hit.bary,f)*(triangle.colors[0]*w.x+triangle.colors[1]*w.y+triangle.colors[2]*w.z);
-    let mr=texture_sample(m.maps[1],triangle,hit.bary,f);
-    let emission=m.emission.xyz*texture_sample(m.maps[3],triangle,hit.bary,f).xyz;
+    let base=m.base_color*material_texture_sample(m,0u,triangle,hit.bary,f).value*vertex_color(triangle,hit.bary);
+    let mr=material_texture_sample(m,1u,triangle,hit.bary,f).value;
+    let emission=m.emission.xyz*material_texture_sample(m,3u,triangle,hit.bary,f).value.xyz;
     var roughness=clamp(m.factors.y*mr.y,0.0,1.0);
     if filter_normal_mean {roughness=unit_mean_roughness(roughness,normal_mean_length);}
     return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),roughness);

@@ -1,0 +1,108 @@
+{
+  "actual_spp": {
+    "max": 64,
+    "mean": 64.0,
+    "min": 64
+  },
+  "capture": {
+    "kind": "raw",
+    "library_note": "No runtime SDK version attestation; no claim of DropMesh profile parity",
+    "oidn_library_version": null,
+    "profile": "cell-raw-primary-means-v1",
+    "requested_denoise_profile": "off"
+  },
+  "complete": true,
+  "files": [
+    {
+      "bytes": 262272,
+      "dtype": "<f4",
+      "path": "beauty-rgba.npy",
+      "sha256": "44a8a05a88fccd872157b90722613d76d4dd3c65894b8b34a91e81330ace9c9d",
+      "shape": [
+        128,
+        128,
+        4
+      ]
+    },
+    {
+      "bytes": 65664,
+      "dtype": "<u4",
+      "path": "samples.npy",
+      "sha256": "210ad14150004ee9123c9d55381b011a20b01d2bd1de6cd98dcc297594807b38",
+      "shape": [
+        128,
+        128,
+        1
+      ]
+    },
+    {
+      "bytes": 196736,
+      "dtype": "<f4",
+      "path": "albedo-rgb.npy",
+      "sha256": "4e88304727cd5fc8e7a8b894465596769abf42531e56ef92ea23bf37f21f1862",
+      "shape": [
+        128,
+        128,
+        3
+      ]
+    },
+    {
+      "bytes": 196736,
+      "dtype": "<f4",
+      "path": "normal-rgb.npy",
+      "sha256": "4e88304727cd5fc8e7a8b894465596769abf42531e56ef92ea23bf37f21f1862",
+      "shape": [
+        128,
+        128,
+        3
+      ]
+    },
+    {
+      "bytes": 3385,
+      "dtype": null,
+      "path": "render-job-snapshot.json",
+      "sha256": "55f98f8213e48f2e8d4942330ce8cf0c442ccf1415b6daf8748cece71fc5b74a",
+      "shape": null
+    }
+  ],
+  "guides": {
+    "albedo_present": true,
+    "filtering": "Stored guides remain raw means, including when OIDN filters auxiliary copies",
+    "normal": "signed XYZ; mean is not renormalized; zero background",
+    "normal_present": true,
+    "profile": "raw-actual-primary-sample-box-means-v1"
+  },
+  "hash_scope": "SHA-256 of every listed payload, including the recipe; this final manifest cannot contain its own digest",
+  "image": {
+    "background_mode": 4,
+    "camera_coverage_is_independent_of_shadow_receiver": true,
+    "debug_mode": 0,
+    "epoch": 1,
+    "height": 128,
+    "invalid_samples": 0,
+    "layout": "top-left row-major; no row padding",
+    "signal": "linear HDR RGB premultiplied by independent camera coverage",
+    "width": 128
+  },
+  "processing_note": "OIDN is skipped when disabled; diagnostic RGB bypasses radiance filtering/display mapping",
+  "processing_order": "HDR -> OIDN conditional coverage -> EV -> display curve -> sRGB PNG",
+  "recipe_file": "render-job-snapshot.json",
+  "requested_display": {
+    "applied_to_npy": false,
+    "exposure_ev": 0.0,
+    "profile": "linear-clamp-srgb-v1"
+  },
+  "requested_target_spp": 64,
+  "schema_id": "cell.render_numeric_capture",
+  "schema_version": 1,
+  "shadow_receiver": {
+    "channels": [
+      "unoccluded_irradiance_mean",
+      "blocked_irradiance_mean",
+      "receiver_coverage_mean"
+    ],
+    "present": false,
+    "processing": "raw means retained unchanged by OIDN; separate from camera alpha"
+  },
+  "working_rgb": "linear-srgb-assumed-no-icc-adaptation"
+}

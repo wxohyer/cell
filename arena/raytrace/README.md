@@ -26,6 +26,12 @@ NPY捕获包含`<u4`实际样本图、冻结配方、逐文件SHA及最后发布
 它改变有效积分粗糙度，切换重置Raw；作者材质粗糙度不改。量化、数据资格与明显退化见
 [法线滤波证据](../../docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md)，不能把开启视作普遍改善。
 
+输出页“光追遮罩过滤”与 CLI `--mask-filter` 提供默认 `mip-threshold-v1` 和可选
+`primary-base-material-v1`。后者对 primary Mask 的所有材质贴图读取当前 base 级并超采样，
+保留材质与孔洞关联，可能增加颗粒；不能恢复来源缩图信息。严格配方必须记录此字段。
+恒定不透明顶点 alpha 在 cutoff=1 的孔洞已修复；范围与实际覆盖验证见
+[Mask 证据](../../docs/development/evidence/pathtrace-rt3j-2026-10-06/README.md)。
+
 - [设计](design.md) · [上游源码参考](source-analysis.md)
 - [工作台交互原型](../../design/products/raytrace-workbench/README.md) · [升级实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)
 - [GLB 预览转换器](tools/gltf-prep/README.md) · [OIDN 与许可证说明](tools/oidn-notice.md)

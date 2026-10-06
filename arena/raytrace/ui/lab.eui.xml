@@ -343,6 +343,14 @@
                       </Select>
                     </HBox>
                     <Label class="muted" bind="lab.normal-filter-support" />
+                    <HBox class="parameter-row">
+                      <Label class="field-label" text="光追Mask滤波" />
+                      <Select id="mask-filter" class="field-select" value="mip-threshold-v1">
+                        <Option value="mip-threshold-v1" label="原有 mip" />
+                        <Option value="primary-base-material-v1" label="基底超采样 · 实验" />
+                      </Select>
+                    </HBox>
+                    <Label class="muted" text="仅光追Mask；可能增加颗粒，不恢复缩图信息" />
                     <Checkbox id="denoise" class="field-checkbox" text="OIDN 降噪 · 停止操作后" checked="true" />
                     <Checkbox id="denoise-prefilter" class="field-checkbox" text="预滤波辅助图 · 增加耗时" checked="false" />
                     <HBox class="parameter-row">

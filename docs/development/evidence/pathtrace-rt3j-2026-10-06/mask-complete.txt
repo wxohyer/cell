@@ -1,0 +1,46 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 20.27s
+     Running tests/pathtrace_mask_filter.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_mask_filter-fd82cb5f661b211f)
+
+running 3 tests
+test f32_cutoff_grid_matches_f64_base_filter_integrals ... ok
+test primary_mask_base_filter_matches_coverage_and_joint_guide_means ... Mask filter adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+Mask coverage Nearest cutoff=0.4: mean=0.502677917 expected=0.500000000 SEM=0.001441286 tolerance=0.013647719 seeds=[0.50531005859375, 0.501953125, 0.50146484375, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask coverage Nearest cutoff=0.5: mean=0.502677917 expected=0.500000000 SEM=0.001441286 tolerance=0.013647719 seeds=[0.50531005859375, 0.501953125, 0.50146484375, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask black-edge guide Nearest channel=0: mean=0.502677917 expected=0.500000000 SEM=0.001441286 tolerance=0.013647719 seeds=[0.50531005859375, 0.501953125, 0.50146484375, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask black-edge guide Nearest channel=1: mean=0.000000000 expected=0.000000000 SEM=0.000000000 tolerance=0.005000000 seeds=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+Mask black-edge guide Nearest channel=2: mean=0.000000000 expected=0.000000000 SEM=0.000000000 tolerance=0.005000000 seeds=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+Mask white-edge guide Nearest channel=0: mean=0.502677917 expected=0.500000000 SEM=0.001441286 tolerance=0.013647719 seeds=[0.50531005859375, 0.501953125, 0.50146484375, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask white-edge guide Nearest channel=1: mean=0.000000000 expected=0.000000000 SEM=0.000000000 tolerance=0.005000000 seeds=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+Mask white-edge guide Nearest channel=2: mean=0.000000000 expected=0.000000000 SEM=0.000000000 tolerance=0.005000000 seeds=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+Mask coverage Nearest cutoff=0.6: mean=0.502677917 expected=0.500000000 SEM=0.001441286 tolerance=0.013647719 seeds=[0.50531005859375, 0.501953125, 0.50146484375, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask coverage Linear cutoff=0.4: mean=0.762725830 expected=0.760943782 SEM=0.000548711 tolerance=0.008292263 seeds=[0.7626953125, 0.7628173828125, 0.76397705078125, 0.76226806640625, 0.7647705078125, 0.75958251953125, 0.76214599609375, 0.7635498046875]
+Mask coverage Linear cutoff=0.5: mean=0.502685547 expected=0.500000000 SEM=0.001440389 tolerance=0.013642334 seeds=[0.50531005859375, 0.501953125, 0.50152587890625, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask black-edge guide Linear channel=0: mean=0.314056745 expected=0.312500000 SEM=0.000894671 tolerance=0.010368026 seeds=[0.31627459690207615, 0.31304502894636244, 0.31377206509932876, 0.3091380114783533, 0.31756257853703573, 0.31506858667125925, 0.31303598458180204, 0.31455710565205663]
+Mask black-edge guide Linear channel=1: mean=0.000000000 expected=0.000000000 SEM=0.000000000 tolerance=0.005000000 seeds=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+Mask black-edge guide Linear channel=2: mean=0.000000000 expected=0.000000000 SEM=0.000000000 tolerance=0.005000000 seeds=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+Mask white-edge guide Linear channel=0: mean=0.502685547 expected=0.500000000 SEM=0.001440389 tolerance=0.013642334 seeds=[0.50531005859375, 0.501953125, 0.50152587890625, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+Mask white-edge guide Linear channel=1: mean=0.188628803 expected=0.187500000 SEM=0.000595963 tolerance=0.008575778 seeds=[0.18903546291403472, 0.18890809718868695, 0.18775381380692124, 0.1857350353966467, 0.1918368386977818, 0.1882273102819454, 0.1888561067462433, 0.18867775797843933]
+Mask white-edge guide Linear channel=2: mean=0.188628803 expected=0.187500000 SEM=0.000595963 tolerance=0.008575778 seeds=[0.18903546291403472, 0.18890809718868695, 0.18775381380692124, 0.1857350353966467, 0.1918368386977818, 0.1882273102819454, 0.1888561067462433, 0.18867775797843933]
+Mask coverage Linear cutoff=0.6: mean=0.240028381 expected=0.239056170 SEM=0.000759088 tolerance=0.009554527 seeds=[0.24407958984375, 0.23748779296875, 0.241943359375, 0.23822021484375, 0.2392578125, 0.24017333984375, 0.23870849609375, 0.2403564453125]
+ok
+test primary_mask_endpoints_and_declared_query_fallbacks_are_exact ... Mask filter adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+Mask explicit author mip base selection: mean=0.502677917 expected=0.500000000 SEM=0.001441286 tolerance=0.013647719 seeds=[0.50531005859375, 0.501953125, 0.50146484375, 0.494873046875, 0.5093994140625, 0.5032958984375, 0.50189208984375, 0.50323486328125]
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.97s
+
+     Running tests/pathtrace_mask_filter_correlations.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_mask_filter_correlations-5d05de2221874c3c)
+
+running 4 tests
+test aligned_double_masks_share_camera_positions_instead_of_independent_coverage ... mask correlations adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test all_mask_material_maps_use_base_queries_and_normal_aa_exits_at_actual_lod_zero ... mask correlations adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test varying_vertex_alpha_keeps_its_same_uv_texture_correlation ... mask correlations adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test vertical_receiver_uses_the_same_mask_holes_and_preserves_beauty_domains ... mask correlations adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.68s
+

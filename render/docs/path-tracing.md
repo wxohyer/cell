@@ -279,6 +279,17 @@ Host NPY导出另附实际`<u4`样本图、完整有内容限定的配方和逐�
 线性结果，metadata最后发布，未完成目录不表示有效整套捕获。
 数值／实际显示／严格回放与DropMesh观测见[RT3h](../../docs/development/evidence/pathtrace-rt3h-2026-10-06/README.md)。
 
+## 可选 Mask 基底超采样
+
+`TraceSettings.mask_filter` 默认 `mip-threshold-v1`；`primary-base-material-v1` 将所有
+primary Mask 的四类材质贴图统一限制在提供的 base 级，沿用相机抖动采样。footprint 仍选择
+原 min/mag 空间过滤，UV/wrap/变换不变，normal 实际 LOD0 不叠加 mip 高光过滤。
+secondary/shadow/emitter 沿用既有 LOD0；无新增随机地址或存储。该策略保留孔洞和材质关联，
+但可能增加噪声／带宽，无法恢复缩图信息或修复 bilinear 透明 RGB 污染，默认不开启。
+顶点颜色加权插值约束在顶点分量凸范围内，恒定 alpha=1 在 cutoff=1 保持完全不透明；CPU
+发光面 proposal 使用同样的范围约束。参数／关联／实际 GLB 证据见
+[RT3j](../../docs/development/evidence/pathtrace-rt3j-2026-10-06/README.md)。
+
 ## 可选法线 mip 高光过滤
 
 `RecipeTrace.normal_filter`必填；缺省运行选择`renormalize-v1`，实验档为

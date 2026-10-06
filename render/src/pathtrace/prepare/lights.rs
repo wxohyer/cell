@@ -98,11 +98,15 @@ fn emitter_mean(
             let mut coverage = 1.;
             if material.factors[3] >= 0. || material.factors[3] == -2. {
                 let base = sample(&scene.texels, material.maps[0], tri, bary);
-                let alpha = material.base_color[3]
-                    * base[3]
-                    * (tri.colors[0][3] * bary[0]
-                        + tri.colors[1][3] * bary[1]
-                        + tri.colors[2][3] * bary[2]);
+                // Match GPU constant-preserving vertex interpolation and its
+                // multiplication order at the exact alpha cutoff endpoints.
+                let alphas = tri.colors.map(|color| color[3]);
+                let vertex_alpha =
+                    (alphas[0] * bary[0] + alphas[1] * bary[1] + alphas[2] * bary[2]).clamp(
+                        alphas[0].min(alphas[1]).min(alphas[2]),
+                        alphas[0].max(alphas[1]).max(alphas[2]),
+                    );
+                let alpha = material.base_color[3] * vertex_alpha * base[3];
                 coverage = if material.factors[3] >= 0. {
                     if alpha < material.factors[3] { 0. } else { 1. }
                 } else {
@@ -244,6 +248,19 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn fully_opaque_mask_at_unit_cutoff_keeps_full_emitter_power() {
+        let mut source = input();
+        source.materials[0].emissive = [1.; 3];
+        source.materials[0].alpha_cutoff = Some(1.);
+        let prepared = prepare(&source).unwrap();
+        assert_eq!(prepared.lights.len(), 1);
+        assert_eq!(
+            emitter_mean(&prepared, &prepared.lights[0], &|| Ok(())).unwrap(),
+            1.
+        );
+    }
+
     #[test]
     fn analytic_power_units_and_black_hdr_keep_real_power_distinct_from_cdf() {
         let mut s = input();

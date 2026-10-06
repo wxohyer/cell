@@ -1,0 +1,26 @@
+    Blocking waiting for file lock on build directory
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+error[E0610]: `{integer}` is a primitive type and therefore doesn't have fields
+  --> render/tests/pathtrace_mask_filter.rs:86:26
+   |
+86 |         for cutoff in [0.f32, 0.4, 0.5, 0.6, 1.] {
+   |                          ^^^
+   |
+help: if intended to be a floating point literal, consider adding a `0` after the period
+   |
+86 |         for cutoff in [0.0f32, 0.4, 0.5, 0.6, 1.] {
+   |                          +
+
+error[E0610]: `{integer}` is a primitive type and therefore doesn't have fields
+  --> render/tests/pathtrace_mask_filter.rs:87:30
+   |
+87 |             for factor in [0.f32, 0.25, 0.5, 1.] {
+   |                              ^^^
+   |
+help: if intended to be a floating point literal, consider adding a `0` after the period
+   |
+87 |             for factor in [0.0f32, 0.25, 0.5, 1.] {
+   |                              +
+
+For more information about this error, try `rustc --explain E0610`.
+error: could not compile `render` (test "pathtrace_mask_filter") due to 2 previous errors

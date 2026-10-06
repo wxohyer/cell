@@ -565,19 +565,17 @@ impl SceneInteraction {
             .parameter_draft
             .active_handle()
             .or(self.parameter_hover)
+            && let Some((_, geometry)) = self.presented.as_ref().and_then(|p| p.parameter.as_ref())
         {
-            if let Some((_, geometry)) = self.presented.as_ref().and_then(|p| p.parameter.as_ref())
-            {
-                return Some(format!(
-                    "{}\n{}",
-                    geometry.feedback(handle),
-                    if self.parameter_drag.is_some() {
-                        "松开提交，Esc 取消"
-                    } else {
-                        "拖动编辑参数"
-                    }
-                ));
-            }
+            return Some(format!(
+                "{}\n{}",
+                geometry.feedback(handle),
+                if self.parameter_drag.is_some() {
+                    "松开提交，Esc 取消"
+                } else {
+                    "拖动编辑参数"
+                }
+            ));
         }
         if let Some(drag) = &self.drag {
             return Some(format!("{}\n松开提交，Esc 取消", drag.solver.feedback()));
@@ -638,30 +636,30 @@ impl SceneInteraction {
                 self.cancel();
                 self.suppressed = false;
                 self.pressed = true;
-                if button == eui::PointerButton::Primary {
-                    if let Some(p) = &self.presented {
-                        if let Some((component, geometry)) = &p.parameter {
-                            if let Some(handle) = geometry.hit(position) {
-                                // This narrow Input adapter resolves physical mapping and hit geometry.
-                                // The editor Draft receives only stable handles/local metre positions.
-                                self.suppressed = true;
-                                let solver = geometry.begin(handle, position)?;
-                                let original = &p.snapshot.scene.components[component].kind;
-                                self.parameter_draft
-                                    .apply(original, ParameterIntent::Begin(handle))?;
-                                self.parameter_drag = Some(solver);
-                                self.selected_control_point = handle.point_id();
-                                return Ok(None);
-                            }
-                        }
-                        if let Some(handle) = p.geometry.hit(position) {
-                            self.suppressed = true;
-                            self.drag = Some(Drag {
-                                solver: p.geometry.begin(handle, position)?,
-                                handle,
-                                value: None,
-                            });
-                        }
+                if button == eui::PointerButton::Primary
+                    && let Some(p) = &self.presented
+                {
+                    if let Some((component, geometry)) = &p.parameter
+                        && let Some(handle) = geometry.hit(position)
+                    {
+                        // This narrow Input adapter resolves physical mapping and hit geometry.
+                        // The editor Draft receives only stable handles/local metre positions.
+                        self.suppressed = true;
+                        let solver = geometry.begin(handle, position)?;
+                        let original = &p.snapshot.scene.components[component].kind;
+                        self.parameter_draft
+                            .apply(original, ParameterIntent::Begin(handle))?;
+                        self.parameter_drag = Some(solver);
+                        self.selected_control_point = handle.point_id();
+                        return Ok(None);
+                    }
+                    if let Some(handle) = p.geometry.hit(position) {
+                        self.suppressed = true;
+                        self.drag = Some(Drag {
+                            solver: p.geometry.begin(handle, position)?,
+                            handle,
+                            value: None,
+                        });
                     }
                 }
             }
@@ -731,15 +729,14 @@ impl SceneInteraction {
             Begin { button, position } => {
                 self.pressed = true;
                 self.suppressed = false;
-                if button == eui::PointerButton::Primary {
-                    if let Some(point) = self
+                if button == eui::PointerButton::Primary
+                    && let Some(point) = self
                         .parameter_geometry()
                         .and_then(|(_, geometry)| geometry.hit(position))
                         .and_then(|handle| handle.point_id())
-                    {
-                        self.selected_control_point = Some(point);
-                        self.suppressed = true;
-                    }
+                {
+                    self.selected_control_point = Some(point);
+                    self.suppressed = true;
                 }
             }
             Update { .. } => {} // Observation has no Drag, candidate or mutation intent.

@@ -100,10 +100,10 @@ impl EditorViewSnapshot {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RunCameraPlan {
     Authored(cell_3d::document::SceneComponentId),
-    EditorFallback(EditorViewSnapshot),
+    EditorFallback(Box<EditorViewSnapshot>),
 }
 impl RunCameraPlan {
     pub fn from_source(
@@ -115,19 +115,19 @@ impl RunCameraPlan {
             Ok(Self::Authored(scene.main_camera.expect("validated main")))
         } else {
             editor_view
-                .map(Self::EditorFallback)
+                .map(|snapshot| Self::EditorFallback(Box::new(snapshot)))
                 .ok_or_else(|| "场景未设置主相机，且没有可用的编辑视角快照".into())
         }
     }
     pub fn resolve_pose(
-        self,
+        &self,
         scene: &cell_3d::document::SceneDocument,
         projection: &cell_3d::projection::SceneProjection,
         observer: OrbitCamera,
         viewport: Vec2,
     ) -> Result<ViewCameraPose, String> {
         match self {
-            Self::Authored(id) if scene.main_camera == Some(id) => authored_pose(
+            Self::Authored(id) if scene.main_camera == Some(*id) => authored_pose(
                 resolve_main_camera(scene, projection)?.ok_or("运行主相机计划失效")?,
                 viewport,
             ),
@@ -568,7 +568,7 @@ mod fallback_tests {
         let seed = EditorViewSnapshot::from_observer(OrbitCamera::default(), size).unwrap();
         assert_eq!(
             RunCameraPlan::from_source(&scene, &SceneProjection::default(), Some(seed)).unwrap(),
-            RunCameraPlan::EditorFallback(seed)
+            RunCameraPlan::EditorFallback(Box::new(seed))
         );
         assert!(RunCameraPlan::from_source(&scene, &SceneProjection::default(), None).is_err());
         let e = scene
@@ -595,7 +595,7 @@ mod fallback_tests {
             ..Default::default()
         };
         let plan = RunCameraPlan::from_source(&scene, &projection, Some(seed)).unwrap();
-        assert_eq!(plan, RunCameraPlan::EditorFallback(seed));
+        assert_eq!(plan, RunCameraPlan::EditorFallback(Box::new(seed)));
         scene.set_main_camera(Some(c)).unwrap();
         assert_eq!(
             RunCameraPlan::from_source(&scene, &projection, Some(seed)).unwrap(),

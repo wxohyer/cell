@@ -411,10 +411,10 @@ fn tab_source(app: &CellEditor, key: &str) -> Option<eui::WidgetId> {
         .with_widget(app.editor_documents.tabs, |widget| {
             let mut source = None;
             widget.visit_all_children(&mut |child| {
-                if let Some(tabs) = child.as_any().downcast_ref::<TabView>() {
-                    if tabs.pages().iter().any(|p| p.key() == Some(key)) {
-                        source = Some(child.id());
-                    }
+                if let Some(tabs) = child.as_any().downcast_ref::<TabView>()
+                    && tabs.pages().iter().any(|p| p.key() == Some(key))
+                {
+                    source = Some(child.id());
                 }
             });
             source
@@ -428,10 +428,10 @@ fn content_id(app: &CellEditor, key: &str) -> eui::WidgetId {
         .with_widget(app.editor_documents.tabs, |widget| {
             let mut content = None;
             widget.visit_all_children(&mut |child| {
-                if let Some(tabs) = child.as_any().downcast_ref::<TabView>() {
-                    if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(key)) {
-                        content = Some(page.content().id());
-                    }
+                if let Some(tabs) = child.as_any().downcast_ref::<TabView>()
+                    && let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(key))
+                {
+                    content = Some(page.content().id());
                 }
             });
             content.unwrap()

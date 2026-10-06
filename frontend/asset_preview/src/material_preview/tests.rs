@@ -60,7 +60,7 @@ fn cylinder_has_valid_uv_basis_caps_and_outward_winding() {
         assert!((normal.iter().map(|v| v * v).sum::<f32>() - 1.).abs() < 1e-5);
         assert!((0..3).map(|i| normal[i] * tangent[i]).sum::<f32>().abs() < 1e-5);
     }
-    for triangle in primitive.indices.chunks_exact(3) {
+    for triangle in primitive.indices.as_chunks::<3>().0 {
         let a = primitive.positions[triangle[0] as usize];
         let b = primitive.positions[triangle[1] as usize];
         let c = primitive.positions[triangle[2] as usize];
@@ -285,7 +285,7 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
             .expect("GPU readback range must be mapped")
             .to_vec();
         buffer.unmap();
-        assert!(pixels.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         (target, pixels)
     };
     let (target, sphere) = render(&mut preview, images);
@@ -301,8 +301,10 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
     preview.set_ground(false);
     let (_, no_floor) = render(&mut preview, images);
     let changed = |a: &[u8], b: &[u8]| {
-        a.chunks_exact(4)
-            .zip(b.chunks_exact(4))
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0)
             .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 12))
             .count()
     };

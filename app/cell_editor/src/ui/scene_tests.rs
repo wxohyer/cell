@@ -1917,8 +1917,8 @@ fn full_trs_inspector_preserves_unedited_quaternion_and_each_confirmed_history_s
     assert_eq!(final_trs.scale, [-2., 0.25, -4.]);
     let expected =
         math::core::quaternion_from_euler_xyz_f64([30., 40., 50.].map(f64::to_radians)).unwrap();
-    for i in 0..4 {
-        assert!((final_trs.rotation[i] - expected[i]).abs() < 1e-12);
+    for (i, expected) in expected.into_iter().enumerate() {
+        assert!((final_trs.rotation[i] - expected).abs() < 1e-12);
     }
     for _ in 0..5 {
         undo(&mut fixture.app);

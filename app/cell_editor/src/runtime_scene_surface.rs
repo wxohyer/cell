@@ -92,7 +92,7 @@ impl RuntimeScenePresentation {
         &mut self,
         plan: scene_editor_frontend::scene_camera::RunCameraPlan,
     ) {
-        if let scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(seed) = plan {
+        if let scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(seed) = &plan {
             self.observer = seed.observer();
         }
         self.view.set_camera_plan(plan);
@@ -305,7 +305,7 @@ impl RuntimeScenePresentation {
         !self.render_failed && (self.dirty || self.view.cpu_preparation_pending())
     }
     #[cfg(test)]
-    pub fn camera_plan(&self) -> Option<scene_editor_frontend::scene_camera::RunCameraPlan> {
+    pub fn camera_plan(&self) -> Option<&scene_editor_frontend::scene_camera::RunCameraPlan> {
         self.view.camera_plan()
     }
     pub fn encode(
@@ -384,13 +384,13 @@ mod tests {
         };
         view.bind_owner(Some(lease));
         view.install_camera_plan(
-            scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(
+            scene_editor_frontend::scene_camera::RunCameraPlan::EditorFallback(Box::new(
                 scene_editor_frontend::scene_camera::EditorViewSnapshot::from_observer(
                     view.observer(),
                     Vec2::new(400., 300.),
                 )
                 .unwrap(),
-            ),
+            )),
         );
         view.action_owner = Some(lease);
         let owner = WidgetId::from_u128(10);

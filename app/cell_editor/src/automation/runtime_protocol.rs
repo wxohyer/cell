@@ -290,62 +290,6 @@ pub struct RuntimeAccess {
     pub assets: Vec<db::AssetId>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cell_id::{IdGeneratorExt, SystemIdGenerator};
-    #[test]
-    fn exact_typed_handles_round_trip_and_reject_raw_uuid_or_foreign_owner() {
-        let owner = RuntimeOwnerRef {
-            run: SystemIdGenerator.generate(),
-            owner: SystemIdGenerator.generate(),
-            generation: 1,
-        };
-        let target = RuntimeObjectRef {
-            owner,
-            kind: RuntimeObjectKind::UiWidget,
-            object: SystemIdGenerator.generate(),
-            generation: 1,
-        };
-        let intent = RuntimeIntent::UiPerform {
-            owner,
-            target,
-            expected_generation: "opaque-instance:layout:focus".into(),
-            action: RuntimeUiAction::SetText {
-                value: "sensitive-test-only".into(),
-            },
-        };
-        let mut wire = serde_json::to_value(&intent).unwrap();
-        assert!(!format!("{intent:?}").contains("sensitive-test-only"));
-        serde_json::from_value::<RuntimeIntent>(wire.clone())
-            .unwrap()
-            .validate()
-            .unwrap();
-        wire["target"]["object"] = serde_json::json!(target.object.as_raw().to_string());
-        assert!(serde_json::from_value::<RuntimeIntent>(wire).is_err());
-        let mut bad = target;
-        bad.owner.generation += 1;
-        assert!(
-            RuntimeIntent::UiPerform {
-                owner,
-                target: bad,
-                expected_generation: "lease".into(),
-                action: RuntimeUiAction::Activate
-            }
-            .validate()
-            .is_err()
-        );
-    }
-    #[test]
-    fn no_private_variable_or_arbitrary_host_rpc_is_public() {
-        for tag in ["variables", "set_variable", "host_call", "ui_set_text"] {
-            assert!(
-                serde_json::from_value::<RuntimeIntent>(serde_json::json!({"intent":tag})).is_err()
-            );
-        }
-    }
-}
-
 /// Shared CLI/MCP decoder. Baselines and identities are never filled from current Host state.
 pub fn tool_request(name: &str, args: serde_json::Value) -> Result<super::Request, BridgeError> {
     if !super::runtime_schema::inputs()
@@ -402,4 +346,60 @@ pub fn tool_request(name: &str, args: serde_json::Value) -> Result<super::Reques
         })?;
     intent.validate()?;
     Ok(super::Request::Runtime { intent })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    #[test]
+    fn exact_typed_handles_round_trip_and_reject_raw_uuid_or_foreign_owner() {
+        let owner = RuntimeOwnerRef {
+            run: SystemIdGenerator.generate(),
+            owner: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let target = RuntimeObjectRef {
+            owner,
+            kind: RuntimeObjectKind::UiWidget,
+            object: SystemIdGenerator.generate(),
+            generation: 1,
+        };
+        let intent = RuntimeIntent::UiPerform {
+            owner,
+            target,
+            expected_generation: "opaque-instance:layout:focus".into(),
+            action: RuntimeUiAction::SetText {
+                value: "sensitive-test-only".into(),
+            },
+        };
+        let mut wire = serde_json::to_value(&intent).unwrap();
+        assert!(!format!("{intent:?}").contains("sensitive-test-only"));
+        serde_json::from_value::<RuntimeIntent>(wire.clone())
+            .unwrap()
+            .validate()
+            .unwrap();
+        wire["target"]["object"] = serde_json::json!(target.object.as_raw().to_string());
+        assert!(serde_json::from_value::<RuntimeIntent>(wire).is_err());
+        let mut bad = target;
+        bad.owner.generation += 1;
+        assert!(
+            RuntimeIntent::UiPerform {
+                owner,
+                target: bad,
+                expected_generation: "lease".into(),
+                action: RuntimeUiAction::Activate
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    #[test]
+    fn no_private_variable_or_arbitrary_host_rpc_is_public() {
+        for tag in ["variables", "set_variable", "host_call", "ui_set_text"] {
+            assert!(
+                serde_json::from_value::<RuntimeIntent>(serde_json::json!({"intent":tag})).is_err()
+            );
+        }
+    }
 }

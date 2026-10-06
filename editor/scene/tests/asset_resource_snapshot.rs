@@ -141,7 +141,7 @@ impl Port {
             .or_insert_with(|| AssetRecord {
                 id: version.asset,
                 kind,
-                path: AssetPath::new(&format!("{}.asset", version.asset.as_raw())).unwrap(),
+                path: AssetPath::new(format!("{}.asset", version.asset.as_raw())).unwrap(),
                 display_name: version.asset.to_string(),
                 tags: Default::default(),
                 current_revision: None,
@@ -189,8 +189,8 @@ impl Port {
             scene_editor::SceneSnapshotRequest {
                 project: self.manifest.project_id,
                 revision: self.revision,
-                limits: limits,
-                context: context,
+                limits,
+                context,
             },
             previous,
         )
@@ -1568,7 +1568,7 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
             model,
             AssetKind::Model,
             scene_editor::SceneSnapshotRequest {
-                project: project,
+                project,
                 revision: before_revision,
                 limits: SceneSnapshotLimits::default(),
                 context: OperationContext::default(),
@@ -1582,7 +1582,7 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
             material,
             AssetKind::Material,
             scene_editor::SceneSnapshotRequest {
-                project: project,
+                project,
                 revision: before_revision,
                 limits: SceneSnapshotLimits::default(),
                 context: OperationContext::default(),
@@ -1634,7 +1634,7 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
             model,
             AssetKind::Model,
             scene_editor::SceneSnapshotRequest {
-                project: project,
+                project,
                 revision: reopened.revision(),
                 limits: SceneSnapshotLimits::default(),
                 context: OperationContext::default(),

@@ -138,7 +138,7 @@ fn glb_ranges(bytes: &[u8]) -> ImportResult<(Range<usize>, Option<Range<usize>>)
         require(end <= declared, "truncated GLB chunk header")?;
         let len = word(offset) as usize;
         let kind = word(offset + 4);
-        require(len % 4 == 0, "GLB chunk is not four-byte aligned")?;
+        require(len.is_multiple_of(4), "GLB chunk is not four-byte aligned")?;
         let next = end
             .checked_add(len)
             .ok_or_else(|| invalid("GLB chunk overflow"))?;

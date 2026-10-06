@@ -319,17 +319,15 @@ impl RuntimeSceneState {
         Ok(())
     }
     pub(super) fn apply_camera_optics(&mut self) {
-        if let Some(controller) = &self.camera_controller {
-            if let Some(height) = controller.state.orthographic_height {
-                if let Some(camera) = self
-                    .projection
-                    .cameras
-                    .iter_mut()
-                    .find(|c| c.component == controller.camera)
-                {
-                    camera.orthographic_height = height;
-                }
-            }
+        if let Some(controller) = &self.camera_controller
+            && let Some(height) = controller.state.orthographic_height
+            && let Some(camera) = self
+                .projection
+                .cameras
+                .iter_mut()
+                .find(|c| c.component == controller.camera)
+        {
+            camera.orthographic_height = height;
         }
     }
     pub(super) fn camera_owns_transform(&self, entity: ProjectedEntityId) -> bool {
@@ -841,7 +839,9 @@ mod gpu_tests {
             .unwrap();
             let before = pixels(&ctx, &renderer, &mut view, &target, camera_pose.scene);
             let initial_lit = before
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[0].max(p[1]).max(p[2]) > 50)
                 .count();
             assert!(
@@ -870,8 +870,10 @@ mod gpu_tests {
             .unwrap();
             let after = pixels(&ctx, &renderer, &mut view, &target, pose.scene);
             let changed = before
-                .chunks_exact(4)
-                .zip(after.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(after.as_chunks::<4>().0)
                 .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 8))
                 .count();
             assert!(

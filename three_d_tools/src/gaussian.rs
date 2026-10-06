@@ -104,7 +104,7 @@ fn empty_splat() -> GaussianSplat {
     }
 }
 fn splat_declared_count(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<usize> {
-    if bytes.len() % 32 != 0 {
+    if !bytes.len().is_multiple_of(32) {
         return Err(bad(".splat records must be exactly 32 bytes"));
     }
     let count = bytes.len() / 32;
@@ -113,7 +113,7 @@ fn splat_declared_count(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<us
 }
 fn decode_splat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
     let mut splats = Vec::with_capacity(splat_declared_count(bytes, limits)?);
-    for row in bytes.chunks_exact(32) {
+    for row in bytes.as_chunks::<32>().0 {
         let mut point = empty_splat();
         for axis in 0..3 {
             point.position[axis] =
@@ -191,7 +191,7 @@ fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianC
         return Err(bad("KSplat length does not match its declared layout"));
     }
     if compressed {
-        for bucket in bytes[bucket_offset..].chunks_exact(12) {
+        for bucket in bytes[bucket_offset..].as_chunks::<12>().0 {
             if (0..3).any(|axis| !f32_le(bucket, axis * 4).is_finite()) {
                 return Err(bad("KSplat bucket center must be finite"));
             }
@@ -216,7 +216,7 @@ fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianC
             continue;
         }
         let mut point = empty_splat();
-        for axis in 0..3 {
+        for (axis, &channel) in rgba[..3].iter().enumerate() {
             let offset = KSPLAT_HEADER_BYTES + (index * 3 + axis) * scalar_bytes;
             point.position[axis] = if compressed {
                 let center = f32_le(bytes, bucket_offset + (index / bucket_size) * 12 + axis * 4);
@@ -227,7 +227,7 @@ fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianC
                 f32_le(bytes, offset)
             };
             point.scale[axis] = scalar(scale_offset + (index * 3 + axis) * scalar_bytes);
-            point.sh[0][axis] = (f32::from(rgba[axis]) / 255. - 0.5) / SH_DC;
+            point.sh[0][axis] = (f32::from(channel) / 255. - 0.5) / SH_DC;
         }
         point.rotation_wxyz =
             std::array::from_fn(|axis| scalar(rotation_offset + (index * 4 + axis) * scalar_bytes));
@@ -319,10 +319,10 @@ impl Scalar {
             Self::U32 => Some((0., u32::MAX as f64)),
             _ => None,
         };
-        if let Some((min, max)) = range {
-            if number.fract() != 0. || number < min || number > max {
-                return Err(bad("integer property outside declared type"));
-            }
+        if let Some((min, max)) = range
+            && (number.fract() != 0. || number < min || number > max)
+        {
+            return Err(bad("integer property outside declared type"));
         }
         Ok(number)
     }

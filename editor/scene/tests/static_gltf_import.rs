@@ -1189,7 +1189,7 @@ fn dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs
     };
     use std::{
         future::Future,
-        task::{Context, Poll, Wake, Waker},
+        task::{Context, Poll, Waker},
     };
     struct PendingAfterStage<'a>(&'a DesktopProjectSession);
     impl ProjectSessionCommandPort for PendingAfterStage<'_> {
@@ -1228,17 +1228,13 @@ fn dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs
             ProjectSessionCommandPort::execute_command(self.0, command, label)
         }
     }
-    struct Noop;
-    impl Wake for Noop {
-        fn wake(self: Arc<Self>) {}
-    }
     pollster::block_on(async {
         let (_temp, session) = fixture().await;
         let port = PendingAfterStage(&session);
         let revision = session.revision();
         let (root, mut resolver) = triangle();
         let mut ids = SequenceIdGenerator::new(16_000_000);
-        let waker = Waker::from(Arc::new(Noop));
+        let waker = Waker::noop();
         for _ in 0..10 {
             let job = StaticGltfImport::begin(
                 &port,
@@ -1258,7 +1254,7 @@ fn dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs
                 },
             ));
             assert!(matches!(
-                future.as_mut().poll(&mut Context::from_waker(&waker)),
+                future.as_mut().poll(&mut Context::from_waker(waker)),
                 Poll::Pending
             ));
             drop(future);

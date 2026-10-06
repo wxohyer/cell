@@ -1117,14 +1117,14 @@ fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_ato
     pollster::block_on(async {
         for prefab_owner in [false, true] {
             let mut f = Fixture::new(false).await;
-            let value = Some(AssetRef {
+            let value = AssetRef {
                 asset: f.identity.material,
                 revision: f.session.state().catalog.assets[&f.identity.material].current_revision,
-            });
+            };
             if prefab_owner {
-                bind_definition(&mut f, value).await;
+                bind_definition(&mut f, Some(value)).await;
             } else {
-                let scene = f.bound_scene("slot:a", value);
+                let scene = f.bound_scene("slot:a", Some(value));
                 f.edit_scene(&scene).await;
                 f.commit(f.identity.scene).await;
             }
@@ -1145,7 +1145,7 @@ fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_ato
             assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
             assert_ne!(
                 f.session.state().catalog.assets[&f.identity.material].current_revision,
-                value.unwrap().revision
+                value.revision
             );
             assert!(f.read(owner).await.is_ok());
             let kind = if prefab_owner {
@@ -1175,7 +1175,7 @@ fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_ato
             assert!(
                 refs.iter()
                     .any(|reference| reference.asset == f.identity.material
-                        && reference.pinned_revision == value.unwrap().revision)
+                        && reference.pinned_revision == value.revision)
             );
             let before = f.snapshot();
             let request = f.request(ProjectCommand::DuplicateAssets {
@@ -1211,7 +1211,7 @@ fn copy_preserves_external_material_pins_and_remaps_internal_historical_pins_ato
                 .unwrap()
                 .pinned_revision
                 .unwrap();
-            assert_ne!(Some(pin), value.unwrap().revision);
+            assert_ne!(Some(pin), value.revision);
             assert_eq!(
                 f.session.state().catalog.revisions[&pin].asset_id,
                 copied_material

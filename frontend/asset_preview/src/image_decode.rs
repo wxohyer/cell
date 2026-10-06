@@ -259,7 +259,7 @@ fn finish_preview(decoded: DecodedImage) -> Result<ImagePreview, String> {
     } else {
         let preview = thumbnail_bounded(&image, PREVIEW_EDGE);
         if !note.is_empty() {
-            note.push_str("；");
+            note.push('；');
         }
         note.push_str(&format!(
             "显示投影已降采样至 {} × {}",

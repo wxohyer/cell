@@ -75,7 +75,7 @@ fn sphere_has_valid_unit_basis_uv_seam_and_outward_winding() {
     }
     assert_eq!(primitive.texcoords[0][0], [0., 0.]);
     assert_eq!(primitive.texcoords[0][48], [1., 0.]);
-    for triangle in primitive.indices.chunks_exact(3) {
+    for triangle in primitive.indices.as_chunks::<3>().0 {
         let a = primitive.positions[triangle[0] as usize];
         let b = primitive.positions[triangle[1] as usize];
         let c = primitive.positions[triangle[2] as usize];
@@ -258,19 +258,23 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
         assert!(
             image
                 .pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[dominant] > p[other].saturating_add(40))
                 .count()
                 > 1000
         );
-        assert!(image.pixels.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(image.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
     host.start(key(&blue), Arc::clone(&blue)).unwrap();
     let blue_image = wait(&mut host).result.unwrap();
     assert!(
         blue_image
             .pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[2] > p[0].saturating_add(40))
             .count()
             > 1000
@@ -311,8 +315,10 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     let elongated_image = wait(&mut host).result.unwrap();
     let changed = round_image
         .pixels
-        .chunks_exact(4)
-        .zip(elongated_image.pixels.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(elongated_image.pixels.as_chunks::<4>().0)
         .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 30))
         .count();
     assert!(
@@ -484,7 +490,7 @@ fn prepare_model_snapshot(snapshot: AssetResourceSnapshot) -> Arc<AssetResourceS
             AssetRecord {
                 id: version.asset,
                 kind: document.kind(),
-                path: AssetPath::new(&format!("{}.asset", version.asset.as_raw())).unwrap(),
+                path: AssetPath::new(format!("{}.asset", version.asset.as_raw())).unwrap(),
                 display_name: "Thumbnail test".into(),
                 tags: Default::default(),
                 current_revision: Some(version.revision),
@@ -524,12 +530,14 @@ fn prepare_model_snapshot(snapshot: AssetResourceSnapshot) -> Arc<AssetResourceS
     Arc::new(
         pollster::block_on(AssetResourceSnapshot::load_with_cache(
             &source,
-            snapshot.project,
             snapshot.root,
             AssetKind::Model,
-            snapshot.project_revision,
-            Default::default(),
-            Default::default(),
+            scene_editor::SceneSnapshotRequest {
+                project: snapshot.project,
+                revision: snapshot.project_revision,
+                limits: Default::default(),
+                context: Default::default(),
+            },
             None,
             snapshot.demand,
             Some(Arc::new(
@@ -724,8 +732,10 @@ fn suspended_surface_withdraws_waiting_thumbnail_and_background_turn_continues()
     let scheduler = Arc::new(GpuWorkScheduler::default());
     let active = scheduler.register(GpuWorkPriority::Interactive);
     let background = scheduler.register(GpuWorkPriority::Background);
-    let mut host = AssetThumbnailHost::default();
-    host.admission = Some(scheduler.register(GpuWorkPriority::Thumbnail));
+    let mut host = AssetThumbnailHost {
+        admission: Some(scheduler.register(GpuWorkPriority::Thumbnail)),
+        ..Default::default()
+    };
     let permit = active.try_acquire().unwrap();
     assert!(host.admission.as_ref().unwrap().try_acquire().is_none());
     assert!(background.try_acquire().is_none());

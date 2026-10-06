@@ -201,9 +201,9 @@ fn span(
     let stride = view.stride().unwrap_or(size);
     require(
         stride >= size
-            && stride % alignment == 0
-            && offset % alignment == 0
-            && view.offset() % alignment == 0,
+            && stride.is_multiple_of(alignment)
+            && offset.is_multiple_of(alignment)
+            && view.offset().is_multiple_of(alignment),
         "accessor stride or alignment",
     )?;
     let end = count
@@ -335,13 +335,15 @@ pub(crate) async fn convert<S: BlobSink>(
                 reader
                     .read_positions()
                     .ok_or_else(|| invalid("unreadable positions"))?,
-                count,
-                ElementFormat::F32x3,
+                StreamDescriptor {
+                    count,
+                    format: ElementFormat::F32x3,
+                },
                 |value, bytes| {
                     finite(&value)?;
-                    for i in 0..3 {
-                        bounds.min[i] = bounds.min[i].min(value[i] as f64);
-                        bounds.max[i] = bounds.max[i].max(value[i] as f64);
+                    for (i, &component) in value.iter().enumerate() {
+                        bounds.min[i] = bounds.min[i].min(component as f64);
+                        bounds.max[i] = bounds.max[i].max(component as f64);
                     }
                     pack(value, bytes);
                     Ok(())
@@ -356,8 +358,10 @@ pub(crate) async fn convert<S: BlobSink>(
                 Some(
                     write_stream(
                         values,
-                        count,
-                        ElementFormat::F32x3,
+                        StreamDescriptor {
+                            count,
+                            format: ElementFormat::F32x3,
+                        },
                         |value, bytes| {
                             direction(&value)?;
                             pack(value, bytes);
@@ -377,8 +381,10 @@ pub(crate) async fn convert<S: BlobSink>(
                 Some(
                     write_stream(
                         values,
-                        count,
-                        ElementFormat::F32x4,
+                        StreamDescriptor {
+                            count,
+                            format: ElementFormat::F32x4,
+                        },
                         |value, bytes| {
                             direction(&value[..3])?;
                             require(value[3].abs() == 1., "tangent handedness")?;
@@ -401,8 +407,10 @@ pub(crate) async fn convert<S: BlobSink>(
                     texcoords.push(
                         write_stream(
                             values.into_f32(),
-                            count,
-                            ElementFormat::F32x2,
+                            StreamDescriptor {
+                                count,
+                                format: ElementFormat::F32x2,
+                            },
                             |value, bytes| {
                                 finite(&value)?;
                                 pack(value, bytes);
@@ -421,8 +429,10 @@ pub(crate) async fn convert<S: BlobSink>(
                 Some(
                     write_stream(
                         values.into_rgba_f32(),
-                        count,
-                        ElementFormat::F32x4,
+                        StreamDescriptor {
+                            count,
+                            format: ElementFormat::F32x4,
+                        },
                         |value, bytes| {
                             finite(&value)?;
                             require(
@@ -446,8 +456,10 @@ pub(crate) async fn convert<S: BlobSink>(
                 Some(
                     write_stream(
                         values.into_u16(),
-                        count,
-                        ElementFormat::U16x4,
+                        StreamDescriptor {
+                            count,
+                            format: ElementFormat::U16x4,
+                        },
                         |value, bytes| {
                             bytes.extend(value.into_iter().flat_map(u16::to_le_bytes));
                             Ok(())
@@ -466,8 +478,10 @@ pub(crate) async fn convert<S: BlobSink>(
                 Some(
                     write_stream(
                         values.into_f32(),
-                        count,
-                        ElementFormat::F32x4,
+                        StreamDescriptor {
+                            count,
+                            format: ElementFormat::F32x4,
+                        },
                         |value, bytes| {
                             finite(&value)?;
                             require(
@@ -514,8 +528,10 @@ pub(crate) async fn convert<S: BlobSink>(
                 };
             let indices = write_stream(
                 indices,
-                index_count,
-                ElementFormat::U32,
+                StreamDescriptor {
+                    count: index_count,
+                    format: ElementFormat::U32,
+                },
                 |value, bytes| {
                     require((value as u64) < count, "index out of range")?;
                     bytes.extend_from_slice(&value.to_le_bytes());
@@ -579,10 +595,14 @@ fn pack<const N: usize>(value: [f32; N], bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
 }
-async fn write_stream<I, F, S>(
-    values: I,
+struct StreamDescriptor {
     count: u64,
     format: ElementFormat,
+}
+
+async fn write_stream<I, F, S>(
+    values: I,
+    descriptor: StreamDescriptor,
     mut encode: F,
     blocks: &mut Vec<DataBlock>,
     sink: &mut S,
@@ -594,6 +614,7 @@ where
     F: FnMut(I::Item, &mut Vec<u8>) -> ImportResult<()>,
     S: BlobSink,
 {
+    let StreamDescriptor { count, format } = descriptor;
     let size = format.size() as usize;
     meter.decoded(
         count
@@ -606,7 +627,7 @@ where
     let mut chunks = Vec::new();
     let mut actual = 0u64;
     for value in values {
-        if actual % 4096 == 0 {
+        if actual.is_multiple_of(4096) {
             control.check()?;
         }
         require(actual < count, "accessor iterator longer than declared")?;

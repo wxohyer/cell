@@ -99,7 +99,7 @@ fn run() -> Result<(), BridgeError> {
                         .map(|(name, ..)| name)
                         .ok_or_else(|| BridgeError::unsupported("unknown runtime command"))?;
                     value = serde_json::to_value(automation::runtime_protocol::tool_request(
-                        &name, value,
+                        name, value,
                     )?)
                     .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
                 } else {

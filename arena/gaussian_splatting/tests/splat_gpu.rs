@@ -114,7 +114,7 @@ impl Rig {
                 encoder,
                 render::three_d::StaticSceneFrame {
                     target: &self.target,
-                    camera: camera,
+                    camera,
                     clear: [0.0, 0.0, 0.0, 1.0],
                 },
                 None,
@@ -272,7 +272,9 @@ impl Snapshot {
         let display = read(ctx, self.display).await;
         let half_bytes = read(ctx, self.linear).await;
         let linear = half_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|bytes| half(u16::from_le_bytes([bytes[0], bytes[1]])))
             .collect();
         Pixels { display, linear }

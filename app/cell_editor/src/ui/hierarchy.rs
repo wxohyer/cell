@@ -1,7 +1,7 @@
 //! Tree controls issue identity-bound intents; persistent changes use domain transactions.
 use super::*;
 use crate::hierarchy_views::{
-    HierarchyAction, HierarchyContext, HierarchyKind, HierarchyPlacement,
+    HierarchyAction, HierarchyContext, HierarchyFrame, HierarchyKind, HierarchyPlacement,
 };
 impl CellEditor {
     pub(super) fn hierarchy_context(&self, kind: HierarchyKind) -> Option<HierarchyContext> {
@@ -144,13 +144,15 @@ impl CellEditor {
                 .unwrap_or_default();
             self.hierarchy_views.sync_selection(
                 self.declarative.runtime_mut().scene_mut(),
-                kind,
-                context,
-                roots.unwrap_or_default(),
+                HierarchyFrame {
+                    kind,
+                    context,
+                    roots: roots.unwrap_or_default(),
+                    writable,
+                    paste_targets,
+                },
                 &selected_keys,
                 selected.as_deref(),
-                writable,
-                paste_targets,
             );
         }
         self.sync_ui_control_reference_tools();

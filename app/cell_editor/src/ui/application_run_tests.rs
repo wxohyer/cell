@@ -514,7 +514,7 @@ fn activate_author_tab(app: &mut CellEditor, asset: db::AssetId) {
                 .snapshot()
                 .groups
                 .iter()
-                .find(|group| group.view_order.iter().any(|view| *view == key))
+                .find(|group| group.view_order.contains(&key))
                 .unwrap()
                 .key
                 .clone();
@@ -1843,7 +1843,7 @@ fn scene_behavior_preview_without_main_uses_frozen_view_even_with_other_camera_a
         let live = shared.as_ref().unwrap();
         assert_eq!(
             live.scene_presentation.camera_plan(),
-            Some(RunCameraPlan::EditorFallback(seed))
+            Some(&RunCameraPlan::EditorFallback(Box::new(seed)))
         );
         assert_eq!(live.scene_presentation.observer(), seed.observer());
         drop(shared);

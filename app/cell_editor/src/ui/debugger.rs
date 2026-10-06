@@ -45,27 +45,6 @@ fn selected_debug_status(state: &cell_runtime::DebugTargetState) -> &'static str
     }
 }
 
-#[cfg(test)]
-mod status_tests {
-    use super::selected_debug_status;
-    use cell_runtime::DebugTargetState;
-
-    #[test]
-    fn debugger_status_tracks_selected_task_after_external_steps() {
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Paused),
-            "当前调用已在真实节点边界暂停。"
-        );
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Waiting),
-            "当前调用正在等待异步结果；运行仍暂停。"
-        );
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Faulted),
-            "当前调用已发生故障。"
-        );
-    }
-}
 impl DebuggerUi {
     pub(super) fn template_output_mut(&mut self) -> Option<&mut eui::BuildOutput> {
         self.view.as_mut().map(DebuggerView::output_mut)
@@ -666,5 +645,27 @@ impl CellEditor {
         }
         .into();
         self.refresh_runtime_debugger(true)
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::selected_debug_status;
+    use cell_runtime::DebugTargetState;
+
+    #[test]
+    fn debugger_status_tracks_selected_task_after_external_steps() {
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Paused),
+            "当前调用已在真实节点边界暂停。"
+        );
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Waiting),
+            "当前调用正在等待异步结果；运行仍暂停。"
+        );
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Faulted),
+            "当前调用已发生故障。"
+        );
     }
 }

@@ -297,17 +297,14 @@ pub(super) fn restyle(effects: &mut [EffectFixture]) -> Result<Vec<ModelFixture>
             continue;
         }
         for e in d["emitters"].as_array_mut().unwrap() {
-            match e["id"].as_str().unwrap_or("") {
-                "ignition" => {
-                    e["bursts"][0]["count"] = json!(3);
-                    e["lifetime_ticks"] = json!([24, 30]);
-                    e["output"]["intensity"] = json!(9);
-                    e["transform"] = transform([0., 0., 0.002]);
-                    e["motion"]["speed"] = json!([0., 0.002]);
-                    e["size_over_life"] = json!([{"u":0,"value":0.017},{"u":0.14,"value":0.033},{"u":0.55,"value":0.025},{"u":1,"value":0.002}]);
-                    e["color_over_life"] = json!([{"u":0,"value":[0.6,0.85,1,1]},{"u":0.25,"value":[0.22,0.5,1,0.9]},{"u":1,"value":[0.04,0.18,1,0]}]);
-                }
-                _ => {}
+            if e["id"].as_str().unwrap_or("") == "ignition" {
+                e["bursts"][0]["count"] = json!(3);
+                e["lifetime_ticks"] = json!([24, 30]);
+                e["output"]["intensity"] = json!(9);
+                e["transform"] = transform([0., 0., 0.002]);
+                e["motion"]["speed"] = json!([0., 0.002]);
+                e["size_over_life"] = json!([{"u":0,"value":0.017},{"u":0.14,"value":0.033},{"u":0.55,"value":0.025},{"u":1,"value":0.002}]);
+                e["color_over_life"] = json!([{"u":0,"value":[0.6,0.85,1,1]},{"u":0.25,"value":[0.22,0.5,1,0.9]},{"u":1,"value":[0.04,0.18,1,0]}]);
             }
         }
         d["emitters"]

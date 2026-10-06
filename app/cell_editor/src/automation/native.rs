@@ -638,7 +638,7 @@ mod large_message_tests {
         let server = Server::start(Arc::new(|| {})).unwrap();
         let instance = server.instance.clone();
         let name = "表单👩‍💻\n嵌套\"合法转义\\".repeat(6000);
-        let parent = cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator::default());
+        let parent = cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator);
         let expected_name = name.clone();
         let client = thread::spawn(move || {
             request(

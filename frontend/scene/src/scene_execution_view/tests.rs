@@ -1969,7 +1969,7 @@ fn explicit_host_plans_rebind_between_authored_and_fallback_runs_and_freeze_thro
         let plan =
             RunCameraPlan::from_source(&source.scene, runtime.projection().unwrap(), Some(seed))
                 .unwrap();
-        view.set_camera_plan(plan);
+        view.set_camera_plan(plan.clone());
         if main {
             assert_eq!(plan, RunCameraPlan::Authored(*authored_ids.last().unwrap()));
         } else {
@@ -1986,7 +1986,7 @@ fn explicit_host_plans_rebind_between_authored_and_fallback_runs_and_freeze_thro
         view.clear();
         assert_eq!(
             view.camera_plan(),
-            Some(plan),
+            Some(&plan),
             "GPU reset never recaptures the current Run seed"
         );
         plan.resolve_pose(
@@ -2011,12 +2011,12 @@ fn device_reset_preserves_explicit_host_plan_and_stop_retires_it() {
     let mut view = SceneExecutionView::default();
     let mut observer = OrbitCamera::default();
     observer.rotate(Vec2::new(70., 30.)).unwrap();
-    let explicit = RunCameraPlan::EditorFallback(
+    let explicit = RunCameraPlan::EditorFallback(Box::new(
         EditorViewSnapshot::from_observer(observer, Vec2::new(400., 200.)).unwrap(),
-    );
-    view.set_camera_plan(explicit);
+    ));
+    view.set_camera_plan(explicit.clone());
     view.clear();
-    assert_eq!(view.camera_plan(), Some(explicit));
+    assert_eq!(view.camera_plan(), Some(&explicit));
     view.clear_camera_plan();
     assert_eq!(view.camera_plan(), None);
     view.clear();

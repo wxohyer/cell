@@ -367,7 +367,7 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
             &s,
             scene,
             scene_editor::SceneSnapshotRequest {
-                project: project,
+                project,
                 revision: s.revision(),
                 limits: Default::default(),
                 context: context(),
@@ -387,7 +387,7 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
             version,
             effect_asset_kind(),
             scene_editor::SceneSnapshotRequest {
-                project: project,
+                project,
                 revision: s.revision(),
                 limits: Default::default(),
                 context: context(),
@@ -460,7 +460,7 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
             &reopened,
             scene,
             scene_editor::SceneSnapshotRequest {
-                project: project,
+                project,
                 revision: reopened.revision(),
                 limits: Default::default(),
                 context: context(),

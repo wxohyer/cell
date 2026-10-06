@@ -238,16 +238,16 @@ impl ColorEditorControls {
                     });
             }
         }
-        if self.palette != except {
-            if let Some(id) = self.palette {
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(id, |widget| {
-                        let picker = widget.as_any_mut().downcast_mut::<ColorPicker>().unwrap();
-                        picker.set_inline_palette(true);
-                        picker.set_color(candidate.color32());
-                    });
-            }
+        if self.palette != except
+            && let Some(id) = self.palette
+        {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let picker = widget.as_any_mut().downcast_mut::<ColorPicker>().unwrap();
+                    picker.set_inline_palette(true);
+                    picker.set_color(candidate.color32());
+                });
         }
     }
 }

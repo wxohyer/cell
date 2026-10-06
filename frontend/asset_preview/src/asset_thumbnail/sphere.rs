@@ -4,7 +4,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use db::BlobId;
 use std::sync::Arc;
 
-pub(super) struct PreviewSphere {
+pub(crate) struct PreviewSphere {
     pub model: Versioned<ModelAsset>,
     pub bytes: Arc<[u8]>,
     pub verified: Arc<VerifiedPrimitive>,

@@ -253,9 +253,9 @@ async fn load(
         scene,
         scene_editor::SceneSnapshotRequest {
             project: port.manifest().project_id,
-            revision: revision,
-            limits: limits,
-            context: context,
+            revision,
+            limits,
+            context,
         },
         previous,
     )
@@ -611,11 +611,12 @@ impl ProjectSessionQueryPort for Probe<'_> {
             if matches!(self.fault, Fault::WrongResourceIdentity) {
                 result.asset = SequenceIdGenerator::new(29_000_000).generate();
             }
-            if let Some((asset, bytes)) = &self.replacement_header {
-                if result.asset == *asset && result.role == "content" {
-                    result.bytes = bytes.clone();
-                    result.blob = BlobId::for_bytes(bytes);
-                }
+            if let Some((asset, bytes)) = &self.replacement_header
+                && result.asset == *asset
+                && result.role == "content"
+            {
+                result.bytes = bytes.clone();
+                result.blob = BlobId::for_bytes(bytes);
             }
             Ok(result)
         })
@@ -1344,7 +1345,7 @@ async fn describe_plan(
             project: f.session.manifest().project_id,
             revision: f.session.revision(),
             limits: SceneSnapshotLimits::default(),
-            context: context,
+            context,
         },
         cell_3d::display::ResourceDemand::FULL,
         Some(Arc::new(

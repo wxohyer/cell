@@ -1621,6 +1621,14 @@
       ]
     },
     {
+      "owner": "app/cell_editor/src/automation/runtime_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party; strict CLI/MCP DebugIntent and RuntimeIntent arguments validated before nesting in Request::Runtime; no independent envelope",
+      "families": []
+    },
+    {
       "owner": "app/cell_editor/src/automation/schema.rs",
       "function": "bundle",
       "serde_call": "serde_json::to_value",
@@ -1917,6 +1925,30 @@
       "families": [
         "cell.three-d-acceptance-report"
       ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "import_fixture",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party; bundled glTF 2 GLB JSON chunk for fixture transformation; no Cell envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "sanitize_engine_mvp_glb",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party; glTF 2 GLB JSON chunk after magic, version and chunk bounds checks; no Cell envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "encode_glb",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; glTF 2 GLB JSON chunk; existing Serde encoding, space padding, little-endian lengths and zero-padded BIN unchanged",
+      "families": []
     },
     {
       "owner": "app/cell_editor/src/ui/automation_host.rs",

@@ -302,7 +302,7 @@ pub async fn save<S: AsyncStorage + ?Sized>(
     store
         .write_atomic_async(&index_path(identity)?, &index, context)
         .await?;
-    if WRITES.fetch_add(1, Ordering::Relaxed) % 32 == 0 {
+    if WRITES.fetch_add(1, Ordering::Relaxed).is_multiple_of(32) {
         prune(store, limits).await?;
     }
     Ok(())

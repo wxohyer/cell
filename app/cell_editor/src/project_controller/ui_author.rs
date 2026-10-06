@@ -1418,13 +1418,13 @@ impl ProjectController {
                         ));
                     }
                     #[cfg(feature = "memory-authoring-test")]
-                    if let Some(cursor) = cursor {
-                        if session.edit_cursor()? != cursor {
-                            return Err(failure(
-                                ProjectSessionErrorCode::RevisionConflict,
-                                "UI 读取期间会话编辑序列已变化",
-                            ));
-                        }
+                    if let Some(cursor) = cursor
+                        && session.edit_cursor()? != cursor
+                    {
+                        return Err(failure(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "UI 读取期间会话编辑序列已变化",
+                        ));
                     }
                     decode_ui_author_snapshot(
                         key.project,
@@ -1589,7 +1589,7 @@ impl ProjectController {
                         )),
                     });
                 }
-                return match delivery {
+                match delivery {
                     Some(Ok(snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
                         self.ui_author.font_receipt = None;
                         self.ui_author.error = None;
@@ -1609,7 +1609,7 @@ impl ProjectController {
                         self.ui_author.refresh_requested = true;
                         outcome("UI 已接受，回显等待重新读取")
                     }
-                };
+                }
             }
             #[cfg(feature = "memory-authoring-test")]
             UiTaskEvent::SessionSaved {
@@ -1621,7 +1621,7 @@ impl ProjectController {
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;
                 }
-                return match result {
+                match result {
                     Ok(saved) => {
                         if saved.command.status == cell_project::ProjectCommandStatus::Applied {
                             self.record_session_published(
@@ -1641,7 +1641,7 @@ impl ProjectController {
                         }
                     }
                     Err(error) => scene_port_outcome(error),
-                };
+                }
             }
             UiTaskEvent::Edited { key, label, result } => {
                 if self.ui_author.pending == Some(key) {

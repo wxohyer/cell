@@ -1261,18 +1261,6 @@ fn verify_import_pair(snapshot: &SceneResourceSnapshot) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn native_source_packages_publish_equivalent_geometry_pixels_and_reopen() {
-        let directory = tempfile::tempdir().unwrap();
-        let project = pollster::block_on(super::generate_s1(directory.path())).unwrap();
-        assert!(project.join("project.json").is_file());
-        // A second invocation preserves the first user-owned project.
-        assert!(pollster::block_on(super::generate_s1(directory.path())).is_err());
-    }
-}
-
 fn write_new_or_same(path: &Path, bytes: &[u8]) -> Result<()> {
     if path.exists() {
         if std::fs::read(path)? != bytes {
@@ -1523,7 +1511,7 @@ fn sanitize_engine_mvp_glb(bytes: &[u8]) -> Result<Vec<u8>> {
 
 fn encode_glb(source: &Value, bin: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(source).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let padded = (bin.len() + 3) & !3;
@@ -1634,4 +1622,16 @@ async fn import_source(port: &dyn ProjectSessionPort, path: &Path) -> Result<Ass
     )
     .await?
     .prefab)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn native_source_packages_publish_equivalent_geometry_pixels_and_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let project = pollster::block_on(super::generate_s1(directory.path())).unwrap();
+        assert!(project.join("project.json").is_file());
+        // A second invocation preserves the first user-owned project.
+        assert!(pollster::block_on(super::generate_s1(directory.path())).is_err());
+    }
 }

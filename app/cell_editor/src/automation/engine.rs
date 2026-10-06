@@ -1662,9 +1662,7 @@ mod tests {
                 .unwrap();
         let root = ui_editor::UiProjectAdapter::initial_root(asset);
         let edit = cell_semantics::SemanticActionRequest {
-            request_id: cell_id::IdGeneratorExt::generate(
-                &mut cell_id::SystemIdGenerator::default(),
-            ),
+            request_id: cell_id::IdGeneratorExt::generate(&mut cell_id::SystemIdGenerator),
             target: cell_semantics::SemanticRef::document_path(
                 "ui.widget".parse().unwrap(),
                 asset.into_raw(),

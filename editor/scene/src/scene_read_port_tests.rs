@@ -368,7 +368,7 @@ fn malformed_provenance_stale_rev_revoked_permissions_and_corrupt_bytes_are_reje
                     project: reader.project,
                     revision: reader.revision,
                     limits: Default::default(),
-                    context: context
+                    context
                 },
                 ResourceDemand::FULL,
                 None,
@@ -390,7 +390,7 @@ fn malformed_provenance_stale_rev_revoked_permissions_and_corrupt_bytes_are_reje
                 crate::SceneSnapshotRequest {
                     project: reader.project,
                     revision: reader.revision,
-                    limits: limits,
+                    limits,
                     context: OperationContext::default()
                 },
                 ResourceDemand::FULL,

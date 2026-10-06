@@ -344,7 +344,7 @@ mod tests {
         let a = FieldRowKey::new(view, ["a"], "name", "label");
         let b = FieldRowKey::new(view, ["b"], "name", "label");
         let mut rows = KeyedFieldRows::new(container_id);
-        rows.reconcile(&mut scene, &[a.clone()], |_| {
+        rows.reconcile(&mut scene, std::slice::from_ref(&a), |_| {
             parsed.instantiate(&factories, &Theme::default())
         })
         .unwrap();

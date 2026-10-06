@@ -1211,11 +1211,12 @@ fn inverse4(matrix: M4) -> Option<M4> {
         for value in &mut augmented[col] {
             *value /= divisor;
         }
-        for row in 0..4 {
+        let pivot_row = augmented[col];
+        for (row, values) in augmented.iter_mut().enumerate() {
             if row != col {
-                let factor = augmented[row][col];
-                for i in 0..8 {
-                    augmented[row][i] -= factor * augmented[col][i];
+                let factor = values[col];
+                for (value, pivot) in values.iter_mut().zip(pivot_row) {
+                    *value -= factor * pivot;
                 }
             }
         }

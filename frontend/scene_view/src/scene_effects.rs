@@ -32,6 +32,18 @@ pub struct SceneEffects {
     residency: Option<(u64, cell_3d::display::ResourceDemand)>,
     frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
 }
+struct SceneSample<'a> {
+    selected: Option<ResourceVersion>,
+    time: TimeSample,
+    looping: bool,
+    fit: bool,
+    draft: Option<(SceneEntityId, SceneTransform)>,
+    execution: Option<&'a ExecutionAnimationSampling>,
+    runtime: Option<(
+        &'a RuntimeProjectionOverrides,
+        &'a BTreeMap<ProjectedComponentId, cell_3d::runtime::AnimatorTime>,
+    )>,
+}
 struct AnimatorSample {
     clip: ResourceVersion,
     seconds: f64,
@@ -109,7 +121,18 @@ impl SceneEffects {
         fit: bool,
         draft: Option<(SceneEntityId, SceneTransform)>,
     ) -> Result<SceneProjection, String> {
-        self.sample_inner(snapshot, selected, time, looping, fit, draft, None, None)
+        self.sample_inner(
+            snapshot,
+            SceneSample {
+                selected,
+                time,
+                looping,
+                fit,
+                draft,
+                execution: None,
+                runtime: None,
+            },
+        )
     }
     pub fn sample_execution(
         &mut self,
@@ -118,7 +141,18 @@ impl SceneEffects {
         fit: bool,
         animation: &ExecutionAnimationSampling,
     ) -> Result<SceneProjection, String> {
-        self.sample_inner(snapshot, None, time, true, fit, None, Some(animation), None)
+        self.sample_inner(
+            snapshot,
+            SceneSample {
+                selected: None,
+                time,
+                looping: true,
+                fit,
+                draft: None,
+                execution: Some(animation),
+                runtime: None,
+            },
+        )
     }
     /// Atomic runtime sampling. Local entity overrides are applied before poses
     /// and FX attachment evaluation; each Animator uses its own captured phase.
@@ -133,13 +167,15 @@ impl SceneEffects {
         let mut candidate = self.clone();
         let projection = candidate.sample_inner(
             snapshot,
-            None,
-            time,
-            true,
-            fit,
-            None,
-            None,
-            Some((overrides, animators)),
+            SceneSample {
+                selected: None,
+                time,
+                looping: true,
+                fit,
+                draft: None,
+                execution: None,
+                runtime: Some((overrides, animators)),
+            },
         )?;
         *self = candidate;
         Ok(projection)
@@ -147,17 +183,17 @@ impl SceneEffects {
     fn sample_inner(
         &mut self,
         snapshot: &SceneResourceSnapshot,
-        selected: Option<ResourceVersion>,
-        time: TimeSample,
-        looping: bool,
-        fit: bool,
-        draft: Option<(SceneEntityId, SceneTransform)>,
-        execution: Option<&ExecutionAnimationSampling>,
-        runtime: Option<(
-            &RuntimeProjectionOverrides,
-            &BTreeMap<ProjectedComponentId, cell_3d::runtime::AnimatorTime>,
-        )>,
+        sample: SceneSample<'_>,
     ) -> Result<SceneProjection, String> {
+        let SceneSample {
+            selected,
+            time,
+            looping,
+            fit,
+            draft,
+            execution,
+            runtime,
+        } = sample;
         let mut projection = if let Some((overrides, _)) = runtime {
             project_runtime_scene(
                 &snapshot.scene,
@@ -185,15 +221,14 @@ impl SceneEffects {
             if let SceneComponentKind::PrefabInstance {
                 prefab, instance, ..
             } = &c.kind
+                && let Some(p) = snapshot.resources.prefabs.get(prefab)
             {
-                if let Some(p) = snapshot.resources.prefabs.get(prefab) {
-                    append_animators(
-                        &p.document.scene,
-                        Some(*instance),
-                        &projection,
-                        &mut configs,
-                    );
-                }
+                append_animators(
+                    &p.document.scene,
+                    Some(*instance),
+                    &projection,
+                    &mut configs,
+                );
             }
         }
         let mut rendered = BTreeMap::new();
@@ -388,18 +423,18 @@ impl SceneEffects {
                     .map_or(time.request_generation, |state| state.generation),
             )
             .map_err(|e| e.to_string())?;
-            if fit && let Some(resources) = self.resources.get(&instance.effect) {
-                if let Some(b) =
+            if fit
+                && let Some(resources) = self.resources.get(&instance.effect)
+                && let Some(b) =
                     effect_render_shared::program_bounds_instance(program, resources, &evaluated)?
-                {
-                    if let Some(previous) = &mut bounds {
-                        for i in 0..3 {
-                            previous.min[i] = previous.min[i].min(b.min[i]);
-                            previous.max[i] = previous.max[i].max(b.max[i]);
-                        }
-                    } else {
-                        bounds = Some(b);
+            {
+                if let Some(previous) = &mut bounds {
+                    for i in 0..3 {
+                        previous.min[i] = previous.min[i].min(b.min[i]);
+                        previous.max[i] = previous.max[i].max(b.max[i]);
                     }
+                } else {
+                    bounds = Some(b);
                 }
             }
             let frame = program
@@ -553,15 +588,14 @@ pub fn group_duration(snapshot: &SceneResourceSnapshot, selected: Option<Resourc
         if let SceneComponentKind::PrefabInstance {
             prefab, instance, ..
         } = &c.kind
+            && let Some(p) = snapshot.resources.prefabs.get(prefab)
         {
-            if let Some(p) = snapshot.resources.prefabs.get(prefab) {
-                append_animators(
-                    &p.document.scene,
-                    Some(*instance),
-                    &snapshot.projection,
-                    &mut configs,
-                );
-            }
+            append_animators(
+                &p.document.scene,
+                Some(*instance),
+                &snapshot.projection,
+                &mut configs,
+            );
         }
     }
     let mut duration = 0f64;

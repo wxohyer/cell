@@ -24,18 +24,20 @@ fn combining_runtime_prefab_rejects_total_light_budget_before_mutating_projectio
     };
     use cell_id::IdGeneratorExt;
     let mut ids = SequenceIdGenerator::new(77);
-    let mut output = SceneProjection::default();
-    output.lights = (0..30)
-        .map(|_| ProjectedLight {
-            id: ProjectedLightId::Author(ProjectedComponentId::Author(ids.generate())),
-            light: PunctualLight::Point {
-                color_linear: [1.; 3],
-                intensity_candela: 1.,
-                range_meters: None,
-            },
-            world: math::core::Affine3d::IDENTITY,
-        })
-        .collect();
+    let mut output = SceneProjection {
+        lights: (0..30)
+            .map(|_| ProjectedLight {
+                id: ProjectedLightId::Author(ProjectedComponentId::Author(ids.generate())),
+                light: PunctualLight::Point {
+                    color_linear: [1.; 3],
+                    intensity_candela: 1.,
+                    range_meters: None,
+                },
+                world: math::core::Affine3d::IDENTITY,
+            })
+            .collect(),
+        ..Default::default()
+    };
     let source = SceneProjection {
         area_lights: (0..3)
             .map(|_| ProjectedAreaLight {

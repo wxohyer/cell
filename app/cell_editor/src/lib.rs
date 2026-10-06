@@ -34,6 +34,8 @@ mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
 mod spatial_author_document;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_session;
 mod titlebar_toolbar;
 mod ui_editor_document;
 mod ui_test_layer;

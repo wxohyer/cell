@@ -432,7 +432,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("capture.ksplat");
         std::fs::write(&source, b"opaque source bytes").unwrap();
-        let files = read_native_sources(&[source.clone()], GAUSSIAN).unwrap();
+        let files = read_native_sources(std::slice::from_ref(&source), GAUSSIAN).unwrap();
         assert_eq!(
             files,
             vec![ProjectImportFile {

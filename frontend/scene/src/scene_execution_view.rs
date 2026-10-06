@@ -295,8 +295,8 @@ impl SceneExecutionView {
             gpu.rendered = None;
         }
     }
-    pub fn camera_plan(&self) -> Option<scene_view::scene_camera::RunCameraPlan> {
-        self.camera_plan
+    pub fn camera_plan(&self) -> Option<&scene_view::scene_camera::RunCameraPlan> {
+        self.camera_plan.as_ref()
     }
     pub fn clear_camera_plan(&mut self) {
         self.camera_plan = None;
@@ -575,7 +575,7 @@ impl SceneExecutionView {
                 .min(frame.context.device().limits().max_texture_dimension_2d),
             StaticViewLimits::default(),
         )?;
-        let plan = self.camera_plan.ok_or("运行视图未安装相机计划")?;
+        let plan = self.camera_plan.as_ref().ok_or("运行视图未安装相机计划")?;
         let camera_pose = plan.resolve_pose(
             &source.scene,
             projection,

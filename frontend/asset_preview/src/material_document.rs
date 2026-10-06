@@ -271,31 +271,32 @@ impl MaterialDocument {
             controller.request_material_preview(asset, model);
             return true;
         }
-        if action.source == self.ground && action.kind == UiActionKind::ValueChanged {
-            if let UiActionValue::Bool(value) = action.value {
-                self.preview.set_ground(value);
-                return true;
-            }
+        if action.source == self.ground
+            && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Bool(value) = action.value
+        {
+            self.preview.set_ground(value);
+            return true;
         }
-        if action.kind == UiActionKind::Activated {
-            if let Some((_, command)) = self.commands.iter().find(|(id, _)| *id == action.source) {
-                match *command {
-                    "fit" => {
-                        self.preview.orbit = Default::default();
-                        self.preview.fit_requested = true;
-                    }
-                    "darker" => self.exposure_ev = (self.exposure_ev - 0.5).max(-4.),
-                    "brighter" => self.exposure_ev = (self.exposure_ev + 0.5).min(4.),
-                    "retry" => {
-                        self.render_error = None;
-                        self.preview.clear_resources();
-                        controller.retry_material_preview(asset, self.selected_model);
-                    }
-                    _ => return false,
+        if action.kind == UiActionKind::Activated
+            && let Some((_, command)) = self.commands.iter().find(|(id, _)| *id == action.source)
+        {
+            match *command {
+                "fit" => {
+                    self.preview.orbit = Default::default();
+                    self.preview.fit_requested = true;
                 }
-                self.preview.set_exposure(2_f32.powf(self.exposure_ev));
-                return true;
+                "darker" => self.exposure_ev = (self.exposure_ev - 0.5).max(-4.),
+                "brighter" => self.exposure_ev = (self.exposure_ev + 0.5).min(4.),
+                "retry" => {
+                    self.render_error = None;
+                    self.preview.clear_resources();
+                    controller.retry_material_preview(asset, self.selected_model);
+                }
+                _ => return false,
             }
+            self.preview.set_exposure(2_f32.powf(self.exposure_ev));
+            return true;
         }
         if let Some(action) = ImageViewportAction::from_ui(action, self.viewport) {
             let size = ui

@@ -26,6 +26,9 @@ use std::{collections::BTreeMap, sync::Arc};
 #[path = "editor_document_clock_tests.rs"]
 mod clock_tests;
 
+#[cfg(test)]
+type SceneHighlightState = (Option<SceneEntityId>, Option<(Vec2, math::Rect)>);
+
 struct Record {
     asset: AssetId,
     root: WidgetId,
@@ -1067,11 +1070,8 @@ impl EditorDocuments {
     }
     /// View preference only. The caller forwards returned demand to the disposable resource loader.
     pub(crate) fn active_scene_display_demand(&self) -> Option<cell_3d::display::ResourceDemand> {
-        let Some(SceneDocumentView { preview, .. }) =
-            self.records.get(self.active.as_ref()?)?.surface.scene()
-        else {
-            return None;
-        };
+        let SceneDocumentView { preview, .. } =
+            self.records.get(self.active.as_ref()?)?.surface.scene()?;
         preview.resolved_display_plan().ok().map(|plan| plan.demand)
     }
 
@@ -1079,14 +1079,11 @@ impl EditorDocuments {
         &mut self,
         preset: cell_3d::display::DisplayPreset,
     ) -> Option<cell_3d::display::ResourceDemand> {
-        let Some(SceneDocumentView { preview, .. }) = self
+        let SceneDocumentView { preview, .. } = self
             .records
             .get_mut(self.active.as_ref()?)?
             .surface
-            .scene_mut()
-        else {
-            return None;
-        };
+            .scene_mut()?;
         preview
             .set_display_request(cell_3d::display::DisplayRequest::preset(
                 preset,
@@ -1103,14 +1100,11 @@ impl EditorDocuments {
         action: &UiAction,
     ) -> Option<Result<cell_3d::display::ResourceDemand, String>> {
         let record = self.records.get_mut(self.active.as_ref()?)?;
-        let Some(SceneDocumentView {
+        let SceneDocumentView {
             preview,
             display_controls,
             ..
-        }) = record.surface.scene_mut()
-        else {
-            return None;
-        };
+        } = record.surface.scene_mut()?;
         let intent = display_controls.action(action)?;
         let result = intent
             .and_then(|intent| intent.apply(preview.display_request()))
@@ -1140,23 +1134,17 @@ impl EditorDocuments {
     }
     #[cfg(test)]
     pub(crate) fn scene_display_ids_for_test(&self) -> Option<BTreeMap<&'static str, WidgetId>> {
-        let Some(SceneDocumentView {
+        let SceneDocumentView {
             display_controls, ..
-        }) = self.records.get(self.active.as_ref()?)?.surface.scene()
-        else {
-            return None;
-        };
+        } = self.records.get(self.active.as_ref()?)?.surface.scene()?;
         Some(display_controls.test_ids().into_iter().collect())
     }
     #[cfg(test)]
     pub(crate) fn scene_display_request_for_test(
         &self,
     ) -> Option<cell_3d::display::DisplayRequest> {
-        let Some(SceneDocumentView { preview, .. }) =
-            self.records.get(self.active.as_ref()?)?.surface.scene()
-        else {
-            return None;
-        };
+        let SceneDocumentView { preview, .. } =
+            self.records.get(self.active.as_ref()?)?.surface.scene()?;
         Some(preview.display_request())
     }
     pub fn active_scene_ids(&self) -> Option<SceneCanvasIds> {
@@ -1535,9 +1523,7 @@ impl EditorDocuments {
     }
 
     #[cfg(test)]
-    pub(crate) fn scene_highlight_for_test(
-        &self,
-    ) -> Option<(Option<SceneEntityId>, Option<(Vec2, math::Rect)>)> {
+    pub(crate) fn scene_highlight_for_test(&self) -> Option<SceneHighlightState> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Scene(document) => {
                 Some((document.preview.selected, document.preview.hover_probe))
@@ -1939,7 +1925,7 @@ impl EditorDocuments {
         let Some(SceneDocumentView { preview, .. }) = record.surface.scene() else {
             panic!("Scene")
         };
-        preview.orbit.clone()
+        preview.orbit
     }
 
     pub fn camera_action(

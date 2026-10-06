@@ -13,6 +13,11 @@
 同一格式的多个 codec 不重复登记为新格式。
 编解码拒绝与保存重开仍由各所属 crate 的测试验证，静态检查不能代替运行验收。
 
+`serialization_boundary_audit` 按源码路径、函数、Serde API 和调用次数登记实际边界。
+函数拆分或测试模块移位使扫描结果变化时，先复核解析类型、校验与编码，再更新对应记录。
+CLI/MCP 工具请求的内部 DTO 和第三方 GLB JSON 块也需登记审查理由，但不因此新增 Cell 格式类；
+GLB 的 JSON/BIN 填充、块长度与端序继续由既有编码逻辑负责。
+
 作者资源、剪贴板、Icon Pack、设置和性能报告通过自己的身份字段校验。
 Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，Automation 沿用
 `version/protocol`。Project Head、Session、发布日志、租约和 Remote 请求等固定角色格式没有

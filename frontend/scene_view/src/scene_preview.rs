@@ -61,14 +61,16 @@ type SceneSourceKey = (
 #[derive(Clone, Debug, PartialEq)]
 enum SceneEvaluationKey {
     Empty,
-    Scene {
-        source: SceneSourceKey,
-        clip: Option<ResourceVersion>,
-        sample: cell_3d::runtime::TimeSample,
-        looping: bool,
-        draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
-        parametric: Option<(SceneComponentId, SceneComponentKind)>,
-    },
+    Scene(Box<SceneEvaluation>),
+}
+#[derive(Clone, Debug, PartialEq)]
+struct SceneEvaluation {
+    source: SceneSourceKey,
+    clip: Option<ResourceVersion>,
+    sample: cell_3d::runtime::TimeSample,
+    looping: bool,
+    draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
+    parametric: Option<(SceneComponentId, SceneComponentKind)>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct GpuPreparationKey {
@@ -91,10 +93,10 @@ fn reusable_commit_rejection(
     rejection: &mut Option<(CommitFailureKey, String)>,
     current: &CommitFailureKey,
 ) -> Option<String> {
-    if let Some((key, message)) = rejection.as_ref() {
-        if key == current {
-            return Some(message.clone());
-        }
+    if let Some((key, message)) = rejection.as_ref()
+        && key == current
+    {
+        return Some(message.clone());
     }
     *rejection = None;
     None
@@ -868,14 +870,14 @@ impl ScenePreview {
             return Err(message);
         }
         let requested = version.map_or(SceneEvaluationKey::Empty, |source| {
-            SceneEvaluationKey::Scene {
+            SceneEvaluationKey::Scene(Box::new(SceneEvaluation {
                 source,
                 clip: self.playback_clip,
                 sample,
                 looping,
                 draft,
                 parametric: parametric.clone(),
-            }
+            }))
         });
         // Camera/highlight changes still run the view path below, but do not resample a frozen
         // scene. Fit is a one-shot bounds request, not a true/false component of the saved key.
@@ -1045,14 +1047,13 @@ impl ScenePreview {
         }
         // A requested richer mode never starts sampling maps which are only CPU-ready or still
         // being uploaded. Until GPU acceptance, the previous view's shading settings stay intact.
-        if gpu.prepared_demand.is_some_and(|d| d.covers(plan.demand)) || snapshot.is_none() {
-            if !plan
+        if (gpu.prepared_demand.is_some_and(|d| d.covers(plan.demand)) || snapshot.is_none())
+            && !plan
                 .apply_to_view_with_budget(&gpu.renderer, &mut gpu.view, frame.resources)
                 .map_err(|e| e.to_string())?
-            {
-                self.gpu_budget_deferred = true;
-                return Ok(());
-            }
+        {
+            self.gpu_budget_deferred = true;
+            return Ok(());
         }
         if self.fit_requested {
             self.orbit
@@ -1295,7 +1296,7 @@ impl ScenePreview {
                 frame.encoder,
                 render::three_d::StaticSceneFrame {
                     target: &target,
-                    camera: camera,
+                    camera,
                     clear: [0.018, 0.021, 0.028, 1.],
                 },
                 &environment,
@@ -1597,10 +1598,10 @@ fn highlight_draws(
         let mut found = BTreeSet::new();
         let mut pending: Vec<_> = root.map(ProjectedEntityId::Author).into_iter().collect();
         while let Some(e) = pending.pop() {
-            if found.insert(e) {
-                if let Some(c) = children.get(&e) {
-                    pending.extend(c.iter().copied());
-                }
+            if found.insert(e)
+                && let Some(c) = children.get(&e)
+            {
+                pending.extend(c.iter().copied());
             }
         }
         found

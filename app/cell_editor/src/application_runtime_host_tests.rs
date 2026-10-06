@@ -1133,7 +1133,7 @@ fn panel(
             ui_editor::behavior::UiBehaviorTarget::Widget { node: id },
         );
         let signature = crate::run_compile::test_support::public_signature(
-            &engine
+            engine
                 .doc
                 .scene
                 .attachment
@@ -1163,7 +1163,7 @@ fn panel(
             engine_binding,
             project,
             engine_asset,
-            &engine
+            engine
                 .doc
                 .scene
                 .attachment
@@ -1284,7 +1284,7 @@ fn lesson(
         ui_resource,
         project,
         panel_asset,
-        &panel
+        panel
             .doc
             .attachment
             .as_ref()

@@ -415,7 +415,9 @@ async fn capture_with_input(
     let error = validation.pop().await;
     assert!(error.is_none(), "GPU validation error: {error:?}");
     let colors: std::collections::HashSet<_> = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|pixel| [pixel[0], pixel[1], pixel[2]])
         .collect();
     assert!(
@@ -435,7 +437,7 @@ async fn capture_with_input(
     .unwrap();
     let mut ppm = std::io::BufWriter::new(std::fs::File::create(format!("{prefix}.ppm")).unwrap());
     write!(ppm, "P6\n{WIDTH} {HEIGHT}\n255\n").unwrap();
-    for pixel in rgba.chunks_exact(4) {
+    for pixel in rgba.as_chunks::<4>().0 {
         ppm.write_all(&pixel[..3]).unwrap();
     }
     ppm.flush().unwrap();

@@ -222,7 +222,7 @@ impl LabScene {
                 frame.encoder,
                 render::three_d::StaticSceneFrame {
                     target: &target,
-                    camera: camera,
+                    camera,
                     clear: [0.032, 0.038, 0.052, 1.],
                 },
                 None,
@@ -385,9 +385,9 @@ fn present_cloud(cloud: GaussianCloud) -> Result<(Vec<Gaussian>, WorldBounds), S
         } else {
             [0.; 3]
         };
-        for i in 0..3 {
-            bounds.min[i] = bounds.min[i].min(f64::from(g.position[i]) - radius[i]);
-            bounds.max[i] = bounds.max[i].max(f64::from(g.position[i]) + radius[i]);
+        for (i, radius) in radius.into_iter().enumerate() {
+            bounds.min[i] = bounds.min[i].min(f64::from(g.position[i]) - radius);
+            bounds.max[i] = bounds.max[i].max(f64::from(g.position[i]) + radius);
         }
     }
     if !(0..3).all(|i| bounds.min[i].is_finite() && bounds.max[i].is_finite())

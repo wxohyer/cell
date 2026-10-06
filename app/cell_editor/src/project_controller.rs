@@ -3583,7 +3583,7 @@ impl ProjectController {
                     }
                     return outcome("Scene 编辑已接受；切回时重新投影");
                 }
-                return match delivery {
+                match delivery {
                     Some(Ok(snapshot))
                         if snapshot.project == key.project && snapshot.scene_asset == key.scene =>
                     {
@@ -3603,7 +3603,7 @@ impl ProjectController {
                         self.scene.error = Some("Scene 已接受，回显等待保存后重新读取".into());
                         outcome("Scene 已接受，回显等待保存后重新读取")
                     }
-                };
+                }
             }
             #[cfg(feature = "memory-authoring-test")]
             ProjectTaskEvent::SceneSessionSaved {
@@ -3615,7 +3615,7 @@ impl ProjectController {
                 if self.scene.pending == Some(key) {
                     self.scene.pending = None;
                 }
-                return match result {
+                match result {
                     Ok(saved) => {
                         if saved.command.status == ProjectCommandStatus::Applied {
                             self.record_session_published(
@@ -3641,7 +3641,7 @@ impl ProjectController {
                         }
                         scene_port_outcome(error)
                     }
-                };
+                }
             }
             ProjectTaskEvent::SceneEditCompleted {
                 key,

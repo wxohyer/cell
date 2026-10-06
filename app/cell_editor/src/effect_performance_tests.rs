@@ -756,14 +756,14 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
             None,
         )?;
         let mut first_ms = [0.; 2];
-        for lane in 0..2 {
+        for (lane, first) in first_ms.iter_mut().enumerate() {
             let start = Instant::now();
             if lane == 0 {
                 owned.begin_streamed_update(&initial, &source)?;
             } else {
                 borrowed.begin_streamed_update(&initial, &borrowed_source)?;
             }
-            first_ms[lane] = start.elapsed().as_secs_f64() * 1000.;
+            *first = start.elapsed().as_secs_f64() * 1000.;
         }
         let before = owned.preparation_stats();
         for i in 0..60 {

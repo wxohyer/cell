@@ -7,19 +7,18 @@ fn controls(app: &CellEditor) -> (eui::WidgetId, eui::WidgetId) {
         select: &mut Option<eui::WidgetId>,
         ground: &mut Option<eui::WidgetId>,
     ) {
-        if let Some(control) = widget.as_any().downcast_ref::<eui::Select>() {
-            if control
+        if let Some(control) = widget.as_any().downcast_ref::<eui::Select>()
+            && control
                 .options()
                 .iter()
                 .any(|option| option.value() == "sphere")
-            {
-                *select = Some(control.id());
-            }
+        {
+            *select = Some(control.id());
         }
-        if let Some(control) = widget.as_any().downcast_ref::<eui::Checkbox>() {
-            if control.label() == "地面" {
-                *ground = Some(control.id());
-            }
+        if let Some(control) = widget.as_any().downcast_ref::<eui::Checkbox>()
+            && control.label() == "地面"
+        {
+            *ground = Some(control.id());
         }
         widget.visit_all_children(&mut |child| visit(child, select, ground));
     }

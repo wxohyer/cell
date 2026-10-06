@@ -28,7 +28,9 @@ CI 也需要执行或等效落实上述准备，不能把“配置了格式/测�
 python3 scripts/check_docs.py
 python3 scripts/workspace_dependencies.py --check
 cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 cargo test --locked --workspace --all-targets
+cargo test --locked --workspace --doc
 git diff --check
 ```
 
@@ -63,11 +65,10 @@ Windows 项目工作区相关修复必须运行真实 Windows 测试，不能用
 
 ## Web 检查
 
-已安装目标后运行；正式统一应用与独立画布入口分开检查：
+已安装目标后检查共享存储、项目层与正式统一应用：
 
 ```bash
-cargo check --locked -p cell_editor --target wasm32-unknown-unknown
-cargo check --locked -p cell_editor --target wasm32-unknown-unknown
+cargo check --locked -p cell_storage -p cell_project -p cell_editor --target wasm32-unknown-unknown
 ```
 
 具体应用可能还需要 Trunk。参见[桌面与 Web](desktop-and-web.md)。
@@ -90,6 +91,30 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 
 远程流式 fixture 与其浏览器测试的启动/清理见[验证矩阵](validation-matrix.md)。
 浏览器会话创建失败属于测试环境失败；测试目标编译成功不等于浏览器断言通过。
+
+## CI 覆盖
+
+[Rust workflow](../../.github/workflows/rust.yml)保留失败状态并继续执行独立检查，覆盖范围如下。
+这些是待执行的门禁定义，具体提交是否通过应以对应 Actions 日志为准。
+
+| 平台 | 自动执行范围 |
+| --- | --- |
+| Linux / macOS | 根 workspace 的全部目标与 doctest、Project 与 App 的内存作者配置、Input 的两种 feature 配置 |
+| Linux / macOS 可选渲染 | render 启用 pathtrace-denoise-oidn 的全部目标与 doctest；独立 arena/raytrace workspace 的全部目标与 doctest |
+| Windows | DB / Storage / Project 测试和统一编辑器库测试 |
+| Chrome | Storage、Project、Scene Editor、3D、3D Tools、Blueprint、Render、Gaussian 的全部 43 个已声明浏览器 integration targets；另跑 Project 内存作者变体和 pathtrace shader 变体 |
+| wasm32 编译 | Storage / Project / App、Input 两种 feature、Animation、Render pathtrace |
+| 依赖 | 锁文件安全公告检查 |
+
+Chrome 使用匹配的 driver 和显式 binary。GPU 目标在 CI 中指定 SwiftShader 软件适配器，
+实际执行 BrowserWebGPU 的设备、着色器和像素断言；它们不代表真实显卡的帧率或驱动验收。
+启动配置依据 [Chrome headless WebGPU 说明](https://developer.chrome.com/blog/supercharge-web-ai-testing)
+和 [Chromium 的 WebGPU SwiftShader 测试配置](https://chromium.googlesource.com/chromium/src/+/HEAD/third_party/blink/web_tests/FlagSpecificConfig)。
+浏览器目标仍由各自测试配置选择 run_in_browser，不能用 Node 或原生通过代替。
+
+CI 关闭增量编译和生成调试符号以限制多配置、全目标构建的磁盘占用；调试断言、优化级别和
+测试阈值保持原设置。普通测试不会自动执行已有 ignored 项。真实 OIDN 验收另外需要
+受支持的 OIDN 动态库及原始 beauty / albedo / normal 输入，见 render 的验证入口。
 
 ## GPU 与实际交互
 

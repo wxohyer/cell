@@ -8,6 +8,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   native:
@@ -31,14 +34,6 @@ jobs:
         python3 scripts/check_docs.py
         python3 scripts/test_workspace_dependencies.py
         python3 scripts/workspace_dependencies.py --check
-    - name: Archive validated UI build inputs
-      if: runner.os == 'macOS'
-      uses: actions/upload-artifact@v7
-      with:
-        name: ui-build-inputs-${{ github.sha }}
-        path: eui/assets/fonts/
-        if-no-files-found: error
-        retention-days: 7
     - name: Check formatting and Clippy
       run: |
         check_status=0
@@ -53,6 +48,10 @@ jobs:
         cargo test --locked --workspace --doc --no-fail-fast || test_status=1
         cargo test --locked -p cell_project --all-targets --features memory-first-authoring --no-fail-fast || test_status=1
         cargo test --locked -p cell_editor --lib --features memory-authoring-test --no-fail-fast || test_status=1
+        cargo test --locked -p render --all-targets --features pathtrace-denoise-oidn --no-fail-fast || test_status=1
+        cargo test --locked -p render --doc --features pathtrace-denoise-oidn --no-fail-fast || test_status=1
+        cargo test --locked --manifest-path arena/raytrace/Cargo.toml --all-targets --no-fail-fast || test_status=1
+        cargo test --locked --manifest-path arena/raytrace/Cargo.toml --doc --no-fail-fast || test_status=1
         cargo test --locked -p input --no-default-features || test_status=1
         cargo test --locked -p input --no-default-features --features ecs || test_status=1
         exit "$test_status"
@@ -64,6 +63,7 @@ jobs:
         cargo check --locked -p input --no-default-features --target wasm32-unknown-unknown || check_status=1
         cargo check --locked -p input --no-default-features --features ecs --target wasm32-unknown-unknown || check_status=1
         cargo check --locked -p animation --target wasm32-unknown-unknown || check_status=1
+        cargo check --locked -p render --features pathtrace --target wasm32-unknown-unknown --lib || check_status=1
         exit "$check_status"
 
   windows-project:
@@ -104,7 +104,18 @@ jobs:
         import os
         from pathlib import Path
         path = Path(os.environ["RUNNER_TEMP"]) / "cell-webdriver.json"
-        path.write_text(json.dumps({"goog:chromeOptions": {"binary": os.environ["CHROME_BINARY"]}}))
+        path.write_text(json.dumps({"goog:chromeOptions": {
+            "binary": os.environ["CHROME_BINARY"],
+            "args": [
+                "--enable-unsafe-webgpu",
+                "--use-webgpu-adapter=swiftshader",
+                "--use-gpu-in-tests",
+                "--enable-features=Vulkan",
+                "--use-angle=vulkan",
+                "--use-vulkan=swiftshader",
+                "--disable-vulkan-surface",
+            ],
+        }}))
         with open(os.environ["GITHUB_ENV"], "a") as output:
             output.write(f"WASM_BINDGEN_TEST_WEBDRIVER_JSON={path}\n")
         PY
@@ -114,19 +125,26 @@ jobs:
         python3 scripts/wasm_runner_version.py --check
     - name: Start loopback streaming fixture
       run: python3 scripts/test_remote_http_server.py &
-    - name: Test browser storage and sessions
+    - name: Test all browser integration targets
       env:
         CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        WASM_BINDGEN_TEST_TIMEOUT: "180"
       run: |
         test_status=0
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http || test_status=1
-        cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage || test_status=1
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_staging || test_status=1
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_graph || test_status=1
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_publication || test_status=1
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_session || test_status=1
-        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_user_state_writer || test_status=1
+        cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage --no-fail-fast || test_status=1
+        project_targets=(publication web_asset_query web_asset_view_authorization web_author_read web_domain_relations web_entrypoint web_import_graph web_import_staging web_project_import web_project_settings web_publication web_remote_http web_resource_read web_save_all_noop web_session web_user_state_writer web_write_access)
+        project_args=()
+        for target in "${project_targets[@]}"; do project_args+=(--test "$target"); done
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown "${project_args[@]}" --no-fail-fast || test_status=1
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --features memory-first-authoring "${project_args[@]}" --no-fail-fast || test_status=1
+        cargo test --locked -p scene_editor --target wasm32-unknown-unknown --test web_editing --no-fail-fast || test_status=1
+        cargo test --locked -p cell_3d --target wasm32-unknown-unknown --test asset_contract --test decode --test import_record --test material_binding_projection --test material_bindings --test model_projection --test prefab_import --test projection --test provenance --no-fail-fast || test_status=1
+        cargo test --locked -p cell_3d_tools --target wasm32-unknown-unknown --test material_import --test static_import --no-fail-fast || test_status=1
+        cargo test --locked -p blueprint --target wasm32-unknown-unknown --test execution_timestamp --no-fail-fast || test_status=1
+        cargo test --locked -p render --target wasm32-unknown-unknown --test device_resource_domain --test editor_grid_quality_gpu --test effects_gpu --test external_image_composition --test image_raster --test linear_overlay_gpu --test material_preview_gpu --test shader_validation --test static_scene_gpu --test streamed_static_gpu --test view_graph_gpu --no-fail-fast || test_status=1
+        cargo test --locked -p render --target wasm32-unknown-unknown --features pathtrace --test shader_validation --no-fail-fast || test_status=1
+        cargo test --locked -p gaussian_splatting --target wasm32-unknown-unknown --test splat_gpu --no-fail-fast || test_status=1
         exit "$test_status"
 
   dependency-security:

@@ -224,7 +224,7 @@ fn validate_sources(
             || receipt.source_bytes == 0
             || receipt.source_bytes > MAX_SOURCE_BYTES
             || receipt.profile != MODEL_PREPARATION_PROFILE
-            || receipt.texture_edge != 512
+            || !crate::asset_prep::valid_texture_edge(receipt.texture_edge)
             || *selected_scene >= 4096
             || !hex_valid(import_snapshot_sha256)
         {
@@ -497,6 +497,10 @@ impl RenderJobSnapshot {
         };
         let loaded = loader::load(
             LoadRequest {
+                texture_edge: match &self.model {
+                    SnapshotModel::Glb { receipt, .. } => receipt.texture_edge,
+                    _ => 512,
+                },
                 model,
                 environment,
                 stage: stage_options(&self.parameters),
@@ -610,7 +614,7 @@ fn decode_model(value: &Value) -> Result<SnapshotModel, String> {
                 ],
             )?;
             if text(&row["preparation_profile"], 256)? != MODEL_PREPARATION_PROFILE
-                || unsigned(&row["texture_edge"])? != 512
+                || !crate::asset_prep::valid_texture_edge(unsigned(&row["texture_edge"])?)
             {
                 return Err("unsupported snapshot GLB preparation profile".into());
             }
@@ -631,7 +635,7 @@ fn decode_model(value: &Value) -> Result<SnapshotModel, String> {
                     source_bytes: file_size(&row["source_bytes"])?,
                     prepared_sha256: blob(&row["prepared_glb_sha256"])?,
                     profile: MODEL_PREPARATION_PROFILE,
-                    texture_edge: 512,
+                    texture_edge: unsigned(&row["texture_edge"])?,
                     tools: [blob(&tools[0])?, blob(&tools[1])?, blob(&tools[2])?],
                 },
                 selected_scene: unsigned(&row["selected_scene"])?,
@@ -1134,6 +1138,7 @@ mod tests {
     fn loaded() -> LoadedScene {
         loader::load(
             LoadRequest {
+                texture_edge: 512,
                 model: ModelSource::Materials,
                 environment: EnvironmentSource::Original,
                 stage: StageOptions::default(),
@@ -1172,6 +1177,32 @@ mod tests {
             ))
         })
         .unwrap()
+    }
+    #[test]
+    fn glb_receipt_roundtrips_all_texture_qualities_and_rejects_foreign_policy() {
+        let hash = db::BlobId::for_bytes(b"source").hex();
+        let mut value = json!({
+            "kind":"glb", "locator":"model.glb", "source_bytes":6,
+            "source_sha256":hash, "prepared_glb_sha256":hash,
+            "preparation_profile":MODEL_PREPARATION_PROFILE, "texture_edge":512,
+            "tool_sha256":[hash,hash,hash], "source_dependencies":[],
+            "selected_scene":0, "import_snapshot_sha256":hash,
+        });
+        for edge in [512, 1024, 2048, 0] {
+            value["texture_edge"] = json!(edge);
+            let SnapshotModel::Glb { receipt, .. } = decode_model(&value).unwrap() else {
+                panic!()
+            };
+            assert_eq!(receipt.texture_edge, edge);
+        }
+        for edge in [1, 768, 4096] {
+            value["texture_edge"] = json!(edge);
+            assert!(decode_model(&value).is_err());
+        }
+        value["texture_edge"] = json!(512);
+        value["preparation_profile"] =
+            json!("gltf-prep-v1;maxtri=200000;texture-budget=6291456;decoded=134217728");
+        assert!(decode_model(&value).is_err());
     }
     #[test]
     fn strict_envelope_roundtrip_preserves_pose_settings_and_material_qualification() {

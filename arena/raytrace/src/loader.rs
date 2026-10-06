@@ -47,6 +47,8 @@ pub enum EnvironmentSource {
 }
 #[derive(Clone, Debug)]
 pub struct LoadRequest {
+    /// Derived maximum texture edge: 512, 1024, 2048, or 0 for original.
+    pub texture_edge: u32,
     pub model: ModelSource,
     pub environment: EnvironmentSource,
     pub stage: StageOptions,
@@ -89,7 +91,27 @@ pub fn load_with_scene_choices(
     choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
 ) -> Result<LoadedScene, String> {
     check_cancel(cancelled)?;
-    let keep_camera = matches!(&request.model, ModelSource::Existing(_));
+    if !asset_prep::valid_texture_edge(request.texture_edge) {
+        return Err("texture edge must be 512, 1024, 2048 or 0 (original)".into());
+    }
+    if let ModelSource::Frozen(model) = &request.model {
+        if model.receipt.texture_edge != request.texture_edge {
+            return Err("frozen model texture quality differs from load request".into());
+        }
+    }
+    if matches!(&request.model, ModelSource::Existing(_))
+        && request
+            .frozen_model
+            .as_ref()
+            .is_some_and(|model| model.receipt.texture_edge != request.texture_edge)
+    {
+        return Err("existing model texture quality differs from load request".into());
+    }
+    let keep_camera = matches!(&request.model, ModelSource::Existing(_))
+        || matches!((&request.model, &request.frozen_model, &request.source_views),
+            (ModelSource::File(path), Some(old), Some(views))
+            if *path == old.path && old.receipt.texture_edge != request.texture_edge
+                && request.selected_scene == Some(views.selected_scene));
     let (base, model_path, source_views, frozen_model, canonical) = match request.model {
         ModelSource::Cornell => (
             load_builtin(false, host_cpu_budget(), cancelled)?,
@@ -115,14 +137,26 @@ pub fn load_with_scene_choices(
         ModelSource::Frozen(model) => {
             load_frozen_model(model, request.selected_scene, cancelled, choices)?
         }
-        ModelSource::File(path) => load_model(path, request.selected_scene, cancelled, choices)?,
+        ModelSource::File(path) => load_model(
+            path,
+            request.selected_scene,
+            request.texture_edge,
+            cancelled,
+            choices,
+        )?,
         ModelSource::Dialog => {
             let path = rfd::FileDialog::new()
                 .add_filter("GLB", &["glb"])
                 .pick_file()
                 .ok_or("已取消模型文件选择")?;
             check_cancel(cancelled)?;
-            load_model(path, request.selected_scene, cancelled, choices)?
+            load_model(
+                path,
+                request.selected_scene,
+                request.texture_edge,
+                cancelled,
+                choices,
+            )?
         }
     };
     check_cancel(cancelled)?;
@@ -240,6 +274,7 @@ pub fn load_with_scene_choices(
 fn load_model(
     path: PathBuf,
     selected_scene: Option<u32>,
+    texture_edge: u32,
     cancelled: &dyn Fn() -> bool,
     choices: &dyn Fn(Arc<FrozenModel>, Arc<Vec<crate::source_camera::SourceSceneChoice>>),
 ) -> Result<
@@ -255,7 +290,7 @@ fn load_model(
     let path = path
         .canonicalize()
         .map_err(|error| format!("模型 {}: {error}", path.display()))?;
-    let model = freeze_model(path, host_cpu_budget(), cancelled)?;
+    let model = freeze_model(path, texture_edge, host_cpu_budget(), cancelled)?;
     load_frozen_model(model, selected_scene, cancelled, choices)
 }
 fn load_builtin(
@@ -284,13 +319,14 @@ fn load_builtin(
 /// byte snapshot keeps that buffer charged. Vec -> Arc<Vec> moves its buffer.
 fn freeze_model(
     path: PathBuf,
+    texture_edge: u32,
     budget: &crate::cpu_budget::CpuBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Arc<FrozenModel>, String> {
     let mut reservation = budget
         .reserve(asset_prep::MANAGED_PHASE_BYTES)
         .map_err(|e| e.to_string())?;
-    let prepared = asset_prep::prepare_model(&path, cancelled)?;
+    let prepared = asset_prep::prepare_model_with_texture_limit(&path, cancelled, texture_edge)?;
     check_cancel(cancelled)?;
     let bytes = Arc::new(prepared.bytes);
     let frozen = Arc::new(FrozenModel {
@@ -547,13 +583,32 @@ mod tests {
     fn frozen_source_phase_rejects_before_io_and_cancel_refunds() {
         let path = PathBuf::from("/never-open-this-unavailable-model.glb");
         let small = crate::cpu_budget::CpuBudget::new(1);
-        let error = freeze_model(path.clone(), &small, &|| false).unwrap_err();
+        let error = freeze_model(path.clone(), 512, &small, &|| false).unwrap_err();
         assert!(error.contains("预算不足"), "{error}");
         assert_eq!(small.stats().unwrap().used, 0);
         let budget = crate::cpu_budget::CpuBudget::new(asset_prep::MANAGED_PHASE_BYTES);
-        let error = freeze_model(path, &budget, &|| true).unwrap_err();
+        let error = freeze_model(path, 512, &budget, &|| true).unwrap_err();
         assert!(error.contains("cancelled"), "{error}");
         assert_eq!(budget.stats().unwrap().used, 0);
+        let frozen = candidate_with_texture(false);
+        for existing in [false, true] {
+            let request = LoadRequest {
+                texture_edge: 1024,
+                model: if existing {
+                    ModelSource::Existing(Arc::new(crate::samples::cornell_box()))
+                } else {
+                    ModelSource::Frozen(frozen.clone())
+                },
+                environment: EnvironmentSource::None,
+                stage: Default::default(),
+                selected_scene: None,
+                source_views: None,
+                frozen_model: Some(frozen.clone()),
+                canonical: None,
+            };
+            let error = load(request, &|| false).err().unwrap();
+            assert!(error.contains("texture quality differs"), "{error}");
+        }
         assert_eq!(
             budget.stats().unwrap().peak,
             asset_prep::MANAGED_PHASE_BYTES
@@ -575,6 +630,7 @@ mod tests {
             .triangles;
         let loaded = load(
             LoadRequest {
+                texture_edge: 512,
                 model: ModelSource::Existing(original.clone()),
                 environment: EnvironmentSource::None,
                 stage: StageOptions::default(),
@@ -946,6 +1002,7 @@ mod tests {
         let notified = std::sync::Mutex::new(None);
         let error = load_with_scene_choices(
             LoadRequest {
+                texture_edge: 512,
                 model: ModelSource::Frozen(model.clone()),
                 environment: EnvironmentSource::Original,
                 stage: Default::default(),
@@ -967,6 +1024,7 @@ mod tests {
         assert!(Arc::ptr_eq(&retained, &model));
         let loaded = load(
             LoadRequest {
+                texture_edge: 512,
                 model: ModelSource::Frozen(retained),
                 environment: EnvironmentSource::Original,
                 stage: Default::default(),
@@ -1009,6 +1067,7 @@ mod tests {
         assert_eq!(orthographic.output_extent(768), (768, 512));
         let recomposed = load(
             LoadRequest {
+                texture_edge: 512,
                 model: ModelSource::Existing(loaded.base),
                 environment: EnvironmentSource::None,
                 stage: Default::default(),
@@ -1043,6 +1102,7 @@ mod tests {
         pollster::block_on(async {
             let loaded = load(
                 LoadRequest {
+                    texture_edge: 512,
                     model: ModelSource::Frozen(candidate_with_texture(true)),
                     environment: EnvironmentSource::None,
                     stage: Default::default(),

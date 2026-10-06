@@ -2,9 +2,10 @@
 // Local derived preview only. No URL reads, source writes, or material substitutions.
 import { readFile, writeFile, rename, stat, realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { compressTexture, dequantize, tangents, unweld, unpartition } from '@gltf-transform/functions';
+import { dequantize, tangents, unweld, unpartition } from '@gltf-transform/functions';
 import draco from 'draco3dgltf';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { generateTangents } from 'mikktspace';
@@ -24,6 +25,46 @@ function readHeader(bytes) {
   requireValue(length <= 8 * 1024 * 1024 && length + 20 <= bytes.length && bytes.readUInt32LE(16) === 0x4e4f534a, 'Invalid or oversized GLB JSON chunk.');
   return JSON.parse(bytes.toString('utf8', 20, 20 + length));
 }
+// Area box in the material's sample space. Alpha is linear, unassociated glTF alpha.
+// Signed normal vectors are averaged without normalization; the tracer normalizes
+// on consumption. This does not compensate normal variance or Mask coverage.
+export function resizePixels(source, width, height, outWidth, outHeight, color) {
+  requireValue(source.length === width * height * 4 && outWidth >= 1 && outHeight >= 1
+    && outWidth <= width && outHeight <= height, 'Invalid box resize dimensions.');
+  const output = Buffer.alloc(outWidth * outHeight * 4);
+  const linear = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const srgb = v => v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  const table = Array.from({length:256}, (_, i) => linear(i / 255));
+  for (let y = 0; y < outHeight; y++) {
+    const y0 = y * height / outHeight, y1 = (y + 1) * height / outHeight;
+    for (let x = 0; x < outWidth; x++) {
+      const x0 = x * width / outWidth, x1 = (x + 1) * width / outWidth;
+      const sum = [0, 0, 0, 0];
+      for (let sy = Math.floor(y0); sy < Math.ceil(y1); sy++) {
+        const wy = Math.min(y1, sy + 1) - Math.max(y0, sy);
+        for (let sx = Math.floor(x0); sx < Math.ceil(x1); sx++) {
+          const weight = wy * (Math.min(x1, sx + 1) - Math.max(x0, sx));
+          const index = (Math.min(sy, height - 1) * width + Math.min(sx, width - 1)) * 4;
+          for (let c = 0; c < 4; c++) sum[c] += (color && c < 3 ? table[source[index+c]] : source[index+c] / 255) * weight;
+        }
+      }
+      const area = (x1 - x0) * (y1 - y0);
+      for (let c = 0; c < 4; c++) {
+        const value = sum[c] / area;
+        output[(y * outWidth + x) * 4+c] = Math.round(255 * Math.max(0, Math.min(1, color && c < 3 ? srgb(value) : value)));
+      }
+    }
+  }
+  return output;
+}
+function mipTexels(width, height, mip) {
+  let count = width * height;
+  while (mip && (width > 1 || height > 1)) {
+    width = Math.max(1, Math.floor(width / 2)); height = Math.max(1, Math.floor(height / 2));
+    count += width * height;
+  }
+  return count;
+}
 async function main() {
   const [inputArg, outputArg, maxArg = '512'] = process.argv.slice(2);
   requireValue(inputArg && outputArg, 'Usage: node convert.mjs input.glb output.glb [max-texture-edge=512; 0=original]');
@@ -32,7 +73,7 @@ async function main() {
   requireValue(input !== previousOutput, 'Output resolves to the source file.');
   requireValue(input !== output, 'Source and derived output must be different files.');
   const maxEdge = Number(maxArg);
-  requireValue(Number.isInteger(maxEdge) && (maxEdge === 0 || (maxEdge >= 64 && maxEdge <= 2048)), 'Invalid texture edge limit.');
+  requireValue(Number.isInteger(maxEdge) && [0, 512, 1024, 2048].includes(maxEdge), 'Invalid texture edge limit.');
   requireValue((await stat(input)).size <= INPUT_LIMIT, 'Input exceeds 64 MiB.');
   const bytes = await readFile(input);
   requireValue(bytes.length <= INPUT_LIMIT, 'Input exceeds 64 MiB.');
@@ -97,48 +138,77 @@ async function main() {
     await document.transform(unweld(), tangents({ generateTangents }));
     note(`Generated MikkTSpace tangents (${needsTangents} normal-mapped primitives lacked them); triangle topology preserved.`);
   }
-  const textures = root.listTextures();
-  let prospectiveTexels = 0;
-  const sizes = [];
+  const slots = [
+    ['BaseColor', 'color'], ['Emissive', 'color'], ['Normal', 'normal'],
+    ['MetallicRoughness', 'data'], ['Occlusion', 'data'],
+  ];
+  const textures = [...root.listTextures()];
+  let plannedTexels = 0, decodedTexels = 0, variants = 0, resized = 0, webp = 0;
   for (const texture of textures) {
-    const image = texture.getImage();
-    requireValue(image && ['image/png', 'image/jpeg', 'image/webp'].includes(texture.getMimeType()), `Unsupported texture format ${texture.getMimeType()}.`);
-    const metadata = await sharp(image, { limitInputPixels: 64 * 1024 * 1024 }).metadata();
+    const image = texture.getImage(), mime = texture.getMimeType();
+    requireValue(image && ['image/png', 'image/jpeg', 'image/webp'].includes(mime), `Unsupported texture format ${mime}.`);
+    const metadata = await sharp(image, {limitInputPixels:64 * 1024 * 1024, ignoreIcc:true}).metadata();
     requireValue(metadata.width && metadata.height && !metadata.pages, 'Invalid or animated texture.');
     const scale = maxEdge ? Math.min(1, maxEdge / Math.max(metadata.width, metadata.height)) : 1;
-    sizes.push([metadata.width, metadata.height]);
-    prospectiveTexels += Math.max(1, Math.floor(metadata.width * scale)) * Math.max(1, Math.floor(metadata.height * scale));
-  }
-  let effectiveEdge = maxEdge;
-  if (prospectiveTexels > TEXEL_LIMIT) {
-    requireValue(maxEdge !== 0, 'Original-resolution textures exceed 6 Mi texels; use preview downscaling.');
-    effectiveEdge = maxEdge;
-    const estimate = edge => sizes.reduce((sum, [w, h]) => {
-      const scale = Math.min(1, edge / Math.max(w, h));
-      return sum + Math.ceil(w * scale) * Math.ceil(h * scale);
-    }, 0);
-    while (effectiveEdge > 1 && estimate(effectiveEdge) > TEXEL_LIMIT) effectiveEdge--;
-    note(`Texture budget reduces preview edge from ${maxEdge} to ${effectiveEdge}px (6 Mi total texels).`);
-  }
-  let texels = 0, resized = 0, webp = 0;
-  for (const [index, texture] of textures.entries()) {
-    const wasWebp = texture.getMimeType() === 'image/webp';
-    const [width, height] = sizes[index];
-    const resize = effectiveEdge && Math.max(width, height) > effectiveEdge;
-    if (wasWebp || resize) {
-      await compressTexture(texture, { encoder: sharp, targetFormat: 'png', ...(effectiveEdge ? {resize:[effectiveEdge, effectiveEdge]} : {}), effort: 10, limitInputPixels: true });
-      // MIME and extension must agree when NodeIO serializes embedded images.
-      texture.setURI('').setMimeType('image/png');
-      if (wasWebp) webp++;
-      if (resize) resized++;
+    const width = Math.max(1, Math.floor(metadata.width * scale)), height = Math.max(1, Math.floor(metadata.height * scale));
+    requireValue(width <= 16384 && height <= 16384, "Texture dimensions exceed canonical 16384 limit.");
+    requireValue(width * height * 4 <= 16 * 1024 * 1024, 'Texture base exceeds the canonical 16 MiB decoded image limit.');
+    const uses = new Map();
+    for (const material of root.listMaterials()) for (const [slot, role] of slots) {
+      if (material[`get${slot}Texture`]() !== texture) continue;
+      const info = material[`get${slot}TextureInfo`]();
+      const min = info.getMinFilter();
+      // Canonical importer default: absent minFilter is linear, mip=None.
+      const mip = min !== null && min >= 9984;
+      // The formal packer has distinct mip/none keys. Count both when a role
+      // has both consumers, while retaining a single encoded source image.
+      let use = uses.get(role);
+      if (!use) uses.set(role, use = {mips:new Set(), bindings:[]});
+      if (slot !== 'Occlusion') use.mips.add(mip); use.bindings.push([material, slot]);
     }
-    const metadata = await sharp(texture.getImage()).metadata();
-    texels += metadata.width * metadata.height;
+    const unknown = texture.getGraph().listParentEdges(texture).filter(e => e.getParent() !== root
+      && !slots.some(([slot]) => e.getName() === slot[0].toLowerCase()+slot.slice(1)+'Texture'
+        && root.listMaterials().includes(e.getParent())));
+    requireValue(!unknown.length || scale === 1, 'Resizing an extension texture requires an explicit usage adapter.');
+    if (!uses.size || unknown.length) uses.set('original', {mips:new Set([false]), bindings:[]});
+    for (const [role, use] of uses) {
+      // Normal and MR have separate formal keys, even though their box kernels agree.
+      const roleTexels = [...use.mips].reduce((sum,mip) => sum + mipTexels(width,height,mip),0);
+      plannedTexels += Math.max(width * height,roleTexels);
+      decodedTexels += width * height;
+    }
+    requireValue(plannedTexels <= TEXEL_LIMIT && decodedTexels * 4 <= DECODED_LIMIT,
+      'Texture usage variants and full mip chains exceed 6 Mi texels; choose a lower texture quality.');
+    let raw;
+    for (const [role, use] of uses) {
+      const outputTexture = role === 'original' ? texture : texture.clone(); variants++;
+      requireValue(variants <= 256, 'Texture usage variant count exceeds 256.');
+      if (scale < 1 || mime === 'image/webp') {
+        if (!raw) raw = await sharp(image, {limitInputPixels:64 * 1024 * 1024, ignoreIcc:true}).toColourspace('srgb').ensureAlpha().raw().toBuffer();
+        const pixels = scale < 1 ? resizePixels(raw, metadata.width, metadata.height, width, height, role === 'color') : raw;
+        const png = await sharp(pixels, {raw:{width,height,channels:4}}).png().toBuffer();
+        outputTexture.setImage(png).setURI('').setMimeType('image/png');
+        if (scale < 1) resized++;
+        if (mime === 'image/webp') webp++;
+      }
+      for (const [material, slot] of use.bindings) material[`set${slot}Texture`](outputTexture);
+      // Extension textures without resizing retain the original resource. Core
+      // role clones must not leave an unused original image in the derived GLB.
+    }
+    if (!unknown.length && uses.get('original') === undefined) texture.dispose();
   }
-  requireValue(texels <= TEXEL_LIMIT, `Converted texture total ${texels} exceeds 6 Mi texels.`);
+  note(`Textures: ${webp} WebP→PNG variants, ${resized} usage-correct resized variants, ${variants} role variants; ${plannedTexels} full-mip texels.`);
+  note(`Preview policy: max edge ${maxEdge || 'original'}; sRGB-linear area box for color, linear area box for normal/data/alpha; material factors and alpha modes unchanged.`);
+  let actualBaseTexels = 0;
+  requireValue(root.listTextures().length <= 256, 'Converted texture count exceeds 256.');
+  for (const texture of root.listTextures()) {
+    const size = await sharp(texture.getImage()).metadata();
+    requireValue(size.width && size.height, 'Converted texture is invalid.');
+    actualBaseTexels += size.width * size.height;
+  }
+  requireValue(actualBaseTexels * 4 <= DECODED_LIMIT && actualBaseTexels <= TEXEL_LIMIT, 'Converted texture base budget exceeded.');
+  note(`Converted base texels: ${actualBaseTexels}; full-mip admission still includes the actual HDR.`);
   for (const extension of root.listExtensionsUsed()) if (extension.extensionName === 'EXT_texture_webp') extension.dispose();
-  note(`Textures: ${webp} WebP→PNG, ${resized} resized, ${texels} texels; material slots retain sRGB/base-color and linear/data semantics.`);
-  note(`Preview policy: max edge ${maxEdge || 'original'}; material alpha modes and PBR factors are unchanged.`);
   for (const mesh of root.listMeshes()) for (const primitive of mesh.listPrimitives()) {
     requireValue(!primitive.getMaterial()?.getNormalTexture() || primitive.getAttribute('TANGENT'), 'Tangent generation could not satisfy a normal-mapped primitive.');
   }
@@ -152,4 +222,4 @@ async function main() {
   await rename(`${output}.tmp`, output);
   await writeFile(`${output}.diagnostics`, diagnostics.join('\n') + '\n');
 }
-main().catch(error => { console.error(error.stack ?? String(error)); process.exitCode = 1; });
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.stack ?? String(error)); process.exitCode = 1; });

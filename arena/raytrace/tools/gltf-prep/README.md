@@ -15,7 +15,7 @@ node --max-old-space-size=1024 arena/raytrace/tools/gltf-prep/convert.mjs \
   /absolute/source.glb arena/raytrace/target/asset-cache/preview.glb 512
 ```
 
-末参数为最大贴图边长；`0` 表示保留原始尺寸，仍受总 texel 预算限制。GUI 默认 512；
+末参数仅接受512／1024／2048／0，表示最大贴图边长；`0` 表示保留原始尺寸，仍受总 texel 预算限制。GUI 默认 512；
 降低分辨率会减少纹理细节，诊断会明确记录。转换保留材质槽位、PBR 因子、Alpha Blend/Mask、
 色彩贴图的 sRGB 与数据贴图的线性解释；不会把不支持材质改为 Opaque。
 
@@ -24,7 +24,7 @@ node --max-old-space-size=1024 arena/raytrace/tools/gltf-prep/convert.mjs \
 1. 限制输入为内嵌 GLB 2.0，拒绝所有外部/data URI、未知扩展、动画、蒙皮与 morph。
 2. 通过官方 glTF Transform NodeIO 和 Draco/meshoptimizer 解压几何；quantization 转浮点。
 3. 缺失切线时先 unweld，再通过官方 MikkTSpace 生成；不减面、不改变三角形拓扑。
-4. WebP 转 PNG；超限贴图按宽高比缩小；普通 PNG/JPEG 未缩小时保留原始编码。
+4. 按color／normal／data逐槽拆分共享图，保留TextureInfo。Color先解sRGB再面积box、编码回sRGB；normal／data／alpha线性box。WebP转PNG，普通PNG/JPEG未缩小时保留编码。未知extension引用需要缩放时明确拒绝；原尺寸保留引用交由正式导入器验证。
 5. 写出自包含 GLB，保留材质语义；规范导入器仍可能拒绝不支持的扩展或材质。
 
 Rust 入口为 `prepare_model(path, cancelled)`，返回 `PreparedModel { bytes, diagnostics }`；
@@ -36,12 +36,14 @@ Rust 入口为 `prepare_model(path, cancelled)`，返回 `PreparedModel { bytes,
 缓存读取校验输出 SHA-256。取消、超时和错误路径均终止并回收子进程、清理临时文件；完整日志保留。
 
 预算：输入/输出各 64 MiB、声明/转换后 accessor 128 MiB、20 万三角形、256 张纹理、
-每张输入纹理最多 64 Mi texels、输出纹理累计 6 Mi texels（另为 HDR 留 2 Mi）、
+每张输入纹理最多64Mi texels；输出base每张≤16MiB、尺寸≤16384、用途变体≤256张，
+输出用途完整mip链累计6Mi texels（另为HDR留2Mi）。缺省minFilter与正式导入器一致，不启mip。
+总预算超额拒绝，不静默降低档位；正式prepared仍按实际用途链与HDR共同校验8Mi。
 Node JS heap 1024 MiB、Rust 宿主转换 120 秒、日志 1 MiB、缓存目录约 2 GiB。
 JS heap 上限不等于进程总 RSS 上限；Draco/WASM 与图片解码有各自临时内存。
 达到缓存上限时返回清理提示，不删除源文件或自动清理其它目录。
 
-## 本次实际转换
+## 早期v1转换记录（不代表当前算法）
 
 NASA `models/nasa-m2020/Perseverance.glb`：199307 三角形、29 材质；
 23 张 WebP 转 PNG，13 张缩小，4653568 texels；25 个带法线贴图且缺切线的 primitive
@@ -56,3 +58,11 @@ NASA `models/nasa-m2020/Perseverance.glb`：199307 三角形、29 材质；
 
 实现还核对了锁定版本安装包的 `functions/src/tangents.ts`、`unweld.ts`、
 `texture-compress.ts` 与 extensions 的解码入口。
+
+## RT3d验证
+
+`node --test arena/raytrace/tools/gltf-prep/convert.test.mjs`覆盖面积box、共享多槽、TextureInfo、
+四档尺寸、原始PNG字节、输入不变、用途完整链拒绝、缺省sampler预算和未知extension引用保护。
+[真实Native结果](../../../../docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md)
+包含512档原始NASA Rover、四档带源相机fixture的严格配方重放；未证明所有纹理细节或运动画质。
+Normal box保留编码向量均值，不增加方差／roughness补偿；alpha独立线性平均，无Mask coverage补偿。

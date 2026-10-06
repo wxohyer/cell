@@ -38,6 +38,7 @@ use std::{
 
 #[derive(Clone)]
 struct AppliedChoices {
+    texture_edge: u32,
     model: String,
     environment: String,
     stage: StageOptions,
@@ -141,6 +142,7 @@ pub struct RaytraceApp {
     camera: TraceCamera,
     settings: TraceSettings,
     resolution: u32,
+    texture_edge: u32,
     target_spp: u32,
     frame_budget: u32,
     exposure: f32,
@@ -319,6 +321,7 @@ impl RaytraceApp {
     }
     fn sync_view_controls(&mut self) {
         self.select("resolution", None, &self.resolution.to_string());
+        self.select("texture-quality", None, &self.texture_edge.to_string());
         self.select("stage", None, self.stage.stage.key());
         self.select(
             "lighting",
@@ -372,20 +375,35 @@ impl RaytraceApp {
     }
     fn model_source(&self) -> Result<ModelSource, String> {
         if let Some(model) = &self.requested_model {
+            if let ModelSource::Frozen(frozen) = model {
+                if frozen.receipt.texture_edge != self.texture_edge {
+                    return Ok(ModelSource::File(frozen.path.clone()));
+                }
+            }
             return Ok(model.clone());
         }
-        if self.loaded_model == self.selected_model
+        let quality_matches = self
+            .frozen_model
+            .as_ref()
+            .is_none_or(|m| m.receipt.texture_edge == self.texture_edge);
+        if quality_matches
+            && self.loaded_model == self.selected_model
             && self.selected_scene == self.source_views.as_ref().map(|s| s.selected_scene)
         {
             if let Some(base) = &self.base {
                 return Ok(ModelSource::Existing(base.clone()));
             }
         }
-        if let Some(model) = self.pending_model.as_ref().or_else(|| {
-            (self.loaded_model == self.selected_model)
-                .then_some(self.frozen_model.as_ref())
-                .flatten()
-        }) {
+        if let Some(model) = self
+            .pending_model
+            .as_ref()
+            .filter(|m| m.receipt.texture_edge == self.texture_edge)
+            .or_else(|| {
+                (quality_matches && self.loaded_model == self.selected_model)
+                    .then_some(self.frozen_model.as_ref())
+                    .flatten()
+            })
+        {
             return Ok(ModelSource::Frozen(model.clone()));
         }
         match self.selected_model.as_str() {
@@ -426,6 +444,7 @@ impl RaytraceApp {
     fn reload_scene(&mut self) {
         match (self.model_source(), self.environment_source()) {
             (Ok(model), Ok(environment)) => self.queue_source(LoadRequest {
+                texture_edge: self.texture_edge,
                 model,
                 environment,
                 stage: self.stage.clone(),
@@ -575,6 +594,12 @@ impl RaytraceApp {
                             self.camera = loaded.prepared.default_camera();
                             self.selected_camera = "fit".into();
                         }
+                        if loaded.keep_camera {
+                            self.requalify_camera_selection(
+                                loaded.source_views.as_deref(),
+                                loaded.frozen_model.as_deref(),
+                            );
+                        }
                         self.source_views = loaded.source_views;
                         self.frozen_model = loaded.frozen_model;
                         self.canonical = loaded.canonical;
@@ -647,6 +672,7 @@ impl RaytraceApp {
                         self.loaded_model = self.selected_model.clone();
                         self.sync_source_views();
                         self.applied_choices = Some(AppliedChoices {
+                            texture_edge: self.texture_edge,
                             model: self.selected_model.clone(),
                             environment: self.selected_environment.clone(),
                             stage: self.stage.clone(),
@@ -992,6 +1018,7 @@ impl RaytraceApp {
                     .environment_source()
                     .unwrap_or(EnvironmentSource::Original);
                 self.queue_source(LoadRequest {
+                    texture_edge: self.texture_edge,
                     model: ModelSource::Dialog,
                     environment,
                     stage: self.stage.clone(),
@@ -1009,6 +1036,7 @@ impl RaytraceApp {
                     }
                     self.selected_environment = "dialog".into();
                     self.queue_source(LoadRequest {
+                        texture_edge: self.texture_edge,
                         model,
                         environment: EnvironmentSource::Dialog,
                         stage: self.stage.clone(),
@@ -1138,6 +1166,7 @@ impl RaytraceApp {
             "background",
             "samples",
             "resolution",
+            "texture-quality",
             "frame-budget",
             "diagnostic",
             "exposure",
@@ -1231,6 +1260,7 @@ impl RaytraceApp {
                         self.selected_scene = v.parse().ok();
                         if let Ok(environment) = self.environment_source() {
                             self.queue_source(LoadRequest {
+                                texture_edge: self.texture_edge,
                                 model: ModelSource::Frozen(model),
                                 environment,
                                 stage: self.stage.clone(),
@@ -1304,6 +1334,17 @@ impl RaytraceApp {
                     self.target_spp = v.parse().unwrap_or(64);
                     if let Some(j) = &mut self.job {
                         j.target_spp = self.target_spp;
+                    }
+                }
+                Some("texture-quality") => {
+                    if let Ok(edge) = v.parse::<u32>() {
+                        if crate::asset_prep::valid_texture_edge(edge) && edge != self.texture_edge
+                        {
+                            self.texture_edge = edge;
+                            self.pending_model = None;
+                            self.sync_view_controls();
+                            self.reload_scene();
+                        }
                     }
                 }
                 Some("resolution") => {
@@ -1559,6 +1600,7 @@ impl RaytraceApp {
                 ..Default::default()
             },
             resolution: 768,
+            texture_edge: 512,
             target_spp: if denoise_enabled { 16 } else { 64 },
             frame_budget: 262144,
             exposure: 0.,

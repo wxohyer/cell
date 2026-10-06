@@ -30,6 +30,7 @@ async fn run() -> anyhow::Result<()> {
         println!(
             "  --shadow-catcher ground_y  Direct-light neutral receiver; no stage; solid/transparent background
   --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
+  --texture-edge 512|1024|2048|0  Derived GLB texture quality; 0 preserves original
   --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
@@ -46,6 +47,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
                 "--scene",
                 "--glb",
                 "--source-scene",
+                "--texture-edge",
                 "--camera",
                 "--hdr",
                 "--size",
@@ -153,6 +155,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and 
     } else {
         loader::load(
             LoadRequest {
+                texture_edge: options
+                    .get("--texture-edge")
+                    .unwrap_or(&"512")
+                    .parse()
+                    .context("Invalid texture edge")?,
                 selected_scene: options
                     .get("--source-scene")
                     .map(|v| v.parse::<u32>())

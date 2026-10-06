@@ -128,6 +128,7 @@ mod tests {
         );
         app.loading = None;
         app.applied_choices = Some(AppliedChoices {
+            texture_edge: app.texture_edge,
             model: "materials".into(),
             environment: "none".into(),
             stage: StageOptions {
@@ -188,6 +189,7 @@ mod gpu_tests {
         app.selected_environment = "none".into();
         let loaded = crate::loader::load(
             crate::loader::LoadRequest {
+                texture_edge: 512,
                 model: ModelSource::Materials,
                 environment: EnvironmentSource::None,
                 stage: app.stage.clone(),

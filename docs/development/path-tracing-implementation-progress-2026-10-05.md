@@ -512,3 +512,18 @@ prepared与renderer profiles变更后严格拒绝旧配方，不并存旧算法�
 [实际CPU／Metal／Rover与回放记录](evidence/pathtrace-rt3c-2026-10-06/README.md)
 分别报告解析fixture、同尺寸多seed、Native／wasm编译与GUI限制。secondary／shadow／emitter
 仍LOD0；Mask coverage／normal方差补偿、质量档与其它RT3工作继续，不能宣称整个RT3验收完成。
+
+## RT3d 第二十一段：用途正确缩放与质量档
+
+基线`fb64b2a8`。512／1K／2K／原图从Native语义Select／CLI、LoadRequest、转换receipt到严格回放
+贯通。质量变化重新准备原始GLB，取消／失败恢复已应用档位；保持pose时重限定源相机key，
+无法验证同一来源／node／pose／projection则标记Custom。转换profile更新，旧GLB配方明确拒绝。
+
+Color在linear RGB空间面积box再编码sRGB，normal／data／alpha线性box；同源不同用途逐槽绑定，
+保留TextureInfo及材质因子。缺省minFilter不启mip，与正式源合同一致；完整用途链沿用6Mi转换
+预算，正式HDR共用8Mi上限未提高。未知extension用途需缩小时拒绝，原尺寸保留交给正式importer。
+
+[实际分层证据](evidence/pathtrace-rt3d-2026-10-06/README.md)：Node3项、Arena79项、5项无窗口Native
+硬件用例通过，Native／wasm编译分别记录。四档带源相机fixture的PNG／raw/guides／配方逐字节重放；
+真实Rover512出图，1K／2K／原图明确超预算拒绝。GUI锁屏未验收，Mask coverage／normal方差、
+secondary footprint与其它RT3／RT4–RT9继续，不能宣称全部计划完成。

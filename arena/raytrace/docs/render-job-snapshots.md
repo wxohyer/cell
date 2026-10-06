@@ -18,7 +18,7 @@ Host持有来源凭据、格式身份与文件操作；`render::PreparedScene::r
 
 | envelope字段 | 冻结内容与校验 |
 | --- | --- |
-| model | Cornell／材质球的fixture身份，或自包含GLB：实际原字节长度／摘要、转换结果摘要、导入profile、512px纹理档位、3个转换工具摘要、选中源Scene与import snapshot摘要 |
+| model | Cornell／材质球的fixture身份，或自包含GLB：实际原字节长度／摘要、转换结果摘要、导入profile、512／1K／2K／原图纹理档位、3个转换工具摘要、选中源Scene与import snapshot摘要 |
 | environment | 来源默认环境、明确关闭，或实际读取HDR/EXR的locator、长度、原字节摘要及解码profile |
 | camera_selection | fit／custom或属于该GLB与Scene的完整源camera key＋node；实际pose始终由parameters提供，回放不重新fit |
 | parameters | 相机rebase frame、projection／aspect／near／far；seed、独立bounce预算、roulette、环境参数、diagnostic／背景；尺寸、SPP、batch、曝光、降噪；完整Stage／Studio、接地背景参数与临时材质覆盖 |
@@ -82,3 +82,9 @@ Value解码。PreparedScene由原owner保活，不深复制。这个口径排除
 RT3c的renderer profile为`cell-pathtrace-lambert-ggx-vndf-primary-mips-float-guides-compact4-v1`，
 prepared profile为`cell-pathtrace-compact4-mips-input-v1`。完整链、用途派生与primary采样改变实际输入，
 RT3b及更早快照明确拒绝；重新导出必须来自当前完整请求，不按旧profile静默回放。
+
+## 纹理质量限定
+
+GLB receipt仅接受`512/1024/2048/0`；回放将真实档位传给载入请求，不回退512。
+`gltf-prep-v2`使用用途正确box并计算完整mip预算；旧profile或工具摘要改变均明确拒绝。
+从512切到更高档重新读取原始GLB；不能扩大已缩小的Frozen字节。

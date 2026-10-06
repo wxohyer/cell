@@ -20,8 +20,7 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 const MAX_CACHE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const TIME_LIMIT: Duration = Duration::from_secs(120);
-pub const MODEL_PREPARATION_PROFILE: &str =
-    "gltf-prep-v1;maxtri=200000;texture-budget=6291456;decoded=134217728";
+pub const MODEL_PREPARATION_PROFILE: &str = "gltf-prep-v2;usage-box=linear-color-data;maxtri=200000;full-mip-texels=6291456;decoded=134217728";
 static REQUEST_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,16 +84,20 @@ pub fn prepare_model(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Prepar
     prepare_model_with_texture_limit(path, cancelled, 512)
 }
 
+pub fn valid_texture_edge(edge: u32) -> bool {
+    matches!(edge, 0 | 512 | 1024 | 2048)
+}
+
 /// `max_texture_edge == 0` preserves original resolution, subject to the same
-/// aggregate texture budget. A nonzero edge must be in 64..=2048.
+/// aggregate texture budget. A nonzero edge must be 512, 1024 or 2048.
 pub fn prepare_model_with_texture_limit(
     path: &Path,
     cancelled: &dyn Fn() -> bool,
     max_texture_edge: u32,
 ) -> Result<PreparedModel, String> {
     check_cancel(cancelled)?;
-    if max_texture_edge != 0 && !(64..=2048).contains(&max_texture_edge) {
-        return Err("texture edge must be 0 (original), or 64..=2048".into());
+    if !valid_texture_edge(max_texture_edge) {
+        return Err("texture edge must be 512, 1024, 2048 or 0 (original)".into());
     }
     let path = path
         .canonicalize()

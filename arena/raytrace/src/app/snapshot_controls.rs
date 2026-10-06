@@ -211,6 +211,7 @@ mod gpu_tests {
         };
         let loaded = crate::loader::load(
             crate::loader::LoadRequest {
+                texture_edge: 512,
                 model: crate::loader::ModelSource::Materials,
                 environment: crate::loader::EnvironmentSource::None,
                 stage: app.stage.clone(),

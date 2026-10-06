@@ -99,7 +99,7 @@ Host已分别登记规范输出、原始TraceScene深副本、来源元数据与
 - OIDN辅助albedo/normal来自实际primary样本的float累积；含receiver的Pixel为80字节，分配按实际stride；无效样本计数为每像素8位饱和计数。
 
 来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成
-MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不会修改材质Alpha模式来规避不支持项。
+MikkTSpace切线，并按预览预算缩小纹理。GUI纹理质量与CLI `--texture-edge` 共用512／1024／2048／0四档，默认512；0保留尺寸但仍受预算限制；不会修改材质Alpha模式来规避不支持项。
 原始资源只读，内容校验缓存仅在 `target/asset-cache/`，不随仓库分发；遵守源目录各模型的许可。
 
 该资源目录包含78个GLB、21个外部glTF和68个HDR。菜单只显示通过静态格式预检的GLB/HDR；
@@ -320,3 +320,19 @@ primary alpha可见性、surface与guides共用相机邻接射线的footprint；
 含NPOT面积盒、作者链共享、trilinear、Mask／Blend、透视／正交及非均匀缩放的细长三角。
 secondary／shadow／emitter仍LOD0，无Mask coverage或normal方差补偿；质量档和完整RT3继续。
 桌面锁屏仍阻止实际GUI验收。
+
+### RT3d 用途正确缩放与纹理质量
+
+Native的纹理质量可选512／1K／2K／原始尺寸，CLI用`--texture-edge 512|1024|2048|0`。
+档位变化从原始文件重新准备，保持已应用视角；取消／失败恢复旧档位与来源。源相机按原始摘要、
+scene/node、pose和projection重新限定，否则保持pose并标记Custom。
+
+颜色先解sRGB再面积box，编码回sRGB；normal／MR／occlusion和alpha线性box。共享图按用途
+逐槽重绑，保留TextureInfo、transform、sampler和材质因子。未缩小PNG／JPEG保留编码，WebP转PNG。
+完整用途链计入既有6Mi转换预算，HDR仍由正式8Mi共同上限校验；超额拒绝，不自动降档。
+正式导入器的缺省minFilter为linear／mip=None，不强制给作者采样器开启mip。
+转换profile升级后旧GLB配方拒绝。
+
+[实际四档Metal配方重放与Rover结果](../../docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md)
+包含Node／controller回归；复杂Rover仅512通过预算，1K／2K／原始尺寸明确拒绝。
+Native窗口仍待解锁验收；不是全面纹理画质或Mask coverage验收。

@@ -298,6 +298,15 @@
                       </Select>
                     </HBox>
                     <HBox class="parameter-row">
+                      <Label class="field-label" text="纹理质量" />
+                      <Select id="texture-quality" class="field-select" value="512">
+                        <Option value="512" label="512 · 预览" />
+                        <Option value="1024" label="1K · 标准" />
+                        <Option value="2048" label="2K · 精细" />
+                        <Option value="0" label="原始尺寸 · 受预算限制" />
+                      </Select>
+                    </HBox>
+                    <HBox class="parameter-row">
                       <Label class="field-label" text="反弹次数" />
                       <InputNumber id="bounces" class="field-number" min="1" max="32" step="1" value="6" />
                     </HBox>

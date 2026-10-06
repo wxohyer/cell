@@ -10,6 +10,7 @@ impl RaytraceApp {
             self.selected_environment = applied.environment;
             self.stage = applied.stage;
             self.selected_scene = applied.selected_scene;
+            self.texture_edge = applied.texture_edge;
         } else {
             self.selected_scene = None;
         }
@@ -25,6 +26,44 @@ impl RaytraceApp {
         self.populate_catalog();
         self.sync_view_controls();
         self.sync_source_views();
+    }
+
+    /// Camera locators are prepared-snapshot qualified. Rebind only an unchanged
+    /// source/node/pose/projection; otherwise preserve the current pose as Custom.
+    pub(super) fn requalify_camera_selection(
+        &mut self,
+        next: Option<&crate::source_camera::SourceViewMetadata>,
+        frozen: Option<&crate::loader::FrozenModel>,
+    ) {
+        if matches!(self.selected_camera.as_str(), "fit" | "custom") {
+            return;
+        }
+        if next.is_some_and(|views| views.cameras.iter().any(|c| c.key == self.selected_camera)) {
+            return;
+        }
+        let replacement = (|| {
+            let old_frozen = self.frozen_model.as_ref()?;
+            let new_frozen = frozen?;
+            if old_frozen.receipt.source_sha256 != new_frozen.receipt.source_sha256 {
+                return None;
+            }
+            let old = self.source_views.as_ref()?;
+            let next = next?;
+            if old.selected_scene != next.selected_scene {
+                return None;
+            }
+            let camera = old.cameras.iter().find(|c| c.key == self.selected_camera)?;
+            next.cameras
+                .iter()
+                .find(|c| {
+                    c.source_node == camera.source_node
+                        && c.pose == camera.pose
+                        && c.projection == camera.projection
+                        && c.unavailable_reason.is_none()
+                })
+                .map(|c| c.key.clone())
+        })();
+        self.selected_camera = replacement.unwrap_or_else(|| "custom".into());
     }
 
     pub(super) fn sync_source_views(&mut self) {
@@ -44,7 +83,11 @@ impl RaytraceApp {
         );
         if let Some(id) = self.ui.output().id("source-scene") {
             let enabled = self.pending_model.is_some()
-                || (self.loaded_model == self.selected_model && self.frozen_model.is_some());
+                || (self.loaded_model == self.selected_model
+                    && self
+                        .frozen_model
+                        .as_ref()
+                        .is_some_and(|m| m.receipt.texture_edge == self.texture_edge));
             self.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
@@ -154,6 +197,140 @@ mod tests {
         })
     }
     #[test]
+    fn texture_quality_camera_requalifies_same_source_node_and_falls_back_to_custom() {
+        use crate::source_camera::{SourceCamera, SourceCameraPose, SourceProjection};
+        let mut app = app();
+        let old = candidate("source.glb");
+        let camera = SourceCamera {
+            key: "old:scene/0/node/3".into(),
+            name: "Camera".into(),
+            node: cell_3d::asset::LocalId::new("camera").unwrap(),
+            source_node: 3,
+            projection: SourceProjection::Perspective {
+                yfov_radians: 1.,
+                aspect_ratio: None,
+                znear: 0.1,
+                zfar: None,
+            },
+            world: math::core::Affine3d::IDENTITY,
+            pose: Some(SourceCameraPose {
+                position: [0., 0., 3.],
+                forward: [0., 0., -1.],
+                up: [0., 1., 0.],
+            }),
+            unavailable_reason: None,
+        };
+        let views = SourceViewMetadata {
+            prepared_digest: old.receipt.prepared_sha256,
+            import_snapshot_digest: old.receipt.prepared_sha256,
+            selected_scene: 0,
+            scenes: vec![],
+            cameras: vec![camera.clone()],
+        };
+        app.frozen_model = Some(old.clone());
+        app.source_views = Some(Arc::new(views.clone()));
+        app.selected_camera = camera.key.clone();
+        let mut next = views;
+        next.cameras[0].key = "new:scene/0/node/3".into();
+        app.requalify_camera_selection(Some(&next), Some(&old));
+        assert_eq!(app.selected_camera, next.cameras[0].key);
+        assert_eq!(app.camera, crate::input::TraceCamera::default());
+        app.selected_camera = camera.key.clone();
+        next.cameras[0].pose.as_mut().unwrap().position[0] = 1.;
+        app.requalify_camera_selection(Some(&next), Some(&old));
+        assert_eq!(app.selected_camera, "custom");
+        app.selected_camera = camera.key;
+        app.requalify_camera_selection(Some(&next), Some(&candidate("changed-source")));
+        assert_eq!(app.selected_camera, "custom");
+    }
+    #[test]
+    fn texture_quality_selection_reopens_source_and_cancel_or_failure_restores_applied_quality() {
+        use super::super::{LoadEvent, Loading};
+        use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        let mut app = app();
+        let frozen = candidate("applied.glb");
+        let base = Arc::new(crate::samples::cornell_box());
+        app.base = Some(base.clone());
+        app.frozen_model = Some(frozen.clone());
+        app.loaded_model = "custom".into();
+        app.selected_model = "custom".into();
+        app.selected_environment = "none".into();
+        app.custom_model = Some(frozen.path.clone());
+        app.applied_choices = Some(AppliedChoices {
+            texture_edge: 512,
+            model: "custom".into(),
+            environment: "none".into(),
+            stage: Default::default(),
+            selected_scene: None,
+        });
+        let camera = app.camera;
+        let action = |app: &RaytraceApp, edge: &str| {
+            UiAction::new(
+                app.ui.output().id("texture-quality").unwrap(),
+                UiActionKind::SelectionChanged,
+            )
+            .with_value(UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(edge.into())),
+                index: 0,
+            })
+        };
+        for edge in ["1024", "2048", "0"] {
+            let (_sender, receiver) = mpsc::channel();
+            let cancel = Arc::new(AtomicBool::new(false));
+            app.loading = Some(Loading {
+                receiver,
+                cancel: cancel.clone(),
+            });
+            app.adjust(&action(&app, edge));
+            assert_eq!(app.texture_edge, edge.parse::<u32>().unwrap());
+            assert!(cancel.load(Ordering::Acquire));
+            assert!(
+                matches!(&app.next_source.as_ref().unwrap().model, ModelSource::File(path) if *path == frozen.path)
+            );
+            assert_eq!(
+                app.next_source.as_ref().unwrap().texture_edge,
+                app.texture_edge
+            );
+            assert!(Arc::ptr_eq(app.base.as_ref().unwrap(), &base));
+            assert_eq!(app.camera, camera);
+            app.execute("cancel");
+            assert_eq!(app.texture_edge, 512);
+            assert!(app.next_source.is_none());
+            app.loading = None;
+        }
+        let (_sender, receiver) = mpsc::channel();
+        app.loading = Some(Loading {
+            receiver,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        app.adjust(&action(&app, "1024"));
+        app.next_source = None;
+        let (sender, receiver) = mpsc::channel();
+        sender
+            .send((
+                app.generation,
+                LoadEvent::Finished(Err("texture budget rejected".into())),
+            ))
+            .unwrap();
+        app.loading = Some(Loading {
+            receiver,
+            cancel: Arc::new(AtomicBool::new(false)),
+        });
+        app.pump_load();
+        assert_eq!(app.texture_edge, 512);
+        assert!(Arc::ptr_eq(app.base.as_ref().unwrap(), &base));
+        assert!(Arc::ptr_eq(app.frozen_model.as_ref().unwrap(), &frozen));
+        assert_eq!(app.camera, camera);
+        let generation = app.generation;
+        app.adjust(&action(&app, "768"));
+        assert_eq!(app.generation, generation);
+        assert_eq!(app.texture_edge, 512);
+    }
+    #[test]
     fn pending_scene_and_preset_do_not_reuse_an_unrelated_candidate() {
         let mut app = app();
         let frozen = candidate("applied");
@@ -183,6 +360,7 @@ mod tests {
     fn cancelling_a_finished_ambiguous_candidate_restores_applied_scene_labels() {
         let mut app = app();
         app.applied_choices = Some(AppliedChoices {
+            texture_edge: app.texture_edge,
             model: "custom".into(),
             environment: "original".into(),
             stage: Default::default(),

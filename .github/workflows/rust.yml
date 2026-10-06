@@ -55,6 +55,13 @@ jobs:
         cargo test --locked -p input --no-default-features || test_status=1
         cargo test --locked -p input --no-default-features --features ecs || test_status=1
         exit "$test_status"
+    - name: Reclaim completed native build artifacts
+      if: ${{ !cancelled() && runner.os == 'Linux' }}
+      run: |
+        df -h .
+        cargo clean --target-dir target
+        cargo clean --manifest-path arena/raytrace/Cargo.toml
+        df -h .
     - name: Check WebAssembly applications and features
       if: ${{ !cancelled() }}
       run: |

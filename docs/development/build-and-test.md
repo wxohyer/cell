@@ -117,7 +117,9 @@ Chrome 使用匹配的 driver 和显式 binary。GPU 目标在 CI 中指定 Swif
 浏览器目标仍由各自测试配置选择 run_in_browser，不能用 Node 或原生通过代替。
 
 CI 关闭增量编译和生成调试符号以限制多配置、全目标构建的磁盘占用；调试断言、优化级别和
-测试阈值保持原设置。普通测试不会自动执行已有 ignored 项。真实 OIDN 验收另外需要
+测试阈值保持原设置。Linux 原生测试结束后清理根 workspace 与独立 Raytrace 的构建产物，
+再执行 wasm32 编译，避免两阶段产物叠加耗尽运行器磁盘；测试步骤的失败状态仍然保留。
+普通测试不会自动执行已有 ignored 项。真实 OIDN 验收另外需要
 受支持的 OIDN 动态库及原始 beauty / albedo / normal 输入，见 render 的验证入口。
 
 ## GPU 与实际交互

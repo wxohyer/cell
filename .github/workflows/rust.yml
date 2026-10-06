@@ -31,6 +31,14 @@ jobs:
         python3 scripts/check_docs.py
         python3 scripts/test_workspace_dependencies.py
         python3 scripts/workspace_dependencies.py --check
+    - name: Archive validated UI build inputs
+      if: runner.os == 'macOS'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ui-build-inputs-${{ github.sha }}
+        path: eui/assets/fonts/
+        if-no-files-found: error
+        retention-days: 7
     - name: Check formatting and Clippy
       run: |
         check_status=0
@@ -42,6 +50,9 @@ jobs:
       run: |
         test_status=0
         cargo test --locked --workspace --all-targets --no-fail-fast || test_status=1
+        cargo test --locked --workspace --doc --no-fail-fast || test_status=1
+        cargo test --locked -p cell_project --all-targets --features memory-first-authoring --no-fail-fast || test_status=1
+        cargo test --locked -p cell_editor --lib --features memory-authoring-test --no-fail-fast || test_status=1
         cargo test --locked -p input --no-default-features || test_status=1
         cargo test --locked -p input --no-default-features --features ecs || test_status=1
         exit "$test_status"
@@ -64,7 +75,7 @@ jobs:
     - name: Activate pinned toolchain
       run: rustup show active-toolchain
     - name: Test storage and project recovery
-      run: cargo test --locked -p cell_storage -p cell_project --no-fail-fast
+      run: cargo test --locked -p db -p cell_storage -p cell_project --no-fail-fast
     - name: Test unified editor
       if: ${{ !cancelled() }}
       run: cargo test --locked -p cell_editor --lib --no-fail-fast

@@ -1531,7 +1531,7 @@ impl PathTracer {
                 self.scene.env_offset,
                 self.scene.env_width,
                 self.scene.env_height,
-                self.scene.texels.len() as u32,
+                self.scene.env_offset + self.scene.env_width * self.scene.env_height,
             ],
             environment: [
                 rot.cos(),

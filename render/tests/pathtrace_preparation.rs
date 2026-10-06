@@ -132,7 +132,7 @@ fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage
     };
     let forecast = prepare::estimate_preparation(&scene).unwrap();
     assert_eq!(forecast.texture_variants, 2);
-    assert_eq!(forecast.texels, 2 * 2 + 21);
+    assert_eq!(forecast.texels, 2 * 2 + 21 + prepare::BSDF_ENERGY_TEXELS);
     let result = prepare::prepare(&scene).unwrap();
     assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
 }
@@ -170,7 +170,7 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
     scene.environment = TraceEnvironment::default();
     let estimate = prepare::estimate_preparation(&scene).unwrap();
     assert_eq!(estimate.texture_variants, 3);
-    assert_eq!(estimate.texels, 3 * 15 + 1);
+    assert_eq!(estimate.texels, 3 * 15 + 1 + prepare::BSDF_ENERGY_TEXELS);
     let output = prepare::prepare(&scene).unwrap();
     assert!(output.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
     scene.textures[0]
@@ -181,7 +181,7 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
             rgba8: vec![255; 16],
         });
     let estimate = prepare::estimate_preparation(&scene).unwrap();
-    assert_eq!(estimate.texels, 3 * 12 + 1); // Preserve explicit partial chain, no tail.
+    assert_eq!(estimate.texels, 3 * 12 + 1 + prepare::BSDF_ENERGY_TEXELS); // Preserve explicit partial chain, no tail.
     let output = prepare::prepare(&scene).unwrap();
     assert!(output.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
     scene.materials[0].maps[0].as_mut().unwrap().sampler.mip = None;

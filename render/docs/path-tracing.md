@@ -9,7 +9,8 @@ render = { path = "../render", features = ["pathtrace"] }
 ```
 
 入口为 `render::pathtrace::{input, prepare, tracer, job}`。材质、几何与着色器来自 Arena 的
-等价提升；保持四个 storage binding、Lambert/GGX 与既有 NEE/MIS。guides来自实际primary样本，
+等价提升；保持四个 storage binding。当前 BSDF 为 GGX、互易多散射补偿与能量耦合漫反射，
+包含独立镜面 delta 和既有 NEE/MIS。guides来自实际primary样本，
 纹理接入完整来源mip及primary footprint；secondary／shadow／emitter仍LOD0。
 玻璃、生产烘焙与浏览器宿主尚未接入。
 
@@ -31,6 +32,38 @@ cargo check --locked -p render --features pathtrace --target wasm32-unknown-unkn
 
 真实 GPU、GUI、浏览器、性能和场景接入分别验收。后续任务与所有权见
 [实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)。
+
+## BSDF、概率与能量
+
+[生产 BSDF](../src/pathtrace/shaders/bsdf.wgsl) 返回普通 `f` 和完整立体角混合 PDF；
+NEE 与连续续射分别乘一次 cosine。Single GGX 使用 Heitz VNDF，PDF 为
+`D(h) G1(wo)/(4 N·wo)`；MS 与 diffuse 用 cosine proposal。概率来自各分量的出射方向能量，
+不会乘进物理 `f`。同一次命中只准备一次状态，供 NEE／续射共享。
+
+`alpha=roughness² < .001` 使用离散镜面事件：采样权重为 `F/PMF`，连续 evaluator 不含该镜面；
+后续环境、矩形灯和发光网格命中都令 MIS=1。该阈值不是透射或介质支持。
+
+GGX 仍用未相关的 Smith `G1(wo)G1(wi)`。以单位 Fresnel 的方向反照率 `E` 和 Schlick basis `B`
+建立表；single 反射率为 `F0 E+(1-F0)B`。互易补偿是可分离的 diffuse-like lobe，
+有色权重使用 `Favg² Eavg / (1-Favg(1-Eavg))`，`Favg=F0+(1-F0)/21`。
+这是多散射近似，不是 microsurface random walk。漫反射用镜面总反射率的双向剩余量
+`base(1-metallic)(1-Ro)(1-Ri)/(π(1-Ravg))`，避免旧的 `1-F(wo·h)` 与镜面相加造成掠射增能。
+
+[离线生成器](../scripts/generate-bsdf-energy.py) 使用确定性 65,536 VNDF samples/node，
+129² log-alpha／log-cosine 节点。消费时对 cosine 线性插值，平均值也按同一分段函数积分。
+16,641 个 vec4 共 266,256 字节，追加在 HDR 后，计入原有 8 Mi texels、128 MiB binding 和
+512 MiB CPU 布局预算；上限未提高。静态代码数据、allocator、驱动和 SDK 工作集仍不在布局估算内。
+输入摘要包括实际系数，Renderer／Prepared profiles 变更后旧快照严格拒绝。
+
+[独立 NDF 积分器](../scripts/check-bsdf-energy.py) 与[实际 WGSL 白炉](../tests/pathtrace_bsdf.rs)
+分开验证；最难掠射 quadrature 尚有收敛误差，因此观测差值不是严格 LUT 误差上界。
+数值、实际非零上传 offset 和镜面三类命中证据见[RT3e](../../docs/development/evidence/pathtrace-rt3e-2026-10-06/README.md)。
+白炉法线等于几何法线；不据此宣称所有 normal-map 情形能量精确。
+分瓣反弹上限仍随采样分支计数，proposal 均值一致测试不触发这些上限。
+中性 shadow receiver 保持原白色 Lambert、单次选光 MIS=1。
+
+数学参考：[Turquin 的多散射讨论](https://blog.selfshadow.com/publications/turquin/ms_comp_final.pdf)、
+[PBRT 微表面与光滑极限](https://www.pbr-book.org/4ed/Reflection_Models/Roughness_Using_Microfacet_Theory)。
 
 ## OIDN、档案与工作准入
 

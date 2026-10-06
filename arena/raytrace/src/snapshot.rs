@@ -29,7 +29,7 @@ use std::{
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub const RENDERER_PROFILE: &str =
-    "cell-pathtrace-lambert-ggx-vndf-primary-mips-float-guides-compact4-v1";
+    "cell-pathtrace-ggx-ms-coupled-diffuse-delta-primary-mips-float-guides-compact4-v1";
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
 /// payloads have independent owners; neither is charged to this phase.

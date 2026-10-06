@@ -106,6 +106,198 @@ fn until(job: &mut RenderJob, admission: &GpuWorkClient, done: impl Fn(&RenderJo
 }
 
 #[test]
+fn rough_white_furnace_uploads_real_nonzero_energy_table_offsets() {
+    use cell_3d::asset::{DecodedTextureMip, FilterMode, Sampler, TextureTransform, WrapMode};
+    let domain = domain();
+    let scheduler = domain.shared(GpuWorkScheduler::default);
+    let admission = scheduler.register(GpuWorkPriority::Interactive);
+    let mut previous: Option<Arc<render::pathtrace::tracer::TraceImage>> = None;
+    for textured in [false, true] {
+        let mut input = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "white furnace".into(),
+                geometry: DecodedPrimitive {
+                    positions: vec![[-4., -4., 0.], [4., -4., 0.], [4., 4., 0.], [-4., 4., 0.]],
+                    indices: vec![0, 1, 2, 0, 2, 3],
+                    normals: None,
+                    tangents: None,
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                    texcoords: vec![vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]]],
+                },
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 1.,
+                ..Default::default()
+            }],
+            environment: TraceEnvironment {
+                width: 3,
+                height: 2,
+                pixels: vec![[1.; 3]; 6],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if textured {
+            input.textures.push(TraceTexture {
+                mips: vec![DecodedTextureMip {
+                    width: 2,
+                    height: 2,
+                    rgba8: vec![255; 16],
+                }],
+            });
+            input.materials[0].maps[0] = Some(TraceTextureBinding {
+                texture: 0,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Nearest,
+                    mag: FilterMode::Nearest,
+                    mip: None,
+                },
+            });
+        }
+        // LUT follows six HDR pixels, plus the admitted texture chain if present.
+        let forecast = prepare::estimate_preparation(&input).unwrap();
+        assert!(forecast.texels >= prepare::BSDF_ENERGY_TEXELS + 6 + if textured { 4 } else { 0 });
+        let prepared = Arc::new(prepare::prepare(&input).unwrap());
+        let camera = TraceCamera {
+            position: [0., 0., 2.],
+            target: [0.; 3],
+            up: [0., 1., 0.],
+            ..Default::default()
+        };
+        let mut job = RenderJob::new(domain.clone(), prepared, camera, 16, 16, 512).unwrap();
+        job.settings.max_bounces = 2;
+        job.settings.roulette_start = 3;
+        until(&mut job, &admission, RenderJob::is_complete);
+        let image = job.image.as_ref().unwrap();
+        assert_eq!(image.invalid_samples, 0);
+        let mean =
+            image.pixels.iter().map(|p| p[0] as f64).sum::<f64>() / image.pixels.len() as f64;
+        assert!(
+            (mean - 1.).abs() < 0.01,
+            "real uploaded white furnace {textured}: {mean}"
+        );
+        if let Some(previous) = &previous {
+            for (a, b) in previous.pixels.iter().zip(&image.pixels) {
+                assert!(
+                    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5),
+                    "texture changes only the layout offset: {a:?} {b:?}"
+                );
+            }
+        }
+        previous = Some(image.clone());
+    }
+}
+
+#[test]
+fn exact_mirror_keeps_delta_mis_for_environment_rectangle_and_emitter() {
+    let domain = domain();
+    let scheduler = domain.shared(GpuWorkScheduler::default);
+    let admission = scheduler.register(GpuWorkPriority::Interactive);
+    for source in 0..3 {
+        let geometry = DecodedPrimitive {
+            positions: vec![[-4., -4., 0.], [4., -4., 0.], [4., 4., 0.], [-4., 4., 0.]],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            normals: None,
+            tangents: None,
+            texcoords: vec![],
+            colors: None,
+            joints: None,
+            weights: None,
+        };
+        let mut input = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "mirror".into(),
+                geometry: geometry.clone(),
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            materials: vec![TraceMaterial {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.,
+                ..Default::default()
+            }],
+            environment: TraceEnvironment {
+                pixels: vec![if source == 0 { [1.; 3] } else { [0.; 3] }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let expected = if source == 0 { [1.; 3] } else { [2., 1., 0.5] };
+        if source == 1 {
+            input.lights.push(TraceLight::Rectangle {
+                corner: [-4., 4., 3.],
+                u: [8., 0., 0.],
+                v: [0., -8., 0.],
+                radiance: expected,
+            });
+        }
+        if source == 2 {
+            let mut emitter = geometry;
+            emitter.indices = vec![0, 2, 1, 0, 3, 2];
+            input.meshes.push(TraceMesh {
+                name: "emitter".into(),
+                geometry: emitter,
+            });
+            let mut world = IDENTITY;
+            world[3][2] = 3.;
+            input.instances.push(TraceInstance {
+                mesh: 1,
+                material: 1,
+                world,
+            });
+            input.materials.push(TraceMaterial {
+                base_color: [0., 0., 0., 1.],
+                emissive: expected,
+                ..Default::default()
+            });
+        }
+        let prepared = Arc::new(prepare::prepare(&input).unwrap());
+        let camera = TraceCamera {
+            position: [0., 0., 2.],
+            target: [0.; 3],
+            up: [0., 1., 0.],
+            ..Default::default()
+        };
+        let mut job = RenderJob::new(domain.clone(), prepared, camera, 16, 16, 4).unwrap();
+        job.settings.max_bounces = 2;
+        job.settings.roulette_start = 3;
+        until(&mut job, &admission, RenderJob::is_complete);
+        let image = job.image.as_ref().unwrap();
+        assert_eq!(image.invalid_samples, 0);
+        for pixel in &image.pixels {
+            for channel in 0..3 {
+                assert!(
+                    (pixel[channel] - expected[channel]).abs() < 1e-5,
+                    "mirror source {source}: {pixel:?}"
+                );
+            }
+            assert_eq!(pixel[3], 1.);
+        }
+    }
+}
+
+#[test]
 fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
     use cell_3d::asset::{DecodedTextureMip, FilterMode, Sampler, TextureTransform, WrapMode};
     let domain = domain();

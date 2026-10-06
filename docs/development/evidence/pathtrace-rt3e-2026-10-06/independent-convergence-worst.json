@@ -1,0 +1,67 @@
+{
+  "method": "f64 independent GGX projected-NDF CDF; 1024-point Gauss-Legendre polar, 4096 uniform azimuth; uncorrelated Smith G1*G1. No production VNDF proposal or GPU implementation. Exact lossless white reference=1. LUT one-sided grazing node1e-6.",
+  "cases": [
+    {
+      "roughness": 0.078125,
+      "cosine": 0.0002,
+      "actual_single_unit_and_schlick": [
+        0.9326149596804397,
+        0.8232974761977628
+      ],
+      "lut": [
+        0.9331140741376559,
+        0.8232799355768834,
+        0.9997844019347696,
+        0.04765082256386193
+      ],
+      "unit_lut_error": -0.0004991144572161765,
+      "schlick_lut_error": 1.7540620879441526e-05,
+      "before_white_conductor": 0.9326149596804397,
+      "before_white_dielectric": 1.7606561119250261,
+      "after_white_conductor": 0.9995008855427837,
+      "after_white_dielectric": 0.9999968744177555
+    }
+  ],
+  "max_abs_unit_error": 0.0004991144572161765,
+  "max_abs_schlick_error": 1.7540620879441526e-05,
+  "worst_unit_case": {
+    "roughness": 0.078125,
+    "cosine": 0.0002,
+    "actual_single_unit_and_schlick": [
+      0.9326149596804397,
+      0.8232974761977628
+    ],
+    "lut": [
+      0.9331140741376559,
+      0.8232799355768834,
+      0.9997844019347696,
+      0.04765082256386193
+    ],
+    "unit_lut_error": -0.0004991144572161765,
+    "schlick_lut_error": 1.7540620879441526e-05,
+    "before_white_conductor": 0.9326149596804397,
+    "before_white_dielectric": 1.7606561119250261,
+    "after_white_conductor": 0.9995008855427837,
+    "after_white_dielectric": 0.9999968744177555
+  },
+  "worst_before_dielectric": {
+    "roughness": 0.078125,
+    "cosine": 0.0002,
+    "actual_single_unit_and_schlick": [
+      0.9326149596804397,
+      0.8232974761977628
+    ],
+    "lut": [
+      0.9331140741376559,
+      0.8232799355768834,
+      0.9997844019347696,
+      0.04765082256386193
+    ],
+    "unit_lut_error": -0.0004991144572161765,
+    "schlick_lut_error": 1.7540620879441526e-05,
+    "before_white_conductor": 0.9326149596804397,
+    "before_white_dielectric": 1.7606561119250261,
+    "after_white_conductor": 0.9995008855427837,
+    "after_white_dielectric": 0.9999968744177555
+  }
+}

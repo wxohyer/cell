@@ -91,7 +91,7 @@ Existing 重组复用同一 canonical Arc，来源 GLB 与舞台／环境仍分�
 Host已分别登记规范输出、原始TraceScene深副本、来源元数据与冻结输入的实际所有者。
 
 - 静态三角形、共享网格BLAS/实例TLAS、近先遍历和阴影any-hit。
-- Lambert + GGX VNDF、Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、完整mip与primary最近／双线性／trilinear过滤；secondary仍LOD0。
+- GGX VNDF、互易多散射补偿和能量耦合漫反射；光滑镜面使用独立delta。Metallic-Roughness、四类PBR贴图、UV0–3/变换/wrap、完整mip与primary最近／双线性／trilinear过滤；secondary仍LOD0。
 - Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。
 - 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
 - 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。

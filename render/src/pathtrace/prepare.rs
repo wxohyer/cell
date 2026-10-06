@@ -4,7 +4,9 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
-pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-input-v1";
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-compact4-mips-energy-input-v1";
+/// Fixed rendering coefficients included in the texel binding and its budget.
+pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
 mod memory;
 mod textures;
 pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
@@ -89,6 +91,7 @@ pub struct PreparedScene {
     pub(super) record_offsets: [u32; 4],
     /// All texture pixels decoded to linear per binding usage. Environment stored at env_offset;
     /// its alpha holds normalized inclusive CDF with solid-angle luminance weights.
+    /// Fixed BSDF coefficients follow the environment and count toward the same budget.
     pub(super) texels: Vec<[f32; 4]>,
     pub(super) tlas_root: u32,
     pub(super) env_offset: u32,
@@ -655,6 +658,9 @@ pub fn prepare_with_cancel(
         light.meta[3] = (if i + 1 == count { 1.0f32 } else { cdf as f32 }).to_bits();
     }
     pack_environment(&scene.environment, &mut out, &check)?;
+    check()?;
+    out.texels
+        .extend_from_slice(&super::bsdf_energy_data::ENERGY_TABLE);
     let records_bytes = out.nodes.len() * std::mem::size_of::<GpuBvhNode>()
         + out.instances.len() * std::mem::size_of::<GpuInstance>()
         + out.materials.len() * std::mem::size_of::<GpuMaterial>()

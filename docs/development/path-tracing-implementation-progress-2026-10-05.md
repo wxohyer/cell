@@ -527,3 +527,17 @@ Color在linear RGB空间面积box再编码sRGB，normal／data／alpha线性box�
 硬件用例通过，Native／wasm编译分别记录。四档带源相机fixture的PNG／raw/guides／配方逐字节重放；
 真实Rover512出图，1K／2K／原图明确超预算拒绝。GUI锁屏未验收，Mask coverage／normal方差、
 secondary footprint与其它RT3／RT4–RT9继续，不能宣称全部计划完成。
+
+## RT3e 第二十二段：BSDF 能量合同与实际 DropMesh 对照
+
+基线`3ae90913`。普通f、连续PDF与离散mirror事件分开；single GGX/VNDF、互易MS补偿和
+coupled diffuse使用同一出射状态／能量PMF。两类连续光源及环境命中保留MIS，delta后权重1；
+receiver保持直接白Lambert。129²系数追加在HDR后，266,256字节进入原有预算与摘要，不提高上限。
+有色多散射、查表与分瓣反弹上限属于明确近似／截断边界。
+
+[RT3e证据](evidence/pathtrace-rt3e-2026-10-06/README.md)记录生产WGSL194组白炉与互易／proposal
+对照、真实非零offset上传、镜面三类命中、独立NDF quadrature及其收敛限制。
+通过用户Chrome实际导出DropMesh与Cell共用GLB／相机／发光几何的512²260SPP原始和降噪图。
+覆盖面积接近，存在约半像素偏移及明显亮度差；显示变换和降噪模式仍不同，不能用PNG解释成
+BSDF能量偏差、画质评分或性能倍率。电动车保持clearcoat／transmission，实际预算拒绝未出图。
+RT3其它子项和RT4–RT9继续，不能把外部DropMesh运行等同Cell Web或正式Scene验收。

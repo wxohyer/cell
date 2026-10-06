@@ -13,6 +13,7 @@ pub struct PreparationEstimate {
     pub materials: usize,
     pub lights: usize,
     pub texture_variants: usize,
+    /// Texture chains, HDR and fixed BSDF coefficient records, all 16 bytes each.
     pub texels: usize,
     pub environment_texels: usize,
     pub triangle_bytes: usize,
@@ -183,7 +184,7 @@ pub fn estimate_preparation_with_cancel(
     }
     let env = &scene.environment;
     let environment_texels = mul(env.width as usize, env.height as usize)?;
-    texels = add(texels, environment_texels)?;
+    texels = add(add(texels, environment_texels)?, BSDF_ENERGY_TEXELS)?;
     if environment_texels == 0 || env.pixels.len() != environment_texels || texels > MAX_TEXELS {
         return Err("invalid environment dimensions/intensity or budget".into());
     }

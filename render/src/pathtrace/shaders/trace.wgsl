@@ -349,35 +349,6 @@ fn basis(n:vec3<f32>)->mat3x3<f32> {
     var helper=vec3<f32>(0.0,0.0,1.0); if abs(n.z)>0.999 {helper=vec3<f32>(0.0,1.0,0.0);}
     let x=safe_normalize(cross(helper,n)); return mat3x3<f32>(x,cross(n,x),n);
 }
-fn fresnel(f0:vec3<f32>,cosine:f32)->vec3<f32> {return f0+(vec3<f32>(1.0)-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);}
-fn ggx_d(noh:f32,alpha:f32)->f32 {let a2=alpha*alpha;let d=noh*noh*(a2-1.0)+1.0;return a2/(PI*d*d);}
-fn smith_g1(nov:f32,alpha:f32)->f32 {return 2.0*nov/(nov+sqrt(alpha*alpha+(1.0-alpha*alpha)*nov*nov));}
-fn specular_probability(s:Surface,allow_diffuse:bool,allow_glossy:bool)->f32 {
-    if !allow_glossy {return 0.0;} if !allow_diffuse || s.metallic>=0.9999 {return 1.0;}
-    return clamp(luminance(mix(vec3<f32>(0.04),s.base,s.metallic)),0.1,0.9);
-}
-fn evaluate_bsdf(s:Surface,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
-    let nov=dot(s.normal,wo);let nol=dot(s.normal,wi);
-    if nov<=0.0 || nol<=0.0 || dot(s.geometric,wi)<=0.0 || (!allow_diffuse && !allow_glossy) {return Bsdf(vec3<f32>(0.0),0.0);}
-    let h=safe_normalize(wo+wi);let noh=max(dot(s.normal,h),0.0);let voh=max(dot(wo,h),0.0);
-    let alpha=max(s.roughness*s.roughness,0.001);
-    let f=fresnel(mix(vec3<f32>(0.04),s.base,s.metallic),voh);
-    var value=vec3<f32>(0.0);var diffuse_pdf=0.0;var specular_pdf=0.0;
-    if allow_diffuse {value+=(vec3<f32>(1.0)-f)*s.base*(1.0-s.metallic)/PI;diffuse_pdf=nol/PI;}
-    if allow_glossy {let d=ggx_d(noh,alpha);let gv=smith_g1(nov,alpha);value+=f*d*gv*smith_g1(nol,alpha)/max(4.0*nov*nol,1e-20);specular_pdf=d*gv/(4.0*nov);}
-    let weight=specular_probability(s,allow_diffuse,allow_glossy);
-    return Bsdf(value,mix(diffuse_pdf,specular_pdf,weight));
-}
-// Heitz GGX VNDF: the sampled PDF is the same visible-normal density used above.
-fn sample_visible_ggx(wo:vec3<f32>,alpha:f32,u:vec2<f32>)->vec3<f32> {
-    let v=safe_normalize(vec3<f32>(alpha*wo.xy,wo.z));
-    let length_squared=v.x*v.x+v.y*v.y;var t1=vec3<f32>(1.0,0.0,0.0);
-    if length_squared>1e-20 {t1=vec3<f32>(-v.y,v.x,0.0)*inverseSqrt(length_squared);}
-    let t2=cross(v,t1);let r=sqrt(u.x);let phi=2.0*PI*u.y;let a=r*cos(phi);var b=r*sin(phi);
-    let weight=0.5*(1.0+v.z);b=(1.0-weight)*sqrt(max(0.0,1.0-a*a))+weight*b;
-    let nh=a*t1+b*t2+sqrt(max(0.0,1.0-a*a-b*b))*v;
-    return safe_normalize(vec3<f32>(alpha*nh.xy,max(0.0,nh.z)));
-}
 fn world_to_environment(d:vec3<f32>)->vec3<f32>{return vec3<f32>(p.environment.x*d.x-p.environment.y*d.z,d.y,p.environment.y*d.x+p.environment.x*d.z);}
 fn environment_to_world(d:vec3<f32>)->vec3<f32>{return vec3<f32>(p.environment.x*d.x+p.environment.y*d.z,d.y,-p.environment.y*d.x+p.environment.x*d.z);}
 fn environment_index(direction:vec3<f32>)->u32 {
@@ -496,7 +467,7 @@ fn primary_maximum(direction:vec3<f32>)->f32 {
     return min(FAR,(p.up.w-p.right.w)/max(dot(direction,p.forward.xyz),1e-20));
 }
 fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
-    var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;
+    var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;var previous_delta=false;
     var diffuse_depth=0u;var glossy_depth=0u;
     var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
     for(var depth=0u;depth<p.settings.y;depth++) {
@@ -505,14 +476,14 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
         if hit.kind==0u {
             // Display background only affects camera visibility; all secondary rays retain HDR lighting.
             if depth==0u && p.state.w!=0u {return PathSample(vec4<f32>(0.0),albedo,normal);}
-            var weight=1.0;if depth>0u {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
+            var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
             var visible_direction=ray.direction;
             if depth==0u {visible_direction=grounded_background_direction(ray.origin,ray.direction,p.grounded_dome,p.grounded_center);}
             radiance+=throughput*environment_radiance(visible_direction)*weight;break;
         }
         if hit.kind==2u {
             let light=load_light(hit.light);if dot(cross(light.p1.xyz,light.p2.xyz),-ray.direction)>0.0 {
-                var weight=1.0;if depth>0u {weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}
+                var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}
                 radiance+=throughput*light.emission.xyz*weight;
             }break;
         }
@@ -522,12 +493,13 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
             albedo=vec4<f32>(clamp(s.base,vec3<f32>(0.0),vec3<f32>(1.0)),1.0);
             normal=vec4<f32>(s.normal,0.0);
         }
-        if any(s.emission>vec3<f32>(0.0)) {var emission_weight=1.0;if depth>0u {emission_weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}radiance+=throughput*s.emission*emission_weight;}
+        if any(s.emission>vec3<f32>(0.0)) {var emission_weight=1.0;if depth>0u && !previous_delta {emission_weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}radiance+=throughput*s.emission*emission_weight;}
         let allow_diffuse=diffuse_depth<p.settings.z;let allow_glossy=glossy_depth<p.settings.w;
         if !allow_diffuse && !allow_glossy {break;}
+        let bsdf_state=prepare_bsdf(s,wo,allow_diffuse,allow_glossy);
         let direct=sample_light(s.position,rng);
         if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
-            let b=evaluate_bsdf(s,wo,direct.direction,allow_diffuse,allow_glossy);
+            let b=evaluate_prepared_bsdf(s,bsdf_state,wo,direct.direction,allow_diffuse,allow_glossy);
             if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
                 let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
                 let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,hash(*rng^hash(depth)^0xa511e9b3u));
@@ -536,14 +508,11 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->PathSample {
             }
         }
         if depth+1u>=p.settings.y {break;}
-        let frame=basis(s.normal);let local_wo=transpose(frame)*wo;
-        let glossy=random(rng)<specular_probability(s,allow_diffuse,allow_glossy);var wi:vec3<f32>;
-        let u=vec2<f32>(random(rng),random(rng));
-        if glossy {let h=frame*sample_visible_ggx(local_wo,max(s.roughness*s.roughness,0.001),u);wi=reflect(-wo,h);glossy_depth++;}
-        else {let r=sqrt(u.x);let phi=2.0*PI*u.y;wi=frame*vec3<f32>(r*cos(phi),r*sin(phi),sqrt(max(0.0,1.0-u.x)));diffuse_depth++;}
-        let b=evaluate_bsdf(s,wo,wi,allow_diffuse,allow_glossy);
+        let lobe=random(rng);let u=vec2<f32>(random(rng),random(rng));
+        let b=sample_prepared_bsdf(s,bsdf_state,wo,allow_diffuse,allow_glossy,lobe,u);let wi=b.direction;
         if b.pdf<=0.0 {break;}
-        throughput*=b.value*(max(dot(s.normal,wi),0.0)/b.pdf);previous_pdf=b.pdf;
+        if b.glossy {glossy_depth++;} else {diffuse_depth++;}
+        throughput*=b.weight;previous_pdf=b.pdf;previous_delta=b.delta;
         if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return PathSample(vec4<f32>(-1.0),albedo,normal);}
         if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if random(rng)>=probability {break;}throughput/=probability;}
         let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);

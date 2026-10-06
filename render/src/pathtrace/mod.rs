@@ -1,4 +1,5 @@
 //! Optional portable software path tracing. Hosts own source reads, submission and polling.
+mod bsdf_energy_data;
 mod camera;
 pub use camera::{CameraClipAdjustment, CameraSnapshot};
 #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
@@ -10,7 +11,8 @@ pub mod tracer;
 
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),
-    include_str!("shaders/trace.wgsl")
+    include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/bsdf.wgsl")
 );
 
 /// Production shader text, also used by backend validation.

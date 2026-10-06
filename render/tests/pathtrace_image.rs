@@ -4,6 +4,7 @@ use std::{cell::Cell, mem::size_of};
 
 fn image() -> TraceImage {
     TraceImage {
+        shadow_catcher: None,
         width: 2,
         height: 1,
         epoch: 7,
@@ -67,4 +68,62 @@ fn tone_map_admission_rejection_and_guard_lifetime() {
     assert!(!dropped.get());
     drop(output);
     assert!(dropped.get());
+}
+
+#[test]
+fn receiver_composition_keeps_foreground_tone_map_separate_and_checks_statistics() {
+    use render::pathtrace::tracer::validate_catcher_mean;
+    let mut image = image();
+    image.albedo = None;
+    image.normals = None;
+    image.shadow_catcher = Some(vec![[2., 1., 0.5]; 2]);
+    let rgba = image.tone_mapped_rgba8(0.);
+    assert_eq!(rgba[3], 191, "object .5 + shadow .25 = alpha .75");
+    let ordinary = {
+        let mut ordinary = image.clone();
+        ordinary.shadow_catcher = None;
+        ordinary.tone_mapped_rgba8(0.)
+    };
+    assert!(
+        rgba[0] < ordinary[0],
+        "straight RGB represents black shadow alpha"
+    );
+    let stats = image.shadow_catcher.as_ref().unwrap().clone();
+    image.shadow_catcher = Some(vec![[0., 0., 0.5]; 2]);
+    assert_eq!(
+        image.tone_mapped_rgba8(0.),
+        ordinary,
+        "no light cannot produce dark shadow"
+    );
+    image.shadow_catcher = Some(stats);
+    assert_eq!(
+        image.cloned_layout_bytes().unwrap(),
+        size_of::<TraceImage>() + 2 * 32
+    );
+    assert_eq!(
+        TraceImage::readback_layout_bytes_with_catcher(2, 1, 0, true).unwrap(),
+        size_of::<TraceImage>() + 112
+    );
+    for bad in [
+        [f32::NAN, 0., 0.],
+        [1., 2., 0.],
+        [1., 0., 0.51],
+        [-1., 0., 0.],
+    ] {
+        assert!(validate_catcher_mean(bad, 0.5).is_err());
+    }
+    image.shadow_catcher = Some(vec![[1., 2., 0.5]; 2]);
+    let requested = Cell::new(false);
+    assert!(
+        image
+            .tone_mapped_rgba8_admitted(0., |_| {
+                requested.set(true);
+                Ok(())
+            })
+            .is_err()
+    );
+    assert!(
+        !requested.get(),
+        "invalid stats rejected before output allocation"
+    );
 }

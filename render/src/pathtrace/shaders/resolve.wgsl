@@ -1,4 +1,4 @@
-struct Pixel { sum: vec4<f32>, count: vec4<u32> }
+struct Pixel { sum: vec4<f32>, count: vec4<u32>, catcher: vec4<f32> }
 struct Parameters { image: vec4<u32>, display: vec4<f32>, output: vec4<u32> }
 @group(0) @binding(0) var<uniform> params: Parameters;
 @group(0) @binding(1) var<storage, read> pixels: array<Pixel>;
@@ -8,6 +8,12 @@ fn presentation_pixel(coordinate: vec2<i32>) -> vec4<f32> {
     let pixel = pixels[xy.y * params.image.x + xy.x];
     if pixel.count.x == 0u || pixel.count.y != params.image.z { return vec4<f32>(0.0); }
     return pixel.sum / f32(pixel.count.x);
+}
+fn receiver_pixel(coordinate:vec2<i32>)->vec3<f32> {
+    let xy=vec2<u32>(clamp(coordinate,vec2<i32>(0),vec2<i32>(params.image.xy)-vec2<i32>(1)));
+    let pixel=pixels[xy.y*params.image.x+xy.x];
+    if pixel.count.x==0u || pixel.count.y!=params.image.z {return vec3<f32>(0.0);}
+    return pixel.catcher.xyz/f32(pixel.count.x);
 }
 @vertex fn vs_main(@builtin(vertex_index) vertex: u32) -> VertexOutput {
     var uv = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u));
@@ -37,6 +43,12 @@ fn presentation_pixel(coordinate: vec2<i32>) -> vec4<f32> {
         mix(presentation_pixel(low + vec2<i32>(0, 1)), presentation_pixel(low + vec2<i32>(1, 1)), weight.x),
         weight.y,
     );
+    // Interpolate the sufficient statistics before division at resized edges.
+    let receiver = mix(
+        mix(receiver_pixel(low), receiver_pixel(low + vec2<i32>(1,0)), weight.x),
+        mix(receiver_pixel(low + vec2<i32>(0,1)), receiver_pixel(low + vec2<i32>(1,1)), weight.x), weight.y);
+    var shadow=0.0;
+    if receiver.x>0.0 {shadow=receiver.z*clamp(receiver.y/receiver.x,0.0,1.0);}
     let composite = params.display.y == 0.0 && params.display.z > 0.0;
     var coverage = 1.0;
     if composite { coverage = clamp(mean.w, 0.0, 1.0); }
@@ -48,12 +60,12 @@ fn presentation_pixel(coordinate: vec2<i32>) -> vec4<f32> {
         var background = vec3<f32>(0.0);
         if params.display.z == 1.0 { background = vec3<f32>(1.0); }
         else if params.display.z == 2.0 { background = vec3<f32>(0.18); }
-        color = coverage * color + (1.0 - coverage) * background;
+        color = coverage * color + max(0.0,1.0 - coverage - shadow) * background;
     }
     if params.display.y > 0.0 { color = clamp(mean.xyz, vec3<f32>(0.0), vec3<f32>(1.0)); }
     // ExternalImage consumes display-transformed LINEAR PREMULTIPLIED RGB. Transparent
     // mode's black-background composite above is precisely foreground * coverage.
     // sRGB output attachment encodes RGB once; alpha remains linear.
-    let alpha = select(1.0, coverage, composite && params.display.z == 4.0);
+    let alpha = select(1.0, min(1.0,coverage+shadow), composite && params.display.z == 4.0);
     return vec4<f32>(color, alpha);
 }

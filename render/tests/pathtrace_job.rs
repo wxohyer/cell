@@ -342,7 +342,7 @@ fn denoised_chunk_rejection_keeps_pending_owner_and_can_retry() {
     let mut budget = FrameResourceBudget::default();
     let result =
         job.encode_next_with_image_admission(&mut encoder, &mut pins, &mut budget, |bytes| {
-            assert_eq!(bytes, 32 * 1024 + std::mem::size_of::<Vec<u8>>());
+            assert_eq!(bytes, 48 * 1024 + std::mem::size_of::<Vec<u8>>());
             Err::<(), _>("upload rejected".into())
         });
     assert!(matches!(result, Err(ref error) if error == "upload rejected"));
@@ -490,6 +490,337 @@ fn grounded_background_changes_only_primary_misses_and_retains_published_setting
             job.tracer.presented_view().unwrap().settings,
             visible_grounded
         );
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn independent_receiver_preserves_beauty_and_guides_with_blend_and_both_projections() {
+    use cell_3d::render_recipe::ShadowCatcher;
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    for (alpha, mask) in [(1., false), (0.5, false), (0.5, true)] {
+        let mut input = scene_input();
+        input.environment.intensity = 0.;
+        input.materials[0].base_color[3] = alpha;
+        input.materials[0].alpha_blend = alpha != 1. && !mask;
+        input.materials[0].alpha_cutoff = mask.then_some(0.6);
+        input.lights = vec![TraceLight::Directional {
+            direction: [0., -1., 1.],
+            radiance: [2.; 3],
+        }];
+        let scene = Arc::new(prepare::prepare(&input).unwrap());
+        for projection in [
+            TraceProjection::Perspective,
+            TraceProjection::Orthographic { half_height: 2. },
+        ] {
+            let camera = TraceCamera {
+                position: [0., 2., 5.],
+                target: [0.; 3],
+                projection,
+                ..Default::default()
+            };
+            let mut job =
+                RenderJob::new(domain.clone(), scene.clone(), camera, 32, 32, 16).unwrap();
+            let ordinary_settings = pathtrace::tracer::TraceSettings {
+                seed: 47,
+                background_mode: 4,
+                ..Default::default()
+            };
+            job.set_view(camera, ordinary_settings, (32, 32));
+            until(&mut job, &admission, RenderJob::is_complete);
+            let ordinary = job.image.as_ref().unwrap().clone();
+            let settings = pathtrace::tracer::TraceSettings {
+                shadow_catcher: Some(ShadowCatcher {
+                    ground_height: -1.5,
+                }),
+                ..ordinary_settings
+            };
+            job.set_view(camera, settings, (32, 32));
+            until(&mut job, &admission, RenderJob::is_complete);
+            let image = job.image.as_ref().unwrap().clone();
+            assert_eq!(image.invalid_samples, 0);
+            assert_eq!(
+                image.pixels, ordinary.pixels,
+                "receiver cannot change beauty RNG"
+            );
+            assert_eq!(image.albedo, ordinary.albedo);
+            assert_eq!(image.normals, ordinary.normals);
+            assert_eq!(image.samples, ordinary.samples);
+            let mut blocked = 0.;
+            let mut open = 0.;
+            for (c, p) in image
+                .shadow_catcher
+                .as_ref()
+                .unwrap()
+                .iter()
+                .zip(&image.pixels)
+            {
+                pathtrace::tracer::validate_catcher_mean(*c, p[3]).unwrap();
+                blocked += c[1];
+                open += c[0] - c[1];
+            }
+            if mask {
+                assert_eq!(blocked, 0., "fully rejected Mask cannot cast a shadow");
+                assert!(open > 1.);
+                assert_eq!(image.tone_mapped_rgba8(0.), ordinary.tone_mapped_rgba8(0.));
+            } else {
+                assert!(
+                    blocked > 1. && open > 1.,
+                    "receiver must see blocked and open direct light: {blocked}/{open}"
+                );
+                assert_ne!(image.tone_mapped_rgba8(0.), ordinary.tone_mapped_rgba8(0.));
+            }
+            // Denoised presentation retains sufficient statistics through bounded chunks.
+            let mut derived = (*image).clone();
+            for p in &mut derived.pixels {
+                p[0] *= 0.8;
+            }
+            let derived = Arc::new(derived);
+            job.tracer.queue_denoised_image(derived.clone()).unwrap();
+            until(&mut job, &admission, |job| {
+                !job.tracer.has_pending_denoise()
+            });
+            assert_eq!(
+                job.tracer.presented_view().unwrap().settings.shadow_catcher,
+                settings.shadow_catcher
+            );
+            assert_eq!(derived.shadow_catcher, image.shadow_catcher);
+        }
+    }
+    // Black illumination still has receiver coverage, without fictitious alpha.
+    let mut input = scene_input();
+    input.environment.intensity = 0.;
+    let scene = Arc::new(prepare::prepare(&input).unwrap());
+    let camera = TraceCamera {
+        position: [0., 2., 5.],
+        target: [0.; 3],
+        ..Default::default()
+    };
+    let mut job = RenderJob::new(domain.clone(), scene, camera, 32, 32, 4).unwrap();
+    let settings = pathtrace::tracer::TraceSettings {
+        background_mode: 4,
+        shadow_catcher: Some(ShadowCatcher {
+            ground_height: -1.5,
+        }),
+        ..Default::default()
+    };
+    job.set_view(camera, settings, (32, 32));
+    until(&mut job, &admission, RenderJob::is_complete);
+    let image = job.image.as_ref().unwrap();
+    let stats = image.shadow_catcher.as_ref().unwrap();
+    assert!(stats.iter().any(|c| c[2] > 0.));
+    assert!(stats.iter().all(|c| c[0] == 0. && c[1] == 0.));
+    let mut ordinary = (**image).clone();
+    ordinary.shadow_catcher = None;
+    assert_eq!(image.tone_mapped_rgba8(0.), ordinary.tone_mapped_rgba8(0.));
+    // The original triangle faces away from this light, so beauty is valid black.
+    // Receiver irradiance exceeds the declared sample bound and must be reported.
+    let mut input = scene_input();
+    input.environment.intensity = 0.;
+    input.lights = vec![TraceLight::Directional {
+        direction: [0., -1., 1.],
+        radiance: [1e30; 3],
+    }];
+    let scene = Arc::new(prepare::prepare(&input).unwrap());
+    let mut job = RenderJob::new(domain.clone(), scene, camera, 32, 32, 1).unwrap();
+    let ordinary_settings = pathtrace::tracer::TraceSettings {
+        background_mode: 4,
+        ..Default::default()
+    };
+    job.set_view(camera, ordinary_settings, (32, 32));
+    until(&mut job, &admission, RenderJob::is_complete);
+    assert_eq!(job.image.as_ref().unwrap().invalid_samples, 0);
+    job.set_view(
+        camera,
+        pathtrace::tracer::TraceSettings {
+            shadow_catcher: Some(ShadowCatcher {
+                ground_height: -1.5,
+            }),
+            ..ordinary_settings
+        },
+        (32, 32),
+    );
+    until(&mut job, &admission, RenderJob::is_complete);
+    assert!(
+        job.image.as_ref().unwrap().invalid_samples > 0,
+        "invalid receiver cannot be silently treated as dark light"
+    );
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+fn resolve_pixels(job: &mut RenderJob, edge: u32) -> Vec<[u8; 4]> {
+    let domain = job.domain.clone();
+    let texture = domain.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("receiver resolve acceptance"),
+        size: wgpu::Extent3d {
+            width: edge,
+            height: edge,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let row = (edge * 4).div_ceil(256) * 256;
+    let buffer = domain.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("receiver resolve readback"),
+        size: row as u64 * edge as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = domain.device().create_command_encoder(&Default::default());
+    let mut pins = domain.new_frame().unwrap();
+    let mut budget = FrameResourceBudget::default();
+    job.tracer
+        .encode_resolve(
+            &mut encoder,
+            &mut pins,
+            &mut budget,
+            &texture.create_view(&Default::default()),
+            wgpu::TextureFormat::Rgba8Unorm,
+            (edge, edge),
+            0.,
+        )
+        .unwrap();
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(edge),
+            },
+        },
+        wgpu::Extent3d {
+            width: edge,
+            height: edge,
+            depth_or_array_layers: 1,
+        },
+    );
+    domain.submit_tracked(encoder.finish(), pins).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            sender.send(result).unwrap();
+        });
+    domain
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(10)),
+        })
+        .unwrap();
+    receiver.recv().unwrap().unwrap();
+    let view = buffer.slice(..).get_mapped_range().unwrap();
+    let mut output = Vec::new();
+    for bytes in view.chunks_exact(row as usize) {
+        for pixel in bytes[..(edge * 4) as usize].chunks_exact(4) {
+            output.push(pixel.try_into().unwrap());
+        }
+    }
+    drop(view);
+    buffer.unmap();
+    output
+}
+
+#[test]
+fn receiver_resolve_matches_cpu_and_filters_statistics_before_ratio() {
+    use cell_3d::render_recipe::ShadowCatcher;
+    let domain = domain();
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let mut job = job(domain, 2);
+    let camera = job.camera;
+    for background_mode in [1, 4] {
+        let settings = pathtrace::tracer::TraceSettings {
+            background_mode,
+            shadow_catcher: Some(ShadowCatcher {
+                ground_height: -1.5,
+            }),
+            ..Default::default()
+        };
+        job.set_view(camera, settings, (32, 32));
+        until(&mut job, &admission, RenderJob::is_complete);
+        let mut image = (**job.image.as_ref().unwrap()).clone();
+        image.pixels.fill([0.2, 0.1, 0.05, 0.25]);
+        image.shadow_catcher = Some(vec![[2., 1., 0.75]; 1024]);
+        let cpu = image.tone_mapped_rgba8(0.);
+        job.tracer
+            .queue_denoised_image(Arc::new(image.clone()))
+            .unwrap();
+        until(&mut job, &admission, |job| {
+            !job.tracer.has_pending_denoise()
+        });
+        let gpu = resolve_pixels(&mut job, 32);
+        let decode = |v: u8| {
+            let v = v as f32 / 255.;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        for pixel in gpu {
+            for channel in 0..3 {
+                let expected = decode(cpu[channel]) * if background_mode == 4 { 0.625 } else { 1. };
+                assert!(
+                    (pixel[channel] as f32 / 255. - expected).abs() < 0.008,
+                    "CPU/GPU composition mismatch {pixel:?}/{expected}"
+                );
+            }
+            assert_eq!(pixel[3], cpu[3]);
+        }
+        if background_mode == 4 {
+            image.pixels.fill([0.; 4]);
+            for (index, c) in image
+                .shadow_catcher
+                .as_mut()
+                .unwrap()
+                .iter_mut()
+                .enumerate()
+            {
+                *c = if index % 32 < 16 {
+                    [1., 1., 1.]
+                } else {
+                    [9., 0., 1.]
+                };
+            }
+            job.tracer.queue_denoised_image(Arc::new(image)).unwrap();
+            until(&mut job, &admission, |job| {
+                !job.tracer.has_pending_denoise()
+            });
+            let gpu = resolve_pixels(&mut job, 64);
+            assert_eq!(
+                gpu[32 * 64 + 31][3],
+                64,
+                ".25 interpolation: U=3,D=.75 -> alpha=.25"
+            );
+            assert_eq!(
+                gpu[32 * 64 + 32][3],
+                9,
+                ".75 interpolation: U=7,D=.25 -> alpha=1/28"
+            );
+        }
     }
     assert!(pollster::block_on(scope.pop()).is_none());
 }

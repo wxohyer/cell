@@ -1,4 +1,5 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod catcher_controls;
 mod grounded_controls;
 mod raster_controls;
 mod recipe_controls;
@@ -90,6 +91,7 @@ pub struct RaytraceApp {
     viewport: WidgetId,
     raster_viewport: WidgetId,
     grounded_parameters: cell_3d::render_recipe::GroundedBackground,
+    catcher_parameters: cell_3d::render_recipe::ShadowCatcher,
     render_mode: raster_controls::RenderMode,
     raster_host: Option<crate::raster::RasterHost>,
     material_generation: u64,
@@ -349,6 +351,7 @@ impl RaytraceApp {
         }
         self.sync_recipe_controls();
         self.sync_grounded_controls();
+        self.sync_catcher_controls();
         self.pending_ui = true;
     }
     fn model_source(&self) -> Result<ModelSource, String> {
@@ -516,6 +519,18 @@ impl RaytraceApp {
                                 let delta = std::array::from_fn(|i| {
                                     old_origin[i] - loaded.prepared.origin()[i]
                                 });
+                                match self.catcher_parameters.rebase(delta[1]) {
+                                    Ok(catcher) => {
+                                        self.catcher_parameters = catcher;
+                                        if self.settings.shadow_catcher.is_some() {
+                                            self.settings.shadow_catcher = Some(catcher);
+                                        }
+                                    }
+                                    Err(error) => {
+                                        self.settings.shadow_catcher = None;
+                                        self.status(error);
+                                    }
+                                }
                                 match self.grounded_parameters.rebase(delta) {
                                     Ok(dome) => {
                                         self.grounded_parameters = dome;
@@ -600,6 +615,11 @@ impl RaytraceApp {
                         self.prepared = Some(loaded.prepared);
                         if !loaded.keep_camera {
                             self.grounded_parameters = self.fit_grounded_parameters();
+                            self.catcher_parameters.ground_height =
+                                self.grounded_parameters.ground_height;
+                            if self.settings.shadow_catcher.is_some() {
+                                self.settings.shadow_catcher = Some(self.catcher_parameters);
+                            }
                             if self.settings.grounded_background.is_some() {
                                 self.settings.grounded_background = Some(self.grounded_parameters);
                             }
@@ -929,6 +949,7 @@ impl RaytraceApp {
         self.selected_environment = "original".into();
         self.stage = StageOptions::default();
         self.settings.background_mode = 0;
+        self.settings.shadow_catcher = None;
         self.loaded_model.clear();
         self.populate_catalog();
         self.sync_view_controls();
@@ -1078,6 +1099,8 @@ impl RaytraceApp {
     }
     fn adjust(&mut self, action: &UiAction) {
         let control = [
+            "catcher-enabled",
+            "catcher-ground",
             "grounded-enabled",
             "grounded-height",
             "grounded-radius",
@@ -1204,6 +1227,10 @@ impl RaytraceApp {
                 Some("stage") => {
                     if let Some(stage) = StageKind::from_key(v) {
                         self.stage.stage = stage;
+                        if stage != StageKind::None {
+                            self.settings.shadow_catcher = None;
+                            self.sync_catcher_controls();
+                        }
                         self.stage.stage_recipe = match stage {
                             StageKind::Preset(p) => Some(StageRecipe::from_preset(p)),
                             _ => None,
@@ -1243,6 +1270,10 @@ impl RaytraceApp {
                         "transparent" => 4,
                         _ => 0,
                     };
+                    if self.settings.background_mode == 0 {
+                        self.settings.shadow_catcher = None;
+                        self.sync_catcher_controls();
+                    }
                     self.reset_job();
                 }
                 Some("samples") => {
@@ -1267,6 +1298,9 @@ impl RaytraceApp {
             return;
         }
         if let UiActionValue::Bool(enabled) = action.value {
+            if control.is_some_and(|name| self.change_catcher_bool(name, enabled)) {
+                return;
+            }
             if control.is_some_and(|name| self.change_grounded_bool(name, enabled)) {
                 return;
             }
@@ -1293,6 +1327,9 @@ impl RaytraceApp {
             return;
         };
         if !v.is_finite() {
+            return;
+        }
+        if control.is_some_and(|name| self.change_catcher_number(name, v)) {
             return;
         }
         if control.is_some_and(|name| self.change_grounded_number(name, v)) {
@@ -1443,6 +1480,7 @@ impl RaytraceApp {
             viewport,
             raster_viewport,
             grounded_parameters: Default::default(),
+            catcher_parameters: cell_3d::render_recipe::ShadowCatcher { ground_height: 0. },
             render_mode: raster_controls::RenderMode::Trace,
             raster_host: None,
             material_generation: 0,

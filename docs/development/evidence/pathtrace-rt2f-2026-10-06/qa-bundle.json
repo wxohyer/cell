@@ -1,0 +1,9 @@
+{
+  "path": "/private/tmp/Cell-Raytrace-RT2f-QA.app",
+  "binary_sha256": "31e2990b64d7fe01b62a2ebc196666720a04f1f0642ce90420f7537fa24ea43f",
+  "compiled": true,
+  "launched": false,
+  "gui_acceptance": "Not verified; desktop lock prevented previously authorized ComputerUse; no lock bypass attempted",
+  "default_bundle_script": "Ignored destination argument and wrote its task-generated arena/raytrace/target/Raytrace.app; unique RT2b/2c/2d/2e QA bundles preserved",
+  "source_build_log": "/private/tmp/cell-raytrace-rt2f-build-final.log"
+}

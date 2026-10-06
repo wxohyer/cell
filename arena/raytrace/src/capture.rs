@@ -30,6 +30,14 @@ pub fn capture_snapshot(directory: &Path, image: &TraceImage) -> std::io::Result
     {
         return Err(invalid("capture non-finite radiance"));
     }
+    if let Some(catcher) = &image.shadow_catcher {
+        if catcher.len() != count || image.background_mode == 0 || image.debug_mode != 0 {
+            return Err(invalid("capture shadow receiver layout or mode"));
+        }
+        for (c, p) in catcher.iter().zip(&image.pixels) {
+            render::pathtrace::tracer::validate_catcher_mean(*c, p[3]).map_err(invalid)?;
+        }
+    }
     // A snapshot is one generation. Refuse reuse so absent guides cannot inherit older files.
     if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
@@ -58,6 +66,15 @@ pub fn capture_snapshot(directory: &Path, image: &TraceImage) -> std::io::Result
             image.height,
             3,
             normals.iter().flatten().copied(),
+        )?;
+    }
+    if let Some(catcher) = &image.shadow_catcher {
+        write_npy(
+            &directory.join("shadow-catcher-udc.npy"),
+            image.width,
+            image.height,
+            3,
+            catcher.iter().flatten().copied(),
         )?;
     }
     Ok(())
@@ -96,6 +113,7 @@ mod tests {
 
     fn image() -> TraceImage {
         TraceImage {
+            shadow_catcher: None,
             width: 1,
             height: 1,
             epoch: 1,
@@ -136,6 +154,23 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn receiver_statistics_are_linear_named_data_and_invalid_stats_create_nothing() {
+        let path = directory();
+        let mut frame = image();
+        frame.pixels[0][3] = 0.25;
+        frame.shadow_catcher = Some(vec![[2., 1., 0.75]]);
+        capture_snapshot(&path, &frame).unwrap();
+        let bytes = std::fs::read(path.join("shadow-catcher-udc.npy")).unwrap();
+        let n = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
+        let header = std::str::from_utf8(&bytes[10..10 + n]).unwrap();
+        assert!(header.contains("'shape': (1, 1, 3)"));
+        assert_eq!(&bytes[10 + n..14 + n], &2f32.to_le_bytes());
+        std::fs::remove_dir_all(&path).unwrap();
+        frame.shadow_catcher.as_mut().unwrap()[0][1] = 3.;
+        assert!(capture_snapshot(&path, &frame).is_err());
+        assert!(!path.exists());
+    }
     #[test]
     fn reuse_is_rejected_so_absent_guides_cannot_mix_generations() {
         let directory = directory();

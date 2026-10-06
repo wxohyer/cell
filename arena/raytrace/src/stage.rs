@@ -109,6 +109,12 @@ pub struct StageOptions {
     pub stage_recipe: Option<StageRecipe>,
     pub studio_recipe: Option<StudioRecipe>,
 }
+impl StageOptions {
+    /// Recipe parts override the legacy kind; only an absent recipe is no stage.
+    pub fn is_no_stage(&self) -> bool {
+        self.stage == StageKind::None && self.stage_recipe.is_none()
+    }
+}
 
 /// This CPU operation belongs in the source worker, not the UI callback. Source materials,
 /// resources, environment and the default camera remain author-owned and unmodified.

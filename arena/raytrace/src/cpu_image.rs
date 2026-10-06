@@ -36,6 +36,7 @@ mod tests {
     use super::*;
     fn image() -> TraceImage {
         TraceImage {
+            shadow_catcher: None,
             width: 2,
             height: 1,
             epoch: 1,

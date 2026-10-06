@@ -14,6 +14,19 @@ impl RaytraceApp {
             "split" => RenderMode::Split,
             _ => return,
         };
+        if mode != RenderMode::Trace
+            && (self.settings.shadow_catcher.is_some()
+                || (mode == RenderMode::Split
+                    && self
+                        .job
+                        .as_ref()
+                        .and_then(|j| j.tracer.presented_view())
+                        .is_some_and(|v| v.settings.shadow_catcher.is_some())))
+        {
+            self.status("独立阴影接收层仅支持光追预览；关闭后可切换对照");
+            self.sync_render_mode();
+            return;
+        }
         if mode != RenderMode::Trace && self.raster_error.is_some() {
             self.render_mode = RenderMode::Trace;
             self.sync_render_mode();
@@ -227,6 +240,13 @@ impl RaytraceApp {
                 self.set_text("lab.render-state", "等待第一张完整光追图；保留旧比较画面");
                 return;
             };
+            if presented.settings.shadow_catcher.is_some() {
+                self.set_text(
+                    "lab.render-state",
+                    "已发布帧仍含阴影接收层；等待无接收层新帧后对照",
+                );
+                return;
+            }
             let Some((_, source)) = self
                 .comparison_source
                 .as_ref()

@@ -12,6 +12,7 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
     let backend = OidnBackend::load(library).unwrap();
     let mut worker = backend.worker().unwrap();
     let mut image = TraceImage {
+        shadow_catcher: Some(vec![[1., 0.5, 0.5]; 512]),
         width: 32,
         height: 16,
         epoch: 41,
@@ -31,6 +32,7 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
         assert_eq!(worker.retained_buffer_bytes().unwrap(), forecast);
         assert_eq!(result.epoch, 41);
         assert_eq!(result.samples, image.samples);
+        assert_eq!(result.shadow_catcher, image.shadow_catcher);
         assert!(
             result
                 .pixels
@@ -42,6 +44,7 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
     image.width = 16;
     image.pixels.truncate(256);
     image.samples.truncate(256);
+    image.shadow_catcher.as_mut().unwrap().truncate(256);
     image.albedo.as_mut().unwrap().truncate(256);
     image.normals.as_mut().unwrap().truncate(256);
     assert_eq!(worker.forecast_buffer_bytes(&image).unwrap(), retained);

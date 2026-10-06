@@ -1,6 +1,6 @@
 //! Complete, device-independent parameters for a frozen render request.
 //! Hosts own provenance/envelopes and map these fields to their renderer.
-use super::{GroundedBackground, StageRecipe, StudioRecipe};
+use super::{GroundedBackground, ShadowCatcher, StageRecipe, StudioRecipe};
 use serde::{Deserialize, Serialize};
 
 pub(super) fn required_optional<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -94,6 +94,8 @@ pub enum RecipeDenoise {
 #[serde(deny_unknown_fields)]
 pub struct RecipeTrace {
     #[serde(deserialize_with = "required_optional")]
+    pub shadow_catcher: Option<ShadowCatcher>,
+    #[serde(deserialize_with = "required_optional")]
     pub grounded_background: Option<GroundedBackground>,
     pub seed: u32,
     pub max_bounces: u32,
@@ -184,6 +186,15 @@ impl RenderRecipeParameters {
             return Err("degenerate recipe camera axes");
         }
         let t = &self.trace;
+        if let Some(catcher) = t.shadow_catcher {
+            catcher.validate()?;
+            if !matches!(self.stage, RecipeStage::None) {
+                return Err("independent shadow receiver requires no stage");
+            }
+            if t.background == RecipeBackground::Environment {
+                return Err("shadow receiver requires a solid or transparent background");
+            }
+        }
         if let Some(dome) = t.grounded_background {
             dome.validate()?;
         }
@@ -250,6 +261,7 @@ mod tests {
                 far: Some(100.),
             },
             trace: RecipeTrace {
+                shadow_catcher: None,
                 grounded_background: Some(GroundedBackground {
                     capture_height: 3.1,
                     radius: 21.35,
@@ -285,6 +297,29 @@ mod tests {
                 roughness: 0.7,
             }],
         }
+    }
+    #[test]
+    fn receiver_snapshot_is_explicit_and_rejects_unsupported_composites() {
+        let mut p = parameters();
+        p.stage = RecipeStage::None;
+        p.trace.shadow_catcher = Some(ShadowCatcher { ground_height: -2. });
+        p.validate().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<RenderRecipeParameters>(&serde_json::to_vec(&p).unwrap())
+                .unwrap(),
+            p
+        );
+        p.trace.background = RecipeBackground::Environment;
+        assert!(p.validate().is_err());
+        p.trace.background = RecipeBackground::Transparent;
+        p.stage = RecipeStage::Floor;
+        assert!(p.validate().is_err());
+        let mut json = serde_json::to_value(parameters()).unwrap();
+        json["trace"]
+            .as_object_mut()
+            .unwrap()
+            .remove("shadow_catcher");
+        assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
     }
     #[test]
     fn parameters_roundtrip_preserve_exact_frame_and_explicit_nullability() {

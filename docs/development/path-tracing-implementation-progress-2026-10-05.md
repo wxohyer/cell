@@ -11,7 +11,7 @@
 | 交互设计 | Computer Use 现场参考、Next.js 可交互设计与源码审阅完成 | 管理员浏览器策略拒绝访问本机原型地址；原型视觉、GLB/HDR 及键盘流程未验收 |
 | RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
-| RT2 工作台与配方 | RT2a 的 8 灯组／8 展示与 Native 页签已实现；RT2b 源场景／透视正交相机、EXR 与冻结候选恢复已实现 | catcher、接地背景、同镜头光栅分屏、完整作业快照与复杂室内仍在实施 |
+| RT2 工作台与配方 | RT2a–f 已实现资源／相机、EXR、8 灯组／8 展示、同镜头分屏、严格快照、接地背景与直接光透明接收层 | Native锁屏后的真实GUI验收、复杂室内与接收层反射／间接光仍未完成 |
 | RT3–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有新版 guide、SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
 
 ## RT0／RT1 已完成的实现
@@ -435,3 +435,27 @@ Job8项、shader1项以及两种投影／光栅追加用例通过。禁用的三
 [原始证据与16SPP示例](evidence/pathtrace-rt2e-2026-10-06/README.md)说明折面算法、数值和
 视觉限制；无窗口证据不能代替Native点击。RT2e QA已准备但未在锁屏下启动。
 下一段为独立透明shadow catcher；接地背景不是阴影，也不表示RT2整体完成。
+
+
+## RT2f 第十七段：独立透明阴影接收层
+
+基线 `f5e6db6a`。共享纯 `ShadowCatcher`＋独立receiver统计，临时+Y平面只从beauty primary miss
+采样直接光，MIS=1、独立随机域；U/D/C均值不写入物体HDR或coverage。显示先tonemap物体，再
+合成中性黑阴影alpha；GPU插值统计后取比值，PNG straight合同与GPU预乘一致。黑照明没有
+虚假阴影，非法估计计入invalid。Pixel48与可选CPU12字节/pixel均在分配前准入。
+
+Native语义控件／CLI／快照参数共享，无作品命令；已应用舞台与加载状态共同gate，回滚保持
+互斥。Raster不支持；Split同时检查当前请求与旧已发布帧，暂停旧帧不能被不兼容对照使用。
+OIDN保留receiver统计与coverage；当前仅降beauty RGB，接收层噪声仍在。
+
+9项共享配方、3项图像、10项真实GPU Job与shader1通过；2项实际OIDN通过；Arena79项含5项
+无Window Native用例通过。Opaque／Mask／Blend、两种投影、黑照明／非法权重、统计插值、CPU/GPU
+合成、控制器快照重开与旧Split帧均有回归。禁用12份PNG／NPY与RT2e逐字节相同；Rover/HDR
+64SPP开启时物体beauty／guides与禁用相同，新增UDC与PNG重放相同，JSON重导出相同。
+Native／default／wasm、格式／文档／依赖与磁盘失败记录见
+[原始证据](evidence/pathtrace-rt2f-2026-10-06/README.md)。
+
+范围为direct-neutral-plane-v1，有限SPP比值有偏但一致；不含反射／间接照明，暂不支持环境
+相机背景，不删除来源已有地面。没有提高128MiB binding或512MiB consumer以掩盖新增成本。
+本任务增量缓存导致临时盘NoSpace，原始错误保留；仅删除本任务/private/tmp增量缓存，随后
+改回无debuginfo／无incremental配置。Native桌面点击仍待解锁，不能标RT2完整GUI验收。

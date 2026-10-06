@@ -108,3 +108,33 @@ TraceSettings的grounded_background仅参与相机primary miss，不参与NEE和
 这是dome-plane-v1投影；不生成地板或阴影。TraceUniform尾加两vec4，shader摘要包含实际
 拼接源码，已发布view保留该settings。无Window透视／正交与隐藏背景等价回归见
 [RT2e证据](../../docs/development/evidence/pathtrace-rt2e-2026-10-06/README.md)。
+
+
+## 独立直接光阴影接收层
+
+`TraceSettings.shadow_catcher` 为可选 `ShadowCatcher`，共享参数属于 `cell_3d::render_recipe`。
+`direct-neutral-plane-v1` 只计算相机射线可见的水平 +Y 中性接收面；仅 beauty primary miss
+贡献接收统计，使用同一 jitter／Blend coverage 判定，但独立 RNG 域不推进 beauty RNG。
+平面不进入场景 BVH，不提供反射、间接照明、碰撞或作品几何。纯色与透明背景支持；环境
+相机背景在编码前明确拒绝，secondary HDR 照明仍保持。Host 负责实体舞台互斥；来源已有
+地面不会被删除。真实几何与物理矩形光面仍按现有 shadow traversal 阻挡照明。
+
+对每个接收样本，以现有完整灯光分布取一条直接光射线，权重
+`W = luminance(L) * max(direction.y, 0) / (PI * pdf)`，MIS=1（没有 BSDF 配对）。
+累积无遮挡 `U`、被阻挡 `D` 和接收覆盖率 `C`，输出 means `U/N,D/N,C/N`。
+`A_s=(C/N)*clamp(D/U,0,1)`；U=0时阴影alpha=0。有限样本的比值有偏，但随样本数一致收敛；
+这不是无偏反射／间接光 AOV。非法位置／PDF／权重计入既有 invalid counter，禁止静默
+当成无光导出。CPU 读回、OIDN、上传与NPY均验证统计及 `C/N <= 1-A_object`。
+
+先对物体条件颜色 `F/A_object` 做显示变换 T，再得 `O=A_object*T(F/A_object)`。
+纯色背景输出 `O+(1-A_object-A_s)*B`；透明预乘RGB为O，alpha为`A_object+A_s`。
+PNG用联合alpha将O转straight后sRGB编码；不以联合alpha重新tonemap物体。
+GPU缩放先插值U/D/C及beauty means，再取比值。OIDN只修改beauty RGB，保留原覆盖率与
+接收统计；当前阴影统计本身不降噪。
+
+GPU Pixel现在48字节：beauty／count各16字节，receiver16字节；guides仍为原packed中心样本。
+实际分配、完整帧发布、resize、上传及staging读回均按此stride。CPU beauty读回每像素44字节，
+启用receiver额外12字节；debug仍20字节，此外加TraceImage直接结构。
+默认128MiB storage binding与512MiB consumer保持；2048² accumulation需192MiB，因设备
+档案明确拒绝，CLI上限不是实际GPU承诺。Host可见能力与真实Metal证据见
+[RT2f记录](../../docs/development/evidence/pathtrace-rt2f-2026-10-06/README.md)。

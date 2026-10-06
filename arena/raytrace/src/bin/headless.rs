@@ -27,7 +27,8 @@ async fn run() -> anyhow::Result<()> {
             "raytrace headless\n  --scene cornell|materials  --glb FILE  --source-scene INDEX  --camera NODE_INDEX  --hdr HDR_OR_EXR\n  --size 512  --spp 64  --tile 262144  --seed 1  --bounces 6\n  --stage none|floor|pedestal --lighting original|none|studio|light-box\n  --background environment|white|gray|black|transparent --denoise true|false\n  --debug beauty|normal|depth  --exposure 0  --out captures/raytrace.png  --timeout 900\nAll output is derived preview data; source assets are read only."
         );
         println!(
-            "  --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
+            "  --shadow-catcher ground_y  Direct-light neutral receiver; no stage; solid/transparent background
+  --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
@@ -61,6 +62,7 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                 "--recipe",
                 "--write-recipe",
                 "--grounded",
+                "--shadow-catcher",
             ]
             .contains(&pair[0].as_str())
         {
@@ -240,6 +242,16 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
         };
         dome.validate().map_err(anyhow::Error::msg)?;
         settings.grounded_background = Some(dome);
+    }
+    if let Some(value) = options.get("--shadow-catcher") {
+        let catcher = cell_3d::render_recipe::ShadowCatcher {
+            ground_height: value.parse()?,
+        };
+        catcher.validate().map_err(anyhow::Error::msg)?;
+        if stage != StageKind::None || settings.background_mode == 0 {
+            bail!("--shadow-catcher requires --stage none and a solid/transparent background");
+        }
+        settings.shadow_catcher = Some(catcher);
     }
     let output_size = recipe
         .as_ref()

@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
+    pub shadow_catcher: Option<cell_3d::render_recipe::ShadowCatcher>,
     pub grounded_background: Option<cell_3d::render_recipe::GroundedBackground>,
     pub seed: u32,
     pub max_bounces: u32,
@@ -35,6 +36,7 @@ impl Default for TraceSettings {
     fn default() -> Self {
         Self {
             seed: 1,
+            shadow_catcher: None,
             grounded_background: None,
             max_bounces: 6,
             diffuse_bounces: 4,
@@ -64,6 +66,9 @@ pub struct TraceImage {
     pub pixels: Vec<[f32; 4]>,
     /// First-sample, unjittered camera guides. Missing/background normals are [0, 0, 0].
     pub albedo: Option<Vec<[f32; 3]>>,
+    /// Means [unoccluded irradiance, blocked irradiance, receiver coverage].
+    /// The ratio of the first two is a consistent finite-sample ratio estimator.
+    pub shadow_catcher: Option<Vec<[f32; 3]>>,
     pub normals: Option<Vec<[f32; 3]>>,
     pub samples: Vec<u32>,
     /// Sum of per-pixel saturating eight-bit invalid-sample counters.
@@ -73,18 +78,31 @@ pub struct TraceImage {
 }
 impl TraceImage {
     /// Managed value and requested vector payloads, excluding allocator and Arc
-    /// headers. Host admission precedes creation of the readback arrays.
+    /// headers. This entry excludes the receiver; use the explicit variant below
+    /// for enabled receiver snapshots. Admission precedes readback array creation.
     pub fn readback_layout_bytes(
         width: u32,
         height: u32,
         debug_mode: u32,
+    ) -> Result<usize, String> {
+        Self::readback_layout_bytes_with_catcher(width, height, debug_mode, false)
+    }
+    pub fn readback_layout_bytes_with_catcher(
+        width: u32,
+        height: u32,
+        debug_mode: u32,
+        shadow_catcher: bool,
     ) -> Result<usize, String> {
         let count = (width as usize)
             .checked_mul(height as usize)
             .filter(|n| *n > 0 && *n <= 16_777_216)
             .ok_or("invalid CPU readback dimensions")?;
         count
-            .checked_mul(if debug_mode == 0 { 44 } else { 20 })
+            .checked_mul(if debug_mode == 0 {
+                44 + if shadow_catcher { 12 } else { 0 }
+            } else {
+                20
+            })
             .and_then(|n| n.checked_add(std::mem::size_of::<Self>()))
             .ok_or("CPU image layout overflow".into())
     }
@@ -106,6 +124,9 @@ impl TraceImage {
         for bytes in [
             slots(&self.pixels, retained)?,
             slots(&self.samples, retained)?,
+            self.shadow_catcher
+                .as_ref()
+                .map_or(Ok(0), |v| slots(v, retained))?,
             self.albedo.as_ref().map_or(Ok(0), |v| slots(v, retained))?,
             self.normals
                 .as_ref()
@@ -138,6 +159,14 @@ impl TraceImage {
         exposure: f32,
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<(Vec<u8>, G), String> {
+        if let Some(catcher) = &self.shadow_catcher {
+            if catcher.len() != self.pixels.len() || self.background_mode == 0 {
+                return Err("invalid shadow receiver image layout or background".into());
+            }
+            for (p, c) in self.pixels.iter().zip(catcher) {
+                validate_catcher_mean(*c, p[3])?;
+            }
+        }
         let bytes = self
             .pixels
             .len()
@@ -149,9 +178,17 @@ impl TraceImage {
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(self.pixels.len() * 4)
             .map_err(|_| "tone map allocation failed")?;
-        for p in &self.pixels {
+        for (index, p) in self.pixels.iter().enumerate() {
             let composite = self.debug_mode == 0 && self.background_mode != 0;
             let coverage = if composite { p[3].clamp(0.0, 1.0) } else { 1.0 };
+            let shadow = if composite {
+                self.shadow_catcher
+                    .as_ref()
+                    .map_or(0., |v| catcher_alpha(v[index]))
+            } else {
+                0.
+            };
+            let alpha = (coverage + shadow).min(1.);
             let background = match self.background_mode {
                 1 => 1.0,
                 2 => 0.18,
@@ -170,7 +207,14 @@ impl TraceImage {
                     value.clamp(0.0, 1.0)
                 };
                 if composite && self.background_mode != 4 {
-                    linear = coverage * linear + (1.0 - coverage) * background;
+                    linear = coverage * linear + (1.0 - coverage - shadow).max(0.) * background;
+                }
+                if composite && self.background_mode == 4 && self.shadow_catcher.is_some() {
+                    linear = if alpha > 0. {
+                        coverage * linear / alpha
+                    } else {
+                        0.
+                    };
                 }
                 let encoded = if linear <= 0.0031308 {
                     12.92 * linear
@@ -180,7 +224,7 @@ impl TraceImage {
                 rgba.push((encoded * 255.0 + 0.5) as u8);
             }
             rgba.push(if composite && self.background_mode == 4 {
-                (coverage * 255.0 + 0.5) as u8
+                (alpha * 255.0 + 0.5) as u8
             } else {
                 255
             });
@@ -189,11 +233,32 @@ impl TraceImage {
     }
 }
 
+/// Validate raw receiver means before upload, compositing, or capture.
+pub fn validate_catcher_mean(c: [f32; 3], object_coverage: f32) -> Result<(), &'static str> {
+    if c.iter().any(|v| !v.is_finite() || *v < 0.)
+        || c[1] > c[0]
+        || !object_coverage.is_finite()
+        || !(0. ..=1.000001).contains(&object_coverage)
+        || c[2] > (1. - object_coverage).max(0.) + 1e-6
+    {
+        return Err("invalid shadow receiver irradiance or coverage");
+    }
+    Ok(())
+}
+fn catcher_alpha(c: [f32; 3]) -> f32 {
+    if c[0] > 0. {
+        c[2] * (c[1] / c[0]).clamp(0., 1.)
+    } else {
+        0.
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Pixel {
     sum: [f32; 4],
     count: [u32; 4],
+    catcher: [f32; 4],
 }
 
 pub struct ReadbackTicket {
@@ -208,6 +273,7 @@ pub struct ReadbackTicket {
     epoch: u32,
     debug_mode: u32,
     background_mode: u32,
+    shadow_catcher: bool,
 }
 impl ReadbackTicket {
     pub fn signal(&self) -> Arc<GpuReadbackSignal> {
@@ -244,8 +310,12 @@ impl ReadbackTicket {
             }
         };
         let decoded: Result<(TraceImage, G), String> = (|| {
-            let layout =
-                TraceImage::readback_layout_bytes(self.width, self.height, self.debug_mode)?;
+            let layout = TraceImage::readback_layout_bytes_with_catcher(
+                self.width,
+                self.height,
+                self.debug_mode,
+                self.shadow_catcher,
+            )?;
             let count = (self.width as usize) * self.height as usize;
             if view.len() != count * std::mem::size_of::<Pixel>() {
                 return Err("CPU readback byte count mismatch".into());
@@ -269,6 +339,11 @@ impl ReadbackTicket {
             } else {
                 None
             };
+            let mut shadow_catcher = if self.shadow_catcher && self.debug_mode == 0 {
+                Some(allocate(count)?)
+            } else {
+                None
+            };
             let mut invalid_samples = 0;
             for bytes in view.chunks_exact(std::mem::size_of::<Pixel>()) {
                 let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
@@ -285,6 +360,15 @@ impl ReadbackTicket {
                     p.sum[3] * scale,
                 ]);
                 samples.push(count);
+                if let Some(catcher) = &mut shadow_catcher {
+                    let mean = [
+                        p.catcher[0] * scale,
+                        p.catcher[1] * scale,
+                        p.catcher[2] * scale,
+                    ];
+                    validate_catcher_mean(mean, p.sum[3] * scale)?;
+                    catcher.push(mean);
+                }
                 if let Some(albedo) = &mut albedo {
                     albedo.push(if count > 0 {
                         [
@@ -314,6 +398,7 @@ impl ReadbackTicket {
                     epoch: self.epoch,
                     pixels,
                     albedo,
+                    shadow_catcher,
                     normals,
                     samples,
                     invalid_samples,
@@ -436,6 +521,7 @@ struct TraceUniform {
     record_offsets: [u32; 4],
     grounded_dome: [f32; 4],
     grounded_center: [f32; 4],
+    catcher: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -550,7 +636,7 @@ impl PathTracer {
         }
         let pixel_bytes = (width as u64)
             .checked_mul(height as u64)
-            .and_then(|v| v.checked_mul(32))
+            .and_then(|v| v.checked_mul(std::mem::size_of::<Pixel>() as u64))
             .ok_or("Image size overflow")?;
         if pixel_bytes > limits.max_storage_buffer_binding_size as u64 {
             return Err(
@@ -899,6 +985,11 @@ impl PathTracer {
             || image.debug_mode != settings.debug_mode
             || image.debug_mode != 0
             || image.background_mode != settings.background_mode
+            || image.shadow_catcher.is_some() != settings.shadow_catcher.is_some()
+            || image
+                .shadow_catcher
+                .as_ref()
+                .is_some_and(|v| v.len() != count)
             || image.pixels.len() != count
             || image.samples.len() != count
             || image.invalid_samples != 0
@@ -1025,7 +1116,23 @@ impl PathTracer {
                 self.retire_denoise();
                 return Err("Denoised HDR accumulation overflow".into());
             }
+            let catcher = image.shadow_catcher.as_ref().map_or([0.; 3], |v| v[index]);
+            if let Err(error) = validate_catcher_mean(catcher, mean[3]) {
+                self.retire_denoise();
+                return Err(error.into());
+            }
+            let catcher = [
+                catcher[0] * samples as f32,
+                catcher[1] * samples as f32,
+                catcher[2] * samples as f32,
+                0.,
+            ];
+            if catcher.iter().any(|v| !v.is_finite()) {
+                self.retire_denoise();
+                return Err("shadow receiver accumulation overflow".into());
+            }
             packed.push(Pixel {
+                catcher,
                 sum,
                 count: [samples, self.epoch, 0, 0],
             });
@@ -1334,8 +1441,12 @@ impl PathTracer {
             return Err("Trace tile exceeds dispatch limit".into());
         }
         if settings
-            .grounded_background
-            .is_some_and(|d| d.validate().is_err())
+            .shadow_catcher
+            .is_some_and(|v| v.validate().is_err())
+            || (settings.shadow_catcher.is_some() && settings.background_mode == 0)
+            || settings
+                .grounded_background
+                .is_some_and(|d| d.validate().is_err())
             || settings.max_bounces == 0
             || settings.max_bounces > 32
             || settings.diffuse_bounces > 32
@@ -1414,6 +1525,9 @@ impl PathTracer {
                 settings.background_mode,
             ],
             record_offsets: self.scene.record_offsets,
+            catcher: settings
+                .shadow_catcher
+                .map_or([0.; 4], |v| [v.ground_height, 1., 0., 0.]),
             grounded_dome: settings
                 .grounded_background
                 .map_or([0.; 4], |d| d.uniforms()[0]),
@@ -1610,7 +1724,7 @@ impl PathTracer {
         budget: &mut FrameResourceBudget,
     ) -> Result<ReadbackTicket, String> {
         self.pin(pins)?;
-        let size = self.width as u64 * self.height as u64 * 32;
+        let size = self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64;
         let buffer = allocate_buffer(
             &self.domain,
             &self.consumer,
@@ -1647,6 +1761,9 @@ impl PathTracer {
             epoch: self.epoch,
             debug_mode: self.configuration.map_or(0, |(_, s)| s.debug_mode),
             background_mode: self.configuration.map_or(0, |(_, s)| s.background_mode),
+            shadow_catcher: self
+                .configuration
+                .is_some_and(|(_, s)| s.shadow_catcher.is_some()),
         })
     }
 }

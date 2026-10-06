@@ -94,7 +94,7 @@ Host已分别登记规范输出、原始TraceScene深副本、来源元数据与
 - 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
 - 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
 - 4个storage buffer，兼容当前EUI设备限制，无硬件ray-query、bindless或浮点原子前提。
-- OIDN辅助albedo/normal放入像素保留位，保持32字节Pixel；无效样本计数为每像素8位饱和计数。
+- OIDN辅助albedo/normal放入count保留位；独立receiver使Pixel为48字节，分配按实际stride；无效样本计数为每像素8位饱和计数。
 
 来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成
 MikkTSpace切线，并按预览预算缩小纹理。默认最大边512px；不会修改材质Alpha模式来规避不支持项。
@@ -256,3 +256,22 @@ CLI `--grounded height,radius,ground_y,center_x,center_z` 使用prepared相对�
 快照保存完整参数和rebase frame。光栅与光追共用 `dome-plane-v1` 投影，反射及环境选光不变。
 [实际证据与限制](../../docs/development/evidence/pathtrace-rt2e-2026-10-06/README.md)包括透视／
 正交、光栅、固定seed和启用配方回放；真实GUI及shadow catcher继续。
+
+
+### RT2f 独立阴影接收层
+
+环境页新增接收开关和高度；启用要求当前已应用无舞台、加载完成，并切光追模式。
+若原背景为环境，启用改为透明；纯色／透明可直接使用。选实体舞台或环境背景会关闭接收层，
+参数草稿仍保留。关闭后旧完整图仍可能含接收层，Split等待无接收层的新帧；光栅没有该能力。
+同来源重载按f64原点差重定位，新来源按bounds拟合高度，失败回滚维持实体舞台互斥。
+
+CLI：`--shadow-catcher ground_y --stage none --background transparent`（也支持white／gray／black）。
+高度为准备后的相对世界坐标，完整快照保存显式nullable参数并严格回放；旧缺字段快照拒绝。
+`--capture-npy`启用时增加 `shadow-catcher-udc.npy`，三通道为无遮挡／被挡照度与接收覆盖率的
+逐像素均值，保持原beauty coverage。它是直接光中性黑阴影，无反射／间接光，也不删除源地面。
+当前receiver统计未降噪，64SPP示例仍有可见噪声，不能作为最终输出质量验收。
+
+[RT2f证据与示例](../../docs/development/evidence/pathtrace-rt2f-2026-10-06/README.md)记录
+实际Metal beauty／guides不变、Opaque／Mask／Blend与透视／正交、透明合成、CPU/GPU输出、OIDN保留、
+controller冻结与重放及旧发布帧能力门禁。79项Arena（含5项无Window硬件用例）通过；
+共享Native／wasm与格式／依赖检查分别记录。桌面锁屏仍阻止实际Native点击与重开验收。

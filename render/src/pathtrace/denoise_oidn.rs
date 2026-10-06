@@ -268,6 +268,15 @@ mod native {
                     "OIDN snapshot dimensions do not match its pixel/sample buffers".into(),
                 );
             }
+            if let Some(catcher) = &image.shadow_catcher {
+                if catcher.len() != count || image.background_mode == 0 {
+                    return Err("OIDN shadow receiver layout or background mismatch".into());
+                }
+                for (c, p) in catcher.iter().zip(&image.pixels) {
+                    crate::pathtrace::tracer::validate_catcher_mean(*c, p[3])
+                        .map_err(str::to_owned)?;
+                }
+            }
             if cancel.load(Ordering::Acquire) {
                 return Err("OIDN cancelled".into());
             }

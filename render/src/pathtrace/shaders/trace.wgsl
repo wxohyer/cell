@@ -8,12 +8,12 @@ struct Instance { world:array<vec4<f32>,3>, inverse:array<vec4<f32>,3>, normal:a
 struct TextureBinding { image:vec4<u32>, transform:vec4<f32>, rotation:vec4<f32>, sampling:vec4<u32> }
 struct Material { base_color:vec4<f32>, emission:vec4<f32>, factors:vec4<f32>, flags:vec4<u32>, maps:array<TextureBinding,4> }
 struct Light { header:vec4<u32>, p0:vec4<f32>, p1:vec4<f32>, p2:vec4<f32>, emission:vec4<f32> }
-struct Pixel { sum:vec4<f32>, count:vec4<u32> }
+struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32> }
 struct Parameters {
     origin:vec4<f32>, right:vec4<f32>, up:vec4<f32>, forward:vec4<f32>,
     image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,
     environment:vec4<f32>, state:vec4<u32>, record_offsets:vec4<u32>,
-    grounded_dome:vec4<f32>, grounded_center:vec4<f32>,
+    grounded_dome:vec4<f32>, grounded_center:vec4<f32>, catcher:vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> p:Parameters;
 @group(0) @binding(1) var<storage,read> triangles:array<Triangle>;
@@ -474,6 +474,29 @@ fn integrate(initial:Ray,rng:ptr<function,u32>)->vec4<f32> {
     }
     return vec4<f32>(radiance,1.0);
 }
+// A directly illuminated neutral receiver: two irradiance estimators and coverage.
+// Single light sampling has no BSDF counterpart, so its MIS weight is exactly one.
+// The independent domain never advances beauty RNG or changes Blend coverage.
+fn receiver_statistics(ray:Ray,seed:u32)->vec4<f32> {
+    if p.catcher.y==0.0 || ray.direction.y>=-1e-12 || ray.origin.y<p.catcher.x {return vec4<f32>(0.0);}
+    let distance=(p.catcher.x-ray.origin.y)/ray.direction.y;
+    if distance<=0.0 || distance>=primary_maximum(ray.direction) {return vec4<f32>(0.0);}
+    let position=ray.origin+distance*ray.direction;
+    if any((bitcast<vec3<u32>>(position)&vec3<u32>(0x7f800000u))==vec3<u32>(0x7f800000u)) {return vec4<f32>(0.0,0.0,0.0,1.0);}
+    var rng=hash(seed^0xfbc7a163u);
+    let direct=sample_light(position,&rng);
+    var result=vec4<f32>(0.0,0.0,1.0,0.0);
+    if (bitcast<u32>(direct.pdf)&0x7f800000u)==0x7f800000u || direct.pdf<0.0
+        || any((bitcast<vec3<u32>>(direct.direction)&vec3<u32>(0x7f800000u))==vec3<u32>(0x7f800000u)) {return vec4<f32>(0.0,0.0,0.0,1.0);}
+    if direct.pdf==0.0 || direct.direction.y<=0.0 {return result;}
+    let weight=luminance(direct.radiance)*direct.direction.y/(PI*direct.pdf);
+    if !(weight>=0.0 && weight<1e25) {return vec4<f32>(0.0,0.0,0.0,1.0);}
+    let epsilon=max(p.environment.w,max(max(abs(position.x),abs(position.y)),abs(position.z))*2e-6);
+    let shadow=Ray(position+vec3<f32>(0.0,epsilon,0.0),direct.direction,hash(rng^0xb5297a4du));
+    result.x=weight;
+    if shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {result.y=weight;}
+    return result;
+}
 // Auxiliary denoising data shares the two previously unused count words. It never
 // participates in radiance estimation: count.z = invalid:u8 | linear albedo RGB8,
 // count.w = octahedral normal (two u16 in 1..65535), with zero reserved for no surface.
@@ -501,7 +524,7 @@ fn primary_guides(index:u32,seed:u32)->vec2<u32> {
 }
 @compute @workgroup_size(64) fn trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
-    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u));}
+    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0));}
     if pixel.count.x>=16777216u {return;}
     var rng=hash(index^hash(pixel.count.x)^hash(p.settings.x));
     if pixel.count.x==0u && p.state.z==0u {
@@ -522,7 +545,17 @@ fn primary_guides(index:u32,seed:u32)->vec2<u32> {
             } else {value=vec4<f32>(vec3<f32>(1.0-exp(-hit.distance/p.forward.w)),1.0);}
         }
     }
-    if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25)) {pixel.sum+=value;}else{
+    if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25)) {
+        pixel.sum+=value;
+        if p.state.z==0u && value.w==0.0 && p.catcher.y!=0.0 {
+            let receiver=receiver_statistics(ray,ray.alpha_seed);
+            pixel.catcher+=vec4<f32>(receiver.xyz,0.0);
+            if receiver.w!=0.0 {
+                let invalid=min((pixel.count.z>>24u)+1u,255u);
+                pixel.count.z=(pixel.count.z&0x00ffffffu)|(invalid<<24u);
+            }
+        }
+    }else{
         let invalid=min((pixel.count.z>>24u)+1u,255u);
         pixel.count.z=(pixel.count.z&0x00ffffffu)|(invalid<<24u);
     }

@@ -18,6 +18,10 @@ impl RaytraceApp {
             .as_ref()
             .map(|s| crate::source_camera::SceneChoices::Applied(s.clone()))
             .unwrap_or_default();
+        if !self.stage.is_no_stage() && self.settings.shadow_catcher.is_some() {
+            self.settings.shadow_catcher = None;
+            self.reset_job();
+        }
         self.populate_catalog();
         self.sync_view_controls();
         self.sync_source_views();

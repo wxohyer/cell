@@ -2,7 +2,9 @@
 //! GPU or UI ownership. A Host snapshot or Project asset must supply its own identity envelope.
 use serde::{Deserialize, Serialize};
 
+mod catcher;
 mod geometry;
+pub use catcher::ShadowCatcher;
 mod grounded;
 pub use grounded::GroundedBackground;
 mod parameters;

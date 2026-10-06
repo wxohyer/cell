@@ -128,6 +128,7 @@ mod tests {
         for (width, guided) in [(32, true), (16, false), (64, true), (32, true)] {
             let count = width as usize * 16;
             let raw = TraceImage {
+                shadow_catcher: Some(vec![[1., 0.5, 0.5]; count]),
                 width,
                 height: 16,
                 epoch: 41,
@@ -148,6 +149,7 @@ mod tests {
                 denoise_with_state(&input, &AtomicBool::new(false), &budget, &mut state).unwrap();
             assert!(!Arc::ptr_eq(&input, &output));
             assert_eq!(output.samples, input.samples);
+            assert_eq!(output.shadow_catcher, input.shadow_catcher);
             assert!(
                 output
                     .pixels

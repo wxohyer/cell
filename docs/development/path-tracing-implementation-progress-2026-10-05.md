@@ -11,9 +11,10 @@
 | 交互设计 | Computer Use 现场参考、Next.js 可交互设计与源码审阅完成 | 管理员浏览器策略拒绝访问本机原型地址；原型视觉、GLB/HDR 及键盘流程未验收 |
 | RT0 对照 | 三组 256²／16 SPP 线性 NPY 与 PNG 固定；实际 Metal 运行、内容摘要已保存 | 完整重复性能矩阵、EXR 和复杂材质场景随后续阶段补齐 |
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
-| RT2 工作台与配方 | RT2a–f 已实现资源／相机、EXR、8 灯组／8 展示、同镜头分屏、严格快照、接地背景与直接光透明接收层 | Native锁屏后的真实GUI验收、复杂室内与接收层反射／间接光仍未完成 |
-| RT3 质量 | RT3a/b实际guides与可选OIDN预过滤、RT3c完整mip与primary footprint已实现并量化 | 质量档／其余路径footprint、BSDF／选光／采样档案、其余输出质量仍在实施 |
-| RT4–RT9 | 保留已批准的范围与验收 | 尚未实施，不宣称已有SAH、作者扩展、玻璃、高级材质、生产接入或烘焙 |
+| RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
+| RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
+| RT4 性能 | 开始分段基线与有界优化审计；当前仍中位数BVH2/Compact4 | SAH、布局、8槽、refit及性能矩阵尚未完成 |
+| RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
 
 ## RT0／RT1 已完成的实现
 
@@ -670,3 +671,14 @@ cancel／fatal／加载冻结；继续目标和正式尺寸恢复累计，reset�
 36次9姿态Raw/OIDN/aux对照保留：OIDN单帧误差下降约9.8%，固定网格时间残差代理增加约29.8%；
 aux约-15.0%／+17.8%，不能宣称运动改善。Host UI preparation重试缺口仅源码审计、本轮未改；
 运动补偿、交互时延、真实模型与其余RT3／RT4–RT9继续。
+
+## 第三十二段：UI preparation失败后的空闲恢复
+
+基线`7de19409`。真实GPU最小交错证明：最新CPU红色界面上传暂时拒绝，producer在encode阶段
+退休后旧蓝色UI成功提交，共享完成代数不变，Dirty可以进入Wait。新增Host独立恢复需求，
+不由旧帧成功清除；既有帧退休后活动窗口一次wake重新上传，成功／失效清除，遮挡保留。
+没有在途释放来源的固定错误不自动循环，不改变作者状态与输入语义。
+
+[证据](evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)：Host37 CPU、显式真实GPU1、
+wasm编译通过，同一输入的修复后GPU像素从blue恢复red并返回idle。当前Native故障频率、
+浏览器运行与物理device loss未验；不能将该交错作为M26截图停滞已确认根因。RT4分段基线开始。

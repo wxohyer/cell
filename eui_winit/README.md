@@ -28,6 +28,12 @@ GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功
 当所有遮挡/挂起原因解除时，单窗口、多窗口与 Web 宿主显式请求一次重绘，使已进入
 Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不会清除仍有效的遮挡原因。
 
+CPU界面改动已消费但GPU preparation因既有在途帧造成槽拒绝／Busy时，Host独立保留恢复需求。
+旧完整界面提交成功仍保留该需求；资源退役后活动窗口只请求一次重绘，准备成功回到空闲。
+遮挡期间保留需求，设备失效清除；没有在途释放来源的固定错误不自动循环重绘。
+真实GPU交错、像素与调度回归见
+[UI preparation恢复](../docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
+
 可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
 网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
 

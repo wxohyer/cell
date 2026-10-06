@@ -9,6 +9,7 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
 mod platform;
+mod ui_preparation_retry;
 
 pub use platform::{
     AccessibilitySupport, AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities,
@@ -1913,6 +1914,7 @@ struct HostState<'a, U: EuiApplication> {
     has_uploaded_mesh: bool,
     animations_active: bool,
     gpu_submission_deferred: bool,
+    ui_preparation_retry: ui_preparation_retry::UiPreparationRetry,
     uploads: Arc<UploadScheduler>,
     resource_ready_pending: bool,
     resource_upload_waiting_for_slot: bool,
@@ -2070,6 +2072,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             has_uploaded_mesh: false,
             animations_active: false,
             gpu_submission_deferred: false,
+            ui_preparation_retry: Default::default(),
             upload_completion_generation: uploads.completion_generation(),
             readback_generation: None,
             readback_was_pending: false,
@@ -2252,6 +2255,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.renderer.begin_frame();
 
         let mesh = (output.mesh_changed || !self.has_uploaded_mesh).then_some(output.mesh.as_ref());
+        let had_pending_frames = self
+            .bootstrap
+            .context
+            .device_resources()
+            .has_pending_frames();
         match self.renderer.prepare_frame(
             &self.bootstrap.context,
             &self.app.runtime().font_atlas(),
@@ -2260,11 +2268,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         ) {
             Ok(()) => {
                 self.has_uploaded_mesh = true;
+                self.ui_preparation_retry.prepared();
             }
             Err(error) => {
                 // Retain the previous coherent atlas/mesh frame. The next UI evaluation retries
                 // even if its author-independent paint mesh has not changed again.
                 self.has_uploaded_mesh = false;
+                self.ui_preparation_retry
+                    .rejected(error, had_pending_frames);
                 if cfg!(target_arch = "wasm32")
                     && matches!(
                         error,
@@ -2417,6 +2428,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         let needs_completion = self.uploads.work_status().inflight_batches > 0
+            || (self.ui_preparation_retry.pending()
+                && self
+                    .bootstrap
+                    .context
+                    .device_resources()
+                    .has_pending_frames())
             || (self.resource_upload_waiting_for_slot
                 && self
                     .bootstrap
@@ -2447,10 +2464,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
     fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
         let resources = self.bootstrap.context.device_resources();
-        if !resources.budget().is_valid() {
+        let budget_valid = resources.budget().is_valid();
+        let frames_pending = resources.has_pending_frames();
+        let ui_ready =
+            self.ui_preparation_retry
+                .take_ready(drawing_allowed, budget_valid, frames_pending);
+        if !budget_valid {
             self.gpu_submission_deferred = false;
-        } else if drawing_allowed && !resources.has_pending_frames() && self.gpu_submission_deferred
-        {
+        } else if drawing_allowed && !frames_pending && (self.gpu_submission_deferred || ui_ready) {
             // This is the one frame that was rejected, not a redraw for every pending fence.
             self.gpu_submission_deferred = false;
             self.window.request_redraw();
@@ -2582,8 +2603,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || report.completed_batches > 0
             || fairness_retry
             || resource_budget.should_continue(demand, queued_can_advance);
-        #[cfg(target_arch = "wasm32")]
-        self.arm_resource_completion_wake();
         // A producer can discover a new error/status while encoding. Schedule its UI update
         // even when the pre-encode UI frame had no animation or pending host work.
         self.animations_active |= self.app.needs_continuous_redraw();
@@ -2614,6 +2633,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
             return Err(HostRenderError::Resources(error));
         }
+        // Include the coherent UI submission itself in the retirement boundary.
+        // Registering before submit can wake while that old UI frame is still
+        // in flight, making an idle preparation retry observe its own pressure.
+        #[cfg(target_arch = "wasm32")]
+        self.arm_resource_completion_wake();
         // Bind notifications only to maps belonging to this successfully submitted encoder.
         // A completed-before-subscribe map still wakes once. Callbacks own no GPU handles.
         for signal in resource_budget.take_readback_signals() {
@@ -2725,6 +2749,9 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
         CursorIcon::NwseResize => WinitCursorIcon::NwseResize,
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod ui_preparation_retry_gpu_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {

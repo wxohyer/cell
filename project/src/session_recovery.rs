@@ -14,6 +14,7 @@ pub const MAX_RECOVERY_LOG_BYTES: usize = 64 * 1024 * 1024;
 
 /// Best-effort pruning after a Head publication has already succeeded. A failed
 /// cleanup leaves stale-base sidecars visible for diagnosis, never replayable.
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) async fn discard_published_segments<S: AsyncStorage>(
     storage: &S,
     session: ProjectEditSessionId,
@@ -200,6 +201,7 @@ pub(crate) struct PendingRecoveryFrame {
 
 /// Cheap immutable capture taken while the ProjectSession lock is held.
 /// `prepare` may run on a separate worker while later EditSeq values are accepted.
+#[cfg(feature = "memory-first-authoring")]
 #[derive(Clone, Debug)]
 pub(crate) struct RecoveryBatchSnapshot {
     pub(crate) log: RecoveryLog,
@@ -207,6 +209,7 @@ pub(crate) struct RecoveryBatchSnapshot {
     pub(crate) synced_seq: u64,
 }
 
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) struct PreparedRecoveryBatch {
     pub(crate) log: RecoveryLog,
     pub(crate) path: VirtualPath,
@@ -216,6 +219,7 @@ pub(crate) struct PreparedRecoveryBatch {
     pub(crate) pending_count: usize,
 }
 
+#[cfg(feature = "memory-first-authoring")]
 impl RecoveryBatchSnapshot {
     pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
         let pending_count = self.pending.len();
@@ -237,6 +241,7 @@ impl RecoveryBatchSnapshot {
     }
 }
 
+#[cfg(feature = "memory-first-authoring")]
 impl PreparedRecoveryBatch {
     pub(crate) async fn persist<S: AsyncStorage>(
         &self,
@@ -310,6 +315,7 @@ impl PendingRecoveryFrame {
         })
     }
 
+    #[cfg(feature = "memory-first-authoring")]
     pub(crate) fn seq(&self) -> u64 {
         self.seq
     }

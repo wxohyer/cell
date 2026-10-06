@@ -502,7 +502,12 @@ fn materialize(root: &Path, manifest: &ProjectManifest) -> Result<(), ProjectLay
 
 #[cfg(not(target_arch = "wasm32"))]
 fn sync_workspace(layout: &ProjectLayout) -> Result<(), ProjectLayoutError> {
-    fs::File::open(layout.manifest_path())?.sync_all()?;
+    // Windows FlushFileBuffers requires write access. File::open creates a
+    // read-only handle, even for the manifest we just wrote while staging.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(layout.manifest_path())?
+        .sync_all()?;
     #[cfg(unix)]
     {
         fs::File::open(layout.content_root())?.sync_all()?;
@@ -601,6 +606,46 @@ mod tests {
         drop(staged);
         assert!(!root.exists());
         assert!(!staging_root.exists());
+    }
+
+    #[test]
+    fn staged_publication_flushes_manifest_without_changing_its_bytes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Flushed.cell");
+        let expected = manifest();
+        let staged = ProjectWorkspace::stage(&root, expected.clone()).unwrap();
+        let before = fs::read(staged.layout().manifest_path()).unwrap();
+
+        let published = staged.publish().unwrap();
+
+        assert_eq!(
+            fs::read(published.layout().manifest_path()).unwrap(),
+            before
+        );
+        assert_eq!(ProjectWorkspace::open(&root).unwrap().manifest(), &expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn manifest_flush_propagates_write_access_denial() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Denied.cell");
+        let staged = ProjectWorkspace::stage(&root, manifest()).unwrap();
+        let path = staged.layout().manifest_path();
+        let original = fs::metadata(&path).unwrap().permissions();
+        let mut read_only = original.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&path, read_only).unwrap();
+
+        let result = sync_workspace(staged.layout());
+        fs::set_permissions(&path, original).unwrap();
+
+        assert!(matches!(
+            result,
+            Err(ProjectLayoutError::Io(error))
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+        assert!(!root.exists());
     }
 
     #[test]

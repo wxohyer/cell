@@ -138,7 +138,7 @@ fn invalid(message: &str) -> ProjectResourceSessionError {
 fn manifest_path(id: ImportRunId) -> Result<VirtualPath, StorageError> {
     VirtualPath::new(
         StorageScheme::Project,
-        &format!(".cell/imports/{}.json", id.as_raw()),
+        format!(".cell/imports/{}.json", id.as_raw()),
     )
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {

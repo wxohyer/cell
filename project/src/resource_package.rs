@@ -429,8 +429,8 @@ pub async fn export_resource_package(
                 .assets
                 .get(&reference.asset)
                 .ok_or_else(|| invalid("package references an absent resource"))?;
-            if reference.pinned_revision.is_some() {
-                needed_saved.insert((reference.asset, reference.pinned_revision.unwrap()));
+            if let Some(revision) = reference.pinned_revision {
+                needed_saved.insert((reference.asset, revision));
                 if reference.pinned_revision == target.current_revision {
                     pinned_targets.insert(reference.asset);
                 }
@@ -846,8 +846,10 @@ pub async fn import_resource_package(
                     .await?,
             );
         }
-        let mut graph = ImportCandidateGraph::default();
-        graph.package_project = package.source_project;
+        let mut graph = ImportCandidateGraph {
+            package_project: package.source_project,
+            ..Default::default()
+        };
         for asset in package.assets {
             let key = CandidateAssetKey::new(asset.source.asset.to_string()).map_err(convert)?;
             graph.package_sources.insert(key.clone(), asset.source);
@@ -861,15 +863,15 @@ pub async fn import_resource_package(
                         reference.asset,
                         reference.pinned_revision.is_some()
                     ),
-                    if reference.pinned_revision.is_some() {
+                    if let Some(revision) = reference.pinned_revision {
                         ImportAssetTarget::CandidateRevision {
                             key: target,
-                            source_revision: reference.pinned_revision.unwrap(),
+                            source_revision: revision,
                         }
                     } else {
                         ImportAssetTarget::Candidate {
                             key: target,
-                            pinned: reference.pinned_revision.is_some(),
+                            pinned: false,
                         }
                     },
                 );

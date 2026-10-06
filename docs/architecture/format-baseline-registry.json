@@ -97,21 +97,6 @@
       ]
     },
     {
-      "schema_id": "cell.delta_journal",
-      "schema_version": 1,
-      "owner": "project/src/delta_journal.rs",
-      "type": "DeltaJournalRecord",
-      "generation_field": "format_generation",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "version_constant": "DELTA_JOURNAL_SCHEMA_VERSION",
-      "constant_source": "project/src/delta_journal.rs",
-      "codec_sources": [
-        "project/src/delta_journal.rs"
-      ]
-    },
-    {
       "schema_id": "cell.recovery",
       "schema_version": 1,
       "owner": "project/src/session_recovery.rs",
@@ -1088,11 +1073,6 @@
     {
       "owner": "project/src/session_refs.rs",
       "format": "cell.session",
-      "policy": "fixed_role_decode_and_validate"
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "format": "cell.delta_journal",
       "policy": "fixed_role_decode_and_validate"
     },
     {
@@ -2782,56 +2762,6 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "compute_checksum",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "replay_payload",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "persist_delta_journal",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "load_delta_journal",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "replay_payload_roundtrips_typed_operations_and_applies_atomically",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
     },
     {
       "owner": "project/src/domain_query.rs",

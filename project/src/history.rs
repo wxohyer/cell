@@ -78,6 +78,12 @@ pub(crate) struct StoredProjectResourceState {
     pub(crate) state: ProjectResourceState,
 }
 
+struct DomainReferenceChange {
+    source: db::AssetId,
+    role: String,
+    targets: std::collections::BTreeSet<(db::AssetId, Option<db::AssetRevisionId>)>,
+}
+
 pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     storage: S,
     ids: G,
@@ -993,9 +999,11 @@ where
                     &self.state,
                     &request.principal,
                     &self.domain_adapters,
-                    adapter.as_ref(),
-                    *asset,
-                    &source_bytes,
+                    crate::domain_relations::DomainSourceDocument {
+                        adapter: adapter.as_ref(),
+                        asset: *asset,
+                        bytes: &source_bytes,
+                    },
                     action,
                     &cell_storage::OperationContext::default().with_budget(64 * 1024 * 1024),
                 )
@@ -1669,14 +1677,7 @@ where
         principal: &PrincipalContext,
         change: &ProjectChangeSet,
         reverse: bool,
-    ) -> Result<
-        Vec<(
-            db::AssetId,
-            String,
-            std::collections::BTreeSet<(db::AssetId, Option<db::AssetRevisionId>)>,
-        )>,
-        ProjectCommandError,
-    > {
+    ) -> Result<Vec<DomainReferenceChange>, ProjectCommandError> {
         let state = self.referenced_state(change, reverse);
         let mut records = Vec::new();
         for operation in change.operations() {
@@ -1703,14 +1704,14 @@ where
                         adapter.as_ref(),
                         &copy.bytes,
                     )?;
-                    records.push((
-                        *asset,
-                        format!("domain:{}", adapter.domain()),
-                        reads
+                    records.push(DomainReferenceChange {
+                        source: *asset,
+                        role: format!("domain:{}", adapter.domain()),
+                        targets: reads
                             .into_iter()
                             .map(|reference| (reference.asset, reference.pinned_revision))
                             .collect(),
-                    ));
+                    });
                 }
             }
         }
@@ -1736,7 +1737,12 @@ where
             .unwrap_or_else(|| self.state.catalog.dependencies.clone());
         let mut after = before.clone();
         let mut reads = std::collections::BTreeSet::new();
-        for (source, role, targets) in references {
+        for DomainReferenceChange {
+            source,
+            role,
+            targets,
+        } in references
+        {
             after.retain(|edge| !(edge.source == source && edge.role == role));
             after.extend(targets.iter().map(|(target, revision)| db::DependencyEdge {
                 source,
@@ -1973,10 +1979,6 @@ pub enum ProjectResourceSessionError {
     Operation(#[from] crate::ProjectResourceOperationError),
     #[error(transparent)]
     Commit(#[from] crate::ProjectCommitError),
-    #[error(transparent)]
-    DeltaJournal(#[from] crate::delta_journal::DeltaJournalStorageError),
-    #[error(transparent)]
-    DeltaJournalProtocol(#[from] crate::delta_journal::DeltaJournalError),
     #[error("resource transaction state schema {actual} is unsupported; expected {expected}")]
     UnsupportedSchema { expected: u32, actual: u32 },
     #[error("resource transaction storage must provide writable atomic replacement")]

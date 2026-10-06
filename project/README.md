@@ -8,7 +8,7 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 
 - 依赖 `cell_id`、`cell_permission`、`cell_storage`、`cell_semantics` 和 `db`；
 - 不依赖 `eui`、`eui_components`、`eui_winit`、渲染、应用或具体领域实现；
-- 领域文档能力通过 `ProjectDomainAdapter` 注册；`ProjectResourceAdapter`/`ProjectOperation` 是更低层资源契约；
+- 领域文档能力通过 `ProjectDomainAdapter` 注册；资源变更由 `ProjectResourceOperation` 与 `ProjectChangeSet` 统一提交；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
 
 所有 Editor / GUI / Agent / CLI 的作品修改遵守
@@ -116,7 +116,7 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
   客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
   `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；
-- `DesktopProjectSession::open`：只读预检后取得写租约并恢复当前事务，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入；
+- `DesktopProjectSession::open`：只读预检后取得写租约并恢复当前事务，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入。每个已打开会话都持有 `ProjectResourceSession`，当前 Catalog、Explorer/Browser、历史和 Revision 均从同一内核查询，不保留打开时的独立作者快照；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
   创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
@@ -137,7 +137,9 @@ requirements 推断；受限代理首期须持完整项目 write grant 才能调
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
 - `ProjectPublisher`：通过唯一 Head 发布不可变 Catalog/Session；Prepared 与 Applying 分离，
-  恢复验证父 Head 链，避免旧日志倒写新内容。旧格式 staging 已删除。
+  恢复验证父 Head 链，避免旧日志倒写新内容。未接入的 Delta Journal 实验协议已退役；
+  `.cell/session/delta-journal.json` 只视为无权威的历史旁车文件，打开不会重放、改写或删除它。
+  当前发布恢复与 `session_recovery` 的作者恢复帧继续使用各自现行协议。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
   Adapter 可显式启用[跨资源关系校验](docs/domain-relations.md)，对保存描述中的成员身份执行

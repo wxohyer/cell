@@ -486,9 +486,7 @@ pub trait ProjectSessionCommandPort {
             ))
         })
     }
-    /// Explicit format barrier with backup and history archive, separate from normal Undo.
-    /// The returned plan is bound to this provider/session and is consumed once on apply.
-
+    /// Revalidates and consumes a reviewed plan bound to this provider/session.
     fn apply_prepared(
         &self,
         _plan: crate::ProjectPreparedCommand,

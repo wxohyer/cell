@@ -76,7 +76,13 @@ impl RaytraceApp {
                 self.target_spp,
                 self.frame_budget,
                 self.exposure,
-                self.denoise_enabled,
+                if !self.denoise_enabled {
+                    cell_3d::render_recipe::RecipeDenoise::Off
+                } else if self.denoise_prefilter {
+                    cell_3d::render_recipe::RecipeDenoise::OidnPrefiltered
+                } else {
+                    cell_3d::render_recipe::RecipeDenoise::Oidn
+                },
                 &self.stage,
                 &self.material_overrides,
             )?;

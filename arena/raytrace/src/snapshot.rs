@@ -955,7 +955,7 @@ pub fn parameters(
     spp: u32,
     batch: u32,
     exposure: f32,
-    denoise: bool,
+    denoise: RecipeDenoise,
     options: &StageOptions,
     patches: &[(usize, f32, f32)],
 ) -> Result<RenderRecipeParameters, String> {
@@ -1044,11 +1044,7 @@ pub fn parameters(
             samples_per_pixel: spp,
             batch_pixels: batch,
             exposure_ev: exposure,
-            denoise: if denoise {
-                RecipeDenoise::Oidn
-            } else {
-                RecipeDenoise::Off
-            },
+            denoise,
         },
         stage,
         lighting,
@@ -1168,7 +1164,7 @@ mod tests {
                     2,
                     4096,
                     0.5,
-                    false,
+                    RecipeDenoise::Off,
                     &StageOptions::default(),
                     &[(1, 0.4, 0.7)],
                 )?,

@@ -77,6 +77,8 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
 ```
 
 `--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认不降噪；`--denoise true`显式请求OIDN。
+`--denoise-prefilter true`额外预滤波辅助图，要求开启降噪；GUI的“预滤波辅助图”默认关闭。
+`--capture-npy`导出降噪前HDR，`--capture-filtered-npy`导出实际降噪后HDR；两者guides仍为原始样本均值。
 输出PNG为显示映射后的sRGB，`TraceImage.pixels`保留线性HDR及独立coverage。
 
 ## 核心能力与资源适配
@@ -149,7 +151,7 @@ File/Dialog来源预处理增加144MiB阶段额度，覆盖原始／转换GLB的
 明确限制：Native/Metal优先；wasm仅核心编译，未接入浏览器宿主。外部glTF/动画/蒙皮、玻璃与
 复杂材质扩展、烘焙、正式Project预览服务、wavefront优化尚未接入。当前目录选择器会排除已知不支持格式。
 纹理只采LOD0；预览缩图会损失纹理细节。OIDN原始guides与beauty共用实际抖动样本；透明worker采用相同coverage条件化，
-使用 `cleanAux=false`，复杂细边/透明覆盖仍需更多对照，不能宣称与参考渲染器完全等价。
+默认使用 `cleanAux=false`；可选辅助预滤波成功后才使用 `cleanAux=true`，复杂细边/透明覆盖仍需更多对照。
 
 预算仍明确生效：GLB64MiB、20万输入三角形、65536实例、4096材质、累计8388608 texture/HDR texel、
 单HDR4194304像素、256解析灯；GPU还受实际设备绑定与共享驻留限额约束。
@@ -290,4 +292,19 @@ Rover固定源／镜头／灯光，16／64／256SPP各8个seed的24组raw beauty
 1024SPP参照，guided输出平均PSNR分别提高约1.04／1.39／1.49dB，固定镜头seed方差却增加
 约16%／13%／4%。范围仅此数据集，未证明
 所有材质／细线或独立能量无偏；纹理仍LOD0，完整RT3继续。实际OIDN只降RGB且保留alpha、
-原始guides和接收统计，aux未经预滤波，不宣称clean。Native桌面交互仍未验收。
+原始guides和接收统计。RT3a基线aux未经预滤波；RT3b新增可选模式见下。Native桌面交互仍未验收。
+
+### RT3b 可选辅助预滤波
+
+同一CPU worker按albedo、normal、beauty顺序同步执行，辅助图在worker副本上原位滤波；
+不增加Rust图像数组，SDK内部存储不包含在Rust容量预算内。缺少albedo时保持RGB-only；
+仅有albedo时执行一次辅助pass，所有有效辅助pass成功后才标记clean。每次请求重拷贝原始guides。
+取消／SDK错误清除回调并销毁全部filters，保留device及Rust容量；下次重建。
+
+参数DTO与严格快照明确区分 `off`、`oidn`、`oidn_prefiltered`，第三种模式不会被旧二进制静默接受。
+选项变化退休旧请求并递增revision，快速来回切换不会把旧取消记为当前失败；新结果成功排队后
+取代尚待处理的raw恢复，避免预览停在raw而导出使用降噪结果。
+
+[实际画质／成本与回归](../../docs/development/evidence/pathtrace-rt3b-2026-10-06/README.md)记录
+Rover256²、16／64／256SPP各8seed的对照；默认保持关闭。误差改善不代表所有细节、运动场景
+或独立物理偏差已验收，完整RT3继续推进。

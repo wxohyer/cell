@@ -29,7 +29,22 @@ impl OidnBackend {
 pub struct OidnWorker {
     session: native::Session,
 }
+/// Auxiliary prefiltering is optional: it costs two extra SDK filter passes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OidnOptions {
+    pub prefilter_auxiliary: bool,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OidnStatistics {
+    pub auxiliary_passes: u8,
+    pub auxiliary_seconds: f64,
+    pub beauty_seconds: f64,
+}
 impl OidnWorker {
+    /// Last successful synchronous request; includes filter commit time.
+    pub fn last_statistics(&self) -> Option<OidnStatistics> {
+        self.session.statistics
+    }
     /// Rust-owned storage only; SDK/filter/weights/threads and allocator overhead
     /// are not represented by these layout counters.
     pub fn retained_buffer_bytes(&self) -> Result<usize, String> {
@@ -44,10 +59,19 @@ impl OidnWorker {
         image: &TraceImage,
         cancel: &AtomicBool,
     ) -> Result<TraceImage, String> {
+        self.denoise_with_options(image, cancel, OidnOptions::default())
+    }
+    pub fn denoise_with_options(
+        &mut self,
+        image: &TraceImage,
+        cancel: &AtomicBool,
+        options: OidnOptions,
+    ) -> Result<TraceImage, String> {
+        self.session.statistics = None;
         if image.debug_mode != 0 {
             return Ok(image.clone());
         }
-        self.session.run(image, cancel)
+        self.session.run(image, cancel, options)
     }
 }
 
@@ -197,6 +221,7 @@ mod native {
         api: Arc<Api>,
         device: Handle,
         filter: Handle,
+        auxiliary: [Handle; 2],
         color: Vec<[f32; 3]>,
         output: Vec<[f32; 3]>,
         albedo: Vec<[f32; 3]>,
@@ -204,15 +229,15 @@ mod native {
         guide_features: (bool, bool),
         dimensions: (usize, usize),
         bindings_dirty: bool,
+        clean_aux: bool,
+        pub(super) statistics: Option<OidnStatistics>,
     }
 
     impl Drop for Session {
         fn drop(&mut self) {
+            self.reset_filters();
             // SAFETY: all execution is synchronous on this thread; api owns the library.
             unsafe {
-                if !self.filter.is_null() {
-                    (self.api.release_filter)(self.filter);
-                }
                 if !self.device.is_null() {
                     (self.api.release_device)(self.device);
                 }
@@ -228,6 +253,7 @@ mod native {
                 api,
                 device,
                 filter: std::ptr::null_mut(),
+                auxiliary: [std::ptr::null_mut(); 2],
                 color: Vec::new(),
                 output: Vec::new(),
                 albedo: Vec::new(),
@@ -235,6 +261,8 @@ mod native {
                 guide_features: (false, false),
                 dimensions: (0, 0),
                 bindings_dirty: true,
+                clean_aux: false,
+                statistics: None,
             };
             session.api.check(device, "create CPU device")?;
             if device.is_null() {
@@ -248,21 +276,41 @@ mod native {
                 (session.api.commit_device)(device);
             }
             session.api.check(device, "commit CPU device")?;
-            session.filter = unsafe { (session.api.new_filter)(device, c"RT".as_ptr()) };
-            session.api.check(device, "create RT filter")?;
-            if session.filter.is_null() {
-                return Err("OIDN returned a null RT filter".into());
-            }
-            unsafe {
-                (session.api.set_bool)(session.filter, c"hdr".as_ptr(), true);
-                (session.api.set_bool)(session.filter, c"srgb".as_ptr(), false);
-                // Actual jittered primary guides have Monte Carlo noise. No auxiliary
-                // prefilter has run, and conditional transparent inputs are not claimed
-                // to be clean; retain the SDK's noisy-auxiliary model.
-                (session.api.set_bool)(session.filter, c"cleanAux".as_ptr(), false);
-            }
-            session.api.check(device, "configure HDR filter")?;
+            session.ensure_beauty_filter()?;
             Ok(session)
+        }
+
+        fn reset_filters(&mut self) {
+            for filter in self
+                .auxiliary
+                .iter_mut()
+                .chain(std::iter::once(&mut self.filter))
+            {
+                if !filter.is_null() {
+                    // All calls are synchronous, and progress guards have already exited.
+                    unsafe { (self.api.release_filter)(*filter) };
+                    *filter = std::ptr::null_mut();
+                }
+            }
+            self.bindings_dirty = true;
+        }
+        fn ensure_beauty_filter(&mut self) -> Result<(), String> {
+            if self.filter.is_null() {
+                self.filter = unsafe { (self.api.new_filter)(self.device, c"RT".as_ptr()) };
+                self.api.check(self.device, "create RT filter")?;
+                if self.filter.is_null() {
+                    return Err("OIDN returned a null RT filter".into());
+                }
+                unsafe {
+                    (self.api.set_bool)(self.filter, c"hdr".as_ptr(), true);
+                    (self.api.set_bool)(self.filter, c"srgb".as_ptr(), false);
+                    (self.api.set_bool)(self.filter, c"cleanAux".as_ptr(), false);
+                }
+                self.api.check(self.device, "configure HDR filter")?;
+                self.clean_aux = false;
+                self.bindings_dirty = true;
+            }
+            Ok(())
         }
 
         pub(super) fn buffer_layout(&self, image: Option<&TraceImage>) -> Result<usize, String> {
@@ -302,6 +350,22 @@ mod native {
             &mut self,
             image: &TraceImage,
             cancel: &AtomicBool,
+            options: OidnOptions,
+        ) -> Result<TraceImage, String> {
+            self.statistics = None;
+            let result = self.run_inner(image, cancel, options);
+            if result.is_err() {
+                // Native commit/execute failures may leave partial in-place guides or
+                // invalid filter state. Keep the device/buffers, recreate every filter.
+                self.reset_filters();
+            }
+            result
+        }
+        fn run_inner(
+            &mut self,
+            image: &TraceImage,
+            cancel: &AtomicBool,
+            options: OidnOptions,
         ) -> Result<TraceImage, String> {
             let dimensions = (image.width as usize, image.height as usize);
             let count = dimensions
@@ -390,16 +454,90 @@ mod native {
                     }
                 }
             }
+            self.ensure_beauty_filter()?;
+            let clean_aux = options.prefilter_auxiliary && guide_features.0;
+            let mut statistics = OidnStatistics::default();
+            // Always copied from the immutable raw snapshot above, including after
+            // cancellation or a failed in-place pass on a preceding request.
+            for (index, (name, data, enabled)) in [
+                (c"albedo", self.albedo.as_mut_ptr(), clean_aux),
+                (
+                    c"normal",
+                    self.normals.as_mut_ptr(),
+                    clean_aux && guide_features.1,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if !enabled {
+                    if !self.auxiliary[index].is_null() {
+                        unsafe { (self.api.release_filter)(self.auxiliary[index]) };
+                        self.auxiliary[index] = std::ptr::null_mut();
+                    }
+                    continue;
+                }
+                let mut rebind = self.bindings_dirty || dimensions != self.dimensions;
+                if self.auxiliary[index].is_null() {
+                    self.auxiliary[index] =
+                        unsafe { (self.api.new_filter)(self.device, c"RT".as_ptr()) };
+                    self.api.check(self.device, "create auxiliary RT filter")?;
+                    if self.auxiliary[index].is_null() {
+                        return Err("OIDN returned a null auxiliary RT filter".into());
+                    }
+                    unsafe {
+                        (self.api.set_bool)(self.auxiliary[index], c"hdr".as_ptr(), false);
+                        (self.api.set_bool)(self.auxiliary[index], c"srgb".as_ptr(), false);
+                    }
+                    rebind = true;
+                }
+                if rebind {
+                    for binding in [name, c"output"] {
+                        unsafe {
+                            (self.api.set_image)(
+                                self.auxiliary[index],
+                                binding.as_ptr(),
+                                data.cast(),
+                                3,
+                                dimensions.0,
+                                dimensions.1,
+                                0,
+                                12,
+                                0,
+                            );
+                        }
+                    }
+                }
+                let started = std::time::Instant::now();
+                execute(
+                    &self.api,
+                    self.device,
+                    self.auxiliary[index],
+                    cancel,
+                    rebind,
+                    "auxiliary snapshot",
+                )?;
+                statistics.auxiliary_passes += 1;
+                statistics.auxiliary_seconds += started.elapsed().as_secs_f64();
+                let filtered = if index == 0 {
+                    &self.albedo
+                } else {
+                    &self.normals
+                };
+                if filtered.iter().flatten().any(|v| !v.is_finite()) {
+                    return Err("OIDN produced non-finite auxiliary output".into());
+                }
+            }
+            // cleanAux is true only after all supplied guides were filtered successfully.
+            if clean_aux != self.clean_aux {
+                unsafe { (self.api.set_bool)(self.filter, c"cleanAux".as_ptr(), clean_aux) };
+            }
             // Stable allocations allow reuse without costly per-snapshot filter commits.
             let reconfigure = self.bindings_dirty
                 || dimensions != self.dimensions
-                || guide_features != self.guide_features;
+                || guide_features != self.guide_features
+                || clean_aux != self.clean_aux;
             unsafe {
-                (self.api.set_progress)(
-                    self.filter,
-                    Some(progress),
-                    (cancel as *const AtomicBool).cast_mut().cast(),
-                );
                 if reconfigure {
                     for (name, data) in [
                         (c"color", self.color.as_mut_ptr()),
@@ -438,20 +576,22 @@ mod native {
                             (self.api.unset_image)(self.filter, name.as_ptr());
                         }
                     }
-                    (self.api.commit_filter)(self.filter);
                 }
             }
-            let committed = self.api.check(self.device, "commit RT snapshot");
-            if committed.is_ok() {
-                unsafe { (self.api.execute_filter)(self.filter) };
-            }
-            // The synchronous API is finished. Never retain the caller's cancel pointer.
-            unsafe { (self.api.set_progress)(self.filter, None, std::ptr::null_mut()) };
-            committed?;
-            self.api.check(self.device, "execute RT snapshot")?;
+            let started = std::time::Instant::now();
+            execute(
+                &self.api,
+                self.device,
+                self.filter,
+                cancel,
+                reconfigure,
+                "RT snapshot",
+            )?;
+            statistics.beauty_seconds = started.elapsed().as_secs_f64();
             self.dimensions = dimensions;
             self.guide_features = guide_features;
             self.bindings_dirty = false;
+            self.clean_aux = clean_aux;
             if cancel.load(Ordering::Acquire) {
                 return Err("OIDN cancelled".into());
             }
@@ -469,8 +609,56 @@ mod native {
                     pixel[channel] = filtered[channel].max(0.0) * coverage;
                 }
             }
+            if cancel.load(Ordering::Acquire) {
+                return Err("OIDN cancelled".into());
+            }
+            self.statistics = Some(statistics);
             Ok(result)
         }
+    }
+
+    struct ProgressGuard<'a> {
+        api: &'a Api,
+        filter: Handle,
+    }
+    impl Drop for ProgressGuard<'_> {
+        fn drop(&mut self) {
+            // Clear the borrowed cancellation pointer on every return path.
+            unsafe { (self.api.set_progress)(self.filter, None, std::ptr::null_mut()) };
+        }
+    }
+    fn execute(
+        api: &Api,
+        device: Handle,
+        filter: Handle,
+        cancel: &AtomicBool,
+        commit: bool,
+        context: &str,
+    ) -> Result<(), String> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("OIDN cancelled".into());
+        }
+        unsafe {
+            (api.set_progress)(
+                filter,
+                Some(progress),
+                (cancel as *const AtomicBool).cast_mut().cast(),
+            )
+        };
+        let _guard = ProgressGuard { api, filter };
+        if commit {
+            unsafe { (api.commit_filter)(filter) };
+        }
+        api.check(device, &format!("commit {context}"))?;
+        if cancel.load(Ordering::Acquire) {
+            return Err("OIDN cancelled".into());
+        }
+        unsafe { (api.execute_filter)(filter) };
+        api.check(device, &format!("execute {context}"))?;
+        if cancel.load(Ordering::Acquire) {
+            return Err("OIDN cancelled".into());
+        }
+        Ok(())
     }
 
     fn grow(v: &mut Vec<[f32; 3]>, count: usize, dirty: &mut bool) -> Result<(), String> {
@@ -487,5 +675,243 @@ mod native {
         // OIDN's synchronous commit/execute cannot outlive the borrowed AtomicBool.
         // The callback neither panics nor calls OIDN APIs.
         !unsafe { &*user.cast::<AtomicBool>() }.load(Ordering::Acquire)
+    }
+
+    #[cfg(all(test, unix))]
+    mod lifecycle_tests {
+        use super::*;
+        use std::{cell::RefCell, collections::BTreeMap};
+        #[derive(Default)]
+        struct State {
+            commits: usize,
+            executions: usize,
+            fail_commit: usize,
+            cancel_execute: usize,
+            nonfinite_execute: usize,
+            uncleared_releases: usize,
+            live_filters: usize,
+        }
+        thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
+        struct Filter {
+            device: Handle,
+            images: BTreeMap<String, (*mut [f32; 3], usize)>,
+            callback: Option<Progress>,
+            user: *mut c_void,
+            clean: bool,
+        }
+        unsafe extern "C" fn new_device(_: c_int) -> Handle {
+            Box::into_raw(Box::new(0_i32)).cast()
+        }
+        unsafe extern "C" fn device_int(_: Handle, _: *const c_char, _: c_int) {}
+        unsafe extern "C" fn commit_device(_: Handle) {}
+        unsafe extern "C" fn release_device(device: Handle) {
+            drop(unsafe { Box::from_raw(device.cast::<i32>()) });
+        }
+        unsafe extern "C" fn error(device: Handle, message: *mut *const c_char) -> c_int {
+            let code = unsafe { &mut *device.cast::<i32>() };
+            unsafe { *message = c"injected commit failure".as_ptr() };
+            std::mem::take(code)
+        }
+        unsafe extern "C" fn new_filter(device: Handle, _: *const c_char) -> Handle {
+            STATE.with(|s| s.borrow_mut().live_filters += 1);
+            Box::into_raw(Box::new(Filter {
+                device,
+                images: BTreeMap::new(),
+                callback: None,
+                user: std::ptr::null_mut(),
+                clean: false,
+            }))
+            .cast()
+        }
+        unsafe extern "C" fn set_image(
+            filter: Handle,
+            name: *const c_char,
+            data: *mut c_void,
+            _: c_int,
+            width: usize,
+            height: usize,
+            _: usize,
+            _: usize,
+            _: usize,
+        ) {
+            let f = unsafe { &mut *filter.cast::<Filter>() };
+            f.images.insert(
+                unsafe { CStr::from_ptr(name) }
+                    .to_string_lossy()
+                    .into_owned(),
+                (data.cast(), width * height),
+            );
+        }
+        unsafe extern "C" fn unset_image(filter: Handle, name: *const c_char) {
+            unsafe { &mut *filter.cast::<Filter>() }
+                .images
+                .remove(unsafe { CStr::from_ptr(name) }.to_str().unwrap());
+        }
+        unsafe extern "C" fn set_bool(filter: Handle, name: *const c_char, value: bool) {
+            if unsafe { CStr::from_ptr(name) }.to_bytes() == b"cleanAux" {
+                unsafe { &mut *filter.cast::<Filter>() }.clean = value;
+            }
+        }
+        unsafe extern "C" fn set_progress(
+            filter: Handle,
+            callback: Option<Progress>,
+            user: *mut c_void,
+        ) {
+            let f = unsafe { &mut *filter.cast::<Filter>() };
+            f.callback = callback;
+            f.user = user;
+        }
+        unsafe extern "C" fn commit(filter: Handle) {
+            let fail = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.commits += 1;
+                s.fail_commit == s.commits
+            });
+            if fail {
+                unsafe { *(*filter.cast::<Filter>()).device.cast::<i32>() = 3 };
+            }
+        }
+        unsafe extern "C" fn execute_filter(filter: Handle) {
+            let f = unsafe { &mut *filter.cast::<Filter>() };
+            let (cancel, nonfinite) = STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.executions += 1;
+                (
+                    s.cancel_execute == s.executions,
+                    s.nonfinite_execute == s.executions,
+                )
+            });
+            if cancel {
+                unsafe { &*f.user.cast::<AtomicBool>() }.store(true, Ordering::Release);
+            }
+            if f.callback.is_some_and(|p| !unsafe { p(f.user, 0.5) }) {
+                return;
+            }
+            let (output, count) = f.images["output"];
+            let beauty = f.images.contains_key("color");
+            let (input, _) = f.images[if beauty {
+                "color"
+            } else if f.images.contains_key("albedo") {
+                "albedo"
+            } else {
+                "normal"
+            }];
+            for i in 0..count {
+                let mut value = unsafe { *input.add(i) };
+                if beauty {
+                    if let Some(&(albedo, _)) = f.images.get("albedo") {
+                        let a = unsafe { *albedo.add(i) };
+                        for c in 0..3 {
+                            value[c] += a[c] * if f.clean { 0.2 } else { 0.1 };
+                        }
+                    }
+                } else {
+                    for v in &mut value {
+                        *v += 0.01;
+                    }
+                }
+                unsafe { *output.add(i) = if nonfinite { [f32::NAN; 3] } else { value } };
+            }
+        }
+        unsafe extern "C" fn release_filter(filter: Handle) {
+            let f = unsafe { Box::from_raw(filter.cast::<Filter>()) };
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.live_filters -= 1;
+                s.uncleared_releases += usize::from(f.callback.is_some() || !f.user.is_null());
+            });
+        }
+        fn backend() -> OidnBackend {
+            OidnBackend {
+                api: Arc::new(Api {
+                    _library: libloading::os::unix::Library::this().into(),
+                    path: PathBuf::from("mock"),
+                    new_device,
+                    set_device_int: device_int,
+                    commit_device,
+                    release_device,
+                    get_error: error,
+                    new_filter,
+                    set_image,
+                    unset_image,
+                    set_bool,
+                    set_progress,
+                    commit_filter: commit,
+                    execute_filter,
+                    release_filter,
+                }),
+            }
+        }
+        fn image() -> TraceImage {
+            TraceImage {
+                width: 4,
+                height: 4,
+                epoch: 5,
+                pixels: vec![[0.4, 0.2, 0.1, 0.5]; 16],
+                albedo: Some(vec![[0.4, 0.2, 0.1]; 16]),
+                normals: Some(vec![[0., 0., 0.5]; 16]),
+                samples: vec![8; 16],
+                shadow_catcher: Some(vec![[1., 0.5, 0.5]; 16]),
+                invalid_samples: 0,
+                debug_mode: 0,
+                background_mode: 4,
+            }
+        }
+        #[test]
+        fn each_auxiliary_or_beauty_failure_clears_callbacks_and_recovers_from_raw() {
+            for phase in 1..=3 {
+                for failure in 0..3 {
+                    STATE.with(|s| *s.borrow_mut() = State::default());
+                    let mut worker = backend().worker().unwrap();
+                    STATE.with(|s| {
+                        let mut s = s.borrow_mut();
+                        if failure == 1 {
+                            s.cancel_execute = phase;
+                        } else if failure == 2 {
+                            s.nonfinite_execute = phase;
+                        } else {
+                            s.fail_commit = phase;
+                        }
+                    });
+                    let image = image();
+                    let options = OidnOptions {
+                        prefilter_auxiliary: true,
+                    };
+                    assert!(
+                        worker
+                            .denoise_with_options(&image, &AtomicBool::new(false), options)
+                            .is_err()
+                    );
+                    assert!(worker.session.filter.is_null());
+                    assert!(worker.last_statistics().is_none());
+                    assert!(worker.session.auxiliary.iter().all(|f| f.is_null()));
+                    STATE.with(|s| {
+                        let mut s = s.borrow_mut();
+                        assert_eq!(s.live_filters, 0);
+                        assert_eq!(s.uncleared_releases, 0);
+                        s.fail_commit = 0;
+                        s.cancel_execute = 0;
+                        s.nonfinite_execute = 0;
+                    });
+                    let recovered = worker
+                        .denoise_with_options(&image, &AtomicBool::new(false), options)
+                        .unwrap();
+                    let fresh = backend()
+                        .worker()
+                        .unwrap()
+                        .denoise_with_options(&image, &AtomicBool::new(false), options)
+                        .unwrap();
+                    assert_eq!(recovered.pixels, fresh.pixels);
+                    assert_eq!(recovered.albedo, image.albedo);
+                    assert_eq!(recovered.normals, image.normals);
+                    assert_eq!(recovered.shadow_catcher, image.shadow_catcher);
+                    drop(worker);
+                    STATE.with(|s| {
+                        assert_eq!(s.borrow().live_filters, 0);
+                        assert_eq!(s.borrow().uncleared_releases, 0);
+                    });
+                }
+            }
+        }
     }
 }

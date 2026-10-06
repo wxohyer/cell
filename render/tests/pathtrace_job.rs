@@ -333,7 +333,10 @@ fn denoised_chunk_rejection_keeps_pending_owner_and_can_retry() {
     let mut job = job(domain, 2);
     until(&mut job, &admission, RenderJob::is_complete);
     let old = job.image.as_ref().unwrap().clone();
-    job.tracer.queue_denoised_image(old.clone()).unwrap();
+    // A fresh filtered result can arrive while raw restoration is still queued.
+    // It must supersede that request, including when upload admission rejects it.
+    job.restore_raw_presentation();
+    job.present_denoised(old.clone()).unwrap();
     let mut encoder = job
         .domain
         .device()

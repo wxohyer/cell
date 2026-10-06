@@ -1,6 +1,6 @@
 //! Native host library discovery and worker lifetime; filtering belongs to render.
 use crate::tracer::TraceImage;
-use render::pathtrace::denoise_oidn::{OidnBackend, OidnWorker};
+use render::pathtrace::denoise_oidn::{OidnBackend, OidnOptions, OidnWorker};
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -45,6 +45,13 @@ pub fn denoise(
     image: &std::sync::Arc<TraceImage>,
     cancel: &AtomicBool,
 ) -> Result<std::sync::Arc<TraceImage>, String> {
+    denoise_with_options(image, cancel, OidnOptions::default())
+}
+pub fn denoise_with_options(
+    image: &std::sync::Arc<TraceImage>,
+    cancel: &AtomicBool,
+    options: OidnOptions,
+) -> Result<std::sync::Arc<TraceImage>, String> {
     if image.debug_mode != 0 {
         return Ok(image.clone());
     }
@@ -59,6 +66,7 @@ pub fn denoise(
             cancel,
             crate::cpu_budget::host_cpu_budget(),
             &mut state,
+            options,
         )
     })
 }
@@ -68,6 +76,7 @@ fn denoise_with_state(
     cancel: &AtomicBool,
     budget: &crate::cpu_budget::CpuBudget,
     state: &mut Option<crate::cpu_budget::CpuOwned<OidnWorker>>,
+    options: OidnOptions,
 ) -> Result<std::sync::Arc<TraceImage>, String> {
     if state.is_none() {
         let mut phase = budget
@@ -95,7 +104,13 @@ fn denoise_with_state(
         .map_err(|e| e.to_string())?;
     let result = (|| {
         let worker = state.as_mut().expect("worker initialized");
-        let image = worker.denoise(image, cancel)?;
+        let image = worker.denoise_with_options(image, cancel, options)?;
+        if let Some(stats) = worker.last_statistics() {
+            eprintln!(
+                "OIDN CPU: auxiliary_passes={} auxiliary_seconds={:.6} beauty_seconds={:.6}",
+                stats.auxiliary_passes, stats.auxiliary_seconds, stats.beauty_seconds
+            );
+        }
         let retained = worker.retained_buffer_bytes()?;
         if growth {
             worker
@@ -145,8 +160,16 @@ mod tests {
                 .unwrap();
             let input = cpu_image::freeze(raw, &mut phase).unwrap();
             drop(phase);
-            let output =
-                denoise_with_state(&input, &AtomicBool::new(false), &budget, &mut state).unwrap();
+            let output = denoise_with_state(
+                &input,
+                &AtomicBool::new(false),
+                &budget,
+                &mut state,
+                OidnOptions {
+                    prefilter_auxiliary: true,
+                },
+            )
+            .unwrap();
             assert!(!Arc::ptr_eq(&input, &output));
             assert_eq!(output.samples, input.samples);
             assert_eq!(output.shadow_catcher, input.shadow_catcher);
@@ -177,7 +200,16 @@ mod tests {
             .unwrap();
         let old = retained.last().unwrap().clone();
         let charged = budget.stats().unwrap().used;
-        assert!(denoise_with_state(&old, &AtomicBool::new(false), &budget, &mut state).is_err());
+        assert!(
+            denoise_with_state(
+                &old,
+                &AtomicBool::new(false),
+                &budget,
+                &mut state,
+                OidnOptions::default()
+            )
+            .is_err()
+        );
         assert_eq!(budget.stats().unwrap().used, charged);
         assert!(Arc::ptr_eq(&old, retained.last().unwrap()));
         drop(hold);

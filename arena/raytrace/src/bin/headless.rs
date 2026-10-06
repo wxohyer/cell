@@ -9,6 +9,7 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 async fn run() -> anyhow::Result<()> {
     use anyhow::{Context, bail};
+    use cell_3d::render_recipe::RecipeDenoise;
     use raytrace::{
         job::RenderJob,
         loader::{self, EnvironmentSource, LoadRequest, ModelSource},
@@ -29,10 +30,12 @@ async fn run() -> anyhow::Result<()> {
         println!(
             "  --shadow-catcher ground_y  Direct-light neutral receiver; no stage; solid/transparent background
   --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
+  --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
+  --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
-With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also be supplied."
+With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy and --write-recipe may also be supplied."
         );
         return Ok(());
     }
@@ -58,7 +61,9 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                 "--lighting",
                 "--background",
                 "--denoise",
+                "--denoise-prefilter",
                 "--capture-npy",
+                "--capture-filtered-npy",
                 "--recipe",
                 "--write-recipe",
                 "--grounded",
@@ -80,6 +85,7 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                 "--out",
                 "--timeout",
                 "--capture-npy",
+                "--capture-filtered-npy",
             ]
             .contains(key)
         })
@@ -207,6 +213,21 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
         "true" => true,
         v => bail!("Invalid --denoise value: {v}"),
     };
+    let prefilter = match get("--denoise-prefilter", "false") {
+        "false" => false,
+        "true" => true,
+        v => bail!("Invalid --denoise-prefilter value: {v}"),
+    };
+    if prefilter && !denoise {
+        bail!("--denoise-prefilter true requires --denoise true");
+    }
+    let denoise_mode = if !denoise {
+        RecipeDenoise::Off
+    } else if prefilter {
+        RecipeDenoise::OidnPrefiltered
+    } else {
+        RecipeDenoise::Oidn
+    };
     let settings = recipe
         .as_ref()
         .map(|recipe| snapshot::trace_settings_at(&recipe.parameters, prepared.origin()))
@@ -269,10 +290,13 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
         .as_ref()
         .map(|r| r.parameters.output.exposure_ev)
         .unwrap_or(exposure);
-    let denoise = recipe
+    let denoise_mode = recipe
         .as_ref()
-        .map(|r| r.parameters.output.denoise == cell_3d::render_recipe::RecipeDenoise::Oidn)
-        .unwrap_or(denoise);
+        .map(|r| r.parameters.output.denoise)
+        .unwrap_or(denoise_mode);
+    if options.contains_key("--capture-filtered-npy") && denoise_mode == RecipeDenoise::Off {
+        bail!("--capture-filtered-npy requires denoise");
+    }
     let mut patch_phase = raytrace::cpu_budget::host_cpu_budget()
         .reserve(128 * std::mem::size_of::<(usize, f32, f32)>())
         .map_err(anyhow::Error::msg)?;
@@ -361,7 +385,7 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
                     spp,
                     tile,
                     exposure,
-                    denoise,
+                    denoise_mode,
                     &StageOptions {
                         stage,
                         lighting,
@@ -476,15 +500,24 @@ With --recipe, only --out, --timeout, --capture-npy and --write-recipe may also 
     if let Some(directory) = options.get("--capture-npy") {
         raytrace::capture::capture_snapshot(PathBuf::from(directory).as_path(), image)?;
     }
-    let denoised = if denoise {
+    let denoised = if denoise_mode != RecipeDenoise::Off {
         Some(
-            raytrace::denoise::denoise(image, &std::sync::atomic::AtomicBool::new(false))
-                .map_err(anyhow::Error::msg)?,
+            raytrace::denoise::denoise_with_options(
+                image,
+                &std::sync::atomic::AtomicBool::new(false),
+                render::pathtrace::denoise_oidn::OidnOptions {
+                    prefilter_auxiliary: denoise_mode == RecipeDenoise::OidnPrefiltered,
+                },
+            )
+            .map_err(anyhow::Error::msg)?,
         )
     } else {
         None
     };
     let image = denoised.as_ref().unwrap_or(image);
+    if let Some(directory) = options.get("--capture-filtered-npy") {
+        raytrace::capture::capture_snapshot(PathBuf::from(directory).as_path(), image)?;
+    }
     anyhow::ensure!(
         image.invalid_samples == 0,
         "{} invalid shader samples",

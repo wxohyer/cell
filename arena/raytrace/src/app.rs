@@ -59,6 +59,8 @@ struct DenoiseTag {
     generation: u64,
     epoch: u32,
     snapshot: u64,
+    prefilter: bool,
+    options_revision: u64,
 }
 struct DenoiseWork {
     tag: DenoiseTag,
@@ -71,12 +73,19 @@ struct DenoiseRequest {
     cancel: Arc<AtomicBool>,
     response: mpsc::Sender<Result<Arc<TraceImage>, String>>,
     wake: Option<HostWaker>,
+    prefilter: bool,
 }
 fn denoise_worker() -> mpsc::SyncSender<DenoiseRequest> {
     let (send, receive) = mpsc::sync_channel::<DenoiseRequest>(1);
     std::thread::spawn(move || {
         while let Ok(request) = receive.recv() {
-            let result = crate::denoise::denoise(&request.image, &request.cancel);
+            let result = crate::denoise::denoise_with_options(
+                &request.image,
+                &request.cancel,
+                render::pathtrace::denoise_oidn::OidnOptions {
+                    prefilter_auxiliary: request.prefilter,
+                },
+            );
             let _ = request.response.send(result);
             if let Some(w) = request.wake {
                 w();
@@ -145,6 +154,8 @@ pub struct RaytraceApp {
     export_result: Option<Receiver<Result<String, String>>>,
     fatal: bool,
     denoise_enabled: bool,
+    denoise_prefilter: bool,
+    denoise_options_revision: u64,
     denoise_sender: mpsc::SyncSender<DenoiseRequest>,
     denoise_work: Option<DenoiseWork>,
     denoised: Option<(DenoiseTag, Arc<TraceImage>)>,
@@ -350,6 +361,11 @@ impl RaytraceApp {
                 });
         }
         self.sync_recipe_controls();
+        self.check_control(
+            "denoise-prefilter",
+            self.denoise_prefilter,
+            self.denoise_enabled,
+        );
         self.sync_grounded_controls();
         self.sync_catcher_controls();
         self.pending_ui = true;
@@ -422,6 +438,10 @@ impl RaytraceApp {
         }
     }
     fn retire_denoise(&mut self) {
+        self.denoise_options_revision = self
+            .denoise_options_revision
+            .checked_add(1)
+            .expect("denoise option revision exhausted");
         if let Some(w) = &self.denoise_work {
             w.cancel.store(true, Ordering::Release);
         }
@@ -680,6 +700,8 @@ impl RaytraceApp {
             generation: self.generation,
             epoch: image.epoch,
             snapshot: job.snapshot_serial,
+            prefilter: self.denoise_prefilter,
+            options_revision: self.denoise_options_revision,
         })
     }
     fn pump_denoise(&mut self) {
@@ -705,7 +727,7 @@ impl RaytraceApp {
                     Ok(image) => {
                         if let Some(job) = &mut self.job {
                             match if !job.active() {
-                                job.tracer.queue_denoised_image(image.clone())
+                                job.present_denoised(image.clone())
                             } else {
                                 Ok(())
                             } {
@@ -762,6 +784,7 @@ impl RaytraceApp {
                 cancel: cancel.clone(),
                 response: tx,
                 wake: self.wake.clone(),
+                prefilter: self.denoise_prefilter,
             })
             .is_err()
         {
@@ -1125,6 +1148,7 @@ impl RaytraceApp {
             "roughness",
             "fov",
             "denoise",
+            "denoise-prefilter",
             "stage-part",
             "studio-light",
             "stage-enabled",
@@ -1307,15 +1331,22 @@ impl RaytraceApp {
             if control.is_some_and(|name| self.change_recipe_bool(name, enabled)) {
                 return;
             }
-            if control == Some("denoise") {
-                self.denoise_enabled = enabled;
-                self.retire_denoise();
-                if !enabled {
-                    if let Some(j) = &mut self.job {
-                        j.restore_raw_presentation();
-                    }
+            if control == Some("denoise") || control == Some("denoise-prefilter") {
+                if control == Some("denoise-prefilter") {
+                    self.denoise_prefilter = enabled;
+                } else {
+                    self.denoise_enabled = enabled;
                 }
-                self.status(if enabled {
+                self.retire_denoise();
+                if let Some(j) = &mut self.job {
+                    j.restore_raw_presentation();
+                }
+                self.check_control(
+                    "denoise-prefilter",
+                    self.denoise_prefilter,
+                    self.denoise_enabled,
+                );
+                self.status(if self.denoise_enabled {
                     "停止交互后进行 OIDN 降噪"
                 } else {
                     "显示原始采样"
@@ -1541,6 +1572,8 @@ impl RaytraceApp {
             export_result: None,
             fatal: false,
             denoise_enabled,
+            denoise_prefilter: false,
+            denoise_options_revision: 0,
             denoise_sender: denoise_worker(),
             denoise_work: None,
             denoised: None,
@@ -1686,5 +1719,77 @@ impl Drop for RaytraceApp {
         if let Some(d) = &self.denoise_work {
             d.cancel.store(true, Ordering::Release);
         }
+    }
+}
+
+#[cfg(test)]
+mod denoise_controls_tests {
+    use super::*;
+    #[test]
+    fn auxiliary_prefilter_action_retires_work_without_changing_trace_or_camera() {
+        let mut app = RaytraceApp::with_catalog(
+            AssetCatalog {
+                root: PathBuf::new(),
+                models: vec![],
+                environments: vec![],
+                unavailable_models: vec![],
+                counts: Default::default(),
+                diagnostics: vec![],
+            },
+            true,
+        );
+        let camera = app.camera;
+        let settings = app.settings;
+        let generation = app.generation;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_send, receiver) = mpsc::channel();
+        app.denoise_work = Some(DenoiseWork {
+            tag: DenoiseTag {
+                generation,
+                epoch: 3,
+                snapshot: 5,
+                prefilter: false,
+                options_revision: app.denoise_options_revision,
+            },
+            receiver,
+            cancel: cancel.clone(),
+        });
+        let action = UiAction::new(
+            app.ui.output().id("denoise-prefilter").unwrap(),
+            eui::UiActionKind::ValueChanged,
+        )
+        .with_value(UiActionValue::Bool(true));
+        app.adjust(&action);
+        assert!(app.denoise_prefilter);
+        assert!(cancel.load(Ordering::Acquire));
+        assert_eq!(app.camera, camera);
+        assert_eq!(app.settings, settings);
+        assert_eq!(app.generation, generation);
+        let action = action.with_value(UiActionValue::Bool(false));
+        app.adjust(&action);
+        assert!(!app.denoise_prefilter);
+        assert_ne!(
+            app.denoise_options_revision,
+            app.denoise_work.as_ref().unwrap().tag.options_revision
+        );
+        let parameters = crate::snapshot::parameters(
+            app.camera,
+            [0.; 3],
+            app.settings,
+            (32, 32),
+            4,
+            4096,
+            0.,
+            cell_3d::render_recipe::RecipeDenoise::OidnPrefiltered,
+            &app.stage,
+            &[],
+        )
+        .unwrap();
+        let decoded: cell_3d::render_recipe::RenderRecipeParameters =
+            serde_json::from_slice(&serde_json::to_vec(&parameters).unwrap()).unwrap();
+        assert_eq!(
+            decoded.output.denoise,
+            cell_3d::render_recipe::RecipeDenoise::OidnPrefiltered
+        );
     }
 }

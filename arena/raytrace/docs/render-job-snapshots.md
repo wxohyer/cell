@@ -51,10 +51,15 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
   --recipe captures/materials-recipe.json --out captures/materials-replay.png
 ```
 
-`--recipe`只能与输出位置、timeout、`--capture-npy`及`--write-recipe`组合，不混入当前seed／
+`--recipe`只能与输出位置、timeout、`--capture-npy`、`--capture-filtered-npy`及`--write-recipe`组合，不混入当前seed／
 相机／光照等参数。源camera与所选Scene仍核对完整身份；最终以快照actual pose运行。
 相对locator相对快照所在目录解析；正常GUI／CLI导出使用实际读取的canonical绝对路径。
 重导出保留自定义Stage／Studio、材质覆盖、环境与相机选择，更新实际rebase frame。
+
+`output.denoise`明确保存 `off`、`oidn`或 `oidn_prefiltered`。GUI预滤波默认关闭；CLI通过
+`--denoise true --denoise-prefilter true`选择第三种模式。旧二进制拒绝未知枚举值，当前的普通OIDN模式保持原义。
+filtered NPY导出要求开启降噪，保存实际过滤后线性beauty；alpha、原始guides和receiver统计保持。
+它不是SDK内部预滤波guide的导出，不改变来源或Project作者资产。
 
 快照与PNG输出均写到同目录独占临时文件，完整编码、sync后用hard link发布到新目标。
 既有文件一律不覆盖；应选择新文件名。平台／文件系统不支持该操作时明确失败。

@@ -160,6 +160,13 @@ impl RenderJob {
         self.raw_publish_requested = true;
         self.tracer.discard_pending_publication();
     }
+    /// A fresh accepted derived result supersedes an outstanding raw restore.
+    /// Cancelled GPU copies still retire before the new upload reuses the back buffer.
+    pub fn present_denoised(&mut self, image: Arc<TraceImage>) -> Result<(), String> {
+        self.tracer.queue_denoised_image(image)?;
+        self.raw_publish_requested = false;
+        Ok(())
+    }
     pub fn cancel(&mut self) {
         self.cancelled = true;
         self.snapshot_requested = true;

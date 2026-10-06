@@ -89,6 +89,7 @@ pub enum RecipeDiagnostic {
 pub enum RecipeDenoise {
     Off,
     Oidn,
+    OidnPrefiltered,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -320,6 +321,21 @@ mod tests {
             .unwrap()
             .remove("shadow_catcher");
         assert!(serde_json::from_value::<RenderRecipeParameters>(json).is_err());
+    }
+    #[test]
+    fn auxiliary_prefilter_is_explicit_and_roundtrips_without_backend_support() {
+        for mode in [
+            RecipeDenoise::Off,
+            RecipeDenoise::Oidn,
+            RecipeDenoise::OidnPrefiltered,
+        ] {
+            let mut p = parameters();
+            p.output.denoise = mode;
+            p.validate().unwrap();
+            let json = serde_json::to_vec(&p).unwrap();
+            let decoded: RenderRecipeParameters = serde_json::from_slice(&json).unwrap();
+            assert_eq!(decoded.output.denoise, mode);
+        }
     }
     #[test]
     fn parameters_roundtrip_preserve_exact_frame_and_explicit_nullability() {

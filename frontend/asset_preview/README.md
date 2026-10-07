@@ -1,6 +1,6 @@
 # Asset Preview frontend
 
-Owns Image, Model, Gaussian, Material, Effect and Prefab preview views, their document
+Owns Image, Model, Gaussian, Material, Effect, Prefab and RenderRecipe document views, their document
 toolbars, the transient Material parameter Inspector, image decoding, and the derived thumbnail generator/cache protocol. `PreviewProjectPort`
 is a narrow request/read boundary; the Cell Editor host retains its one ProjectSession,
 author commands and GPU submission. Scene editing and Prefab preview reuse `scene_view`;
@@ -55,6 +55,18 @@ fixed Reinhard/EV policy, Host-declared residency admission and finite half chec
 The original Texture remains linear half data; only the disposable raster is RGBA8.
 See [HDR display](docs/hdr-texture-display.md) for the exact memory/identity and
 cancellation boundaries. Ordinary file images and RGBA8 retain their existing path.
+
+## RenderRecipe author form
+
+`render_recipe_inspector` retains one complete disposable Definition Draft and emits one
+`render_recipe.definition_set` request. It edits authorized source/environment choices, fixed
+camera, environment strength/rotation, output and eight Stage/Studio presets while preserving
+all five shared settings groups. Its Frame comes from the Host's existing authorized session;
+read versions, permissions, source options and view leases retire stale Widget actions.
+`render_recipe_document` supplies independent chrome/source feedback. New PreviewProjectPort
+methods default to Unsupported; no Model/Material saved snapshot or GPU completion is fabricated.
+[Recipe frontend contract](docs/render-recipe-authoring.md) describes the API, full candidate,
+receipt/cancellation and actual Host rendering/GUI acceptance still required.
 
 ## Material parameter Inspector
 

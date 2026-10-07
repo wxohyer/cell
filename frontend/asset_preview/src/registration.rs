@@ -54,6 +54,19 @@ pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
     inspector: None,
     sidebar: None,
 };
+pub const RENDER_RECIPE: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::RenderRecipe,
+        title: "渲染配方",
+        summary: "模型、环境、固定相机、展示与输出参数",
+    },
+    accepts: |kind, _| matches!(kind, AssetKind::Custom(value) if value == cell_3d::render_recipe::RENDER_RECIPE_SCHEMA),
+    inspector: Some(editor_ui_shared::EditorInspectorContribution {
+        xml: crate::render_recipe_inspector::INSPECTOR_TEMPLATE,
+        css: crate::render_recipe_inspector::INSPECTOR_STYLES,
+    }),
+    sidebar: None,
+};
 pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {
         kind: EditorKind::Asset,

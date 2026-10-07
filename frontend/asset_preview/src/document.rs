@@ -12,6 +12,7 @@ use crate::{
 };
 
 pub enum PreviewDocument {
+    RenderRecipe(Box<crate::render_recipe_document::RenderRecipeDocument>),
     Asset(Box<AssetDocument>),
     Effect(Box<EffectDocument>),
     Material(Box<MaterialDocument>),
@@ -21,6 +22,10 @@ pub enum PreviewDocument {
 impl PreviewDocument {
     pub fn create(kind: EditorKind) -> Option<(WidgetRef, Self)> {
         Some(match kind {
+            EditorKind::RenderRecipe => {
+                let (root, view) = crate::render_recipe_document::RenderRecipeDocument::new();
+                (root, Self::RenderRecipe(Box::new(view)))
+            }
             EditorKind::Asset => {
                 let (root, view) = AssetDocument::new();
                 (root, Self::Asset(Box::new(view)))
@@ -52,6 +57,7 @@ impl PreviewDocument {
         active: bool,
     ) {
         match self {
+            Self::RenderRecipe(view) => view.sync(ui, port, asset, active),
             Self::Asset(view) => view.sync(ui, port, asset),
             Self::Effect(view) => view.sync(ui, port, asset, active),
             Self::Material(view) => view.sync(ui, port, asset, active),
@@ -70,6 +76,9 @@ impl PreviewDocument {
             return view.action(ui, action);
         }
         let (handled, viewport, resync) = match self {
+            Self::RenderRecipe(view) => {
+                (view.action(ui, port, asset, action), view.viewport, false)
+            }
             Self::Asset(_) => unreachable!(),
             Self::Effect(view) => (view.action(ui, port, asset, action), view.viewport, false),
             Self::Model(view) => (view.action(ui, port, asset, action), view.viewport, true),
@@ -83,7 +92,7 @@ impl PreviewDocument {
     }
     pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         match self {
-            Self::Asset(_) => {}
+            Self::Asset(_) | Self::RenderRecipe(_) => {}
             Self::Effect(view) => view.tick(ui, dt),
             Self::Model(view) => view.tick(ui, dt),
             Self::Prefab(view) => view.tick(ui, dt),
@@ -92,7 +101,7 @@ impl PreviewDocument {
     }
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         match self {
-            Self::Asset(_) => {}
+            Self::Asset(_) | Self::RenderRecipe(_) => {}
             Self::Effect(view) => view.encode(ui, frame),
             Self::Material(view) => view.encode(ui, frame),
             Self::Model(view) => view.encode(ui, frame),
@@ -101,7 +110,7 @@ impl PreviewDocument {
     }
     pub fn suspend_gpu_preparation(&mut self) {
         match self {
-            Self::Asset(_) => {}
+            Self::Asset(_) | Self::RenderRecipe(_) => {}
             Self::Effect(view) => view.suspend_gpu_preparation(),
             Self::Material(view) => view.suspend_gpu_preparation(),
             Self::Model(view) => view.suspend_gpu_preparation(),
@@ -110,7 +119,7 @@ impl PreviewDocument {
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         match self {
-            Self::Asset(_) => Default::default(),
+            Self::Asset(_) | Self::RenderRecipe(_) => Default::default(),
             Self::Effect(view) => view.gpu_frame_demand(),
             Self::Material(view) => view.gpu_frame_demand(),
             Self::Model(view) => view.gpu_frame_demand(),
@@ -119,6 +128,7 @@ impl PreviewDocument {
     }
     pub fn toolbar(&self) -> WidgetId {
         match self {
+            Self::RenderRecipe(v) => v.toolbar,
             Self::Asset(v) => v.toolbar,
             Self::Effect(v) => v.toolbar,
             Self::Material(v) => v.toolbar,
@@ -129,6 +139,7 @@ impl PreviewDocument {
     pub fn image(&self) -> Option<ExternalImageId> {
         match self {
             Self::Asset(_) => None,
+            Self::RenderRecipe(v) => Some(v.image()),
             Self::Effect(v) => Some(v.image()),
             Self::Material(v) => Some(v.image()),
             Self::Model(v) => Some(v.image()),
@@ -137,7 +148,7 @@ impl PreviewDocument {
     }
     pub fn feedback_pending(&self) -> bool {
         match self {
-            Self::Asset(_) => false,
+            Self::Asset(_) | Self::RenderRecipe(_) => false,
             Self::Effect(v) => v.feedback_pending(),
             Self::Material(v) => v.feedback_pending(),
             Self::Model(v) => v.feedback_pending(),
@@ -146,7 +157,7 @@ impl PreviewDocument {
     }
     pub fn is_playing(&self) -> bool {
         match self {
-            Self::Asset(_) => false,
+            Self::Asset(_) | Self::RenderRecipe(_) => false,
             Self::Effect(v) => v.is_playing(),
             Self::Model(v) => v.is_playing(),
             Self::Prefab(v) => v.is_playing(),
@@ -164,14 +175,14 @@ impl PreviewDocument {
     }
     pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
         match self {
-            Self::Asset(_) => None,
+            Self::Asset(_) | Self::RenderRecipe(_) => None,
             Self::Material(v) => v.external_command(action),
             _ => None,
         }
     }
     pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
         match self {
-            Self::Asset(_) => {}
+            Self::Asset(_) | Self::RenderRecipe(_) => {}
             Self::Effect(v) => v.flush_feedback(ui),
             Self::Model(v) => v.flush_feedback(ui),
             Self::Material(v) => v.flush_feedback(ui),
@@ -194,6 +205,7 @@ mod tests {
     fn registered_previews_build_distinct_local_tool_layers() {
         for kind in [
             EditorKind::Asset,
+            EditorKind::RenderRecipe,
             EditorKind::Model,
             EditorKind::Material,
             EditorKind::Effect,

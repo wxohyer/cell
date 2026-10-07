@@ -3795,6 +3795,14 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
+    },
+    {
+      "owner": "frontend/asset_preview/src/render_recipe_inspector.rs",
+      "function": "semantic_request",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
     }
   ]
 }

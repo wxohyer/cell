@@ -17,9 +17,18 @@
     ],
     "math": [],
     "cell_audio": [],
-    "blueprint": ["cell_id", "blueprint_definition"],
-    "cell_runtime": ["blueprint", "blueprint_definition", "cell_id"],
-    "blueprint_definition": ["cell_id"],
+    "blueprint": [
+      "cell_id",
+      "blueprint_definition"
+    ],
+    "cell_runtime": [
+      "blueprint",
+      "blueprint_definition",
+      "cell_id"
+    ],
+    "blueprint_definition": [
+      "cell_id"
+    ],
     "animation": [
       "math"
     ],
@@ -93,14 +102,113 @@
       "db",
       "math"
     ],
-    "editor_ui_shared": ["eui", "math", "input", "db", "cell_project", "cell_id"],
-    "blueprint_editor_frontend": ["editor_ui_shared", "blueprint", "blueprint_editor", "cell_graphics", "cell_icons", "cell_id", "cell_project", "cell_semantics", "db", "eui", "eui_components", "eui_winit", "math", "render", "input"],
-    "ui_editor_frontend": ["editor_ui_shared", "cell_id", "cell_icons", "eui", "eui_components", "math", "ui_editor", "cell_project", "cell_semantics", "db"],
-    "scene_editor_frontend": ["editor_ui_shared", "cell_3d", "cell_graphics", "cell_project", "cell_storage", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_id", "input", "cell_semantics"],
-    "scene_view": ["cell_3d", "cell_graphics", "cell_project", "db", "editor_resources", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "editor_ui_shared", "cell_id", "input"],
-    "effect_render_shared": ["cell_3d", "db", "editor_resources", "render"],
-    "asset_preview": ["cell_3d", "cell_3d_tools", "cell_graphics", "cell_id", "cell_permission", "cell_project", "db", "editor_resources", "editor_ui_shared", "effect_render_shared", "eui", "eui_components", "eui_winit", "math", "render", "scene_editor", "scene_view", "cell_storage"],
-    "resource_browser": ["cell_project", "db", "eui_components", "eui_project"],
+    "editor_ui_shared": [
+      "eui",
+      "math",
+      "input",
+      "db",
+      "cell_project",
+      "cell_id"
+    ],
+    "blueprint_editor_frontend": [
+      "editor_ui_shared",
+      "blueprint",
+      "blueprint_editor",
+      "cell_graphics",
+      "cell_icons",
+      "cell_id",
+      "cell_project",
+      "cell_semantics",
+      "db",
+      "eui",
+      "eui_components",
+      "eui_winit",
+      "math",
+      "render",
+      "input"
+    ],
+    "ui_editor_frontend": [
+      "editor_ui_shared",
+      "cell_id",
+      "cell_icons",
+      "eui",
+      "eui_components",
+      "math",
+      "ui_editor",
+      "cell_project",
+      "cell_semantics",
+      "db"
+    ],
+    "scene_editor_frontend": [
+      "editor_ui_shared",
+      "cell_3d",
+      "cell_graphics",
+      "cell_project",
+      "cell_storage",
+      "db",
+      "editor_resources",
+      "effect_render_shared",
+      "eui",
+      "eui_components",
+      "eui_winit",
+      "math",
+      "render",
+      "scene_editor",
+      "scene_view",
+      "cell_id",
+      "input",
+      "cell_semantics"
+    ],
+    "scene_view": [
+      "cell_3d",
+      "cell_graphics",
+      "cell_project",
+      "db",
+      "editor_resources",
+      "effect_render_shared",
+      "eui",
+      "eui_components",
+      "eui_winit",
+      "math",
+      "render",
+      "scene_editor",
+      "editor_ui_shared",
+      "cell_id",
+      "input"
+    ],
+    "effect_render_shared": [
+      "cell_3d",
+      "db",
+      "editor_resources",
+      "render"
+    ],
+    "asset_preview": [
+      "cell_3d",
+      "cell_3d_tools",
+      "cell_graphics",
+      "cell_id",
+      "cell_permission",
+      "cell_project",
+      "db",
+      "editor_resources",
+      "editor_ui_shared",
+      "effect_render_shared",
+      "eui",
+      "eui_components",
+      "eui_winit",
+      "math",
+      "render",
+      "scene_editor",
+      "scene_view",
+      "cell_storage",
+      "cell_semantics"
+    ],
+    "resource_browser": [
+      "cell_project",
+      "db",
+      "eui_components",
+      "eui_project"
+    ],
     "ui_editor": [
       "blueprint_definition",
       "blueprint_editor",
@@ -123,7 +231,12 @@
       "cell_storage",
       "editor_resources"
     ],
-    "editor_resources": ["cell_3d", "cell_project", "cell_storage", "db"],
+    "editor_resources": [
+      "cell_3d",
+      "cell_project",
+      "cell_storage",
+      "db"
+    ],
     "cell_graphics": [
       "math"
     ],
@@ -206,7 +319,8 @@
   ],
   "edge_reasons": {
     "cell_editor -> cell_audio": "Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.",
-    "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain."
+    "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.",
+    "asset_preview -> cell_semantics": "Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer."
   },
   "feature_edges": [
     {

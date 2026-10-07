@@ -82,6 +82,7 @@ mod asset_thumbnails;
 mod audio;
 mod effects;
 mod images;
+mod material_author;
 mod material_previews;
 mod model_previews;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
@@ -110,6 +111,7 @@ pub struct ProjectController {
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
+    material_author: material_author::MaterialAuthorState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
@@ -297,6 +299,14 @@ enum ProjectTaskEvent {
         scene_tool_state: Option<FloatingToolPanelState>,
         scene_tool_warning: Option<String>,
     },
+    MaterialAuthorRead {
+        key: material_author::MaterialReadKey,
+        result: Result<cell_project::ProjectAuthorDocument, ProjectSessionPortError>,
+    },
+    MaterialAuthorApplied {
+        version: asset_preview::material_inspector::MaterialAuthorVersion,
+        result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
+    },
     CommandCompleted {
         result: cell_project::ProjectCommandResult,
         label: String,
@@ -403,6 +413,7 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                material_author: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
@@ -448,6 +459,7 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                material_author: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
@@ -590,6 +602,7 @@ impl ProjectController {
     pub fn has_pending_author_operation(&self) -> bool {
         self.external_command_pending
             || self.author_read_requested()
+            || self.material_author_queued()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
@@ -607,6 +620,8 @@ impl ProjectController {
         #[cfg(not(feature = "memory-authoring-test"))]
         let recovery_pending = false;
         self.tasks.is_pending()
+            || self.material_author_read_requested()
+            || self.material_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
@@ -3139,6 +3154,12 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::MaterialAuthorRead { key, result } => {
+                self.finish_material_author_read(key, result)
+            }
+            ProjectTaskEvent::MaterialAuthorApplied { version, result } => {
+                self.finish_material_author_apply(version, result)
+            }
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
                 if self.lifecycle.active != Some(sequence) {
@@ -3301,6 +3322,12 @@ impl ProjectController {
                     self.invalidate_scene_snapshot();
                 }
                 if result.status == ProjectCommandStatus::Applied {
+                    // Undo/Redo and Save can change the author source independently of
+                    // the preview's saved material. Retire its disposable projection.
+                    self.invalidate_material_author_projection();
+                    // The definite receipt supplies the cache epoch even when a
+                    // concurrent disposable reader makes metadata refresh Busy.
+                    self.document_revision = Some(result.revision);
                     self.record_verified_author_edit(&result);
                     if let Some(generation) = effects.clear_clipboard_generation {
                         self.clear_clipboard_if_generation(generation);
@@ -3820,6 +3847,12 @@ impl ProjectController {
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
         }
+        if let Some(result) = self.start_queued_material_author() {
+            return Some(result);
+        }
+        if self.start_material_author_read_if_requested() {
+            return Some(outcome("正在读取材质作者参数…"));
+        }
         if let Some(result) = self.start_scene_refresh() {
             return Some(result);
         }
@@ -4325,7 +4358,7 @@ fn scene_tool_write_warning(error: ProjectStoreError) -> ProjectControllerOutcom
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/tests/mod.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "project_controller/author_surface_tests.rs"]

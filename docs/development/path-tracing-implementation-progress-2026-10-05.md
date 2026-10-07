@@ -940,3 +940,13 @@ GUI256²64SPP raw PNG及pose配方CLI回放逐字节一致，Native/wasm编译�
 `578e9c7e`落实唯一resource3d Adapter的PBR六参数命令、共享Project prepare、完整Diff与预算。
 无变化零计划、完整身份/版本/权限、整数到f64精度拒绝、精确纹理pin/像素保存重开见
 [后端证据](evidence/material-pbr-author-actions/README.md)。Inspector与高级扩展继续实施。
+
+## RT5 基础 PBR Inspector 与项目会话
+
+基线`8ee27443`。frontend 11个f64值保留Draft和完整身份租约；App只读授权作者投影，
+确认经既有prepare/apply，迟到Applied先消费。保存版预览明示来源，未保存/Draft覆盖仍待下一段。
+[证据](evidence/material-pbr-inspector/README.md)：Inspector7、App material24/1忽略、真实Workbench
+连续frame/live-author两次UndoRedo回归通过，Native/defaultwasm编译分列。
+实际键盘Draft/Cancel/Apply/UndoRedo/Save、文件0.35/0.45、重开0.35与scalar可见已验；
+最新cache epoch/旧bundle阻挡修复的Native重复因macOS锁屏等待，未标通过。
+全任务继续，RT5 HDR/纹理GUI/作者派生预览、RT6–RT9仍不由本段关闭。

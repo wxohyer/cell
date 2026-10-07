@@ -68,7 +68,8 @@ pub(super) enum ReadLane {
 }
 impl super::ProjectController {
     pub(super) fn author_read_requested(&self) -> bool {
-        self.scene.refresh_requested
+        self.material_author_read_requested()
+            || self.scene.refresh_requested
             || self.ui_author.refresh_requested
             || self.blueprint_refresh_needed()
     }
@@ -87,7 +88,7 @@ impl super::ProjectController {
     /// Queries may run after their own worker completes, even while the completion's key
     /// remains held against duplicate dispatch (notably Image). Other lanes remain excluded.
     pub(super) fn read_metadata_admitted(&self, lane: ReadLane) -> bool {
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.material_author_read_requested() {
             return false;
         }
         let others = (lane == ReadLane::Model || !self.model_previews.read_in_flight())
@@ -116,7 +117,7 @@ impl super::ProjectController {
     }
     /// Pure cancellation/drain. Never query metadata, start another task, or touch root writes.
     pub(super) fn schedule_read_priority(&mut self) -> bool {
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.material_author_read_requested() {
             self.cancel_background_reads();
         } else if self.model_previews.is_pending() {
             self.material_previews.cancel_read();

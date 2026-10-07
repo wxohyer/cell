@@ -3,6 +3,7 @@ use super::*;
 use cell_id::IdGeneratorExt;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
+pub(crate) mod material_author_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
 #[cfg(feature = "memory-authoring-test")]
@@ -378,6 +379,7 @@ fn browser_state_controller(
         images: ImageControllerState::default(),
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
+        material_author: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
         browser_state_warnings: VecDeque::new(),
@@ -919,6 +921,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         images: ImageControllerState::default(),
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
+        material_author: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
         browser_state_warnings: VecDeque::new(),

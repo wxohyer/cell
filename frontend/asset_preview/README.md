@@ -1,7 +1,7 @@
 # Asset Preview frontend
 
-Owns read-only Image, Model, Gaussian, Material, Effect and Prefab views, their document
-toolbars, image decoding, and the derived thumbnail generator/cache protocol. `PreviewProjectPort`
+Owns Image, Model, Gaussian, Material, Effect and Prefab preview views, their document
+toolbars, the transient Material parameter Inspector, image decoding, and the derived thumbnail generator/cache protocol. `PreviewProjectPort`
 is a narrow request/read boundary; the Cell Editor host retains its one ProjectSession,
 author commands and GPU submission. Scene editing and Prefab preview reuse `scene_view`;
 CPU content and static GPU representations reuse `editor_resources` and DeviceResources.
@@ -50,6 +50,39 @@ entries, so temporarily hidden pixels remain eligible for LRU reuse.
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
 `registration` contributes asset routing descriptors to the Shell.
+
+## Material parameter Inspector
+
+`material_inspector` contributes the `material` Workbench Inspector tab. The Host creates
+`MaterialInspector` from the Shell's shared `BuildOutput`, passes a currently authorized
+`ProjectAuthorDocument` through `MaterialInspectorFrame`, and handles `MaterialInspectorDecision`.
+The Inspector retains only the eleven f64 scalar channels of six basic PBR fields, their
+read baseline, transient candidates and input leases. Its weak source-byte pointer is a
+decode-cache hint; it neither retains an author body nor grants permission.
+
+Numeric Begin/Update/Confirm actions adjust a temporary form Draft. The **应用参数** button
+freezes one `MaterialApplyRequest`; **取消草稿** discards it. The request carries the complete
+Project/Asset/root SemanticRef and both project and author revisions. The Host can use its
+`semantic_request` or `prepare` method, which reuses
+`ThreeDResourceAdapter::prepare_material_action` against the already open `ProjectSessionPort`.
+The Host applies the prepared command, drains its receipt and calls `complete` for presentation.
+No new Session, WorkingCopy, persistence or Undo/Redo authority is introduced. An unchanged Apply
+uses the backend's same no-change contract and creates no transaction.
+
+Color channels remain linear f64, including emissive values greater than one; no eight-bit
+picker or normalized RGBA conversion replaces stored values. Texture bindings, alpha and
+double-sided values are preserved by the shared parameter action. Texture author controls and
+advanced PBR groups are subsequent stages. Non-PBR resources have an explicit read-only explanation.
+Changed targets, read versions, permission or busy gates retire dynamic Widget IDs and unconfirmed
+Drafts; stale actions cannot edit the replacement resource. A late Applied receipt is still consumed
+by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
+in Workbench theme updates.
+
+The existing material GPU preview reads saved resources. `MaterialDocument::set_author_feedback`
+lets the Host disclose that source and the accepted author status while an author/Draft render
+overlay remains separate work. CPU form/reducer tests are not native-window or rendered-image
+acceptance. Run the focused tests with `cargo test --locked -p asset_preview material_inspector --lib`;
+actual Cell Editor installation, permission/task routing and Native/Web interaction are Host gates.
 
 Derived thumbnail indices and pixel-object headers require `cell-baseline-1`, distinct
 `cell.thumbnail_index` / `cell.thumbnail_object` identities and format version 1.

@@ -291,6 +291,7 @@ dependencies = [
  "cell_id",
  "cell_permission",
  "cell_project",
+ "cell_semantics",
  "cell_storage",
  "db",
  "editor_resources",

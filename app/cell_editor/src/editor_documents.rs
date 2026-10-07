@@ -1280,6 +1280,20 @@ impl EditorDocuments {
             })
     }
 
+    pub(crate) fn set_material_author_feedback(&mut self, asset: AssetId, message: Option<String>) {
+        for record in self
+            .records
+            .values_mut()
+            .filter(|record| record.asset == asset)
+        {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
+            {
+                view.set_author_feedback(message.clone());
+            }
+        }
+    }
+
     pub fn material_feedback_pending(&self) -> bool {
         self.records.values().any(|record| match &record.surface {
             Surface::Preview(document) => document.feedback_pending(),

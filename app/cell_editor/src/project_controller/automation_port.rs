@@ -23,7 +23,10 @@ impl ProjectController {
     }
 
     pub(crate) fn local_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.author_read_requested() || self.scene.queued_edit.is_some()
+        self.tasks.is_pending()
+            || self.author_read_requested()
+            || self.scene.queued_edit.is_some()
+            || self.material_author_queued()
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]

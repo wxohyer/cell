@@ -1,4 +1,4 @@
-//! Read-only previews and derived thumbnail generation.
+//! Previews, transient Material parameter forms and derived thumbnail generation.
 //!
 //! ProjectSession authorization, editor documents, GPU device and frame submission
 //! remain with the host. All view state is disposable.
@@ -15,6 +15,7 @@ pub mod image_view_input;
 pub mod image_view_state;
 pub mod material_data;
 pub mod material_document;
+pub mod material_inspector;
 pub mod material_preview;
 pub mod material_request;
 pub mod model_data;

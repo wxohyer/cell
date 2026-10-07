@@ -24,7 +24,10 @@ pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
         summary: "球体、圆柱与项目模型的灯光材质预览",
     },
     accepts: |kind, _| matches!(kind, AssetKind::Material),
-    inspector: None,
+    inspector: Some(editor_ui_shared::EditorInspectorContribution {
+        xml: crate::material_inspector::INSPECTOR_TEMPLATE,
+        css: crate::material_inspector::INSPECTOR_STYLES,
+    }),
     sidebar: None,
 };
 pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {

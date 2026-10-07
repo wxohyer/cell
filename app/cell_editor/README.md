@@ -211,9 +211,17 @@ EditorRegistry 按 AssetKind 路由：
 - Custom(`ui`) → `UiProjectAdapter`；
 - Scene → `SceneProjectAdapter`；Prefab Definition → 独立 `PrefabProjectAdapter`；
 - Image / Texture → 中央图片浏览器；Cell Texture 经描述与像素块读取；
-- Material → 双击打开中央材质预览器；默认球体，可切圆柱或项目模型；
+- Material → 双击打开中央材质预览器与基础 PBR Inspector；默认球体，可切圆柱或项目模型；
 - Model / Gaussian 来源 → 单击打开中央模型预览器，双击固定；保留原材质或高斯外观，支持模型自带动画；
 - 其它资源 → 通用 Asset Inspector。
+
+材质 Inspector 从当前唯一 ProjectSession 授权读取作者正文，支持线性基础颜色、金属度、
+粗糙度、自发光、法线强度与遮蔽强度。字段编辑与取消只改变临时 Draft；“应用参数”保留
+完整项目、资产和作者版本，经 `material.pbr_parameters_set` 准备并提交一次 Project Command。
+无变化不产生历史，版本或权限变化拒绝旧请求，切换标签页后的成功回执仍由原会话消费。
+保存和 Undo/Redo 沿用项目入口。中央材质预览当前使用保存版本，面板明确提示这一限制，
+尚未把未保存作者参数或 Draft 接入 GPU 预览。接入源码在 `ui/material_author.rs` 与
+`project_controller/material_author.rs`；字段与输入租约归 `asset_preview::material_inspector`。
 
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。

@@ -67,6 +67,7 @@ flowchart LR
     p3 -->|"normal"| p17
     p3 -->|"dev"| p19
     p3 -->|"normal"| p20
+    p3 -->|"normal"| p22
     p3 -->|"normal"| p23
     p3 -->|"normal"| p25
     p3 -->|"normal"| p26
@@ -323,5 +324,6 @@ flowchart LR
 
 ## Reviewed edge reasons
 
+- `asset_preview -> cell_semantics`: Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.
 - `cell_editor -> cell_audio`: Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.

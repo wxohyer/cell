@@ -31,6 +31,7 @@ pub struct MaterialDocument {
     message: String,
     render_error: Option<String>,
     feedback_pending: bool,
+    author_feedback: String,
 }
 
 impl MaterialDocument {
@@ -95,6 +96,7 @@ impl MaterialDocument {
                 message: String::new(),
                 render_error: None,
                 feedback_pending: false,
+                author_feedback: String::new(),
             },
         )
     }
@@ -202,7 +204,17 @@ impl MaterialDocument {
         } else {
             "正在读取材质与模型…".into()
         };
+        let message = if self.author_feedback.is_empty() {
+            message
+        } else {
+            format!("{message} · {}", self.author_feedback)
+        };
         self.set_message(ui, message);
+    }
+
+    /// Host-supplied presentation status; it cannot replace preview author data.
+    pub fn set_author_feedback(&mut self, message: Option<String>) {
+        self.author_feedback = message.unwrap_or_default();
     }
 
     fn set_message(&mut self, ui: &mut DeclarativeUi, message: String) {

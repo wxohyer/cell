@@ -219,9 +219,15 @@ EditorRegistry 按 AssetKind 路由：
 粗糙度、自发光、法线强度与遮蔽强度。字段编辑与取消只改变临时 Draft；“应用参数”保留
 完整项目、资产和作者版本，经 `material.pbr_parameters_set` 准备并提交一次 Project Command。
 无变化不产生历史，版本或权限变化拒绝旧请求，切换标签页后的成功回执仍由原会话消费。
-保存和 Undo/Redo 沿用项目入口。中央材质预览当前使用保存版本，面板明确提示这一限制，
-尚未把未保存作者参数或 Draft 接入 GPU 预览。接入源码在 `ui/material_author.rs` 与
-`project_controller/material_author.rs`；字段与输入租约归 `asset_preview::material_inspector`。
+保存和 Undo/Redo 沿用项目入口。中央材质预览区分保存、当前作者、Draft、提交等待与不可用来源。
+基础 PBR 候选复用同项目版本的完整授权材质与纹理闭包；字段变化只传递 11 个标量，
+不会逐次解码、哈希、比较整个作者正文或读取项目。取消恢复作者参数，确认但未保存时仍显示作者参数。
+资格缓存绑定完整作者版本、会话／视图租约及真实作者与保存资源对象身份；切换、关闭重开与
+来源变化退休旧候选。作者的纹理绑定、Alpha 或双面设置与保存闭包不同，或参数超出 GPU
+浮点范围时明确报告不可用，保留完整作者数据，不以旧闭包冒充新值。非 PBR 的未修改保存来源
+保留原预览。接入源码在 `ui/material_author.rs`、`ui/material_overlay.rs` 与
+`project_controller/material_author.rs`；字段与输入租约归 `asset_preview::material_inspector`，
+资格及临时 GPU 材质属于 `asset_preview::material_overlay` 与材质预览器。
 
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。

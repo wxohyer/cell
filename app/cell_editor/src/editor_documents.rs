@@ -1280,7 +1280,27 @@ impl EditorDocuments {
             })
     }
 
-    pub(crate) fn set_material_author_feedback(&mut self, asset: AssetId, message: Option<String>) {
+    pub(crate) fn material_view_identity(&self, asset: AssetId) -> Option<WidgetId> {
+        self.records.values().find(|record| record.asset == asset && matches!(&record.surface, Surface::Preview(document) if matches!(document.as_ref(), asset_preview::document::PreviewDocument::Material(_)))).map(|record| record.root)
+    }
+    pub(crate) fn retire_material_overlays(
+        &mut self,
+        lease: asset_preview::material_overlay::MaterialPreviewLease,
+    ) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
+            {
+                view.set_material_overlay(lease, Err("材质预览视图来源已退休".into()));
+            }
+        }
+    }
+    pub(crate) fn set_material_overlay(
+        &mut self,
+        asset: AssetId,
+        lease: asset_preview::material_overlay::MaterialPreviewLease,
+        overlay: Result<Option<asset_preview::material_overlay::MaterialPreviewOverlay>, String>,
+    ) {
         for record in self
             .records
             .values_mut()
@@ -1289,9 +1309,25 @@ impl EditorDocuments {
             if let Surface::Preview(document) = &mut record.surface
                 && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
             {
-                view.set_author_feedback(message.clone());
+                view.set_material_overlay(lease, overlay.clone());
             }
         }
+    }
+    #[cfg(test)]
+    pub(crate) fn material_preview_source_status(
+        &self,
+        asset: AssetId,
+    ) -> Option<asset_preview::material_overlay::MaterialPreviewSourceStatus> {
+        self.records.values().find_map(|record| {
+            if record.asset == asset
+                && let Surface::Preview(document) = &record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_ref()
+            {
+                Some(view.preview_source_status())
+            } else {
+                None
+            }
+        })
     }
 
     pub fn material_feedback_pending(&self) -> bool {

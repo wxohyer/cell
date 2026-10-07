@@ -7,22 +7,22 @@ impl CellEditor {
         if let Some((version, result)) = self.project_controller.take_material_author_receipt() {
             self.material_inspector.complete(version, result);
         }
-        let asset = (self.inspector_owner == InspectorOwner::Editor)
-            .then(|| self.project_controller.active_document())
-            .flatten()
+        let asset = self
+            .project_controller
+            .active_document()
             .filter(|(_, kind)| *kind == EditorKind::Material)
             .map(|(asset, _)| asset);
         self.project_controller.request_material_author(asset);
-        let frame = asset.and_then(|asset| self.project_controller.material_author_frame(asset));
+        let mut frame =
+            asset.and_then(|asset| self.project_controller.material_author_frame(asset));
+        if let Some(frame) = &mut frame {
+            // Hidden Inspector sources must not accept edits; author preview remains available.
+            frame.writable &= self.inspector_owner == InspectorOwner::Editor;
+        }
         self.material_inspector
             .sync(&mut self.declarative, frame)
             .expect("Material Inspector rows must reconcile");
-        if let Some(asset) = asset {
-            self.editor_documents.set_material_author_feedback(
-                asset,
-                Some("预览使用保存版本；参数确认后由项目保存发布。".into()),
-            );
-        }
+        self.sync_material_overlay();
     }
     pub(super) fn select_material_inspector_tab(&mut self) {
         if self.inspector_owner == InspectorOwner::Editor
@@ -62,6 +62,7 @@ impl CellEditor {
             }
             self.apply_project_outcome(outcome);
         }
+        self.sync_material_overlay();
         true
     }
 }

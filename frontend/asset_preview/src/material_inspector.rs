@@ -5,6 +5,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
+use crate::material_overlay::{MaterialPreviewCandidate, MaterialPreviewSourceKind};
 use cell_3d::asset::{AlphaMode, AssetData, AssetDocument, MaterialAsset, MaterialModel};
 use cell_project::{
     ProjectAuthorDocument, ProjectPreparedCommand, ProjectRevision, ProjectSessionPort,
@@ -174,6 +175,9 @@ pub struct MaterialInspector {
     ids: Option<([WidgetId; 11], WidgetId, WidgetId)>,
     retired_controls: VecDeque<WidgetId>,
     accepted: Option<(MaterialAuthorVersion, [f64; 11])>,
+    saved_revision: Option<db::AssetRevisionId>,
+    preview_generation: u64,
+    awaiting_author: bool,
     source: Option<Weak<Vec<u8>>>,
     draft: Option<[f64; 11]>,
     segment: Option<(usize, f64)>,
@@ -201,6 +205,9 @@ impl MaterialInspector {
             ids: None,
             retired_controls: VecDeque::new(),
             accepted: None,
+            saved_revision: None,
+            preview_generation: 0,
+            awaiting_author: false,
             source: None,
             draft: None,
             segment: None,
@@ -228,6 +235,30 @@ impl MaterialInspector {
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.rows.outputs_mut()
     }
+    /// Only legal scalar candidates; no author body, dependency reads or writes.
+    pub fn preview_candidate(&self) -> Option<MaterialPreviewCandidate> {
+        if self.awaiting_author {
+            return None;
+        }
+        let (version, accepted) = self.accepted?;
+        let (kind, parameters) = if let Some(submitted) = &self.submitted {
+            (
+                MaterialPreviewSourceKind::Submitted,
+                submitted.parameters.clone(),
+            )
+        } else if let Some(draft) = self.draft {
+            (MaterialPreviewSourceKind::Draft, model(draft))
+        } else {
+            (MaterialPreviewSourceKind::Author, model(accepted))
+        };
+        Some(MaterialPreviewCandidate {
+            version,
+            saved_revision: self.saved_revision,
+            kind,
+            generation: self.preview_generation,
+            parameters,
+        })
+    }
     /// Device-independent cancellation of only the unsubmitted form Draft.
     /// A previously emitted Apply remains owned and drained by the Host.
     pub fn cancel_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
@@ -236,6 +267,7 @@ impl MaterialInspector {
         if !changed {
             return false;
         }
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.feedback = None;
         if let Some((numbers, _, _)) = self.ids {
             for id in numbers {
@@ -259,6 +291,7 @@ impl MaterialInspector {
         frame: Option<MaterialInspectorFrame<'_>>,
     ) -> Result<(), DeclarativeError> {
         let mut accepted = None;
+        let mut saved_revision = None;
         let mut source = None;
         let mut message = "请选择材质资源".to_owned();
         let (mut writable, mut blocked) = (false, true);
@@ -297,6 +330,7 @@ impl MaterialInspector {
                         Ok(values) => {
                             accepted = Some((version, values));
                             source = Some(weak);
+                            saved_revision = author.saved_revision;
                             writable = frame.writable;
                             blocked = frame.pending;
                             message = if frame.pending {
@@ -321,12 +355,15 @@ impl MaterialInspector {
             || self.writable != writable
             || (accepted.is_some() && self.accepted.is_some() && self.accepted != accepted);
         if changed {
+            self.awaiting_author = false;
+            self.preview_generation = self.preview_generation.wrapping_add(1);
             self.draft = None;
             self.segment = None;
             self.submitted = None;
             self.feedback = None;
             self.generation = self.generation.wrapping_add(1);
-        } else if self.blocked != blocked {
+        } else if self.blocked != (blocked || self.awaiting_author) {
+            self.preview_generation = self.preview_generation.wrapping_add(1);
             // Entering a busy scope cancels unsubmitted edits. Leaving it after
             // a known rejection keeps the same-baseline candidate restored by
             // complete(), so the user can correct it or explicitly Apply again.
@@ -337,9 +374,10 @@ impl MaterialInspector {
             self.generation = self.generation.wrapping_add(1);
         }
         self.accepted = accepted;
+        self.saved_revision = saved_revision;
         self.source = source;
         self.writable = writable;
-        self.blocked = blocked;
+        self.blocked = blocked || self.awaiting_author;
         let key = accepted.map(|(version, _)| {
             FieldRowKey::new(
                 self.container,
@@ -487,6 +525,7 @@ impl MaterialInspector {
                     parameters: model(self.draft.unwrap_or(base)),
                 };
                 self.submitted = Some(request.clone());
+                self.preview_generation = self.preview_generation.wrapping_add(1);
                 self.draft = None;
                 self.message = "正在确认材质参数".into();
                 MaterialInspectorDecision::Apply(request)
@@ -523,6 +562,9 @@ impl MaterialInspector {
                             self.message = "数值无效，保留上次合法参数".into();
                             MaterialInspectorDecision::Rejected
                         } else {
+                            if self.draft != Some(candidate) {
+                                self.preview_generation = self.preview_generation.wrapping_add(1);
+                            }
                             self.draft = Some(candidate);
                             if action.kind == UiActionKind::EditConfirmed {
                                 self.segment = None;
@@ -535,6 +577,7 @@ impl MaterialInspector {
                     }
                 }
                 UiActionKind::EditCancelled => {
+                    self.preview_generation = self.preview_generation.wrapping_add(1);
                     if let Some((axis, value)) = self.segment.take() {
                         if axis == index {
                             if let Some(draft) = self.draft.as_mut() {
@@ -566,8 +609,12 @@ impl MaterialInspector {
             return false;
         }
         let submitted = self.submitted.take().unwrap();
+        self.preview_generation = self.preview_generation.wrapping_add(1);
         self.message = match result {
-            MaterialSubmissionResult::Applied => "已确认材质参数，保存后写入项目".into(),
+            MaterialSubmissionResult::Applied => {
+                self.awaiting_author = true;
+                "已确认材质参数，等待当前作者快照".into()
+            }
             MaterialSubmissionResult::NoChange => "参数未改变".into(),
             MaterialSubmissionResult::Rejected(error) => {
                 self.draft = values(&submitted.parameters);

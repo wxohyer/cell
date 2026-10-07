@@ -205,6 +205,18 @@ impl ProjectController {
             && self.material_author.snapshot.is_none()
             && self.material_author.error.is_none()
     }
+    pub(crate) fn cached_material_author(
+        &self,
+        asset: AssetId,
+    ) -> Option<&cell_project::ProjectAuthorDocument> {
+        self.material_author.key.as_ref().filter(|key| {
+            key.asset == asset
+                && Some(key.project) == self.current_project_id()
+                && key.session_generation == self.session_binding_generation
+                && Some(key.revision) == self.document_revision
+        })?;
+        self.material_author.snapshot.as_ref()
+    }
     pub(crate) fn material_author_frame(
         &self,
         asset: AssetId,

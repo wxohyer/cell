@@ -972,3 +972,15 @@ Project lib154、专项unit9/集成3及两包wasm通过，旧schema断言失败�
 审查修复scheduler4B尾数、consumer早拒、RLE膨胀预检/PIZfixed reserve，不升总额度。
 原失败保留；wasm/featureoff编译分列，实际browser session失败零测试，Native仍等待解锁。
 正式HDR环境/Recipe引用、SourceRecord与HDR图像显示尚未接入，不称RT5完成。
+
+## RT5 作者与 Draft 派生预览
+
+基线`40e6446e`。基础PBR候选11f64只读投影，同PR完整保存闭包+授权作者绑定，
+完整base Arc owner/session/view/作者版本资格O(1)检查。私有Studio材质slot不伪saved，
+几何/投影/model owner/proof与scalar更新分离；取消回Author、确认后dirtyAuthor保持、
+Save/项目重开同值，错误清图保完整作者。
+[证据](evidence/material-author-preview/README.md)：qual3/cache5/Inspector8/Document2、
+App material26/1忽略与realframe2通过；Root修后Metal1 .19s、192px，Draft视觉改变、
+Cancel和dirtyAuthor分别PNGbit同，geometry build1/mipsArc共享/Validation none。
+审查完整owner缺口修复并留clone闭包拒绝回归，原compile过渡日志保留。Native仍锁屏
+待解锁，Web交互未验；作者纹理变更闭包/HDR材质环境/RT5其它与RT6–9继续。

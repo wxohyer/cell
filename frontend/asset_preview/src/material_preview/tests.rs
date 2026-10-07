@@ -79,33 +79,36 @@ fn cylinder_has_valid_uv_basis_caps_and_outward_winding() {
 fn studio_floor_is_neutral_and_camera_fits_subject_only() {
     let material = material();
     let studio = StudioSource::new(&material, None, PreviewShape::Sphere, true).unwrap();
-    assert_eq!(studio.projection.draws.len(), 2);
+    assert_eq!(studio.geometry.projection.draws.len(), 2);
     assert_eq!(
-        studio.subject_bounds,
+        studio.geometry.subject_bounds,
         Some(WorldBounds {
             min: [-1.; 3],
             max: [1.; 3]
         })
     );
-    assert_eq!(studio.projection.bounds, studio.subject_bounds);
     assert_eq!(
-        studio.projection.draws[0].material.unwrap().asset,
-        material.root.asset
+        studio.geometry.projection.bounds,
+        studio.geometry.subject_bounds
     );
     assert_eq!(
-        studio.projection.draws[1].material.unwrap().asset,
-        studio.neutral.version.asset
+        studio.geometry.projection.draws[0].material.unwrap().asset,
+        studio.geometry.subject_material.asset
     );
     assert_eq!(
-        studio.projection.draws[1].geometry.model,
-        studio.projection.model
+        studio.geometry.projection.draws[1].material.unwrap().asset,
+        studio.geometry.neutral.version.asset
     );
-    studio.geometry.model.document.validate().unwrap();
-    for block in &studio.geometry.model.document.blocks {
+    assert_eq!(
+        studio.geometry.projection.draws[1].geometry.model,
+        studio.geometry.projection.model
+    );
+    studio.geometry.geometry.model.document.validate().unwrap();
+    for block in &studio.geometry.geometry.model.document.blocks {
         assert_eq!(studio.block(block).unwrap().len() as u64, block.len);
     }
     let no_floor = StudioSource::new(&material, None, PreviewShape::Cylinder, false).unwrap();
-    assert_eq!(no_floor.projection.draws.len(), 1);
+    assert_eq!(no_floor.geometry.projection.draws.len(), 1);
 }
 #[test]
 fn custom_model_keeps_node_transform_and_uses_selected_material() {
@@ -128,11 +131,17 @@ fn custom_model_keeps_node_transform_and_uses_selected_material() {
     let model = Arc::new(model);
     validate_sources(&material, Some(&model), PreviewShape::Model).unwrap();
     let studio = StudioSource::new(&material, Some(&model), PreviewShape::Model, true).unwrap();
-    assert_eq!(studio.projection.draws[0].world, original.draws[0].world);
-    assert_eq!(studio.subject_bounds, original.bounds);
     assert_eq!(
-        studio.projection.draws[0].material.unwrap().revision,
-        Some(material.root.revision)
+        studio.geometry.projection.draws[0].world,
+        original.draws[0].world
+    );
+    assert_eq!(studio.geometry.subject_bounds, original.bounds);
+    assert_eq!(
+        studio.geometry.projection.draws[0]
+            .material
+            .unwrap()
+            .revision,
+        Some(studio.geometry.subject_material.revision)
     );
     assert_eq!(
         model.models[&model.root].nodes[0].transform.translation,
@@ -159,6 +168,80 @@ fn target_budget_keeps_aspect_and_rejects_nonfinite_sizes() {
     );
     assert!(target_size(Vec2::new(f32::NAN, 500.), 2., 8192).is_err());
     assert!(target_size(Vec2::new(100., 500.), f32::INFINITY, 8192).is_err());
+}
+
+#[test]
+fn hundred_draft_updates_reuse_geometry_projection_metadata_and_verified_texels() {
+    use crate::material_overlay::{MaterialPreviewSourceKind, QualifiedMaterialAuthor};
+    let (base, author, lease) = crate::material_overlay::tests::fixture();
+    let qualified = QualifiedMaterialAuthor::new(&base, &author, lease).unwrap();
+    let mut candidate = crate::material_overlay::tests::candidate(&author);
+    candidate.kind = MaterialPreviewSourceKind::Draft;
+    let mut cache = StudioCache::default();
+    let mut first_geometry = None;
+    let mut first_proof = None;
+    let mut texture_allocation = None;
+    let tex = base.materials[&base.root].textures[0].texture;
+    let version = base.texture_version(tex).unwrap();
+    let mips = base
+        .prepared
+        .mips(version, &base.textures[&version])
+        .unwrap();
+    let pixels = base.blocks.values().next().unwrap().clone();
+    for n in 0..100 {
+        candidate.generation += 1;
+        let MaterialModel::Pbr { roughness, .. } = &mut candidate.parameters else {
+            panic!()
+        };
+        *roughness = n as f64 / 100.;
+        let overlay = qualified.overlay(&candidate).unwrap();
+        let studio = cache
+            .prepare(
+                &base,
+                None,
+                PreviewShape::Sphere,
+                true,
+                Some(&overlay),
+                Some(lease),
+            )
+            .unwrap();
+        if let Some(geometry) = &first_geometry {
+            assert!(Arc::ptr_eq(geometry, &studio.geometry));
+        } else {
+            first_geometry = Some(studio.geometry.clone());
+        }
+        let primitive = &studio.geometry.projection.draws[0].geometry;
+        let proof = studio.decoded_primitive(primitive).unwrap();
+        if let Some(first) = &first_proof {
+            assert!(Arc::ptr_eq(first, &proof));
+        } else {
+            first_proof = Some(proof);
+        }
+        let allocation = studio.display_material.textures.as_ptr();
+        if let Some(first) = texture_allocation {
+            assert_eq!(first, allocation);
+        } else {
+            texture_allocation = Some(allocation);
+        }
+        assert_eq!(studio.display_material.model, candidate.parameters);
+        assert_eq!(
+            studio.display_material.textures,
+            base.materials[&base.root].textures
+        );
+        assert!(Arc::ptr_eq(&studio.decoded_mips(version).unwrap(), &mips));
+        assert!(Arc::ptr_eq(base.blocks.values().next().unwrap(), &pixels));
+        assert_eq!(
+            studio.geometry.projection.draws[1].material.unwrap().asset,
+            studio.geometry.neutral.version.asset
+        );
+        assert_ne!(studio.geometry.subject_material.asset, base.root.asset);
+    }
+    assert_eq!(cache.builds, 1);
+    let AssetData::Material(original) = AssetDocument::decode(&author.document.bytes).unwrap().data
+    else {
+        panic!()
+    };
+    assert_eq!(base.materials[&base.root].model, original.model);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -322,7 +405,7 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
         ("no-floor", no_floor),
     ] {
         image::save_buffer(
-            format!("/tmp/cell-material-studio-{name}.png"),
+            std::env::temp_dir().join(format!("cell-material-studio-{name}.png")),
             &pixels,
             192,
             192,
@@ -355,4 +438,323 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
     );
     assert!(frame.images.get(image_id).is_none());
     assert!(preview.gpu.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires serial real GPU acceptance; root executes after HDR GPU work"]
+fn gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement() {
+    use crate::material_overlay::{MaterialPreviewSourceKind, QualifiedMaterialAuthor};
+    let context = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("material studio GPU adapter");
+        eprintln!("material studio GPU: {:?}", adapter.get_info());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image_id = ExternalImageId::new();
+    let mut preview = MaterialPreview::default();
+    let (material, author, lease) = crate::material_overlay::tests::fixture();
+    let qualified = QualifiedMaterialAuthor::new(&material, &author, lease).unwrap();
+    let mut candidate = crate::material_overlay::tests::candidate(&author);
+    let render = |preview: &mut MaterialPreview,
+                  images: &mut render::ui::external_image::ExternalImageRegistry,
+                  material: &Arc<AssetResourceSnapshot>| {
+        const EDGE: u32 = 192;
+        crate::preview_resource_frame::settle(&context, images, |frame| {
+            preview.encode(
+                frame,
+                image_id,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+                Some(material),
+                None,
+            )?;
+            Ok(preview
+                .gpu
+                .as_ref()
+                .is_some_and(|g| !g.renderer.streamed_status().pending)
+                && !preview.budget_deferred())
+        });
+        let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
+        let mut frame = UiGpuFrame {
+            resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                Default::default(),
+            ),
+            context: &context,
+            encoder: &mut encoder,
+            pins: &mut pins,
+            images,
+            logical_size: Vec2::splat(EDGE as f32),
+            physical_size: (EDGE, EDGE),
+            scale_factor: 1.,
+        };
+        preview
+            .encode(
+                &mut frame,
+                image_id,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+                Some(material),
+                None,
+            )
+            .unwrap();
+        let target = frame.images.get(image_id).unwrap().clone();
+        let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("studio-test-readback"),
+            size: u64::from(EDGE * EDGE * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: target.texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(EDGE * 4),
+                    rows_per_image: Some(EDGE),
+                },
+            },
+            wgpu::Extent3d {
+                width: EDGE,
+                height: EDGE,
+                depth_or_array_layers: 1,
+            },
+        );
+        context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                sender.send(result).unwrap();
+            });
+        context
+            .device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(15)),
+            })
+            .unwrap();
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap()
+            .unwrap();
+        let pixels = buffer
+            .slice(..)
+            .get_mapped_range()
+            .expect("GPU readback range must be mapped")
+            .to_vec();
+        buffer.unmap();
+        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        (target, pixels)
+    };
+    let (_, saved_pixels) = render(&mut preview, images, &material);
+    let original_geometry = preview.studio.geometry.as_ref().unwrap().clone();
+    let reference = material.materials[&material.root].textures[0].texture;
+    let texture_version = material.texture_version(reference).unwrap();
+    let original_mips = material
+        .prepared
+        .mips(texture_version, &material.textures[&texture_version])
+        .unwrap();
+    candidate.kind = MaterialPreviewSourceKind::Draft;
+    candidate.generation += 1;
+    let MaterialModel::Pbr {
+        base_color,
+        metallic,
+        roughness,
+        emissive,
+        ..
+    } = &mut candidate.parameters
+    else {
+        panic!()
+    };
+    *base_color = [0.05, 0.8, 0.1, 1.];
+    *metallic = 0.7;
+    *roughness = 0.9;
+    *emissive = [0., 3., 0.];
+    preview
+        .set_material_overlay(lease, Some(qualified.overlay(&candidate).unwrap()))
+        .unwrap();
+    let (_, draft_pixels) = render(&mut preview, images, &material);
+    let changed = saved_pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(draft_pixels.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 12))
+        .count();
+    assert!(
+        changed > 500,
+        "Draft must change actual rendered pixels, changed={changed}"
+    );
+    assert!(Arc::ptr_eq(
+        &original_geometry,
+        preview.studio.geometry.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &original_mips,
+        &material
+            .prepared
+            .mips(texture_version, &material.textures[&texture_version])
+            .unwrap()
+    ));
+    let restored_candidate = crate::material_overlay::tests::candidate(&author);
+    preview
+        .set_material_overlay(lease, Some(qualified.overlay(&restored_candidate).unwrap()))
+        .unwrap();
+    let (_, cancelled_pixels) = render(&mut preview, images, &material);
+    assert_eq!(
+        cancelled_pixels, saved_pixels,
+        "Cancel returns the authoritative material"
+    );
+    // A new Project author revision with the same saved resource closure. This
+    // fixture only changes the read scope and author parameters, never the saved
+    // MaterialAsset, AssetRevisionId, texture pin, bytes or VerifiedTextureMips.
+    let mut next_author = author.clone();
+    next_author.project_revision =
+        cell_project::ProjectRevision::new(author.project_revision.value() + 1);
+    next_author.document.revision += 1;
+    let mut document = AssetDocument::decode(&next_author.document.bytes).unwrap();
+    let AssetData::Material(value) = &mut document.data else {
+        panic!()
+    };
+    value.model = candidate.parameters.clone();
+    next_author.document.bytes = Arc::new(document.encode().unwrap());
+    next_author.document.dirty = true;
+    let mut next_scope = material.as_ref().clone();
+    next_scope.project_revision = next_author.project_revision;
+    let next_scope = Arc::new(next_scope);
+    let next_qualified = QualifiedMaterialAuthor::new(&next_scope, &next_author, lease).unwrap();
+    let dirty_candidate = crate::material_overlay::tests::candidate(&next_author);
+    preview
+        .set_material_overlay(
+            lease,
+            Some(next_qualified.overlay(&dirty_candidate).unwrap()),
+        )
+        .unwrap();
+    let (_, dirty_pixels) = render(&mut preview, images, &next_scope);
+    assert_eq!(
+        dirty_pixels, draft_pixels,
+        "Accepted unsaved author values must retain the rendered material"
+    );
+    assert_eq!(preview.geometry_build_count(), 1);
+    assert!(Arc::ptr_eq(
+        &original_geometry,
+        preview.studio.geometry.as_ref().unwrap()
+    ));
+    let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
+    let mut resources = render::core::frame_resources::FrameResourceBudget::new(Default::default());
+    let mut frame = UiGpuFrame {
+        resources: &mut resources,
+        context: &context,
+        encoder: &mut encoder,
+        pins: &mut pins,
+        images,
+        logical_size: Vec2::splat(192.),
+        physical_size: (192, 192),
+        scale_factor: 1.,
+    };
+    assert!(
+        preview
+            .encode(
+                &mut frame,
+                image_id,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(192.)),
+                Some(&material),
+                None
+            )
+            .is_err(),
+        "old base scope cannot render the new author overlay"
+    );
+    assert!(frame.images.get(image_id).is_none());
+    drop(frame);
+    // Reestablish the valid dirty Author image, then independently invalidate
+    // its view lease. This must clear that image rather than render Saved.
+    render(&mut preview, images, &next_scope);
+    assert!(
+        preview
+            .set_material_overlay(
+                crate::material_overlay::MaterialPreviewLease {
+                    view_generation: 99,
+                    ..lease
+                },
+                Some(next_qualified.overlay(&dirty_candidate).unwrap())
+            )
+            .is_err()
+    );
+    let mut lease_encoder = context.device().create_command_encoder(&Default::default());
+    let mut lease_pins = context.device_resources().new_frame().unwrap();
+    let mut lease_budget =
+        render::core::frame_resources::FrameResourceBudget::new(Default::default());
+    let mut lease_frame = UiGpuFrame {
+        resources: &mut lease_budget,
+        context: &context,
+        encoder: &mut lease_encoder,
+        pins: &mut lease_pins,
+        images,
+        logical_size: Vec2::splat(192.),
+        physical_size: (192, 192),
+        scale_factor: 1.,
+    };
+    assert!(
+        preview
+            .encode(
+                &mut lease_frame,
+                image_id,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(192.)),
+                Some(&next_scope),
+                None
+            )
+            .is_err()
+    );
+    assert!(lease_frame.images.get(image_id).is_none());
+    assert!(
+        pollster::block_on(scope.pop()).is_none(),
+        "render validation scope must remain clean"
+    );
+    let output = std::env::var("CELL_MATERIAL_OVERLAY_OUTPUT")
+        .expect("set task artifact directory for serial GPU acceptance");
+    std::fs::create_dir_all(&output).unwrap();
+    for (name, pixels) in [
+        ("saved", saved_pixels),
+        ("draft", draft_pixels),
+        ("cancel-author", cancelled_pixels),
+        ("dirty-author", dirty_pixels),
+    ] {
+        image::save_buffer(
+            std::path::Path::new(&output).join(format!("{name}.png")),
+            &pixels,
+            192,
+            192,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    }
 }

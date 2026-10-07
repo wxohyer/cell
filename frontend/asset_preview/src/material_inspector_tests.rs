@@ -449,3 +449,51 @@ fn scalar_fields_have_visible_slots_and_numeric_paint_glyphs() {
         std::fs::write(path, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
     }
 }
+
+#[test]
+fn preview_candidate_distinguishes_author_draft_submitted_cancel_and_new_author() {
+    use crate::material_overlay::MaterialPreviewSourceKind;
+    let mut f = Fixture::new();
+    let original = f.view.preview_candidate().unwrap();
+    assert_eq!(original.kind, MaterialPreviewSourceKind::Author);
+    f.change("ma-author-metallic", 0.8);
+    let draft = f.view.preview_candidate().unwrap();
+    assert_eq!(draft.kind, MaterialPreviewSourceKind::Draft);
+    assert!(draft.generation > original.generation);
+    f.view.cancel_draft(&mut f.ui);
+    let restored = f.view.preview_candidate().unwrap();
+    assert_eq!(restored.kind, MaterialPreviewSourceKind::Author);
+    assert_eq!(restored.parameters, original.parameters);
+    f.change("ma-author-metallic", 0.7);
+    let request = f.apply();
+    let submitted = f.view.preview_candidate().unwrap();
+    assert_eq!(submitted.kind, MaterialPreviewSourceKind::Submitted);
+    assert_eq!(submitted.parameters, request.parameters);
+    f.sync(true, true);
+    assert_eq!(
+        f.view.preview_candidate().unwrap().kind,
+        MaterialPreviewSourceKind::Submitted
+    );
+    f.view
+        .complete(request.version, MaterialSubmissionResult::Applied);
+    assert!(
+        f.view.preview_candidate().is_none(),
+        "old accepted values must not become Author after Applied"
+    );
+    // No fresh authoritative snapshot yet: it must not label old values Author.
+    f.view.sync(&mut f.ui, None).unwrap();
+    assert!(f.view.preview_candidate().is_none());
+    let mut doc = AssetDocument::decode(&f.author.document.bytes).unwrap();
+    let AssetData::Material(mat) = &mut doc.data else {
+        panic!()
+    };
+    mat.model = request.parameters.clone();
+    f.author.document.bytes = Arc::new(doc.encode().unwrap());
+    f.author.document.revision += 1;
+    f.author.project_revision = ProjectRevision::new(8);
+    f.author.document.dirty = true;
+    f.sync(true, false);
+    let author = f.view.preview_candidate().unwrap();
+    assert_eq!(author.kind, MaterialPreviewSourceKind::Author);
+    assert_eq!(author.parameters, request.parameters);
+}

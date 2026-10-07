@@ -57,6 +57,11 @@ mod material_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/material_author_tests.rs"]
 mod material_author_tests;
+#[path = "ui/material_overlay.rs"]
+mod material_overlay;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/material_overlay_tests.rs"]
+mod material_overlay_tests;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
 #[path = "ui/run_messages.rs"]
@@ -199,6 +204,7 @@ pub struct CellEditor {
     author_views: crate::ui_author_view::UiAuthorViews,
     ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
     material_inspector: asset_preview::material_inspector::MaterialInspector,
+    material_overlay: material_overlay::MaterialOverlayUi,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
     blueprint_inspector_rows: blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
@@ -520,6 +526,7 @@ impl CellEditor {
             author_views,
             ui_inspector_rows,
             material_inspector,
+            material_overlay: Default::default(),
             blueprint_views,
             blueprint_inspector_rows,
             hierarchy_views,
@@ -1605,6 +1612,7 @@ impl CellEditor {
         self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();
         self.select_material_inspector_tab();
+        self.sync_material_overlay();
         if let Some((project, asset, revision, graph, node)) = self.pending_ui_entry_focus {
             if self.project_controller.current_project_id() != Some(project)
                 || self.project_controller.active_document() != Some((asset, EditorKind::Ui))
@@ -3388,6 +3396,7 @@ impl EuiApplication for CellEditor {
         if input.cancel_requested() || input.window_focused() == Some(false) {
             self.cancel_scene_create();
             self.material_inspector.cancel_draft(&mut self.declarative);
+            self.sync_material_overlay();
             self.cancel_ui_resource_author_draft();
             self.blueprint_palette.cancel();
             if input.cancel_requested() && self.scene_parameter_draft.is_none() {

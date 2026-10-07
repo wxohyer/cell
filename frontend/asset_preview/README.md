@@ -78,11 +78,32 @@ Drafts; stale actions cannot edit the replacement resource. A late Applied recei
 by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
 in Workbench theme updates.
 
-The existing material GPU preview reads saved resources. `MaterialDocument::set_author_feedback`
-lets the Host disclose that source and the accepted author status while an author/Draft render
-overlay remains separate work. CPU form/reducer tests are not native-window or rendered-image
+`material_overlay::QualifiedMaterialAuthor` validates the authorized author snapshot against the
+same-ProjectRevision saved dependency bundle once, including saved root ownership and exact
+Alpha, double-sided and texture bindings. It retains fixed metadata through Arc; each Draft
+overlay contains only its scalar candidate, source kind, full author version, saved version,
+session/view lease and temporary generation. It does not replace a saved snapshot's MaterialAsset.
+New texture/Alpha/double-sided author changes require a formal author dependency loader and are
+explicitly unavailable in this parameter-only preview stage. Non-representable GPU f32 values
+are rejected with a reason while the author's f64 values remain intact.
+
+`MaterialDocument::set_material_overlay` receives the Host's explicit Saved/qualified overlay/
+Unavailable choice. `preview_source_status` reports source eligibility separately from actual
+GPU completion. The Inspector's `preview_candidate` distinguishes Author, Draft and Submitted;
+after Applied it waits for the fresh author snapshot rather than relabelling old values Author.
+Cancel returns to the accepted Author. `MaterialPreview` retains an independent studio geometry,
+floor, projection and verified primitive cache; continuous parameter edits change a private
+transient material slot and reuse the original immutable texture/mip sources. These transient
+identities are internal to the studio and never enter Catalog, Blob storage or persistence.
+The neutral floor remains independent of the subject material.
+
+CPU form/reducer/source/cache tests are not native-window or rendered-image
 acceptance. Run the focused tests with `cargo test --locked -p asset_preview material_inspector --lib`;
 actual Cell Editor installation, permission/task routing and Native/Web interaction are Host gates.
+The ignored `gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement` test requires
+exclusive real GPU execution and `CELL_MATERIAL_OVERLAY_OUTPUT` pointing to the task artifact
+directory. It checks actual Draft pixels, Cancel recovery, dirty Author retention, fixed-pin
+texture and geometry reuse, invalid-source clearing and a clean device validation scope.
 
 Derived thumbnail indices and pixel-object headers require `cell-baseline-1`, distinct
 `cell.thumbnail_index` / `cell.thumbnail_object` identities and format version 1.

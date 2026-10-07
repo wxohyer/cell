@@ -1,4 +1,8 @@
 //! A disposable material document view. Resource reads belong to the project controller.
+use crate::material_overlay::{
+    MaterialPreviewLease, MaterialPreviewOverlay, MaterialPreviewSourceKind,
+    MaterialPreviewSourceStatus,
+};
 use crate::{
     material_data::MaterialPreviewData,
     material_preview::{MaterialPreview, PreviewShape},
@@ -32,6 +36,8 @@ pub struct MaterialDocument {
     render_error: Option<String>,
     feedback_pending: bool,
     author_feedback: String,
+    overlay_update: Result<Option<MaterialPreviewOverlay>, String>,
+    overlay_lease: Option<MaterialPreviewLease>,
 }
 
 impl MaterialDocument {
@@ -97,6 +103,8 @@ impl MaterialDocument {
                 render_error: None,
                 feedback_pending: false,
                 author_feedback: String::new(),
+                overlay_update: Ok(None),
+                overlay_lease: None,
             },
         )
     }
@@ -181,13 +189,20 @@ impl MaterialDocument {
             self.render_error = None;
         }
         self.data = data;
-        let message = if let Some(error) = controller.material_preview_error(asset) {
+        let source_status = self.preview_source_status();
+        let message = if let Some(error) = &source_status.reason {
+            format!("材质预览不可用：{error}")
+        } else if let Some(error) = controller.material_preview_error(asset) {
             format!("材质预览失败：{error}")
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")
         } else if let Some(data) = &self.data {
             let material = &data.material.materials[&data.material.root];
-            let description = match &material.model {
+            let displayed_model = match &self.overlay_update {
+                Ok(Some(overlay)) if source_status.eligible => overlay.parameters(),
+                _ => &material.model,
+            };
+            let description = match displayed_model {
                 cell_3d::asset::MaterialModel::Pbr {
                     metallic,
                     roughness,
@@ -204,6 +219,14 @@ impl MaterialDocument {
         } else {
             "正在读取材质与模型…".into()
         };
+        let source_label = match source_status.kind {
+            MaterialPreviewSourceKind::Saved => "保存版本",
+            MaterialPreviewSourceKind::Author => "作者参数",
+            MaterialPreviewSourceKind::Draft => "临时参数草稿",
+            MaterialPreviewSourceKind::Submitted => "已提交候选 · 等待回执",
+            MaterialPreviewSourceKind::Unavailable => "来源未就绪",
+        };
+        let message = format!("{message} · 预览：{source_label}");
         let message = if self.author_feedback.is_empty() {
             message
         } else {
@@ -215,6 +238,76 @@ impl MaterialDocument {
     /// Host-supplied presentation status; it cannot replace preview author data.
     pub fn set_author_feedback(&mut self, message: Option<String>) {
         self.author_feedback = message.unwrap_or_default();
+    }
+    /// An explicit Host choice: None is Saved, Err is unavailable (never Saved fallback).
+    pub fn set_material_overlay(
+        &mut self,
+        lease: MaterialPreviewLease,
+        update: Result<Option<MaterialPreviewOverlay>, String>,
+    ) {
+        let same = self.overlay_lease == Some(lease)
+            && match (&self.overlay_update, &update) {
+                (Ok(None), Ok(None)) => true,
+                (Ok(Some(a)), Ok(Some(b))) => a.same_update(b),
+                (Err(a), Err(b)) => a == b,
+                _ => false,
+            };
+        if same {
+            return;
+        }
+        self.overlay_lease = Some(lease);
+        self.overlay_update = match update {
+            Ok(overlay) => match self.preview.set_material_overlay(lease, overlay.clone()) {
+                Ok(()) => Ok(overlay),
+                Err(error) => Err(error),
+            },
+            Err(error) => {
+                self.preview.suspend_gpu_preparation();
+                Err(error)
+            }
+        };
+        self.render_error = None;
+    }
+    pub fn preview_source_status(&self) -> MaterialPreviewSourceStatus {
+        let unavailable = |reason: String| MaterialPreviewSourceStatus {
+            kind: MaterialPreviewSourceKind::Unavailable,
+            eligible: false,
+            version: None,
+            generation: None,
+            reason: Some(reason),
+        };
+        match &self.overlay_update {
+            Err(error) => unavailable(error.clone()),
+            Ok(Some(overlay)) => {
+                let Some(data) = self.data.as_ref() else {
+                    return unavailable("等待同版本保存资源闭包".into());
+                };
+                if let Err(error) = overlay.validate_source(
+                    &data.material,
+                    self.overlay_lease.unwrap_or(overlay.lease()),
+                ) {
+                    return unavailable(error);
+                }
+                if let Err(error) = crate::material_preview::validate_sources(
+                    &data.material,
+                    data.model.as_ref(),
+                    self.preview.shape(),
+                ) {
+                    return unavailable(error);
+                }
+                if let Some(error) = &self.render_error {
+                    return unavailable(error.clone());
+                }
+                overlay.status()
+            }
+            Ok(None) => MaterialPreviewSourceStatus {
+                kind: MaterialPreviewSourceKind::Saved,
+                eligible: self.data.is_some() && self.render_error.is_none(),
+                version: None,
+                generation: None,
+                reason: self.render_error.clone(),
+            },
+        }
     }
 
     fn set_message(&mut self, ui: &mut DeclarativeUi, message: String) {
@@ -334,6 +427,10 @@ impl MaterialDocument {
         if !self.active {
             return;
         }
+        if !self.preview_source_status().eligible {
+            frame.images.unregister(self.image);
+            return;
+        }
         if self.render_error.is_some() {
             return;
         }
@@ -381,7 +478,7 @@ impl MaterialDocument {
     }
 
     pub fn is_ready(&self) -> bool {
-        self.data.is_some() && self.render_error.is_none()
+        self.preview_source_status().eligible
     }
 
     pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
@@ -414,3 +511,7 @@ fn shape_options(models: &[(AssetId, String)]) -> Vec<eui::SelectOption> {
     );
     options
 }
+
+#[cfg(test)]
+#[path = "material_document_overlay_tests.rs"]
+mod overlay_tests;

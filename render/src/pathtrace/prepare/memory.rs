@@ -252,7 +252,7 @@ pub fn estimate_preparation_with_cancel(
         mul(add(variants, 1)?, texture_cache_node_bytes()?)?,
         mul(lights, size_of::<f64>())?,
     ])?;
-    let phase = mul(max_raw, size_of::<(Bounds, GpuTriangle)>())?
+    let phase = mul(max_raw, size_of::<(Bounds, u32)>())?
         .max(mul(instances, size_of::<(Bounds, GpuInstance)>())?)
         .max(mul(environment_texels, size_of::<f64>())?);
     let scratch_bytes = add(common, phase)?;

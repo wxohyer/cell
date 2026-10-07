@@ -48,6 +48,10 @@ BLAS／TLAS使用同一有界16-bin object SAH，退化／不优cost回到可取
 同kernel30次性能、四seed24次图像、实际Native与限制见
 [RT4d](../../docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md)。
 
+建BLAS的临时工作项为28B边界＋raw ordinal，排序后从借用来源填完整288B数组；
+CPU/GPU输出等价、取消与scratch上界见
+[RT4e](../../docs/development/evidence/pathtrace-rt4e-2026-10-07/README.md)。
+
 ## BSDF、概率与能量
 
 [生产 BSDF](../src/pathtrace/shaders/bsdf.wgsl) 返回普通 `f` 和完整立体角混合 PDF；

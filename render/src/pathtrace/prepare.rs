@@ -18,6 +18,8 @@ mod memory;
 #[cfg(test)]
 mod source_identity_tests;
 mod textures;
+#[cfg(test)]
+mod work_item_tests;
 pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
 
 #[repr(C)]
@@ -500,15 +502,50 @@ pub fn prepare_with_cancel(
             // Compute differences and cross product in f64, then normalize after scaling:
             // an arbitrary absolute area threshold would erase valid small geometry that an
             // instance transform can subsequently magnify.
-            let Some(face) = geometric_normal(p) else {
+            let Some(_) = geometric_normal(p) else {
                 skipped_degenerate += 1;
                 continue;
             };
-            let mut tri = GpuTriangle::zeroed();
             let mut bounds = Bounds::empty();
+            for position in p {
+                bounds.add(position);
+            }
+            // The builder only needs bounds and an immutable source address.
+            // Keep full attributes in the borrowed geometry until final ordering.
+            items.push((bounds, i as u32));
+        }
+        if items.is_empty() {
+            return Err(format!(
+                "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
+                mesh.name, skipped_degenerate
+            ));
+        }
+        degenerate_triangles += skipped_degenerate;
+        let root = build_bvh_with_stats(
+            &mut out.nodes,
+            &mut items,
+            start as u32,
+            0,
+            &check,
+            &mut out.bvh_statistics,
+        )?;
+        let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
+        for (ordered, (_, raw_ordinal)) in items.into_iter().enumerate() {
+            if ordered % 1024 == 0 {
+                check()?;
+            }
+            let ix = g.indices.as_chunks::<3>().0[raw_ordinal as usize];
+            let p = ix.map(|index| g.positions[index as usize]);
+            // Authored normals need no second face calculation. Missing normals
+            // retain the exact original f64 face then f32 unit() path.
+            let face = if g.normals.is_none() {
+                geometric_normal(p).ok_or("traceable source triangle changed during preparation")?
+            } else {
+                [0.; 3]
+            };
+            let mut tri = GpuTriangle::zeroed();
             for j in 0..3 {
                 let k = ix[j] as usize;
-                bounds.add(p[j]);
                 tri.positions[j] = v4(p[j], 1.);
                 let normal = g.normals.as_ref().map(|v| v[k]).unwrap_or(face);
                 if len(normal) < 1e-8 {
@@ -530,26 +567,9 @@ pub fn prepare_with_cancel(
             }
             // Keep the source address before filtering/reordering. Gaps from
             // zero-area source primitives must not renumber Alpha random keys.
-            tri.normals[0][3] = i as f32;
-            items.push((bounds, tri));
+            tri.normals[0][3] = raw_ordinal as f32;
+            out.triangles.push(tri);
         }
-        if items.is_empty() {
-            return Err(format!(
-                "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
-                mesh.name, skipped_degenerate
-            ));
-        }
-        degenerate_triangles += skipped_degenerate;
-        let root = build_bvh_with_stats(
-            &mut out.nodes,
-            &mut items,
-            start as u32,
-            0,
-            &check,
-            &mut out.bvh_statistics,
-        )?;
-        let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
-        out.triangles.extend(items.into_iter().map(|(_, t)| t));
         mesh_ranges.push((root, start, out.triangles.len(), bounds));
     }
     if degenerate_triangles != 0 {

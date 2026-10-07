@@ -727,3 +727,15 @@ Job17／preparation9／shader1、Arena109通过；Native、feature-off及wasm编
 768²64SPP完成，图像与状态实际可见。四seed24次coverage／samples一致，Rover有限平均亮度差
 3.71e-7／SEM1.72e-7，不作无偏／一般bit等价声明。历史引用生命周期约束已登记，未实现ReSTIR；
 RT3剩余及RT4冷热／索引／8槽／refit、RT5–RT9继续。
+
+## RT4e 第三十七段：28B BVH来源引用工作项
+
+基线`9f4beb0a`。BLAS只排列边界＋过滤前raw ordinal（28B），替代312B完整payload；
+之后读取借用geometry填同288B数组，normal缺失时仍走同f64face/f32unit，fill1024项可取消。
+GPU布局／profiles不变。Rover mesh scratch13,478,400→1,209,600B，含HDR权重的phase上界
+降为4,194,304B；限额未升，不当RSS或GPU内存收益。
+
+[证据](evidence/pathtrace-rt4e-2026-10-07/README.md)：CPU6、prepare9、实际GPU3、Arena109
+通过，Native／Core与Arena wasm通过；三场景30次PNG／recipe／4NPY逐bit一致。
+Host加载range重叠，不作可靠提速声明。Rover原索引不复用，冷热／属性打包另段验证，
+RT3剩余、RT4后续及RT5–RT9继续。

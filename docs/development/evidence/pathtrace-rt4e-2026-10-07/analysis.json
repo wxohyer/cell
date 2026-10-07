@@ -1,0 +1,1502 @@
+{
+  "schema": "cell-rt4e-work-item-analysis-v1",
+  "plan_sha256": "06809d6dc9567384d97a375b939799e505014d1a2feb221706981c431133ad2a",
+  "repo_at_analysis": {
+    "path": "/Volumes/App/worktrees/ca75/Cell",
+    "head": "9f4beb0a566ce1098c22a755ed12be96ed527309",
+    "status": " M render/src/pathtrace/prepare.rs\n M render/src/pathtrace/prepare/memory.rs\n?? render/src/pathtrace/prepare/work_item_tests.rs\n",
+    "tracked_diff_sha256": "9d3b14cfb4714b7956c21332c19ff8f0196d317f9f1b444caa53793a930d103a"
+  },
+  "binaries": {
+    "expanded": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/headless-expanded-work-item",
+      "sha256": "15dc88f2a80930b02bf1d68167ac13b1f2e0e61f8bff5ab84b386db4c09ae735",
+      "ready": true
+    },
+    "ordinal": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/headless-ordinal-work-item",
+      "sha256": "cbc2e4974e593f4ebbf04603aa15325ecc6febe05505904fa100aa05e6be1d90",
+      "ready": true
+    }
+  },
+  "within_variant_exact_comparisons": [
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-02-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-03-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-04-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-05-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-02-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-03-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-04-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-05-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-02-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-03-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-04-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-05-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-02-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-03-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-04-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-05-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-02-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-03-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-04-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-05-seed81-expanded",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-02-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-03-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-04-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-ordinal",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-05-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    }
+  ],
+  "across_variant_exact_comparisons": [
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-01-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-02-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-02-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-03-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-03-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-04-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-04-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-05-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/cornell-05-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-01-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-02-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-02-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-03-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-03-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-04-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-04-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-05-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/rover-05-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-01-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-02-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-02-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-03-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-03-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-04-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-04-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    },
+    {
+      "first": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-05-seed81-expanded",
+      "second": "/Volumes/App/codex/Cell-raytrace-qa/rt4e/runs/ordinal-01/jobs/instances-05-seed81-ordinal",
+      "exact_bytes": {
+        "output.png": true,
+        "recipe.json": true,
+        "raw/beauty-rgba.npy": true,
+        "raw/albedo-rgb.npy": true,
+        "raw/normal-rgb.npy": true,
+        "raw/samples.npy": true
+      },
+      "compiled_kernels_equal": true,
+      "source_receipts_equal": true,
+      "frozen_parameters_equal": true,
+      "renderer_prepared_profiles_equal": true,
+      "prepared_digest_equal": true
+    }
+  ],
+  "scenes": {
+    "cornell": {
+      "timings": {
+        "expanded": {
+          "source_load_and_prepare": {
+            "n": 5,
+            "values": [
+              0.03240475,
+              0.0707815,
+              0.067959708,
+              0.06761775,
+              0.04545375
+            ],
+            "min": 0.03240475,
+            "p50": 0.06761775,
+            "range": [
+              0.03240475,
+              0.0707815
+            ],
+            "max": 0.0707815,
+            "mean": 0.0568434916,
+            "stdev": 0.017036000807014617
+          },
+          "run_entry_to_png_publication": {
+            "n": 5,
+            "values": [
+              1.180813166,
+              1.524244458,
+              1.570621459,
+              1.3526102500000001,
+              1.1682346670000001
+            ],
+            "min": 1.1682346670000001,
+            "p50": 1.3526102500000001,
+            "range": [
+              1.1682346670000001,
+              1.570621459
+            ],
+            "max": 1.570621459,
+            "mean": 1.3593048,
+            "stdev": 0.18726431673199873
+          },
+          "render_job_new_host_call": {
+            "n": 5,
+            "values": [
+              0.015626958,
+              0.020969875,
+              0.019467459,
+              0.020210709,
+              0.018232375
+            ],
+            "min": 0.015626958,
+            "p50": 0.019467459,
+            "range": [
+              0.015626958,
+              0.020969875
+            ],
+            "max": 0.020969875,
+            "mean": 0.0189014752,
+            "stdev": 0.0020906258936201857
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 5,
+            "values": [
+              1.0071151249999999,
+              1.248534333,
+              1.354288708,
+              1.14391775,
+              0.972457666
+            ],
+            "min": 0.972457666,
+            "p50": 1.14391775,
+            "range": [
+              0.972457666,
+              1.354288708
+            ],
+            "max": 1.354288708,
+            "mean": 1.1452627164,
+            "stdev": 0.16070550966560362
+          },
+          "process_wall_seconds": {
+            "n": 5,
+            "values": [
+              1.6485932909999974,
+              1.6449807500002862,
+              1.6557849170003465,
+              1.4465716249997058,
+              1.2431678749999264
+            ],
+            "min": 1.2431678749999264,
+            "p50": 1.6449807500002862,
+            "range": [
+              1.2431678749999264,
+              1.6557849170003465
+            ],
+            "max": 1.6557849170003465,
+            "mean": 1.5278196916000524,
+            "stdev": 0.18187631776105126
+          }
+        },
+        "ordinal": {
+          "source_load_and_prepare": {
+            "n": 5,
+            "values": [
+              0.037768542,
+              0.061997,
+              0.071295166,
+              0.056965958,
+              0.0609405
+            ],
+            "min": 0.037768542,
+            "p50": 0.0609405,
+            "range": [
+              0.037768542,
+              0.071295166
+            ],
+            "max": 0.071295166,
+            "mean": 0.0577934332,
+            "stdev": 0.012364786438377863
+          },
+          "run_entry_to_png_publication": {
+            "n": 5,
+            "values": [
+              1.197222917,
+              1.371911083,
+              1.487835125,
+              1.861330833,
+              1.339085709
+            ],
+            "min": 1.197222917,
+            "p50": 1.371911083,
+            "range": [
+              1.197222917,
+              1.861330833
+            ],
+            "max": 1.861330833,
+            "mean": 1.4514771334,
+            "stdev": 0.25145066804499
+          },
+          "render_job_new_host_call": {
+            "n": 5,
+            "values": [
+              0.015484583,
+              0.01642375,
+              0.034812417,
+              0.018684875,
+              0.017432959
+            ],
+            "min": 0.015484583,
+            "p50": 0.017432959,
+            "range": [
+              0.015484583,
+              0.034812417
+            ],
+            "max": 0.034812417,
+            "mean": 0.0205677168,
+            "stdev": 0.008051304142258147
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 5,
+            "values": [
+              1.0240755,
+              1.1685842499999999,
+              1.247260542,
+              1.5658780829999999,
+              1.138160958
+            ],
+            "min": 1.0240755,
+            "p50": 1.1685842499999999,
+            "range": [
+              1.0240755,
+              1.5658780829999999
+            ],
+            "max": 1.5658780829999999,
+            "mean": 1.2287918666,
+            "stdev": 0.20476567015867056
+          },
+          "process_wall_seconds": {
+            "n": 5,
+            "values": [
+              1.7382557910004834,
+              1.4304427080005553,
+              1.558223375000125,
+              1.9479627919999984,
+              1.436010499999611
+            ],
+            "min": 1.4304427080005553,
+            "p50": 1.558223375000125,
+            "range": [
+              1.4304427080005553,
+              1.9479627919999984
+            ],
+            "max": 1.9479627919999984,
+            "mean": 1.6221790332001547,
+            "stdev": 0.22086236583564797
+          }
+        }
+      },
+      "expanded_over_ordinal_p50_ratio": {
+        "source_load_and_prepare": 1.1095699904004726,
+        "run_entry_to_png_publication": 0.9859314257030461,
+        "render_job_new_host_call": 1.1167042267465894,
+        "sampling_to_target_and_final_readback": 0.9788919797609801,
+        "process_wall_seconds": 1.055677110478563
+      },
+      "paired_load_delta_ordinal_minus_expanded_seconds": {
+        "n": 5,
+        "values": [
+          0.005363791999999999,
+          -0.0087845,
+          0.0033354579999999995,
+          -0.010651792000000007,
+          0.01548675
+        ],
+        "min": -0.010651792000000007,
+        "p50": 0.0033354579999999995,
+        "range": [
+          -0.010651792000000007,
+          0.01548675
+        ],
+        "max": 0.01548675,
+        "mean": 0.0009499415999999983,
+        "stdev": 0.01079179246112224
+      },
+      "geometry_by_variant": {
+        "expanded": {
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          },
+          "instances": 8,
+          "referenced_blas": 7,
+          "retained_cpu_layout_bytes": 1046410,
+          "triangles": 2220
+        },
+        "ordinal": {
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          },
+          "instances": 8,
+          "referenced_blas": 7,
+          "retained_cpu_layout_bytes": 1046410,
+          "triangles": 2220
+        }
+      },
+      "identity": {
+        "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+        "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+        "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8"
+      },
+      "exact_output_bytes_across_all_repeats_and_variants": true
+    },
+    "rover": {
+      "timings": {
+        "expanded": {
+          "source_load_and_prepare": {
+            "n": 5,
+            "values": [
+              1.628796458,
+              1.421758083,
+              1.2755840410000001,
+              1.072832583,
+              1.134194916
+            ],
+            "min": 1.072832583,
+            "p50": 1.2755840410000001,
+            "range": [
+              1.072832583,
+              1.628796458
+            ],
+            "max": 1.628796458,
+            "mean": 1.3066332162,
+            "stdev": 0.22494701824206828
+          },
+          "run_entry_to_png_publication": {
+            "n": 5,
+            "values": [
+              2.3900305,
+              2.212528,
+              1.917055125,
+              1.663665167,
+              1.720473792
+            ],
+            "min": 1.663665167,
+            "p50": 1.917055125,
+            "range": [
+              1.663665167,
+              2.3900305
+            ],
+            "max": 2.3900305,
+            "mean": 1.9807505168,
+            "stdev": 0.3136778211133508
+          },
+          "render_job_new_host_call": {
+            "n": 5,
+            "values": [
+              0.013834833,
+              0.015873375,
+              0.014367417,
+              0.014940667,
+              0.010064916
+            ],
+            "min": 0.010064916,
+            "p50": 0.014367417,
+            "range": [
+              0.010064916,
+              0.015873375
+            ],
+            "max": 0.015873375,
+            "mean": 0.0138162416,
+            "stdev": 0.0022289411176888005
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 5,
+            "values": [
+              0.537596291,
+              0.548452042,
+              0.452507084,
+              0.399810917,
+              0.383575417
+            ],
+            "min": 0.383575417,
+            "p50": 0.452507084,
+            "range": [
+              0.383575417,
+              0.548452042
+            ],
+            "max": 0.548452042,
+            "mean": 0.46438835019999997,
+            "stdev": 0.07626966371504641
+          },
+          "process_wall_seconds": {
+            "n": 5,
+            "values": [
+              2.5007067079995977,
+              2.307196750000003,
+              1.9683020000002216,
+              1.6964863749999495,
+              1.7716179580002063
+            ],
+            "min": 1.6964863749999495,
+            "p50": 1.9683020000002216,
+            "range": [
+              1.6964863749999495,
+              2.5007067079995977
+            ],
+            "max": 2.5007067079995977,
+            "mean": 2.0488619581999954,
+            "stdev": 0.34584072805386906
+          }
+        },
+        "ordinal": {
+          "source_load_and_prepare": {
+            "n": 5,
+            "values": [
+              1.283431167,
+              1.578273375,
+              1.2610075840000001,
+              1.111580167,
+              1.109221542
+            ],
+            "min": 1.109221542,
+            "p50": 1.2610075840000001,
+            "range": [
+              1.109221542,
+              1.578273375
+            ],
+            "max": 1.578273375,
+            "mean": 1.268702767,
+            "stdev": 0.19120138303874382
+          },
+          "run_entry_to_png_publication": {
+            "n": 5,
+            "values": [
+              1.984804875,
+              2.303864791,
+              1.910237333,
+              1.6994325,
+              1.6986340420000001
+            ],
+            "min": 1.6986340420000001,
+            "p50": 1.910237333,
+            "range": [
+              1.6986340420000001,
+              2.303864791
+            ],
+            "max": 2.303864791,
+            "mean": 1.9193947082,
+            "stdev": 0.24964887181143253
+          },
+          "render_job_new_host_call": {
+            "n": 5,
+            "values": [
+              0.019678083,
+              0.0125455,
+              0.012527459,
+              0.010767375,
+              0.012093958
+            ],
+            "min": 0.010767375,
+            "p50": 0.012527459,
+            "range": [
+              0.010767375,
+              0.019678083
+            ],
+            "max": 0.019678083,
+            "mean": 0.013522474999999999,
+            "stdev": 0.003516649103544239
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 5,
+            "values": [
+              0.465752,
+              0.504158666,
+              0.431831083,
+              0.398967625,
+              0.38809225
+            ],
+            "min": 0.38809225,
+            "p50": 0.431831083,
+            "range": [
+              0.38809225,
+              0.504158666
+            ],
+            "max": 0.504158666,
+            "mean": 0.4377603248,
+            "stdev": 0.047956284038299136
+          },
+          "process_wall_seconds": {
+            "n": 5,
+            "values": [
+              2.0630259159997877,
+              2.3823508750001565,
+              1.9647084999996878,
+              1.7579772500002946,
+              1.7378305409993118
+            ],
+            "min": 1.7378305409993118,
+            "p50": 1.9647084999996878,
+            "range": [
+              1.7378305409993118,
+              2.3823508750001565
+            ],
+            "max": 2.3823508750001565,
+            "mean": 1.9811786163998477,
+            "stdev": 0.26312856269335466
+          }
+        }
+      },
+      "expanded_over_ordinal_p50_ratio": {
+        "source_load_and_prepare": 1.0115593729847068,
+        "run_entry_to_png_publication": 1.003569081120037,
+        "render_job_new_host_call": 1.1468739989490289,
+        "sampling_to_target_and_final_readback": 1.047879834995574,
+        "process_wall_seconds": 1.0018290245095058
+      },
+      "paired_load_delta_ordinal_minus_expanded_seconds": {
+        "n": 5,
+        "values": [
+          -0.345365291,
+          0.15651529199999992,
+          -0.014576456999999987,
+          0.038747584,
+          -0.024973373999999993
+        ],
+        "min": -0.345365291,
+        "p50": -0.014576456999999987,
+        "range": [
+          -0.345365291,
+          0.15651529199999992
+        ],
+        "max": 0.15651529199999992,
+        "mean": -0.037930449200000015,
+        "stdev": 0.18635862184793384
+      },
+      "geometry_by_variant": {
+        "expanded": {
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          },
+          "instances": 249,
+          "referenced_blas": 249,
+          "retained_cpu_layout_bytes": 153050546,
+          "triangles": 199245
+        },
+        "ordinal": {
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          },
+          "instances": 249,
+          "referenced_blas": 249,
+          "retained_cpu_layout_bytes": 153050546,
+          "triangles": 199245
+        }
+      },
+      "identity": {
+        "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+        "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+        "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4"
+      },
+      "exact_output_bytes_across_all_repeats_and_variants": true
+    },
+    "instances": {
+      "timings": {
+        "expanded": {
+          "source_load_and_prepare": {
+            "n": 5,
+            "values": [
+              0.074987792,
+              0.0697575,
+              0.068864875,
+              0.060307917,
+              0.077025625
+            ],
+            "min": 0.060307917,
+            "p50": 0.0697575,
+            "range": [
+              0.060307917,
+              0.077025625
+            ],
+            "max": 0.077025625,
+            "mean": 0.0701887418,
+            "stdev": 0.006506595619735921
+          },
+          "run_entry_to_png_publication": {
+            "n": 5,
+            "values": [
+              0.38967825,
+              0.38088,
+              0.329770458,
+              0.324320959,
+              0.447142375
+            ],
+            "min": 0.324320959,
+            "p50": 0.38088,
+            "range": [
+              0.324320959,
+              0.447142375
+            ],
+            "max": 0.447142375,
+            "mean": 0.3743584084,
+            "stdev": 0.05016613937958205
+          },
+          "render_job_new_host_call": {
+            "n": 5,
+            "values": [
+              0.012310542,
+              0.012003417,
+              0.011582042,
+              0.010020875,
+              0.013583958
+            ],
+            "min": 0.010020875,
+            "p50": 0.012003417,
+            "range": [
+              0.010020875,
+              0.013583958
+            ],
+            "max": 0.013583958,
+            "mean": 0.0119001668,
+            "stdev": 0.0012891045605084562
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 5,
+            "values": [
+              0.211626916,
+              0.206613125,
+              0.161429417,
+              0.165455875,
+              0.267665833
+            ],
+            "min": 0.161429417,
+            "p50": 0.206613125,
+            "range": [
+              0.161429417,
+              0.267665833
+            ],
+            "max": 0.267665833,
+            "mean": 0.2025582332,
+            "stdev": 0.04302861609722121
+          },
+          "process_wall_seconds": {
+            "n": 5,
+            "values": [
+              0.42913091700029327,
+              0.4273675419999563,
+              0.3651482909999686,
+              0.35860350000075414,
+              0.4794368749999194
+            ],
+            "min": 0.35860350000075414,
+            "p50": 0.4273675419999563,
+            "range": [
+              0.35860350000075414,
+              0.4794368749999194
+            ],
+            "max": 0.4794368749999194,
+            "mean": 0.4119374250001783,
+            "stdev": 0.05030807848742134
+          }
+        },
+        "ordinal": {
+          "source_load_and_prepare": {
+            "n": 5,
+            "values": [
+              0.061181167,
+              0.071069916,
+              0.073971166,
+              0.090016542,
+              0.075384208
+            ],
+            "min": 0.061181167,
+            "p50": 0.073971166,
+            "range": [
+              0.061181167,
+              0.090016542
+            ],
+            "max": 0.090016542,
+            "mean": 0.0743245998,
+            "stdev": 0.010378192610020409
+          },
+          "run_entry_to_png_publication": {
+            "n": 5,
+            "values": [
+              0.328348917,
+              0.327828375,
+              0.356803291,
+              0.40434275,
+              0.377540417
+            ],
+            "min": 0.327828375,
+            "p50": 0.356803291,
+            "range": [
+              0.327828375,
+              0.40434275
+            ],
+            "max": 0.40434275,
+            "mean": 0.35897275,
+            "stdev": 0.03284696695255165
+          },
+          "render_job_new_host_call": {
+            "n": 5,
+            "values": [
+              0.011164917,
+              0.011479417,
+              0.012231625,
+              0.014256625,
+              0.011793666
+            ],
+            "min": 0.011164917,
+            "p50": 0.011793666,
+            "range": [
+              0.011164917,
+              0.014256625
+            ],
+            "max": 0.014256625,
+            "mean": 0.01218525,
+            "stdev": 0.0012232500475254436
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 5,
+            "values": [
+              0.1680615,
+              0.161620708,
+              0.1784875,
+              0.202249875,
+              0.196379125
+            ],
+            "min": 0.161620708,
+            "p50": 0.1784875,
+            "range": [
+              0.161620708,
+              0.202249875
+            ],
+            "max": 0.202249875,
+            "mean": 0.18135974159999999,
+            "stdev": 0.017583387046504015
+          },
+          "process_wall_seconds": {
+            "n": 5,
+            "values": [
+              0.3716551249999611,
+              0.3605931249994683,
+              0.4147923749997062,
+              0.4850716669998292,
+              0.430547334000039
+            ],
+            "min": 0.3605931249994683,
+            "p50": 0.4147923749997062,
+            "range": [
+              0.3605931249994683,
+              0.4850716669998292
+            ],
+            "max": 0.4850716669998292,
+            "mean": 0.41253192519980075,
+            "stdev": 0.04990047717402122
+          }
+        }
+      },
+      "expanded_over_ordinal_p50_ratio": {
+        "source_load_and_prepare": 0.9430363717668043,
+        "run_entry_to_png_publication": 1.0674789431804876,
+        "render_job_new_host_call": 1.0177850551304404,
+        "sampling_to_target_and_final_readback": 1.1575775614538835,
+        "process_wall_seconds": 1.0303167747484727
+      },
+      "paired_load_delta_ordinal_minus_expanded_seconds": {
+        "n": 5,
+        "values": [
+          -0.013806624999999996,
+          0.0013124159999999968,
+          0.005106290999999999,
+          0.029708625000000002,
+          -0.0016414170000000061
+        ],
+        "min": -0.013806624999999996,
+        "p50": 0.0013124159999999968,
+        "range": [
+          -0.013806624999999996,
+          0.029708625000000002
+        ],
+        "max": 0.029708625000000002,
+        "mean": 0.004135857999999999,
+        "stdev": 0.015954541513328237
+      },
+      "geometry_by_variant": {
+        "expanded": {
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          },
+          "instances": 100,
+          "referenced_blas": 1,
+          "retained_cpu_layout_bytes": 9147890,
+          "triangles": 1280
+        },
+        "ordinal": {
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          },
+          "instances": 100,
+          "referenced_blas": 1,
+          "retained_cpu_layout_bytes": 9147890,
+          "triangles": 1280
+        }
+      },
+      "identity": {
+        "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+        "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+        "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+        "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+        "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483"
+      },
+      "exact_output_bytes_across_all_repeats_and_variants": true
+    }
+  },
+  "scratch_forecast": {
+    "measured_by_this_runner": false,
+    "source": "Use independent CPU estimate/capacity tests with actual size_of; do not infer peak scratch from retained layout bytes."
+  },
+  "cpu_only_prepare_benchmark_proposal": {
+    "implemented": false,
+    "repetitions": 5,
+    "method": "Reuse one fully loaded immutable scene; time prepare_with_budget, verify output digest and actual capacities, drop candidate and budget.collect outside the timed interval.",
+    "scope": "Whole CPU preparation, including counting/validation/textures/lights/BVH/packing; not pure BVH.",
+    "admission": "Keep the same existing-owner baseline for both variants, record whether initial Prepared is retained, use existing host admission, cancellation and rollback; no untracked scene copy or budget increase."
+  },
+  "limitations": [
+    "Only identical compiled kernels, source receipts, frozen parameters, prepared profiles/digest and exact PNG/NPY/recipe bytes qualify an A0 comparison.",
+    "source_load_and_prepare is complete loader wall time including import/composition/CPU preparation; it is not pure BVH or CPU utilization time.",
+    "run_entry_to_png_publication excludes process startup and report publication; process_wall_seconds includes them. Neither is GPU timestamp time.",
+    "Warm source paths and fresh alternating processes do not control OS/driver cache, thermal state or other workload; five repeats are descriptive.",
+    "Retained CPU bytes are not preparation scratch or total Host peak; scratch claims require separate CPU forecast/capacity tests.",
+    "Repository status is recorded, not a gate for documentation changes; immutable binary/input SHA and produced identities are the runtime gates."
+  ]
+}

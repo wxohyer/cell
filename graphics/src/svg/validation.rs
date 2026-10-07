@@ -89,11 +89,17 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
                     {
                         return Err(SvgError::Unsupported(format!("attribute {key}")));
                     }
-                    if key == "fr" && !v.parse::<svgtypes::Length>().is_ok_and(|length| length.number == 0.) {
+                    if key == "fr"
+                        && !v
+                            .parse::<svgtypes::Length>()
+                            .is_ok_and(|length| length.number == 0.)
+                    {
                         return Err(SvgError::Unsupported("nonzero radial start radius".into()));
                     }
                     if key == "color-interpolation" && v != "sRGB" && v != "auto" {
-                        return Err(SvgError::Unsupported("color-interpolation requires sRGB".into()));
+                        return Err(SvgError::Unsupported(
+                            "color-interpolation requires sRGB".into(),
+                        ));
                     }
                     validate_attribute(key, &v, &mut paint_references)?;
                     if key == "id" && ids.insert(v.to_string(), tag.to_owned()).is_some() {
@@ -110,12 +116,12 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
                                 return Err(SvgError::Invalid("points coordinate".into()));
                             }
                             coordinates += 1;
-                            if coordinates % 2 == 0 {
+                            if coordinates.is_multiple_of(2) {
                                 commands += 1;
                             }
                             check_commands(commands)?;
                         }
-                        if coordinates % 2 != 0 {
+                        if !coordinates.is_multiple_of(2) {
                             return Err(SvgError::Invalid(
                                 "points require coordinate pairs".into(),
                             ));

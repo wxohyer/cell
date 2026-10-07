@@ -209,7 +209,13 @@ async fn late_registration_composes_premultiplied_color_tint_clip_and_painter_or
     };
     gpu.upload_mesh(&ctx, &only_external);
     let waiting = compose(&ctx, &gpu, &[]).await;
-    assert!(waiting.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]));
+    assert!(
+        waiting
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [0, 0, 0, 255])
+    );
     assert_eq!(gpu.current_frame_stats(false).draw_calls, 0);
     assert_eq!(gpu.current_frame_stats(false).indices, 6);
     assert_eq!(gpu.current_frame_stats(false).submitted_triangles, 0);

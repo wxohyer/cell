@@ -1338,22 +1338,22 @@ impl UiAuthorViews {
             && s.mode == UiAuthorMode::Preview
             && s.canvas_bounds.width() > 0.0
             && s.canvas_bounds.height() > 0.0;
-        if let Some(preview) = s.preview.as_mut() {
-            if !completions.is_empty() {
-                preview.with_scene_mut(|scene| {
-                    for completion in completions {
-                        scene.complete_clipboard(completion);
-                    }
-                });
-                if let Ok(inner) = preview.update(
-                    viewport,
-                    eui::UiInput {
-                        window_focused: Some(active),
-                        ..Default::default()
-                    },
-                ) {
-                    s.collect_platform(inner);
+        if let Some(preview) = s.preview.as_mut()
+            && !completions.is_empty()
+        {
+            preview.with_scene_mut(|scene| {
+                for completion in completions {
+                    scene.complete_clipboard(completion);
                 }
+            });
+            if let Ok(inner) = preview.update(
+                viewport,
+                eui::UiInput {
+                    window_focused: Some(active),
+                    ..Default::default()
+                },
+            ) {
+                s.collect_platform(inner);
             }
         }
         // A completion can change the inner mesh after the outer paint. Schedule
@@ -1563,11 +1563,12 @@ impl AuthorView {
                 Self::clear_preview_interaction(s);
             }
             2 => {
-                if !s.read_only && !s.busy {
-                    if let Some(root) = s.document.as_ref().map(|d| d.root) {
-                        let revision = s.revision;
-                        s.actions.push(UiAuthorAction::Save { root, revision });
-                    }
+                if !s.read_only
+                    && !s.busy
+                    && let Some(root) = s.document.as_ref().map(|d| d.root)
+                {
+                    let revision = s.revision;
+                    s.actions.push(UiAuthorAction::Save { root, revision });
                 }
             }
             3 => {
@@ -2270,10 +2271,10 @@ fn lower_layout_tool(
             }
         } else {
             let width = key == "宽度单位";
-            if let StoredSlot::Anchor { x, y, .. } = &slot {
-                if matches!(if width { x } else { y }, StoredAnchorAxis::Stretch { .. }) {
-                    return Err("拉伸轴由锚点决定尺寸，请先切换为单点锚点".into());
-                }
+            if let StoredSlot::Anchor { x, y, .. } = &slot
+                && matches!(if width { x } else { y }, StoredAnchorAxis::Stretch { .. })
+            {
+                return Err("拉伸轴由锚点决定尺寸，请先切换为单点锚点".into());
             }
             if let StoredSlot::Linear { grow, .. } = slot {
                 let parent_tag = doc
@@ -2789,8 +2790,8 @@ impl Widget for AuthorView {
             let viewport = s.viewport;
             let pointer = s.preview_pointer;
             let modifiers = s.preview_modifiers;
-            if let Some(p) = &mut s.preview {
-                if let Ok(frame) = p.update(
+            if let Some(p) = &mut s.preview
+                && let Ok(frame) = p.update(
                     viewport,
                     eui::UiInput {
                         pointer,
@@ -2798,9 +2799,9 @@ impl Widget for AuthorView {
                         delta_seconds,
                         ..Default::default()
                     },
-                ) {
-                    s.collect_platform(frame);
-                }
+                )
+            {
+                s.collect_platform(frame);
             }
         }
         eui::WidgetUpdate::default()
@@ -2936,55 +2937,55 @@ impl Widget for AuthorView {
                         s.zoom,
                         |r| r.render_widget(p.scene().root()),
                     );
-                    if design_mode {
-                        if let Some(g) = p.geometry() {
-                            let container_frame = Color32::from_rgb(122, 142, 168).with_alpha(150);
-                            for (id, node) in &g.nodes {
-                                if s.document.as_ref().is_some_and(|doc| doc.root == *id) {
-                                    continue;
-                                }
-                                let Some(tag) = s.document.as_ref().and_then(|doc| {
-                                    doc.nodes.get(id).map(|node| node.tag.as_str())
-                                }) else {
-                                    continue;
-                                };
-                                if Self::is_layout_container(tag) && node.visible {
-                                    let bounds = Rect::from_min_max(
-                                        viewport.min + s.pan + node.actual_bounds.min * s.zoom,
-                                        viewport.min + s.pan + node.actual_bounds.max * s.zoom,
-                                    );
-                                    Self::draw_dashed_rect(r, bounds, container_frame);
-                                }
+                    if design_mode && let Some(g) = p.geometry() {
+                        let container_frame = Color32::from_rgb(122, 142, 168).with_alpha(150);
+                        for (id, node) in &g.nodes {
+                            if s.document.as_ref().is_some_and(|doc| doc.root == *id) {
+                                continue;
                             }
-                            for n in s
-                                .selected_nodes
-                                .iter()
-                                .filter_map(|id| g.nodes.get(id))
-                                .filter(|node| node.visible)
-                            {
-                                r.push_clip(Rect::from_min_max(
-                                    viewport.min + s.pan + n.clip_rect.min * s.zoom,
-                                    viewport.min + s.pan + n.clip_rect.max * s.zoom,
-                                ));
-                                let b = Rect::from_min_max(
-                                    viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                    viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                            let Some(tag) = s
+                                .document
+                                .as_ref()
+                                .and_then(|doc| doc.nodes.get(id).map(|node| node.tag.as_str()))
+                            else {
+                                continue;
+                            };
+                            if Self::is_layout_container(tag) && node.visible {
+                                let bounds = Rect::from_min_max(
+                                    viewport.min + s.pan + node.actual_bounds.min * s.zoom,
+                                    viewport.min + s.pan + node.actual_bounds.max * s.zoom,
                                 );
-                                r.draw_rect(
-                                    b,
-                                    None,
-                                    Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
-                                );
-                                r.draw_rect(
-                                    Rect::from_min_max(
-                                        b.max - Vec2::splat(4.),
-                                        b.max + Vec2::splat(4.),
-                                    ),
-                                    Some(Color32::from_rgb(86, 157, 255)),
-                                    None,
-                                );
-                                r.pop_clip();
+                                Self::draw_dashed_rect(r, bounds, container_frame);
                             }
+                        }
+                        for n in s
+                            .selected_nodes
+                            .iter()
+                            .filter_map(|id| g.nodes.get(id))
+                            .filter(|node| node.visible)
+                        {
+                            r.push_clip(Rect::from_min_max(
+                                viewport.min + s.pan + n.clip_rect.min * s.zoom,
+                                viewport.min + s.pan + n.clip_rect.max * s.zoom,
+                            ));
+                            let b = Rect::from_min_max(
+                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                            );
+                            r.draw_rect(
+                                b,
+                                None,
+                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
+                            );
+                            r.draw_rect(
+                                Rect::from_min_max(
+                                    b.max - Vec2::splat(4.),
+                                    b.max + Vec2::splat(4.),
+                                ),
+                                Some(Color32::from_rgb(86, 157, 255)),
+                                None,
+                            );
+                            r.pop_clip();
                         }
                     }
                 } else {
@@ -3089,10 +3090,10 @@ impl AuthorView {
                     // A retained logical focus is not OS activation. Deactivate
                     // without forwarding any edit/clipboard command while blurred.
                     let viewport = s.viewport;
-                    if let Some(preview) = &mut s.preview {
-                        if let Ok(frame) = preview.update(viewport, input) {
-                            s.collect_platform(frame);
-                        }
+                    if let Some(preview) = &mut s.preview
+                        && let Ok(frame) = preview.update(viewport, input)
+                    {
+                        s.collect_platform(frame);
                     }
                     ctx.stop_propagation();
                     return;
@@ -3229,10 +3230,10 @@ impl AuthorView {
                 if let Some(row) = next.filter(|_| count > 0) {
                     self.keyboard_row = row;
                     self.keyboard_revision = Some(s.revision);
-                    if matches!(self.kind, Kind::Hierarchy) {
-                        if let Some((_, node)) = self.rows(&s).get(row) {
-                            Self::select(&mut s, *node, key_modifiers);
-                        }
+                    if matches!(self.kind, Kind::Hierarchy)
+                        && let Some((_, node)) = self.rows(&s).get(row)
+                    {
+                        Self::select(&mut s, *node, key_modifiers);
                     }
                     self.reveal_row(row);
                     ctx.stop_propagation();
@@ -3242,10 +3243,10 @@ impl AuthorView {
                     && matches!(self.kind, Kind::Hierarchy)
                     && self.keyboard_revision == Some(s.revision)
                 {
-                    if let Some(index) = self.keyboard_row.checked_sub(self.rows(&s).len()) {
-                        if let Some(action) = hierarchy_command(&s, index) {
-                            s.actions.push(action);
-                        }
+                    if let Some(index) = self.keyboard_row.checked_sub(self.rows(&s).len())
+                        && let Some(action) = hierarchy_command(&s, index)
+                    {
+                        s.actions.push(action);
                     }
                     ctx.stop_propagation();
                     return;
@@ -3265,13 +3266,12 @@ impl AuthorView {
                 && !s.input_actions.author_shortcuts_managed
                 && !s.read_only
                 && !s.busy
+                && !s.selected_nodes.is_empty()
             {
-                if !s.selected_nodes.is_empty() {
-                    let revision = s.revision;
-                    let nodes = s.selected_nodes.clone();
-                    s.actions
-                        .push(UiAuthorAction::DeleteMany { nodes, revision });
-                }
+                let revision = s.revision;
+                let nodes = s.selected_nodes.clone();
+                s.actions
+                    .push(UiAuthorAction::DeleteMany { nodes, revision });
             }
         }
         if let Some(wheel) = editor_input::wheel(event) {
@@ -3314,10 +3314,10 @@ impl AuthorView {
                             Self::select(&mut s, *id, pointer.modifiers);
                         } else if !s.read_only && !s.busy {
                             let index = row as usize;
-                            if index < rows.len() + 3 {
-                                if let Some(action) = hierarchy_command(&s, index - rows.len()) {
-                                    s.actions.push(action);
-                                }
+                            if index < rows.len() + 3
+                                && let Some(action) = hierarchy_command(&s, index - rows.len())
+                            {
+                                s.actions.push(action);
                             }
                         }
                     }
@@ -3345,41 +3345,41 @@ impl AuthorView {
                                 .map(|n| (n.node, n.actual_bounds, g.generation))
                         });
                         Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
-                        if let Some((node, bounds, generation)) = hit {
-                            if !s.read_only && !s.busy {
-                                if let Some(slot) = incoming(&s) {
-                                    let resize = s.selected_nodes.len() == 1
-                                        && (point - bounds.max).length() < 12.;
-                                    let group = selected_move_roots(&s);
-                                    if !pointer.modifiers.shift
-                                        && !pointer.modifiers.control
-                                        && !pointer.modifiers.command
-                                        && !group.is_empty()
-                                        && (group.iter().all(|(_, slot)| {
-                                            matches!(slot, StoredSlot::Anchor { .. })
-                                        }) || resize)
-                                    {
-                                        self.drag = Some(Drag {
-                                            node,
-                                            revision: s.revision,
-                                            generation,
-                                            view_pan: s.pan,
-                                            view_zoom: s.zoom,
-                                            view_size_mode: s.canvas_size_mode,
-                                            view_interaction_generation: s
-                                                .canvas_interaction_generation,
-                                            start: point,
-                                            bounds,
-                                            slot,
-                                            current: slot,
-                                            resize,
-                                            group_current: group.clone(),
-                                            group,
-                                            selection: s.selected_nodes.clone(),
-                                        });
-                                        ctx.capture_pointer();
-                                    }
-                                }
+                        if let Some((node, bounds, generation)) = hit
+                            && !s.read_only
+                            && !s.busy
+                            && let Some(slot) = incoming(&s)
+                        {
+                            let resize =
+                                s.selected_nodes.len() == 1 && (point - bounds.max).length() < 12.;
+                            let group = selected_move_roots(&s);
+                            if !pointer.modifiers.shift
+                                && !pointer.modifiers.control
+                                && !pointer.modifiers.command
+                                && !group.is_empty()
+                                && (group
+                                    .iter()
+                                    .all(|(_, slot)| matches!(slot, StoredSlot::Anchor { .. }))
+                                    || resize)
+                            {
+                                self.drag = Some(Drag {
+                                    node,
+                                    revision: s.revision,
+                                    generation,
+                                    view_pan: s.pan,
+                                    view_zoom: s.zoom,
+                                    view_size_mode: s.canvas_size_mode,
+                                    view_interaction_generation: s.canvas_interaction_generation,
+                                    start: point,
+                                    bounds,
+                                    slot,
+                                    current: slot,
+                                    resize,
+                                    group_current: group.clone(),
+                                    group,
+                                    selection: s.selected_nodes.clone(),
+                                });
+                                ctx.capture_pointer();
                             }
                         }
                     } else {
@@ -3462,13 +3462,12 @@ impl AuthorView {
                         self.clear_transient();
                         return;
                     }
-                    if let Some(preview) = &mut self.transient {
-                        if preview
+                    if let Some(preview) = &mut self.transient
+                        && preview
                             .apply_layout_slots(&d.group_current, s.viewport)
                             .is_err()
-                        {
-                            self.clear_transient();
-                        }
+                    {
+                        self.clear_transient();
                     }
                     if self.transient.is_none() {
                         self.transient = LayoutPreview::build_with_shared_resources_and_theme(

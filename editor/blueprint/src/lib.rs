@@ -12,10 +12,7 @@ pub mod graph_address;
 pub mod inspector_schema;
 pub mod program_compiler;
 mod standalone_host;
-pub use program_compiler::{
-    CompileModuleKind, CompileProgramInput, ProgramCompileError, ResolvedPublicInterfaceCatalog,
-    compile_program, compile_program_with_interfaces,
-};
+pub use program_compiler::{CompileModuleKind, ProgramCompileError};
 mod model;
 mod project_adapter;
 mod semantics;
@@ -26,7 +23,7 @@ pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
     CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,
     NodeProperty, NodeTemplate, NodeTemplateGeometry, PinDefinition, PinDirection, PinType,
-    PrintStringColor, PrintStringProperty, RunState, compile_definition_graph, compile_graph_data,
+    PrintStringColor, PrintStringProperty, compile_definition_graph, compile_graph_data,
 };
 pub use project_adapter::{BlueprintProjectAdapter, apply_semantic_request_for_graph};
 pub use semantics::{

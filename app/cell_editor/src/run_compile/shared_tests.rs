@@ -60,7 +60,9 @@ fn endpoint_asset(
                 definition: definition.id,
             }
         } else {
-            BehaviorSource::Inline { definition }
+            BehaviorSource::Inline {
+                definition: Box::new(definition),
+            }
         };
         blueprint_editor::encode_program(&BlueprintProgramDocument {
             format_generation: "cell-baseline-1".into(),
@@ -92,7 +94,9 @@ fn endpoint_asset(
                 definition: definition.id,
             }
         } else {
-            BehaviorSource::Inline { definition }
+            BehaviorSource::Inline {
+                definition: Box::new(definition),
+            }
         };
         document.attachment = Some(BehaviorAttachment {
             slot_id,
@@ -115,7 +119,9 @@ fn endpoint_asset(
                 definition: definition.id,
             }
         } else {
-            BehaviorSource::Inline { definition }
+            BehaviorSource::Inline {
+                definition: Box::new(definition),
+            }
         };
         let attachment = BehaviorAttachment {
             slot_id,

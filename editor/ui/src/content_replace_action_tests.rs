@@ -18,8 +18,10 @@ fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, NodeId, NodeId) {
         .add_node_with_content(
             doc.root,
             0,
-            frame,
-            content,
+            crate::layout_document::UiContentContainer {
+                node: frame,
+                content,
+            },
             doc.default_slot(doc.root, &registry).unwrap(),
             &registry,
             LayoutBudget::default(),

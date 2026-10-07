@@ -11,7 +11,7 @@ use cell_semantics::{
 
 use crate::{
     BlueprintEditor, BlueprintNode, NodeCategory, NodeId, NodeProperty, NodeTemplate, PinDirection,
-    PinType, RunState,
+    PinType,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -461,7 +461,6 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             description: Some("当前可视图的语义快照".into()),
             state: SemanticState {
                 enabled: true,
-                status: Some(run_status(&self.editor.run_state)),
                 ..SemanticState::default()
             },
             properties: BTreeMap::from([
@@ -855,26 +854,26 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 },
             );
         }
-        if let NodeProperty::HostCall(call) = &node.property {
-            if let Some(operation) = call.operation {
-                properties.insert(
-                    semantic_name("blueprint.host_signature"),
-                    SemanticProperty {
-                        value: SemanticValue::Object(BTreeMap::from([
-                            (
-                                semantic_name("blueprint.host_operation"),
-                                SemanticValue::Text(operation.identifier().into()),
-                            ),
-                            (
-                                semantic_name("blueprint.host_version"),
-                                SemanticValue::Integer(call.version as i64),
-                            ),
-                        ])),
-                        mutable: true,
-                        sensitive: false,
-                    },
-                );
-            }
+        if let NodeProperty::HostCall(call) = &node.property
+            && let Some(operation) = call.operation
+        {
+            properties.insert(
+                semantic_name("blueprint.host_signature"),
+                SemanticProperty {
+                    value: SemanticValue::Object(BTreeMap::from([
+                        (
+                            semantic_name("blueprint.host_operation"),
+                            SemanticValue::Text(operation.identifier().into()),
+                        ),
+                        (
+                            semantic_name("blueprint.host_version"),
+                            SemanticValue::Integer(call.version as i64),
+                        ),
+                    ])),
+                    mutable: true,
+                    sensitive: false,
+                },
+            );
         }
         if let NodeProperty::Type(ty) = node.property {
             properties.insert(
@@ -1502,16 +1501,6 @@ fn pin_kind(pin: PinType) -> SemanticName {
         PinType::Any => "blueprint.pin.any",
         PinType::NamedType(_) => "blueprint.pin.named",
         PinType::ImportedType { .. } => "blueprint.pin.imported",
-    })
-}
-
-fn run_status(state: &RunState) -> SemanticName {
-    semantic_name(match state {
-        RunState::Idle => "blueprint.run.idle",
-        RunState::Running => "blueprint.run.running",
-        RunState::Completed(_) => "blueprint.run.completed",
-        RunState::Failed(_) => "blueprint.run.failed",
-        RunState::Stopped => "blueprint.run.stopped",
     })
 }
 

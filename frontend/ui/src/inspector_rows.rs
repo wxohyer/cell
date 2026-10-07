@@ -261,10 +261,10 @@ impl UiInspectorRows {
             .iter()
             .filter(|key| key.variant == "color-v1")
         {
-            if let Some((_, snapshot)) = &snapshot {
-                if let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field) {
-                    self.sync_color_row(ui, key, spec, snapshot.editable);
-                }
+            if let Some((_, snapshot)) = &snapshot
+                && let Some(spec) = snapshot.fields.iter().find(|field| field.key == key.field)
+            {
+                self.sync_color_row(ui, key, spec, snapshot.editable);
             }
         }
         for (id, visible) in [
@@ -558,45 +558,48 @@ impl UiInspectorRows {
                         // produce a Submitted action. Their transient text must not survive
                         // a later row reconciliation as if it were an accepted edit.
                         let mut refresh_from_author = false;
-                        if let Some(submission) = self.submitted.get_mut(key) {
-                            if let Some(pending) = &mut submission.pending {
-                                pending.saw_busy |= snapshot.busy;
-                                if snapshot.busy {
-                                    // Track in-flight diagnostics so the same error from a
-                                    // previous attempt is distinguishable from this result.
-                                    pending.baseline_error = snapshot.error.clone();
-                                }
-                                if !snapshot.busy
-                                    && snapshot.error.is_some()
-                                    && snapshot.error != pending.baseline_error
-                                {
+                        if let Some(submission) = self.submitted.get_mut(key)
+                            && let Some(pending) = &mut submission.pending
+                        {
+                            pending.saw_busy |= snapshot.busy;
+                            if snapshot.busy {
+                                // Track in-flight diagnostics so the same error from a
+                                // previous attempt is distinguishable from this result.
+                                pending.baseline_error = snapshot.error.clone();
+                            }
+                            if !snapshot.busy
+                                && snapshot.error.is_some()
+                                && snapshot.error != pending.baseline_error
+                            {
+                                submission.rejected = Some((
+                                    pending.value.clone(),
+                                    format!(
+                                        "提交未被接受：{}；请重新确认",
+                                        snapshot.error.as_deref().unwrap()
+                                    ),
+                                ));
+                                submission.pending = None;
+                            } else if snapshot.revision != pending.revision && !snapshot.busy {
+                                if matches_field_value(spec, &pending.value) {
+                                    refresh_from_author = true;
+                                } else {
                                     submission.rejected = Some((
                                         pending.value.clone(),
-                                        format!(
-                                            "提交未被接受：{}；请重新确认",
-                                            snapshot.error.as_deref().unwrap()
-                                        ),
+                                        "作者修订已变化，但字段未匹配确认候选；请核对后重新确认"
+                                            .into(),
                                     ));
-                                    submission.pending = None;
-                                } else if snapshot.revision != pending.revision && !snapshot.busy {
-                                    if matches_field_value(spec, &pending.value) {
-                                        refresh_from_author = true;
-                                    } else {
-                                        submission.rejected = Some((pending.value.clone(),
-                                            "作者修订已变化，但字段未匹配确认候选；请核对后重新确认".into()));
-                                    }
-                                    submission.pending = None;
-                                } else if !snapshot.busy && pending.saw_busy {
-                                    if matches_field_value(spec, &pending.value) {
-                                        refresh_from_author = true;
-                                    } else {
-                                        submission.rejected = Some((
-                                            pending.value.clone(),
-                                            "尚未观察到字段更新；请核对后重新确认".into(),
-                                        ));
-                                    }
-                                    submission.pending = None;
                                 }
+                                submission.pending = None;
+                            } else if !snapshot.busy && pending.saw_busy {
+                                if matches_field_value(spec, &pending.value) {
+                                    refresh_from_author = true;
+                                } else {
+                                    submission.rejected = Some((
+                                        pending.value.clone(),
+                                        "尚未观察到字段更新；请核对后重新确认".into(),
+                                    ));
+                                }
+                                submission.pending = None;
                             }
                         }
                         self.submitted
@@ -847,7 +850,7 @@ impl UiInspectorRows {
                     let Some(input) = widget.as_any_mut().downcast_mut::<eui::TextInput>() else {
                         return false;
                     };
-                    if input.is_focused() { true } else { false }
+                    input.is_focused()
                 })
                 .unwrap_or(false)
         });
@@ -987,41 +990,37 @@ impl UiInspectorRows {
                     intent.action = crate::author_view::UiEventHandlerAction::Unbind;
                 } else if self.rows.row(&key).and_then(|row| row.id("ui-row-bind"))
                     == Some(action.source)
-                {
-                    if let UiActionValue::Selection {
+                    && let UiActionValue::Selection {
                         key: Some(UiSelectionKey::Text(key)),
                         ..
                     } = &action.value
-                    {
-                        if let Some((_, path, event_path)) = key
-                            .strip_prefix("bind:")
-                            .and_then(|payload| payload.split_once(':'))
-                            .filter(|(revision, _)| {
-                                revision.parse::<u64>().ok() == Some(snapshot.revision)
-                            })
-                            .and_then(|(_, index)| index.parse::<usize>().ok())
-                            .and_then(|i| event.candidates.get(i))
-                        {
-                            let reference = |kind: &str, path: &cell_semantics::SemanticPath| {
-                                cell_semantics::SemanticRef::document_path(
-                                    cell_semantics::SemanticName::new(kind).unwrap(),
-                                    asset.into_raw(),
-                                    path.clone(),
-                                )
-                            };
-                            intent.action = if let Some(event) = event_path {
-                                crate::author_view::UiEventHandlerAction::BindEntry {
-                                    event: reference("blueprint.event", event),
-                                    entry: reference("blueprint.node", path),
-                                }
-                            } else {
-                                crate::author_view::UiEventHandlerAction::Bind(reference(
-                                    "blueprint.handler",
-                                    path,
-                                ))
-                            };
+                    && let Some((_, path, event_path)) = key
+                        .strip_prefix("bind:")
+                        .and_then(|payload| payload.split_once(':'))
+                        .filter(|(revision, _)| {
+                            revision.parse::<u64>().ok() == Some(snapshot.revision)
+                        })
+                        .and_then(|(_, index)| index.parse::<usize>().ok())
+                        .and_then(|i| event.candidates.get(i))
+                {
+                    let reference = |kind: &str, path: &cell_semantics::SemanticPath| {
+                        cell_semantics::SemanticRef::document_path(
+                            cell_semantics::SemanticName::new(kind).unwrap(),
+                            asset.into_raw(),
+                            path.clone(),
+                        )
+                    };
+                    intent.action = if let Some(event) = event_path {
+                        crate::author_view::UiEventHandlerAction::BindEntry {
+                            event: reference("blueprint.event", event),
+                            entry: reference("blueprint.node", path),
                         }
-                    }
+                    } else {
+                        crate::author_view::UiEventHandlerAction::Bind(reference(
+                            "blueprint.handler",
+                            path,
+                        ))
+                    };
                 }
                 intent
             });
@@ -1033,10 +1032,9 @@ impl UiInspectorRows {
                             | crate::author_view::UiEventHandlerAction::BindEntry { .. }
                             | crate::author_view::UiEventHandlerAction::Unbind
                     )
-                }) {
-                    if let Err(error) = views.request_event_handler(intent) {
-                        views.set_error(Some(error));
-                    }
+                }) && let Err(error) = views.request_event_handler(intent)
+                {
+                    views.set_error(Some(error));
                 }
                 return true;
             }
@@ -1054,10 +1052,10 @@ impl UiInspectorRows {
                 self.event_leases.remove(&action.source);
             } else if action.kind == UiActionKind::Activated {
                 let intent = self.event_leases.remove(&action.source).or(captured);
-                if let Some(intent) = intent {
-                    if let Err(error) = views.request_event_handler(intent) {
-                        views.set_error(Some(error));
-                    }
+                if let Some(intent) = intent
+                    && let Err(error) = views.request_event_handler(intent)
+                {
+                    views.set_error(Some(error));
                 }
             }
             return true;
@@ -1079,16 +1077,13 @@ impl UiInspectorRows {
             && self.rows.row(&key).and_then(|row| row.id("ui-row-reset")) == Some(action.source)
         {
             let frozen = self.batch_lease.clone().unwrap_or_else(|| lease(&snapshot));
-            match views.reset_inspector_attribute(frozen, &spec.key) {
-                Ok(true) => {
-                    let text = self.rows.row(&key).and_then(|row| row.id("ui-row-text"));
-                    if text.is_some() && ui.runtime().scene().focused_widget() == text {
-                        self.cancel_focused_draft(ui, views);
-                    }
-                    self.submitted.remove(&key);
-                    self.draft_leases.remove(&key);
+            if let Ok(true) = views.reset_inspector_attribute(frozen, &spec.key) {
+                let text = self.rows.row(&key).and_then(|row| row.id("ui-row-text"));
+                if text.is_some() && ui.runtime().scene().focused_widget() == text {
+                    self.cancel_focused_draft(ui, views);
                 }
-                _ => {}
+                self.submitted.remove(&key);
+                self.draft_leases.remove(&key);
             }
             return true;
         }

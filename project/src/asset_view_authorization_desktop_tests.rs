@@ -81,7 +81,7 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
             .unwrap();
         assert_eq!(baseline(&session), before);
         {
-            let _guard = session.resource.as_ref().unwrap().lock().unwrap();
+            let _guard = session.resource.lock().unwrap();
             assert_eq!(
                 ProjectSessionQueryPort::authorize_asset_views(
                     &session, project, &assets, revision
@@ -93,7 +93,7 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
         }
         assert_eq!(baseline(&session), before);
         {
-            let mut core = session.resource.as_ref().unwrap().lock().unwrap();
+            let mut core = session.resource.lock().unwrap();
             let mut policies = core.state().catalog.policies.clone();
             policies
                 .insert(PolicyRule::new(
@@ -104,9 +104,7 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
                     Effect::Deny,
                 ))
                 .unwrap();
-            core.replace_policies_from_trusted_host(policies)
-                .await
-                .unwrap();
+            pollster::block_on(core.replace_policies_from_trusted_host(policies)).unwrap();
         }
         let before = baseline(&session);
         assert_eq!(
@@ -158,26 +156,6 @@ fn desktop_bound_authorization_reports_busy_conflict_revocation_and_readonly_wit
 }
 
 #[test]
-fn missing_authority_explicitly_rejects_synchronous_authorization() {
-    pollster::block_on(async {
-        let (_temp, mut session, assets) = fixture().await;
-        let project = session.manifest.project_id;
-        session.resource = None;
-        assert_eq!(
-            ProjectSessionQueryPort::authorize_asset_views(
-                &session,
-                project,
-                &assets,
-                session.revision()
-            )
-            .unwrap_err()
-            .code(),
-            ProjectSessionErrorCode::Unsupported
-        );
-    });
-}
-
-#[test]
 fn desktop_asset_query_queues_behind_snapshot_lock_and_keeps_frozen_revision() {
     pollster::block_on(async {
         let (_temp, session, assets) = fixture().await;
@@ -185,7 +163,7 @@ fn desktop_asset_query_queues_behind_snapshot_lock_and_keeps_frozen_revision() {
         let before = baseline(&session);
         let mut query = crate::ProjectAssetQuery::new(session.manifest.project_id);
         query.expected_revision = Some(session.revision());
-        let guard = session.resource.as_ref().unwrap().lock().unwrap();
+        let guard = session.resource.lock().unwrap();
         let worker_session = session.clone();
         let worker_query = query.clone();
         let (started_tx, started_rx) = std::sync::mpsc::channel();

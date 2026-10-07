@@ -477,7 +477,7 @@ impl Widget for VectorLab {
         }
     }
     fn apply_theme(&mut self, theme: &Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         self.refresh_styles();
         for label in &mut self.labels {
             let mut style = LabelStyle::from_theme(theme);

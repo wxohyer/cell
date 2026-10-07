@@ -538,23 +538,21 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
     binding.sampler.mip = None;
     source.materials[0].maps[3] = Some(binding.clone());
     let linear = render(&source);
-    assert!(
-        linear
-            .pixels
-            .iter()
-            .filter(|p| p[3] > 0.)
-            .all(|p| p[..3] == [0.5, 0., 0.5])
-    );
+    assert!(linear.pixels.iter().any(|p| p[3] > 0.));
+    for pixel in linear.pixels.iter().filter(|p| p[3] > 0.) {
+        assert_eq!(
+            pixel[..3],
+            [0.5, 0., 0.5],
+            "constant UV bilinear: {pixel:?}"
+        );
+    }
     binding.sampler.mag = FilterMode::Nearest;
     source.materials[0].maps[3] = Some(binding);
     let nearest = render(&source);
-    assert!(
-        nearest
-            .pixels
-            .iter()
-            .filter(|p| p[3] > 0.)
-            .all(|p| p[..3] == [0., 0., 1.])
-    );
+    assert!(nearest.pixels.iter().any(|p| p[3] > 0.));
+    for pixel in nearest.pixels.iter().filter(|p| p[3] > 0.) {
+        assert_eq!(pixel[..3], [0., 0., 1.], "constant UV nearest: {pixel:?}");
+    }
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 #[test]
@@ -1149,9 +1147,11 @@ fn resolve_profile_pixels(
             &mut encoder,
             &mut pins,
             &mut budget,
-            &texture.create_view(&Default::default()),
-            wgpu::TextureFormat::Rgba8Unorm,
-            (edge, edge),
+            pathtrace::tracer::TraceResolveTarget {
+                view: &texture.create_view(&Default::default()),
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                size: (edge, edge),
+            },
             ev,
             profile,
         )
@@ -1195,8 +1195,8 @@ fn resolve_profile_pixels(
     let view = buffer.slice(..).get_mapped_range().unwrap();
     let mut output = Vec::new();
     for bytes in view.chunks_exact(row as usize) {
-        for pixel in bytes[..(edge * 4) as usize].chunks_exact(4) {
-            output.push(pixel.try_into().unwrap());
+        for pixel in bytes[..(edge * 4) as usize].as_chunks::<4>().0 {
+            output.push(*pixel);
         }
     }
     drop(view);

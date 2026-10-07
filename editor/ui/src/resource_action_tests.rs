@@ -45,7 +45,9 @@ fn current_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache
     doc.attachment = Some(blueprint_definition::BehaviorAttachment {
         slot_id: ids.generate(),
         source: blueprint_definition::BehaviorSource::Inline {
-            definition: blueprint_definition::BlueprintDefinition::new(ids.generate()),
+            definition: Box::new(blueprint_definition::BlueprintDefinition::new(
+                ids.generate(),
+            )),
         },
         slot: Default::default(),
     });

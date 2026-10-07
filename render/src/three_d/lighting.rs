@@ -142,7 +142,7 @@ pub(super) fn camera_uniform(
         };
         result.lights[1] = LightUniform {
             position_kind: [0.; 4],
-            direction_range: [0.7071068, -0.2828427, 0.6480741, 0.],
+            direction_range: [std::f32::consts::FRAC_1_SQRT_2, -0.2828427, 0.6480741, 0.],
             color_intensity: [0.65, 0.78, 1., 1.],
             cone: [0.; 4],
         };

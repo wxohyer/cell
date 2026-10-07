@@ -136,7 +136,7 @@ pub fn estimate_preparation_with_cancel(
             ));
         }
         let mut count = 0usize;
-        for (i, ix) in g.indices.chunks_exact(3).enumerate() {
+        for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
             if i % 1024 == 0 {
                 check()?;
             }

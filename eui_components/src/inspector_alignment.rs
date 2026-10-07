@@ -404,7 +404,7 @@ impl Widget for AlignmentStripWidget {
         );
     }
     fn apply_theme(&mut self, theme: &eui::Theme) {
-        self.theme = theme.clone();
+        self.theme = *theme;
         self.dirty = true;
     }
     fn is_dirty(&self) -> bool {

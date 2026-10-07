@@ -102,10 +102,10 @@ impl AudioPreview {
         self.retire(device);
     }
     pub(crate) fn retire(&mut self, device: &SharedAudioDevice) {
-        if let Some((_, owner, _)) = self.target.take() {
-            if let Some(engine) = device.borrow_mut().existing() {
-                engine.retire_owner(owner);
-            }
+        if let Some((_, owner, _)) = self.target.take()
+            && let Some(engine) = device.borrow_mut().existing()
+        {
+            engine.retire_owner(owner);
         }
     }
     pub(crate) fn tick(

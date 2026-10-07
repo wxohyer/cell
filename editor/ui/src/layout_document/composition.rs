@@ -476,13 +476,13 @@ impl LayoutDocument {
             }
         }
         if let Some(a) = &self.attachment {
-            if let BehaviorSource::Shared { resource, .. } = &a.source {
-                if resource.expected_kind != Some(AssetKind::Custom("blueprint_library".into())) {
-                    return Err(error(
-                        "attachment",
-                        "shared source must have blueprint_library kind",
-                    ));
-                }
+            if let BehaviorSource::Shared { resource, .. } = &a.source
+                && resource.expected_kind != Some(AssetKind::Custom("blueprint_library".into()))
+            {
+                return Err(error(
+                    "attachment",
+                    "shared source must have blueprint_library kind",
+                ));
             }
             if let Some(def) = a.source.inline_definition() {
                 a.validate_resolved(def, DefinitionLimits::default())
@@ -683,8 +683,10 @@ mod tests {
         doc.add_node_with_content(
             doc.root,
             0,
-            frame,
-            default,
+            crate::layout_document::UiContentContainer {
+                node: frame,
+                content: default,
+            },
             OverlaySlot::default().into(),
             &registry,
             budget,
@@ -743,7 +745,9 @@ mod tests {
             .insert(binding, UiBehaviorTarget::Widget { node: default_id });
         doc.attachment = Some(BehaviorAttachment {
             slot_id: ids.generate(),
-            source: BehaviorSource::Inline { definition },
+            source: BehaviorSource::Inline {
+                definition: Box::new(definition),
+            },
             slot: state,
         });
         assert!(doc.validate_tree(&registry, budget).is_err());

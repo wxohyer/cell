@@ -297,7 +297,6 @@ fn complete_duplicate_keeps_subtree_components_bindings_and_allocates_all_identi
 #[test]
 fn gaussian_component_survives_duplicate_and_cross_scene_fragment_paste() {
     let mut f = Fixture::new(false);
-    f.document = f.document;
     let source = f.ids.generate::<AssetId>();
     f.document
         .add_component(

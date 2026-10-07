@@ -11,12 +11,13 @@ impl ProjectController {
         self.asset_thumbnails.set_host_waker(wake);
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    // Native tests share this session port without enabling the Unix IPC host.
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn automation_session(&self) -> Option<ProjectSessionHandle> {
         self.session.clone()
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn automation_generation(&self) -> u64 {
         self.session_binding_generation
     }
@@ -25,12 +26,12 @@ impl ProjectController {
         self.tasks.is_pending() || self.author_read_requested() || self.scene.queued_edit.is_some()
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn set_external_command_pending(&mut self, pending: bool) {
         self.external_command_pending = pending;
     }
 
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]
     pub(crate) fn consume_automation_result(
         &mut self,
         project: ProjectId,

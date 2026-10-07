@@ -130,7 +130,7 @@ impl Format {
                 {
                     for (src, dst) in source[..row]
                         .chunks_exact(channels as usize)
-                        .zip(destination.chunks_exact_mut(4))
+                        .zip(destination.as_chunks_mut::<4>().0)
                     {
                         dst.copy_from_slice(&[
                             src[if bgr { 2 } else { 0 }],
@@ -144,7 +144,7 @@ impl Format {
             }
         };
         if self.opaque_bc1 {
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel[3] = 255;
             }
         }
@@ -152,7 +152,7 @@ impl Format {
         // instead requires absent green/blue channels to be zero, including
         // when KTXswizzle subsequently refers to them.
         if matches!(self.encoding, Encoding::Blocks(BlockFormat::Bc4 { .. })) {
-            for pixel in rgba.chunks_exact_mut(4) {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
                 pixel[1] = 0;
                 pixel[2] = 0;
             }
@@ -348,7 +348,7 @@ fn finish(
         }
     }
     if let Some(swizzle) = meta.swizzle {
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             let original = [pixel[0], pixel[1], pixel[2], pixel[3], 0, 255];
             for (target, source) in pixel.iter_mut().zip(swizzle) {
                 *target = original[source as usize];
@@ -473,7 +473,7 @@ fn vk_format(vk: u32) -> Result<Format, String> {
         30 | 36 => Format::bytes(3, true, vk == 36),
         37 | 43 => Format::bytes(4, false, vk == 43),
         44 | 50 => Format::bytes(4, true, vk == 50),
-        131..=134 => Format::blocks(Bc1, vk % 2 == 0, vk <= 132),
+        131..=134 => Format::blocks(Bc1, vk.is_multiple_of(2), vk <= 132),
         135 | 136 => blocks(Bc2, vk == 136),
         137 | 138 => blocks(Bc3, vk == 138),
         139 | 140 => blocks(Bc4 { signed: vk == 140 }, false),
@@ -487,7 +487,7 @@ fn vk_format(vk: u32) -> Result<Format, String> {
         155 | 156 => blocks(EacRg { signed: vk == 156 }, false),
         157..=184 => {
             let (width, height) = ASTC_SIZES[((vk - 157) / 2) as usize];
-            blocks(Astc { width, height }, vk % 2 == 0)
+            blocks(Astc { width, height }, vk.is_multiple_of(2))
         }
         _ => {
             return Err(format!(
@@ -605,7 +605,7 @@ fn validate_dfd(bytes: &[u8], format: Format) -> Result<(), String> {
         return Err("KTX2 DFD block geometry / bytesPlane 与 vkFormat 不一致".into());
     }
     let mut seen = 0u8;
-    for sample in bytes[28..].chunks_exact(16) {
+    for sample in bytes[28..].as_chunks::<16>().0 {
         let actual = (
             u16::from_le_bytes([sample[0], sample[1]]),
             sample[2],
@@ -628,7 +628,7 @@ fn validate_dfd(bytes: &[u8], format: Format) -> Result<(), String> {
 }
 
 fn metadata(bytes: &[u8], big: bool, v1: bool) -> Result<Metadata, String> {
-    if bytes.len() > 1024 * 1024 || bytes.len() % 4 != 0 {
+    if bytes.len() > 1024 * 1024 || !bytes.len().is_multiple_of(4) {
         return Err("KTX metadata 超过 1 MiB 或未按 4-byte 对齐".into());
     }
     let mut result = Metadata::default();
@@ -798,8 +798,7 @@ mod tests {
     // The payload is caller-owned actual texels/blocks; only wire headers are
     // assembled here. Expected pixels never use the production format table.
     fn v1(
-        width: u32,
-        height: u32,
+        dimensions: [u32; 2],
         external: u32,
         internal: u32,
         base: u32,
@@ -807,6 +806,7 @@ mod tests {
         entries: &[(&str, &str)],
         big: bool,
     ) -> Vec<u8> {
+        let [width, height] = dimensions;
         let metadata = kv(entries, big);
         let mut file = b"\xabKTX 11\xbb\r\n\x1a\n".to_vec();
         for word in [
@@ -837,7 +837,7 @@ mod tests {
             (data.len() as u32).to_le_bytes()
         });
         file.extend_from_slice(data);
-        while file.len() % 4 != 0 {
+        while !file.len().is_multiple_of(4) {
             file.push(0);
         }
         file
@@ -917,7 +917,7 @@ mod tests {
         file.extend_from_slice(dfd);
         file.extend(metadata);
         for (index, data) in levels.iter().enumerate().rev() {
-            while file.len() % alignment != 0 {
+            while !file.len().is_multiple_of(alignment) {
                 file.push(0);
             }
             let offset = file.len() as u64;
@@ -940,8 +940,7 @@ mod tests {
     fn ktx1_rgb_row_padding_is_skipped_and_header_endianness_is_honored() {
         for big in [false, true] {
             let image = decode(&v1(
-                1,
-                2,
+                [1, 2],
                 0x1907,
                 0x8051,
                 0x1907,
@@ -958,8 +957,7 @@ mod tests {
     #[test]
     fn ktx1_bgra_and_both_axis_orientation_produce_logical_top_left_pixels() {
         let image = decode(&v1(
-            2,
-            2,
+            [2, 2],
             0x80e1,
             0x8058,
             0x1908,
@@ -981,10 +979,35 @@ mod tests {
     #[test]
     fn ktx1_bc1_alpha_and_opaque_rgb_are_distinct() {
         let transparent_block = [0, 0, 0, 0, 255, 255, 255, 255];
-        let alpha = decode(&v1(3, 2, 0, 0x83f1, 0x1908, &transparent_block, &[], false)).unwrap();
+        let alpha = decode(&v1(
+            [3, 2],
+            0,
+            0x83f1,
+            0x1908,
+            &transparent_block,
+            &[],
+            false,
+        ))
+        .unwrap();
         assert_eq!(alpha.rgba, [0u8; 24]);
-        let opaque = decode(&v1(3, 2, 0, 0x83f0, 0x1907, &transparent_block, &[], false)).unwrap();
-        assert!(opaque.rgba.chunks_exact(4).all(|p| p == [0, 0, 0, 255]));
+        let opaque = decode(&v1(
+            [3, 2],
+            0,
+            0x83f0,
+            0x1907,
+            &transparent_block,
+            &[],
+            false,
+        ))
+        .unwrap();
+        assert!(
+            opaque
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
     }
 
     #[test]
@@ -993,17 +1016,23 @@ mod tests {
         let red = [
             0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xff,
         ];
-        let image = decode(&v1(5, 4, 0, 0x93b1, 0x1908, &red, &[], false)).unwrap();
+        let image = decode(&v1([5, 4], 0, 0x93b1, 0x1908, &red, &[], false)).unwrap();
         assert_eq!(image.rgba.len(), 5 * 4 * 4);
-        assert!(image.rgba.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255])
+        );
     }
 
     #[test]
     fn ktx_swizzle_reads_missing_bc4_components_as_zero() {
         let white_red_channel = [255, 255, 0, 0, 0, 0, 0, 0];
         let image = decode(&v1(
-            4,
-            4,
+            [4, 4],
             0,
             0x8dbb,
             0x1903,
@@ -1012,7 +1041,14 @@ mod tests {
             false,
         ))
         .unwrap();
-        assert!(image.rgba.chunks_exact(4).all(|p| p == [0, 0, 0, 255]));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
     }
 
     #[test]
@@ -1064,7 +1100,13 @@ mod tests {
         .unwrap();
         assert_eq!(alpha.rgba, [0u8; 64]);
         let etc = decode(&v2(4, 4, 147, &etc2_dfd(), &[&[0; 8]], 8, &[])).unwrap();
-        assert!(etc.rgba.chunks_exact(4).all(|p| p == [2, 2, 2, 255]));
+        assert!(
+            etc.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [2, 2, 2, 255])
+        );
     }
 
     #[test]
@@ -1084,7 +1126,14 @@ mod tests {
         ];
         let file = v2(4, 4, 146, &dfd, &[&block], 16, &[]);
         let image = decode(&file).unwrap();
-        assert!(image.rgba.chunks_exact(4).all(|p| p == [253, 1, 1, 129]));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [253, 1, 1, 129])
+        );
         assert!(image.color_info.contains("sRGB"));
     }
 
@@ -1099,7 +1148,14 @@ mod tests {
         let block = [0, 0, 0, 0, 255, 255, 255, 255];
         let file = v2(4, 4, 132, &dfd, &[&block], 8, &[]);
         let image = decode(&file).unwrap();
-        assert!(image.rgba.chunks_exact(4).all(|p| p == [0, 0, 0, 255]));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [0, 0, 0, 255])
+        );
         let mut mismatch = file;
         // A BC1 ALPHAPRESENT sample cannot be substituted for the RGB format.
         mismatch[104 + 31] = 1;
@@ -1125,11 +1181,25 @@ mod tests {
         // EAC alpha base 128 / multiplier 0; ETC2 individual mode RGB modifier +2.
         let rgba8 = [128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let image = decode(&v2(4, 4, 152, &rgba8_dfd, &[&rgba8], 16, &[])).unwrap();
-        assert!(image.rgba.chunks_exact(4).all(|p| p == [2, 2, 2, 128]));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [2, 2, 2, 128])
+        );
         // Opaque ETC2 differential block; A1 COLOR and ALPHA share the same bits.
         let rgba1 = [0, 0, 0, 2, 0, 0, 0, 0];
         let image = decode(&v2(4, 4, 150, &rgba1_dfd, &[&rgba1], 8, &[])).unwrap();
-        assert!(image.rgba.chunks_exact(4).all(|p| p == [2, 2, 2, 255]));
+        assert!(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [2, 2, 2, 255])
+        );
 
         // Sample ordering does not alter component layout; permit a writer to
         // list RGB first while retaining its bit offset, then list alpha.
@@ -1219,7 +1289,7 @@ mod tests {
     #[test]
     fn every_truncated_prefix_and_huge_dimensions_fail_without_panicking() {
         let files = [
-            v1(1, 1, 0x1908, 0x8058, 0x1908, &[1, 2, 3, 4], &[], false),
+            v1([1, 1], 0x1908, 0x8058, 0x1908, &[1, 2, 3, 4], &[], false),
             v2(1, 1, 37, &rgba_dfd(), &[&[1, 2, 3, 4]], 4, &[]),
         ];
         for (kind, file) in files.iter().enumerate() {
@@ -1246,8 +1316,7 @@ mod tests {
     #[test]
     fn metadata_padding_and_trailing_data_are_not_accepted_as_pixels() {
         let mut file = v1(
-            1,
-            1,
+            [1, 1],
             0x1908,
             0x8058,
             0x1908,

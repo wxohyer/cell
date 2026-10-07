@@ -185,15 +185,13 @@ pub(crate) fn validate(
                 &anchor.target,
                 descriptors,
                 &mut missing,
-            )? {
-                if !matches!(
-                    c.kind,
-                    SceneComponentKind::Transform(_)
-                        | SceneComponentKind::MeshRenderer { .. }
-                        | SceneComponentKind::SkinnedMeshRenderer { .. }
-                ) {
-                    return Err(invalid("Effect anchor requires Transform or renderer"));
-                }
+            )? && !matches!(
+                c.kind,
+                SceneComponentKind::Transform(_)
+                    | SceneComponentKind::MeshRenderer { .. }
+                    | SceneComponentKind::SkinnedMeshRenderer { .. }
+            ) {
+                return Err(invalid("Effect anchor requires Transform or renderer"));
             }
         }
         for map in &fx.clip_phase_maps {

@@ -435,7 +435,7 @@ mod tests {
 
     fn raster() -> ImageRaster {
         ImageRaster {
-            pixels: vec![230, 80, 40, 128].repeat(8).into(),
+            pixels: [230, 80, 40, 128].repeat(8).into(),
             width: 4,
             height: 2,
         }

@@ -109,7 +109,7 @@ impl PreparedPreviewLights {
                         return Err(StaticRenderError::NonFinite);
                     }
                     let normal = cross.map(|v| v / area);
-                    let peak = radiance.into_iter().copied().fold(0f64, f64::max);
+                    let peak = radiance.iter().copied().fold(0f64, f64::max);
                     let color = if peak > 0. {
                         radiance.map(|v| v / peak)
                     } else {

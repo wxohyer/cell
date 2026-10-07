@@ -56,8 +56,10 @@ impl Pixels {
     fn alpha_mae(&self, other: &Self) -> f64 {
         assert_eq!((self.width, self.height), (other.width, other.height));
         self.rgba
-            .chunks_exact(4)
-            .zip(other.rgba.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(other.rgba.as_chunks::<4>().0.iter())
             .map(|(a, b)| a[3].abs_diff(b[3]) as f64)
             .sum::<f64>()
             / f64::from(self.width * self.height)
@@ -76,8 +78,10 @@ impl Pixels {
     fn max_alpha_difference(&self, other: &Self) -> u8 {
         assert_eq!((self.width, self.height), (other.width, other.height));
         self.rgba
-            .chunks_exact(4)
-            .zip(other.rgba.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(other.rgba.as_chunks::<4>().0.iter())
             .map(|(a, b)| a[3].abs_diff(b[3]))
             .max()
             .unwrap()
@@ -89,7 +93,7 @@ impl Pixels {
             std::fs::create_dir_all(&directory).unwrap();
             std::fs::write(directory.join(format!("{name}.rgba")), &self.rgba).unwrap();
             let mut ppm = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
-            for pixel in self.rgba.chunks_exact(4) {
+            for pixel in self.rgba.as_chunks::<4>().0 {
                 ppm.extend_from_slice(&pixel[..3]);
             }
             std::fs::write(directory.join(format!("{name}.ppm")), ppm).unwrap();
@@ -261,7 +265,7 @@ impl<'a> Harness<'a> {
             .to_vec();
         buffer.unmap();
         if environment.sky {
-            assert!(rgba.chunks_exact(4).all(|p| p[3] == 255));
+            assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         }
         self.registry.external_images_mut().unregister(id);
         Pixels {
@@ -365,7 +369,7 @@ async fn editor_grid_filtering_quality() {
             .await;
         pixels.capture(name);
         quality(
-            pixels.rgba.chunks_exact(4).any(|p| p[0] > 50),
+            pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 50),
             "gallery contains no visible scene",
             &mut failures,
         );
@@ -505,7 +509,15 @@ async fn editor_grid_filtering_quality() {
         );
         let pixels = harness.render(camera, settings, 1).await;
         pixels.capture(&format!("local-footprint-decade-{name}"));
-        local_visible_counts.push(pixels.rgba.chunks_exact(4).filter(|p| p[3] > 8).count());
+        local_visible_counts.push(
+            pixels
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 8)
+                .count(),
+        );
         local_pair.push(pixels);
     }
     let local_max_delta = local_pair[0].max_alpha_difference(&local_pair[1]);
@@ -757,7 +769,15 @@ async fn editor_grid_filtering_quality() {
                     )
                     .await;
                 pixels.capture(&format!("phase-spacing-{spacing}-{direction}-{distance}"));
-                visible_counts.push(pixels.rgba.chunks_exact(4).filter(|p| p[3] > 8).count());
+                visible_counts.push(
+                    pixels
+                        .rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter(|p| p[3] > 8)
+                        .count(),
+                );
                 phase_pair.push(pixels);
             }
             let delta = phase_pair[0].max_byte_difference(&phase_pair[1]);

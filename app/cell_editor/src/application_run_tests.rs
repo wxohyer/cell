@@ -1,7 +1,7 @@
 use super::*;
 use crate::run_compile::prepare_run;
 use crate::run_input::{FrozenRunInput, RunReadPolicy};
-use blueprint::{HostOperation, HostOperationSpec, ObjectKind, SourceOwner};
+use blueprint::{HostOperation, HostOperationSpec, ObjectKind, RuntimeHandle, SourceOwner};
 use blueprint_editor::{
     AuthorValue, BehaviorSlot, BindingDeclaration, BindingKind, BlueprintDefinition,
     ConnectionData, EmbeddedBehavior, EventDeclaration, EventHandlerDeclaration, GraphData,
@@ -113,6 +113,7 @@ impl ApplicationHost for TestHost {
 }
 struct Fixture {
     input: Arc<PreparedRunInput>,
+    key: FrozenAssetKey,
     variable: VariableId,
     local: Option<blueprint::OwnerLocalSource>,
     bytes: Vec<u8>,
@@ -306,7 +307,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         pinned: None,
     };
     let fingerprint = BlobId::for_bytes(&bytes);
-    let frozen = Arc::new(FrozenRunInput {
+    let mut frozen = FrozenRunInput {
         project,
         project_revision: ProjectRevision::new(17),
         root: key,
@@ -331,8 +332,55 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         floating: BTreeMap::from([(asset, key)]),
         payload_bytes_limit: 1024 * 1024,
         author_cursor: None,
-    });
-    let input = Arc::new(prepare_run(frozen, &blueprint::builtin_operation_specs()).unwrap());
+    };
+    if kind == RunEntryKind::Prefab {
+        // Prefabs are runtime children, not project main entries. Compile the
+        // exact Prefab dependency through a valid Scene root that references it.
+        let root = FrozenAssetKey {
+            asset: ids.generate(),
+            pinned: None,
+        };
+        let adapter = scene_editor::SceneProjectAdapter::new();
+        let mut scene = adapter
+            .decode(&adapter.create_document(root.asset).unwrap())
+            .unwrap();
+        scene
+            .instantiate_prefab(&mut ids, None, asset, "Test Prefab")
+            .unwrap();
+        let scene_bytes = adapter.encode(&scene).unwrap();
+        let scene_fingerprint = BlobId::for_bytes(&scene_bytes);
+        frozen.assets.insert(
+            root,
+            FrozenRunAsset {
+                key: root,
+                path: db::AssetPath::new("Scenes/PrefabRoot.scene").unwrap(),
+                kind: AssetKind::Scene,
+                domain: "scene".into(),
+                saved_revision: None,
+                author_revision: Some(4),
+                dirty: true,
+                bytes: Arc::new(scene_bytes),
+                fingerprint: scene_fingerprint,
+                references: vec![cell_project::ProjectDomainAssetReference {
+                    asset,
+                    pinned_revision: None,
+                    expected_kind: Some(AssetKind::Prefab),
+                }],
+                blobs: BTreeMap::new(),
+            },
+        );
+        frozen.root = root;
+        frozen.floating.insert(root.asset, root);
+        frozen.fingerprint = BlobId::for_bytes(
+            &[
+                fingerprint.as_bytes().as_slice(),
+                scene_fingerprint.as_bytes().as_slice(),
+            ]
+            .concat(),
+        );
+    }
+    let input =
+        Arc::new(prepare_run(Arc::new(frozen), &blueprint::builtin_operation_specs()).unwrap());
     let local = local.map(|source| blueprint::OwnerLocalSource {
         owner: input.binding_plans[&key].binding_owner,
         kind: source.kind,
@@ -340,6 +388,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
     });
     Fixture {
         input,
+        key,
         variable,
         local,
         bytes,
@@ -630,28 +679,113 @@ fn two_runs_have_independent_variables_and_reject_each_others_handles() {
 }
 
 #[test]
+fn behavior_programs_require_an_instance_plan_before_host_asset_preparation() {
+    for kind in [
+        RunEntryKind::Blueprint,
+        RunEntryKind::Ui,
+        RunEntryKind::Scene,
+        RunEntryKind::Prefab,
+    ] {
+        let mut f = fixture(kind, false);
+        let key = f.key;
+        assert!(f.input.programs.contains_key(&key));
+        assert!(
+            Arc::get_mut(&mut f.input)
+                .unwrap()
+                .binding_plans
+                .remove(&key)
+                .is_some()
+        );
+        let mut host = TestHost::default();
+        let (error, preparation_start) = if kind == RunEntryKind::Prefab {
+            let mut run = ApplicationRun::start(f.input.clone(), &mut host).unwrap();
+            let root_owner = run.root_owner();
+            let child = run
+                .session_mut()
+                .create_owner(OwnerKind::Prefab, Some(root_owner))
+                .unwrap();
+            let preparation_start = host.log.len();
+            let error =
+                prepare_runtime_instance(&f.input, key, run.session_mut(), &mut host, child)
+                    .expect_err("a compiled Prefab without its instance plan must be rejected");
+            run.session_mut().destroy_owner(child, &mut host).unwrap();
+            run.stop(&mut host);
+            (error, preparation_start)
+        } else {
+            (
+                ApplicationRun::start(f.input, &mut host)
+                    .err()
+                    .expect("a compiled program without its instance plan must be rejected"),
+                0,
+            )
+        };
+        assert!(error.contains("行为程序缺少实例绑定计划"), "{error}");
+        assert!(
+            !host.log[preparation_start..]
+                .iter()
+                .any(|event| event == "asset" || event == "bind")
+        );
+        assert!(host.seen.iter().all(|owner| host.retired.contains(owner)));
+    }
+}
+
+#[test]
 fn static_documents_without_behavior_mount_without_an_instance_and_keep_running() {
-    for kind in [RunEntryKind::Ui, RunEntryKind::Scene] {
+    for kind in [RunEntryKind::Ui, RunEntryKind::Scene, RunEntryKind::Prefab] {
         let f = fixture(kind, false);
         let mut frozen = (*f.input.frozen).clone();
-        let asset = frozen.assets.get_mut(&frozen.root).unwrap();
+        let asset = frozen.assets.get_mut(&f.key).unwrap();
         let mut json: serde_json::Value = serde_json::from_slice(&asset.bytes).unwrap();
-        json["attachment"] = serde_json::Value::Null;
+        if kind == RunEntryKind::Prefab {
+            json["scene"]["attachment"] = serde_json::Value::Null;
+        } else {
+            json["attachment"] = serde_json::Value::Null;
+        }
         let bytes = serde_json::to_vec(&json).unwrap();
         asset.fingerprint = BlobId::for_bytes(&bytes);
         asset.bytes = Arc::new(bytes);
-        frozen.fingerprint = asset.fingerprint;
+        frozen.fingerprint = BlobId::for_bytes(
+            &frozen
+                .assets
+                .values()
+                .flat_map(|asset| asset.fingerprint.as_bytes().iter().copied())
+                .collect::<Vec<_>>(),
+        );
         let input = Arc::new(prepare_run(Arc::new(frozen), &[]).unwrap());
         assert!(input.programs.is_empty());
+        assert!(input.binding_plans.is_empty());
         let mut host = TestHost::default();
-        let mut run = ApplicationRun::start(input, &mut host).unwrap();
+        let mut run = ApplicationRun::start(input.clone(), &mut host).unwrap();
         assert!(run.root_instance().is_none());
-        assert_eq!(run.observe().owners, 2);
+        let owners = if kind == RunEntryKind::Prefab {
+            let root_owner = run.root_owner();
+            let child = run
+                .session_mut()
+                .create_owner(OwnerKind::Prefab, Some(root_owner))
+                .unwrap();
+            let instance =
+                prepare_runtime_instance(&input, f.key, run.session_mut(), &mut host, child)
+                    .unwrap();
+            assert!(instance.is_none());
+            run.session_mut().mount_owner(child, &mut host).unwrap();
+            3
+        } else {
+            2
+        };
+        assert_eq!(run.observe().owners, owners);
+        assert_eq!(
+            host.log.iter().filter(|event| *event == "asset").count(),
+            owners - 1
+        );
+        assert_eq!(
+            host.log.iter().filter(|event| *event == "bind").count(),
+            owners - 1
+        );
         run.tick(Duration::from_millis(16), &mut host).unwrap();
         assert_eq!(run.observe().state, RunState::Running);
         assert_eq!(run.observe().instances, 0);
         run.stop(&mut host);
-        assert_eq!(host.retired.len(), 2);
+        assert_eq!(host.retired.len(), owners);
     }
 }
 

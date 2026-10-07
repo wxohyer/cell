@@ -23,7 +23,7 @@ fn mark_sources(program: &mut CompiledProgram) {
 }
 fn debug_pause(vm: &mut ProgramInvocation, host: &mut dyn Host) -> DebugPause {
     match complete(vm, host, 1) {
-        InvocationState::DebugPaused(pause) => pause,
+        InvocationState::DebugPaused(pause) => *pause,
         state => panic!("expected pause, got {state:?}"),
     }
 }

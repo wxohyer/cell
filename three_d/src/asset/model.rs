@@ -316,18 +316,17 @@ impl ModelAsset {
                                 .skinning
                                 .as_ref()
                                 .map_or(0, |skin| skin.skeleton.joints.len());
-                            for bytes in element.chunks_exact(2) {
+                            for bytes in element.as_chunks::<2>().0 {
                                 require(
-                                    usize::from(u16::from_le_bytes(bytes.try_into().unwrap()))
-                                        < joint_count,
+                                    usize::from(u16::from_le_bytes(*bytes)) < joint_count,
                                     "joint index",
                                 )?;
                             }
                             continue;
                         }
                         let mut value = [0f64; 4];
-                        for (i, component) in element.chunks_exact(4).enumerate() {
-                            value[i] = f32::from_le_bytes(component.try_into().unwrap()) as f64;
+                        for (i, component) in element.as_chunks::<4>().0.iter().enumerate() {
+                            value[i] = f32::from_le_bytes(*component) as f64;
                         }
                         require(finite(&value), "non-finite vertex value")?;
                         match usage {

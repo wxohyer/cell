@@ -112,9 +112,11 @@ impl Rig {
             .encode_with_linear_overlay(
                 &mut self.view,
                 encoder,
-                &self.target,
-                camera,
-                [0.0, 0.0, 0.0, 1.0],
+                render::three_d::StaticSceneFrame {
+                    target: &self.target,
+                    camera,
+                    clear: [0.0, 0.0, 0.0, 1.0],
+                },
                 None,
                 |pass| splats.draw(pass, prepared),
             )
@@ -270,7 +272,9 @@ impl Snapshot {
         let display = read(ctx, self.display).await;
         let half_bytes = read(ctx, self.linear).await;
         let linear = half_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|bytes| half(u16::from_le_bytes([bytes[0], bytes[1]])))
             .collect();
         Pixels { display, linear }

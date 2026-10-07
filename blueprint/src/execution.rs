@@ -956,15 +956,15 @@ impl<'a> Executor<'a> {
         inspected_inputs: &mut HashMap<String, Value>,
     ) -> Result<Value, String> {
         let expected = node.input_type(pin);
-        if let Some((owner, inputs)) = &ctx.resolved_inputs {
-            if owner == &node.id {
-                let value = inputs
-                    .get(pin)
-                    .cloned()
-                    .ok_or_else(|| format!("resolved input missing {}.{pin}", node.id))?;
-                inspected_inputs.insert(pin.into(), value.clone());
-                return Ok(value);
-            }
+        if let Some((owner, inputs)) = &ctx.resolved_inputs
+            && owner == &node.id
+        {
+            let value = inputs
+                .get(pin)
+                .cloned()
+                .ok_or_else(|| format!("resolved input missing {}.{pin}", node.id))?;
+            inspected_inputs.insert(pin.into(), value.clone());
+            return Ok(value);
         }
         let value = if let Some((from_node, from_pin)) = node.inputs.get(pin) {
             if self

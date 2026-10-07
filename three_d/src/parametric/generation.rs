@@ -289,7 +289,7 @@ impl<'a> Builder<'a> {
     fn finish(mut self, flat: bool, fingerprint: BlobId) -> Result<GeneratedMesh, ParametricError> {
         if flat {
             let mut next = Builder::new(self.i.len(), self.i.len() / 3, [1., 1.], self.cancelled)?;
-            for tri in self.i.chunks_exact(3) {
+            for tri in self.i.as_chunks::<3>().0 {
                 check_cancel(self.cancelled)?;
                 let p: [[f64; 3]; 3] =
                     std::array::from_fn(|j| self.p[tri[j] as usize].map(f64::from));
@@ -315,7 +315,7 @@ impl<'a> Builder<'a> {
         }
         let mut tangents = vec![[0.; 3]; self.p.len()];
         let mut bitangents = vec![[0.; 3]; self.p.len()];
-        for tri in self.i.chunks_exact(3) {
+        for tri in self.i.as_chunks::<3>().0 {
             check_cancel(self.cancelled)?;
             let p: [[f64; 3]; 3] = std::array::from_fn(|j| self.p[tri[j] as usize].map(f64::from));
             let e1 = sub(p[1], p[0]);
@@ -978,7 +978,7 @@ fn tube(
             normals[i] = rotate(normals[i], tangents[i], angle * distances[i] / total);
         }
     }
-    for i in 0..=spans {
+    for (i, distance) in distances.iter().enumerate().take(spans + 1) {
         check_cancel(cancelled)?;
         let q = i % count;
         let binormal = norm(cross(tangents[q], normals[q]))?;
@@ -989,7 +989,7 @@ fn tube(
             b.vertex(
                 add(points[q], scale(normal, radius)),
                 normal,
-                [j as f64 / n as f64, distances[i] / total],
+                [j as f64 / n as f64, distance / total],
             );
         }
     }

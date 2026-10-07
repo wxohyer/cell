@@ -62,7 +62,7 @@ pub fn estimate_preview_geometry(
         || n > limits.max_vertices
         || geometry.indices.is_empty()
         || geometry.indices.len() > limits.max_indices
-        || geometry.indices.len() % 3 != 0
+        || !geometry.indices.len().is_multiple_of(3)
         || geometry.texcoords.len() > 4
     {
         return Err(ImportError::Budget("preview geometry counts"));
@@ -188,8 +188,8 @@ pub fn encode_preview_geometry(
         if index % 4096 == 0 {
             control.check()?;
         }
-        for axis in 0..3 {
-            let value = f64::from(position[axis]);
+        for (axis, &component) in position.iter().enumerate() {
+            let value = f64::from(component);
             if !value.is_finite() {
                 return Err(ImportError::Invalid(
                     "preview position is non-finite".into(),

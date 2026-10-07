@@ -384,8 +384,8 @@ impl BlueprintDefinition {
                 "event-bearing definitions require a main event graph".into(),
             ));
         }
-        if let Some(main) = self.main_event_graph {
-            if !graphs.contains(&main)
+        if let Some(main) = self.main_event_graph
+            && (!graphs.contains(&main)
                 || self.handlers.iter().any(|handler| handler.graph != main)
                 || self.interfaces.iter().any(|interface| {
                     interface.graph == Some(main)
@@ -393,12 +393,11 @@ impl BlueprintDefinition {
                             interface.kind,
                             InterfaceKind::Function | InterfaceKind::Task | InterfaceKind::Command
                         )
-                })
-            {
-                return Err(DefinitionError::InvalidDeclaration(
+                }))
+        {
+            return Err(DefinitionError::InvalidDeclaration(
                     "main event graph must exist, own every handler and remain separate from callable graphs".into(),
                 ));
-            }
         }
         validate_type_table(&self.types, limits)?;
         self.validate_declarations(limits, bytes)?;
@@ -409,12 +408,11 @@ impl BlueprintDefinition {
                 if node.template.has_dynamic_signature()
                     && (node.template != NodeTemplate::BeginPlay || !node.dynamic_pins.is_empty())
                     && !matches!(node.property, NodeProperty::HostCall(_))
+                    && node.dynamic_pins != node_signature(self, graph.id, node, &[])?
                 {
-                    if node.dynamic_pins != node_signature(self, graph.id, node, &[])? {
-                        return Err(DefinitionError::InvalidDeclaration(
-                            "node signature NeedsRebind".into(),
-                        ));
-                    }
+                    return Err(DefinitionError::InvalidDeclaration(
+                        "node signature NeedsRebind".into(),
+                    ));
                 }
             }
         }

@@ -460,8 +460,8 @@ impl RunSession {
         let source = record.vm.source_location();
         let mut task = self.scheduler.tasks.remove(&scope.task).unwrap();
         let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
-        error.scope = Some(scope);
-        error.source = source;
+        error.scope = Some(Box::new(scope));
+        error.source = source.map(Box::new);
         self.diagnose(error);
         {
             let mut bridge = RuntimeHost {
@@ -626,35 +626,34 @@ impl RunSession {
                         self.scheduler.active.insert(owner, work.task);
                         work.task
                     } else {
-                        if let Some(payload) = &work.resume {
-                            if let Err(error) = self.validate_resume_references(payload) {
-                                self.diagnose(error);
-                                self.cancel_runtime_task(work.task, host);
-                                report.faults += 1;
-                                continue;
-                            }
+                        if let Some(payload) = &work.resume
+                            && let Err(error) = self.validate_resume_references(payload)
+                        {
+                            self.diagnose(error);
+                            self.cancel_runtime_task(work.task, host);
+                            report.faults += 1;
+                            continue;
                         }
                         let Some(task) = self.scheduler.tasks.get_mut(&work.task) else {
                             continue;
                         };
-                        if let Some(payload) = work.resume {
-                            if let Err(message) = task.vm.resume(payload) {
-                                let mut error =
-                                    RuntimeError::new(RuntimeErrorKind::Protocol, message);
-                                error.scope = Some(task.scope);
-                                self.diagnose(error);
-                                self.scheduler.tasks.remove(&work.task);
-                                report.faults += 1;
-                                if self
-                                    .scheduler
-                                    .ready
-                                    .get(&owner)
-                                    .is_some_and(|queue| !queue.is_empty())
-                                {
-                                    self.scheduler.mark_ready(owner);
-                                }
-                                continue;
+                        if let Some(payload) = work.resume
+                            && let Err(message) = task.vm.resume(payload)
+                        {
+                            let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message);
+                            error.scope = Some(Box::new(task.scope));
+                            self.diagnose(error);
+                            self.scheduler.tasks.remove(&work.task);
+                            report.faults += 1;
+                            if self
+                                .scheduler
+                                .ready
+                                .get(&owner)
+                                .is_some_and(|queue| !queue.is_empty())
+                            {
+                                self.scheduler.mark_ready(owner);
                             }
+                            continue;
                         }
                         self.scheduler.active.insert(owner, work.task);
                         work.task
@@ -787,7 +786,7 @@ impl RunSession {
                             RuntimeErrorKind::Budget,
                             "completed result cannot fit bounded observation storage",
                         );
-                        error.scope = Some(task.scope);
+                        error.scope = Some(Box::new(task.scope));
                         self.diagnose(error);
                         report.faults += 1;
                     }
@@ -800,8 +799,8 @@ impl RunSession {
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err(message.clone()));
                     let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
-                    error.scope = Some(task.scope);
-                    error.source = task.vm.source_location();
+                    error.scope = Some(Box::new(task.scope));
+                    error.source = task.vm.source_location().map(Box::new);
                     self.diagnose(error);
                     self.record_instance_fault(task.scope.instance, false, host);
                     report.faults += 1;

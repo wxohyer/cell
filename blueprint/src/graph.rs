@@ -421,7 +421,7 @@ impl Node {
                 input_map,
                 ..
             } => {
-                for (local_pin, _) in input_map.iter() {
+                for local_pin in input_map.keys() {
                     input_types.insert(local_pin.clone(), ValueType::Any);
                 }
                 output_types.insert(output_pin.clone(), *output_ty);

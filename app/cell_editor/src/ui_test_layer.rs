@@ -271,20 +271,20 @@ impl Widget for UiTestLayer {
         &self.focus_roots
     }
     fn visit_children(&self, visit: &mut dyn FnMut(&dyn Widget)) {
-        if self.window.is_some() {
+        if let Some(window) = &self.window {
             for backdrop in &self.backdrops {
                 visit(backdrop);
             }
-            visit(self.window.as_ref().unwrap());
+            visit(window);
             visit(&self.screen);
         }
     }
     fn visit_children_mut(&mut self, visit: &mut dyn FnMut(&mut dyn Widget)) {
-        if self.window.is_some() {
+        if let Some(window) = &mut self.window {
             for backdrop in &mut self.backdrops {
                 visit(backdrop);
             }
-            visit(self.window.as_mut().unwrap());
+            visit(window);
             visit(&mut self.screen);
         }
     }

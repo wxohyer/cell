@@ -182,20 +182,11 @@ pub enum ProjectDomainRelationCheck {
     RequireAuthor(Vec<ProjectDomainAssetReference>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProjectRelationEvidence {
     pub(crate) objects: BTreeMap<BlobId, u64>,
     pub(crate) assets: BTreeSet<AssetId>,
 }
-impl Default for ProjectRelationEvidence {
-    fn default() -> Self {
-        Self {
-            objects: BTreeMap::new(),
-            assets: BTreeSet::new(),
-        }
-    }
-}
-
 impl ProjectRelationEvidence {
     fn record_object(&mut self, hash: BlobId, len: u64) -> Result<(), ProjectCommandError> {
         if self
@@ -269,6 +260,14 @@ struct Resolver<'a, S> {
     evidence: ProjectRelationEvidence,
 }
 
+/// The document whose declared source reads are being resolved. Keep its asset,
+/// bytes and domain together across query and action validation.
+pub(crate) struct DomainSourceDocument<'a> {
+    pub(crate) adapter: &'a dyn ProjectDomainAdapter,
+    pub(crate) asset: AssetId,
+    pub(crate) bytes: &'a [u8],
+}
+
 /// Resolve a bounded query/extraction source closure with the same authorized
 /// reader and integrity checks as candidate relations. Never exposes the session.
 pub(crate) async fn resolve_query_sources<S: AsyncStorage>(
@@ -276,15 +275,10 @@ pub(crate) async fn resolve_query_sources<S: AsyncStorage>(
     state: &ProjectResourceState,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    adapter: &dyn ProjectDomainAdapter,
-    asset: AssetId,
-    bytes: &[u8],
+    document: DomainSourceDocument<'_>,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
-    resolve_sources(
-        storage, state, principal, adapters, adapter, asset, bytes, None, context,
-    )
-    .await
+    resolve_sources(storage, state, principal, adapters, document, None, context).await
 }
 
 pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
@@ -292,9 +286,7 @@ pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
     state: &ProjectResourceState,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    adapter: &dyn ProjectDomainAdapter,
-    asset: AssetId,
-    bytes: &[u8],
+    document: DomainSourceDocument<'_>,
     request: &cell_semantics::SemanticActionRequest,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
@@ -303,9 +295,7 @@ pub(crate) async fn resolve_action_sources<S: AsyncStorage>(
         state,
         principal,
         adapters,
-        adapter,
-        asset,
-        bytes,
+        document,
         Some(request),
         context,
     )
@@ -317,12 +307,15 @@ async fn resolve_sources<S: AsyncStorage>(
     state: &ProjectResourceState,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    adapter: &dyn ProjectDomainAdapter,
-    asset: AssetId,
-    bytes: &[u8],
+    document: DomainSourceDocument<'_>,
     request: Option<&cell_semantics::SemanticActionRequest>,
     context: &OperationContext,
 ) -> Result<ProjectDomainDescriptors, ProjectCommandError> {
+    let DomainSourceDocument {
+        adapter,
+        asset,
+        bytes,
+    } = document;
     let objects = BTreeMap::new();
     let mut resolver = Resolver::new(storage, state, principal, adapters, &objects, context);
     // Query exposes the owner's author projection. An action has already been
@@ -1043,7 +1036,10 @@ mod tests {
                 assert_eq!(author.hash, BlobId::for_bytes(b"confirmed target"));
                 Ok(ProjectDomainRelationCheck::Complete)
             });
-            let evidence = fixture.validate(&[validator.clone()]).await.unwrap();
+            let evidence = fixture
+                .validate(std::slice::from_ref(&validator))
+                .await
+                .unwrap();
             assert!(evidence.assets.contains(&target));
             assert!(
                 !evidence

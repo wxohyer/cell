@@ -501,15 +501,17 @@ impl ProjectController {
             }
             let result = AssetResourceSnapshot::load_with_cache(
                 session.as_ref(),
-                worker_key.project,
                 ResourceVersion {
                     asset: worker_key.asset,
                     revision: worker_key.revision,
                 },
                 kind,
-                worker_key.project_revision,
-                thumbnail_limits(),
-                context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+                scene_editor::SceneSnapshotRequest {
+                    project: worker_key.project,
+                    revision: worker_key.project_revision,
+                    limits: thumbnail_limits(),
+                    context: context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+                },
                 None,
                 cell_3d::display::ResourceDemand::FULL,
                 Some(cache),

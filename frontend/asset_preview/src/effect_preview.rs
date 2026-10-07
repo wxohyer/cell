@@ -289,9 +289,11 @@ impl EffectPreview {
             .encode_with_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
-                &target,
-                camera,
-                clear,
+                render::three_d::StaticSceneFrame {
+                    target: &target,
+                    camera,
+                    clear,
+                },
                 environment.as_ref(),
                 |pass| gpu.effects.encode(&prepared, pass),
             )
@@ -322,40 +324,40 @@ fn path_guides(
         .max(0.0001);
     let mut frame = EffectFrame::default();
     for e in &asset.emitters {
-        if let Motion::Path { path, .. } = &e.motion {
-            if let Some(p) = asset.paths.iter().find(|p| p.id == *path) {
-                let anchor = asset.anchors.iter().find(|a| a.id == e.anchor).unwrap();
-                let matrix = matrix_mul(anchor.preview_transform.matrix(), e.transform.matrix());
-                for segment in &p.segments {
-                    for k in 0..=8 {
-                        let t = k as f64 / 8.;
-                        let q = 1. - t;
-                        let p = std::array::from_fn(|i| {
-                            q * q * q * segment[0][i]
-                                + 3. * q * q * t * segment[1][i]
-                                + 3. * q * t * t * segment[2][i]
-                                + t * t * t * segment[3][i]
-                        });
-                        frame.particles.push(ParticleDraw {
-                            id: ParticleId {
-                                emitter: id.clone(),
-                                cycle: 0,
-                                kind: 0,
-                                index: frame.particles.len() as u32,
-                            },
-                            position: transform_point(matrix, p),
-                            size,
-                            color: [0.4, 0.9, 0.7, 0.75],
-                            output: EvaluatedOutput {
-                                texture: id.clone(),
-                                blend: BlendMode::Alpha,
-                                intensity: 1.,
-                                uv: Default::default(),
-                                time_seconds: 0.,
-                                frame: None,
-                            },
-                        });
-                    }
+        if let Motion::Path { path, .. } = &e.motion
+            && let Some(p) = asset.paths.iter().find(|p| p.id == *path)
+        {
+            let anchor = asset.anchors.iter().find(|a| a.id == e.anchor).unwrap();
+            let matrix = matrix_mul(anchor.preview_transform.matrix(), e.transform.matrix());
+            for segment in &p.segments {
+                for k in 0..=8 {
+                    let t = k as f64 / 8.;
+                    let q = 1. - t;
+                    let p = std::array::from_fn(|i| {
+                        q * q * q * segment[0][i]
+                            + 3. * q * q * t * segment[1][i]
+                            + 3. * q * t * t * segment[2][i]
+                            + t * t * t * segment[3][i]
+                    });
+                    frame.particles.push(ParticleDraw {
+                        id: ParticleId {
+                            emitter: id.clone(),
+                            cycle: 0,
+                            kind: 0,
+                            index: frame.particles.len() as u32,
+                        },
+                        position: transform_point(matrix, p),
+                        size,
+                        color: [0.4, 0.9, 0.7, 0.75],
+                        output: EvaluatedOutput {
+                            texture: id.clone(),
+                            blend: BlendMode::Alpha,
+                            intensity: 1.,
+                            uv: Default::default(),
+                            time_seconds: 0.,
+                            frame: None,
+                        },
+                    });
                 }
             }
         }

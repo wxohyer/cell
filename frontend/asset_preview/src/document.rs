@@ -12,34 +12,34 @@ use crate::{
 };
 
 pub enum PreviewDocument {
-    Asset(AssetDocument),
-    Effect(EffectDocument),
-    Material(MaterialDocument),
-    Model(ModelDocument),
-    Prefab(PrefabDocument),
+    Asset(Box<AssetDocument>),
+    Effect(Box<EffectDocument>),
+    Material(Box<MaterialDocument>),
+    Model(Box<ModelDocument>),
+    Prefab(Box<PrefabDocument>),
 }
 impl PreviewDocument {
     pub fn create(kind: EditorKind) -> Option<(WidgetRef, Self)> {
         Some(match kind {
             EditorKind::Asset => {
                 let (root, view) = AssetDocument::new();
-                (root, Self::Asset(view))
+                (root, Self::Asset(Box::new(view)))
             }
             EditorKind::Effect => {
                 let (root, view) = EffectDocument::new();
-                (root, Self::Effect(view))
+                (root, Self::Effect(Box::new(view)))
             }
             EditorKind::Material => {
                 let (root, view) = MaterialDocument::new();
-                (root, Self::Material(view))
+                (root, Self::Material(Box::new(view)))
             }
             EditorKind::Model => {
                 let (root, view) = ModelDocument::new();
-                (root, Self::Model(view))
+                (root, Self::Model(Box::new(view)))
             }
             EditorKind::Prefab => {
                 let (root, view) = PrefabDocument::new();
-                (root, Self::Prefab(view))
+                (root, Self::Prefab(Box::new(view)))
             }
             _ => return None,
         })

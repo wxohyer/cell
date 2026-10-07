@@ -213,7 +213,7 @@ pub(super) struct EnvironmentUniform {
 pub(super) const UNIFORM_BYTES: u64 = std::mem::size_of::<EnvironmentUniform>() as u64;
 
 pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("render.three_d.environment.layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -225,8 +225,7 @@ pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
             count: None,
         }],
-    });
-    layout
+    })
 }
 pub(super) fn pipeline(
     device: &wgpu::Device,
@@ -239,7 +238,7 @@ pub(super) fn pipeline(
     });
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("render.three_d.environment.pipeline-layout"),
-        bind_group_layouts: &[Some(&layout)],
+        bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     });
 

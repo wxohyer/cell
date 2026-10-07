@@ -93,9 +93,7 @@ impl RecoveryProject {
         if self.tasks.is_pending() {
             return None;
         }
-        let Some(through) = self.scheduler.take_recovery_due(now_ms) else {
-            return None;
-        };
+        let through = self.scheduler.take_recovery_due(now_ms)?;
         let session = self.session.clone();
         match self.tasks.dispatch(move || async move {
             RecoveryEvent {

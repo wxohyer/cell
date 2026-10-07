@@ -126,7 +126,7 @@ pub fn event_reuse_paths(
                     .events
                     .iter()
                     .find(|e| e.id == h.event)
-                    .is_some_and(&compatible)
+                    .is_some_and(compatible)
         })
         .map(|h| {
             (

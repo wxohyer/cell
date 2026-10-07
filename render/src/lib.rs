@@ -11,7 +11,6 @@ pub mod graph;
 pub mod pathtrace;
 pub mod surface_error;
 pub mod three_d;
-pub mod transform;
 pub mod ui;
 
 pub use core::context::RenderContext;

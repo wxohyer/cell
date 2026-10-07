@@ -28,18 +28,6 @@ pub enum QualityProfile {
     High,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PerformancePolicy {
-    Interactive,
-    QualityFirst,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ViewPresentationState {
-    Visible,
-    Covered,
-    Suspended,
-    Closed,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayPreset {
     EditFast,
     EditPreview,
@@ -75,7 +63,6 @@ pub struct DisplayRequest {
     pub shading: ShadingMode,
     pub lighting: LightingSource,
     pub quality: QualityProfile,
-    pub performance: PerformancePolicy,
     pub studio_ibl: bool,
     pub environment_background: bool,
     pub tone_mapping: bool,
@@ -114,11 +101,6 @@ impl DisplayRequest {
                 QualityProfile::High
             } else {
                 QualityProfile::Balanced
-            },
-            performance: if fast {
-                PerformancePolicy::Interactive
-            } else {
-                PerformancePolicy::QualityFirst
             },
             studio_ibl: studio,
             environment_background: false,

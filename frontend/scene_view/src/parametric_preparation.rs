@@ -128,10 +128,10 @@ impl ParametricPreparation {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((key, result)) = &self.ready {
-            if key == &request.key {
-                return result.clone().map(Some);
-            }
+        if let Some((key, result)) = &self.ready
+            && key == &request.key
+        {
+            return result.clone().map(Some);
         }
         let estimate = cell_3d::parametric::component_estimate(kind)
             .map_err(|error| error.to_string())?

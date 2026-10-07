@@ -58,6 +58,14 @@ impl Default for SceneSnapshotLimits {
         }
     }
 }
+/// The exact project publication and bounded operation shared by one snapshot load.
+#[derive(Clone, Debug)]
+pub struct SceneSnapshotRequest {
+    pub project: ProjectId,
+    pub revision: ProjectRevision,
+    pub limits: SceneSnapshotLimits,
+    pub context: OperationContext,
+}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneSnapshotStats {
     pub descriptor_bytes_read: u64,
@@ -168,20 +176,14 @@ impl SceneResourceSnapshot {
     /// authorized anew; only immutable verified block bytes may be reused from the prior snapshot.
     pub async fn load(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         scene_asset: AssetId,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
         Self::load_with_demand(
             port,
-            project,
             scene_asset,
-            revision,
-            limits,
-            context,
+            request,
             previous,
             cell_3d::display::ResourceDemand::FULL,
         )
@@ -190,50 +192,24 @@ impl SceneResourceSnapshot {
 
     pub async fn load_with_demand(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         scene_asset: AssetId,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
-        Self::load_with_cache(
-            port,
-            project,
-            scene_asset,
-            revision,
-            limits,
-            context,
-            previous,
-            demand,
-            None,
-        )
-        .await
+        Self::load_with_cache(port, scene_asset, request, previous, demand, None).await
     }
 
     pub async fn load_with_cache(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         scene_asset: AssetId,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
-        let mut plan = SceneLoadPlan::describe(
-            port,
-            project,
-            scene_asset,
-            revision,
-            limits,
-            context,
-            demand,
-            cache,
-        )
-        .await?;
+        let limits = request.limits;
+        let mut plan = SceneLoadPlan::describe(port, scene_asset, request, demand, cache).await?;
         while !plan.is_complete() {
             plan.step(
                 port,
@@ -252,14 +228,17 @@ impl SceneResourceSnapshot {
     }
     async fn describe_plan(
         port: &dyn SceneSnapshotReadPort,
-        project: ProjectId,
         scene_asset: AssetId,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<SceneLoadPlan, Error> {
+        let SceneSnapshotRequest {
+            project,
+            revision,
+            limits,
+            context,
+        } = request;
         context
             .check(0)
             .map_err(|e| error(Code::Cancelled, e.to_string()))?;
@@ -521,20 +500,16 @@ impl SceneResourceSnapshot {
                     if let Some(fingerprint) =
                         cell_3d::parametric::component_fingerprint(&component.kind)
                             .map_err(invalid)?
+                        && let Some((generator_version, mesh)) = cache.generated_mesh(fingerprint)
+                        && generator_version == cell_3d::parametric::PARAMETRIC_GENERATOR_VERSION
                     {
-                        if let Some((generator_version, mesh)) = cache.generated_mesh(fingerprint) {
-                            if generator_version
-                                == cell_3d::parametric::PARAMETRIC_GENERATOR_VERSION
-                            {
-                                snapshot.resources.generated.insert(
-                                    GeneratedGeometryKey {
-                                        generator_version,
-                                        fingerprint,
-                                    },
-                                    Arc::new(cell_3d::parametric::GeneratedCurve::Tube(mesh)),
-                                );
-                            }
-                        }
+                        snapshot.resources.generated.insert(
+                            GeneratedGeometryKey {
+                                generator_version,
+                                fingerprint,
+                            },
+                            Arc::new(cell_3d::parametric::GeneratedCurve::Tube(mesh)),
+                        );
                     }
                 }
             }
@@ -587,9 +562,11 @@ impl SceneResourceSnapshot {
         snapshot.stats = loader.stats;
         SceneLoadPlan::new(
             snapshot,
-            payload_documents,
-            audio_resources,
-            requested_textures,
+            load_plan::SceneLoadDescriptors {
+                documents: payload_documents,
+                audio_resources,
+                requested_textures,
+            },
             catalog,
             author_source,
             limits,
@@ -660,9 +637,9 @@ fn extend_gaussian_bounds(
             }
             match &mut projection.bounds {
                 Some(output) => {
-                    for axis in 0..3 {
-                        output.min[axis] = output.min[axis].min(point[axis]);
-                        output.max[axis] = output.max[axis].max(point[axis]);
+                    for (axis, coordinate) in point.iter().enumerate() {
+                        output.min[axis] = output.min[axis].min(*coordinate);
+                        output.max[axis] = output.max[axis].max(*coordinate);
                     }
                 }
                 None => {
@@ -743,10 +720,9 @@ impl<'a> Pending<'a> {
                         cell_3d::parametric::ParametricCurve::from_component(&component.kind)
                             .map(|c| c.surface().clone())
                     })
+                && let Some(material) = surface.material
             {
-                if let Some(material) = surface.material {
-                    self.push(material, AssetKind::Material)?;
-                }
+                self.push(material, AssetKind::Material)?;
             }
             let (asset, kind) = match &component.kind {
                 SceneComponentKind::MeshRenderer { model, .. } => (*model, AssetKind::Model),
@@ -1344,10 +1320,10 @@ pub(crate) fn demanded_textures<'a>(
     }
     for effect in effects {
         for resource in &effect.resources {
-            if resource.kind == cell_3d::effects::ResourceKind::Texture {
-                if let cell_3d::effects::EffectResourceSource::Asset(reference) = resource.source {
-                    result.extend(resolve(reference));
-                }
+            if resource.kind == cell_3d::effects::ResourceKind::Texture
+                && let cell_3d::effects::EffectResourceSource::Asset(reference) = resource.source
+            {
+                result.extend(resolve(reference));
             }
         }
     }

@@ -43,7 +43,7 @@ impl VerifiedPrimitive {
         // proof here would remesh/scan a large object on the UI thread for every cache adoption.
         if n == 0
             || decoded.indices.is_empty()
-            || decoded.indices.len() % 3 != 0
+            || !decoded.indices.len().is_multiple_of(3)
             || decoded.normals.as_ref().is_none_or(|v| v.len() != n)
             || decoded.tangents.as_ref().is_none_or(|v| v.len() != n)
             || decoded.texcoords.len() != 1
@@ -205,7 +205,7 @@ impl ModelAsset {
         streams.into_iter().try_fold(0u64, |n, s| {
             n.checked_add(
                 s.count
-                    .checked_mul(s.format.size() as u64)
+                    .checked_mul(s.format.size())
                     .ok_or(AssetError::Budget)?,
             )
             .ok_or(AssetError::Budget)

@@ -331,9 +331,9 @@ mod tests {
                     assert_eq!(transform.scale[1..], [3., 4.]);
                     let basis = rotation_columns(transform.rotation);
                     for (column, expected) in [sx, sy, sz].into_iter().enumerate() {
-                        for row in 0..3 {
+                        for (row, &value) in basis[column].iter().enumerate() {
                             assert!(
-                                (basis[column][row] * transform.scale[column]
+                                (value * transform.scale[column]
                                     - if column == row { expected } else { 0. })
                                 .abs()
                                     < 1e-12

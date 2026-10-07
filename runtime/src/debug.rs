@@ -157,10 +157,10 @@ impl RunSession {
         self.debug.generation = self.debug.generation.checked_add(1).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
         })?;
-        if let Some(selected) = &mut self.debug.selected {
-            if let Some(task) = self.scheduler.tasks.get(&selected.scope.task) {
-                selected.core_pause = task.vm.debug_pause().map(|pause| pause.generation);
-            }
+        if let Some(selected) = &mut self.debug.selected
+            && let Some(task) = self.scheduler.tasks.get(&selected.scope.task)
+        {
+            selected.core_pause = task.vm.debug_pause().map(|pause| pause.generation);
         }
         Ok(())
     }
@@ -350,17 +350,15 @@ impl RunSession {
                 "another invocation owns this Owner's active synchronous segment",
             ));
         }
-        if !self.scheduler.active.contains_key(&scope.owner.owner) {
-            if let Some(queue) = self.scheduler.ready.get(&scope.owner.owner) {
-                if queue.iter().any(|work| work.task == task.task)
-                    && queue.front().is_none_or(|work| work.task != task.task)
-                {
-                    return Err(RuntimeError::new(
-                        RuntimeErrorKind::NotReady,
-                        "debugging cannot reorder the Owner FIFO",
-                    ));
-                }
-            }
+        if !self.scheduler.active.contains_key(&scope.owner.owner)
+            && let Some(queue) = self.scheduler.ready.get(&scope.owner.owner)
+            && queue.iter().any(|work| work.task == task.task)
+            && queue.front().is_none_or(|work| work.task != task.task)
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::NotReady,
+                "debugging cannot reorder the Owner FIFO",
+            ));
         }
         self.debug.generation = self.debug.generation.checked_add(1).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
@@ -532,35 +530,35 @@ impl RunSession {
                 None
             }
         });
-        if let Some(Some(payload)) = &resume {
-            if let Err(error) = self.validate_resume_references(payload) {
-                self.finish_public_vm(id, Err(error.to_string()));
-                self.cancel_runtime_task(id, host);
-                self.diagnose(error.clone());
-                return Err(error);
-            }
+        if let Some(Some(payload)) = &resume
+            && let Err(error) = self.validate_resume_references(payload)
+        {
+            self.finish_public_vm(id, Err(error.to_string()));
+            self.cancel_runtime_task(id, host);
+            self.diagnose(error.clone());
+            return Err(error);
         }
         let mut task = self.scheduler.tasks.remove(&id).ok_or_else(|| {
             RuntimeError::new(RuntimeErrorKind::InvalidHandle, "debug task retired")
         })?;
-        if let Some(Some(payload)) = resume {
-            if let Err(message) = task.vm.resume(payload) {
-                let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
-                error.scope = Some(task.scope);
-                error.source = task.vm.source_location();
-                self.diagnose(error.clone());
-                self.scheduler.tasks.insert(id, task);
-                self.finish_public_vm(id, Err(message));
-                self.cancel_runtime_task(id, host);
-                return Err(error);
-            }
+        if let Some(Some(payload)) = resume
+            && let Err(message) = task.vm.resume(payload)
+        {
+            let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
+            error.scope = Some(Box::new(task.scope));
+            error.source = task.vm.source_location().map(Box::new);
+            self.diagnose(error.clone());
+            self.scheduler.tasks.insert(id, task);
+            self.finish_public_vm(id, Err(message));
+            self.cancel_runtime_task(id, host);
+            return Err(error);
         }
         if matches!(task.vm.state(), InvocationState::Suspended(_)) {
-            if task.vm.debug_pause().is_none() {
-                if let Err(message) = task.vm.debug_request_pause() {
-                    self.scheduler.tasks.insert(id, task);
-                    return Err(RuntimeError::new(RuntimeErrorKind::Protocol, message));
-                }
+            if task.vm.debug_pause().is_none()
+                && let Err(message) = task.vm.debug_request_pause()
+            {
+                self.scheduler.tasks.insert(id, task);
+                return Err(RuntimeError::new(RuntimeErrorKind::Protocol, message));
             }
             self.debug.selected.as_mut().unwrap().core_pause =
                 task.vm.debug_pause().map(|pause| pause.generation);
@@ -730,8 +728,8 @@ impl RunSession {
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(id, Err(message.clone()));
                 let mut error = RuntimeError::new(RuntimeErrorKind::Host, message.clone());
-                error.scope = Some(task.scope);
-                error.source = task.vm.source_location();
+                error.scope = Some(Box::new(task.scope));
+                error.source = task.vm.source_location().map(Box::new);
                 self.diagnose(error);
                 self.clear_debug_selection();
                 return Ok(DebugAdvanceReport {
@@ -834,11 +832,10 @@ impl RunSession {
                 .tasks
                 .get_mut(&record.identity.scope.task)
                 .filter(|task| task.scope == record.identity.scope)
+                && let Err(message) = task.vm.debug_ack_install(&record.identity)
             {
-                if let Err(message) = task.vm.debug_ack_install(&record.identity) {
-                    self.debug.installing = None;
-                    return Err(RuntimeError::new(RuntimeErrorKind::InvalidHandle, message));
-                }
+                self.debug.installing = None;
+                return Err(RuntimeError::new(RuntimeErrorKind::InvalidHandle, message));
             }
         } else if result.is_err() {
             // A panicking adapter has no certain installation outcome: retire the continuation,

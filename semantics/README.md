@@ -24,7 +24,7 @@
 - 不在协议层绕过领域 API 修改状态；
 - 权限、事务、Undo、审计和多个 Provider 的装配属于更高层。
 
-当前交换 schema 为 2，新增保留元数据与属性描述的 `NodeUpdated`。
+当前交换 schema 为 1（`cell-baseline-1`）；`NodeUpdated` 保留元数据与属性描述。
 兼容边界与验证原则见 [ADR-0021](../docs/adr/0021-complete-semantic-diffs.md)。
 
 完整架构见 [Cell 语义系统](../docs/architecture/semantic-system.md)和

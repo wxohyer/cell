@@ -1067,15 +1067,15 @@ fn content_tools(app: &CellEditor, asset: db::AssetId) -> (WidgetId, WidgetId, R
         .with_widget(app.editor_documents.tabs, |w| {
             let mut result = None;
             w.visit_all_children(&mut |child| {
-                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
-                    if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&key)) {
-                        let content = page.content();
-                        let canvas = content
-                            .as_any()
-                            .downcast_ref::<eui_components::ViewportTools>()
-                            .map_or(content.id(), |tools| tools.content_id());
-                        result = Some((content.id(), canvas, content.bounds()));
-                    }
+                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>()
+                    && let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&key))
+                {
+                    let content = page.content();
+                    let canvas = content
+                        .as_any()
+                        .downcast_ref::<eui_components::ViewportTools>()
+                        .map_or(content.id(), |tools| tools.content_id());
+                    result = Some((content.id(), canvas, content.bounds()));
                 }
             });
             result.unwrap()

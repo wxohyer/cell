@@ -31,7 +31,14 @@ fn paint(
     scale: f32,
 ) -> UiMesh {
     let mut r = Renderer::new(font, None);
-    assert!(cache.paint(&mut r, document, epoch, selected, viewport(), origin, scale));
+    assert!(cache.paint(
+        &mut r,
+        document,
+        epoch,
+        selected,
+        viewport(),
+        (origin, scale)
+    ));
     r.into_mesh()
 }
 
@@ -245,7 +252,7 @@ fn oversized_graph_fallback_does_not_append_partial_cache_geometry() {
     let mut cache = PanCache::default();
     let mut r = Renderer::new(&mut font, None);
     r.draw_rect(viewport(), Some(Color32::white()), None);
-    assert!(!cache.paint(&mut r, &document, 1, None, viewport(), Vec2::ZERO, 1.));
+    assert!(!cache.paint(&mut r, &document, 1, None, viewport(), (Vec2::ZERO, 1.)));
     assert_eq!(r.into_mesh().vertices.len(), 4);
     assert_eq!(cache.rebuilds, 0);
 }
@@ -263,7 +270,7 @@ fn rejected_byte_budget_is_not_rebuilt_on_each_pan() {
         let was_rejected = cache.rejected;
         let mut r = Renderer::new(&mut font, None);
         r.draw_rect(viewport(), Some(Color32::white()), None);
-        assert!(!cache.paint(&mut r, &document, 1, None, viewport(), origin, 1.));
+        assert!(!cache.paint(&mut r, &document, 1, None, viewport(), (origin, 1.)));
         assert_eq!(r.into_mesh().vertices.len(), 4);
         assert!(cache.rejected);
         if was_rejected {
@@ -319,8 +326,7 @@ mod gpu {
                 node,
                 selected == Some(node.id),
                 node.position,
-                origin,
-                scale,
+                (origin, scale),
             );
         }
         r.into_mesh()
@@ -459,7 +465,7 @@ mod gpu {
                     );
                     for y in 0..HEIGHT {
                         for x in 0..WIDTH {
-                            if x < 16 || x >= 496 || y < 16 || y >= 304 {
+                            if !(16..496).contains(&x) || !(16..304).contains(&y) {
                                 let pixel = ((y * WIDTH + x) * 4) as usize;
                                 assert_eq!(
                                     &actual[pixel..pixel + 3],
@@ -471,7 +477,9 @@ mod gpu {
                     }
                     assert!(
                         actual
-                            .chunks_exact(4)
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
                             .any(|pixel| pixel[0] > 40 && pixel[1] > 40),
                         "comparison must render visible graph content"
                     );

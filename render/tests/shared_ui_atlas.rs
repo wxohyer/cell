@@ -146,13 +146,17 @@ fn two_gpu_renderers_receive_shared_font_and_image_updates() {
     let second_pixels = &rendered[1];
     assert!(
         first_pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|p| p[0] > 200 && p[1] > 200 && p[2] > 200),
         "text must be visible"
     );
     assert!(
         first_pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|p| p[0] > 200 && p[1] < 20 && p[2] < 20),
         "image must be visible"
     );

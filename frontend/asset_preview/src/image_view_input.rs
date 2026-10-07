@@ -160,9 +160,7 @@ impl ImageViewInput {
     }
 
     fn cancel(&mut self, ctx: &mut EventContext<'_>) -> Option<ImageViewIntent> {
-        if self.press.is_none() {
-            return None;
-        }
+        self.press?;
         self.release(ctx);
         ctx.stop_propagation();
         Some(ImageViewIntent::CancelPan)

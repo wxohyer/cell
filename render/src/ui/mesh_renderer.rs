@@ -1040,7 +1040,7 @@ impl UiMeshRenderer {
         let allocation = if needs_resize {
             Some(self.scope.allocate(
                 ResourceClass::Texture,
-                u64::from(width.max(1)) * u64::from(height.max(1)) * 1,
+                u64::from(width.max(1)) * u64::from(height.max(1)),
             )?)
         } else {
             None
@@ -1450,7 +1450,7 @@ impl UiMeshRenderer {
                 .submit_tracked(encoder.finish(), pins)
                 .map(|_| ())
         };
-        for (triangle, face) in indices.chunks_exact(3).enumerate() {
+        for (triangle, face) in indices.as_chunks::<3>().0.iter().enumerate() {
             let vertex = &vertices[face[0] as usize];
             let mut image = DrawImage::Atlas;
             if prepared_image_mode(vertex.mode) {
@@ -1501,7 +1501,7 @@ impl UiMeshRenderer {
                             let result = match mesh.paint_images.get(image_index) {
                                 Some(PaintImage::Vector(geometry)) => raster_batch
                                     .take()
-                                    .map(&flush_rasters)
+                                    .map(flush_rasters)
                                     .transpose()
                                     .map_err(super::vector::VectorGpuError::Resources)
                                     .and_then(|_| {

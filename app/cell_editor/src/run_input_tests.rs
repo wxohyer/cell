@@ -1,5 +1,6 @@
 //! Resolver regressions through the real Project authority and production domain adapters.
 use super::*;
+use crate::test_session::TestSessionCell;
 use blueprint_editor::{
     BehaviorSlot, BindingDeclaration, BindingKind, BlueprintDefinition, EmbeddedBehavior,
 };
@@ -44,7 +45,7 @@ fn run_read_backoff_real_mutex_contention_keeps_the_original_request() {
     }))
     .unwrap();
     worker.join().unwrap();
-    assert!(attempts >= 2 && attempts <= 9);
+    assert!((2..=9).contains(&attempts));
     assert_eq!(result, query);
 }
 
@@ -118,7 +119,7 @@ fn run_read_backoff_bound_cancellation_and_non_busy_errors_never_replay_reads() 
 /// Only transports calls and injects a real concurrent command at a read boundary.
 /// Author bytes, authorization, revisions and history are owned by ProjectResourceSession.
 struct Port {
-    authority: Rc<RefCell<Authority>>,
+    authority: Rc<TestSessionCell<Authority>>,
     principal: PrincipalContext,
     manifest: ProjectManifest,
     after_author: RefCell<Option<ProjectCommand>>,
@@ -134,11 +135,8 @@ impl Port {
             command: self.request(command),
             expected: self.authority.borrow().edit_cursor(),
         };
-        let result = self
-            .authority
-            .borrow_mut()
-            .accept_in_session(&request)
-            .await;
+        let mut authority = self.authority.checkout();
+        let result = authority.accept_in_session(&request).await;
         assert_eq!(
             result.status,
             ProjectSessionEditStatus::AcceptedInSession,
@@ -161,7 +159,8 @@ impl Port {
     }
     async fn command(&self, command: ProjectCommand) {
         let request = self.request(command);
-        let result = self.authority.borrow_mut().execute(&request).await;
+        let mut authority = self.authority.checkout();
+        let result = authority.execute(&request).await;
         assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
     }
     fn baseline(
@@ -224,8 +223,8 @@ impl ProjectSessionQueryPort for Port {
         query: ProjectEntrypointQuery,
     ) -> ProjectSessionFuture<'_, ProjectEntrypointView> {
         Box::pin(async move {
-            self.authority
-                .borrow()
+            let authority = self.authority.checkout();
+            authority
                 .query_entrypoint(&self.principal, &query)
                 .await
                 .map_err(command_error)
@@ -238,17 +237,18 @@ impl ProjectSessionQueryPort for Port {
         revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
         Box::pin(async move {
-            if let Some((blocked, remaining)) = self.late_busy.borrow_mut().as_mut() {
-                if *blocked == asset && *remaining > 0 {
-                    *remaining -= 1;
-                    return Err(error(
-                        ProjectSessionErrorCode::Busy,
-                        "same-session reader owns authority",
-                    ));
-                }
+            if let Some((blocked, remaining)) = self.late_busy.borrow_mut().as_mut()
+                && *blocked == asset
+                && *remaining > 0
+            {
+                *remaining -= 1;
+                return Err(error(
+                    ProjectSessionErrorCode::Busy,
+                    "same-session reader owns authority",
+                ));
             }
-            self.authority
-                .borrow()
+            let authority = self.authority.checkout();
+            authority
                 .read_asset_metadata(&self.principal, project, asset, revision)
                 .await
                 .map_err(command_error)
@@ -261,18 +261,22 @@ impl ProjectSessionQueryPort for Port {
     ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
         Box::pin(async move {
             self.author_reads.borrow_mut().push(request.asset);
-            let document = self
-                .authority
-                .borrow()
-                .read_author_document(&self.principal, &request, &context)
-                .await?;
+            let document = {
+                let authority = self.authority.checkout();
+                authority
+                    .read_author_document(&self.principal, &request, &context)
+                    .await?
+            };
             let injected = self.after_author.borrow_mut().take();
             if let Some(command) = injected {
                 self.command(command).await;
             }
             #[cfg(feature = "memory-authoring-test")]
-            if let Some(command) = self.memory_after_author.borrow_mut().take() {
-                self.accept(command).await;
+            {
+                let injected = self.memory_after_author.borrow_mut().take();
+                if let Some(command) = injected {
+                    self.accept(command).await;
+                }
             }
             Ok(document)
         })
@@ -283,8 +287,8 @@ impl ProjectSessionQueryPort for Port {
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
         Box::pin(async move {
-            self.authority
-                .borrow()
+            let authority = self.authority.checkout();
+            authority
                 .read_resource_blob(&self.principal, &request, &context)
                 .await
         })
@@ -337,7 +341,8 @@ impl ProjectSessionCommandPort for Port {
     ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
         Box::pin(async move {
             let request = self.request(command);
-            Ok(self.authority.borrow_mut().execute(&request).await)
+            let mut authority = self.authority.checkout();
+            Ok(authority.execute(&request).await)
         })
     }
 }
@@ -560,7 +565,7 @@ impl Fixture {
 
         Self {
             port: Port {
-                authority: Rc::new(RefCell::new(authority)),
+                authority: Rc::new(TestSessionCell::new(authority)),
                 principal,
                 manifest: ProjectManifest::new(project, "Run Input"),
                 after_author: RefCell::new(None),
@@ -593,7 +598,7 @@ impl Fixture {
         .await
     }
     async fn deny(&self, asset: Option<AssetId>) {
-        let mut authority = self.port.authority.borrow_mut();
+        let mut authority = self.port.authority.checkout();
         let mut policies = authority.state().catalog.policies.clone();
         let scope = asset
             .map(|a| db::asset_scope(&authority.state().catalog, a).unwrap())

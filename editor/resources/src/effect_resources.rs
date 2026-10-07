@@ -96,8 +96,8 @@ pub fn validate<'a>(
                 if p.texcoords.is_empty() || p.joints.is_some() || p.weights.is_some() {
                     return Err(invalid("FX proxy requires static geometry and UV0"));
                 }
-                triangles += p.indices.count as u64 / 3;
-                geometry_bytes += p.positions.count as u64 * 20 + p.indices.count as u64 * 4;
+                triangles += p.indices.count / 3;
+                geometry_bytes += p.positions.count * 20 + p.indices.count * 4;
             }
             SurfaceGeometry::Quad { .. } => {
                 triangles += 2;

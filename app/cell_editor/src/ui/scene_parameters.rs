@@ -58,6 +58,28 @@ impl Draft {
 }
 
 impl CellEditor {
+    pub(super) fn scene_transform_action(&mut self, action: &eui::UiAction) -> bool {
+        if !self
+            .scene_ui
+            .transform_action(action, &self.project_controller)
+        {
+            return false;
+        }
+        // Dispatch at this exact EditConfirmed/menu action with its original owner/basis.
+        // A later Escape or Begin in the same batch cannot erase or replace this request;
+        // the Host retains its normal conflict checks and drains the pending receipt.
+        if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {
+            self.inspector_owner = InspectorOwner::Editor;
+            self.apply_project_outcome(result);
+        }
+        if let Some(message) = self.scene_ui.take_transform_rejection() {
+            self.scene_ui
+                .cancel_transform_widgets(&mut self.declarative);
+            self.apply_project_outcome(crate::scene_ui::status(message));
+        }
+        true
+    }
+
     pub(super) fn publish_audio_device_warnings(&mut self) {
         let warnings = self
             .audio_device

@@ -167,16 +167,15 @@ pub(crate) fn validate_resolved(
                     default: Some(resource),
                     ..
                 } = requirement
+                    && let Some(kind) = resource.expected_kind.as_ref()
                 {
-                    if let Some(kind) = resource.expected_kind.as_ref() {
-                        effective.resources.entry(*id).or_insert(
-                            cell_3d::document::SceneBehaviorResource {
-                                asset: resource.asset,
-                                revision: resource.pinned_revision,
-                                kind: kind.clone(),
-                            },
-                        );
-                    }
+                    effective.resources.entry(*id).or_insert(
+                        cell_3d::document::SceneBehaviorResource {
+                            asset: resource.asset,
+                            revision: resource.pinned_revision,
+                            kind: kind.clone(),
+                        },
+                    );
                 }
             }
             blueprint_editor::behavior::validate_behavior_parts(
@@ -254,7 +253,7 @@ pub(crate) fn enrich_query(
                     requirements,
                 );
             }
-            let declaration = source.and_then(|s| s.declaration_source.clone()).unwrap_or(
+            let declaration = source.and_then(|s| s.declaration_source).unwrap_or(
                 blueprint_definition::DeclarationSource {
                     project: project.into_raw(),
                     asset: asset.into_raw(),
@@ -377,21 +376,19 @@ pub(crate) fn extraction_result(
     let library_bytes = blueprint_editor::library_document::encode_library(library)?;
     let mut semantic_mapping = std::collections::BTreeMap::new();
     for node in &before.nodes {
-        if node.reference.kind.as_str().starts_with("blueprint.") {
-            if let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+        if node.reference.kind.as_str().starts_with("blueprint.")
+            && let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
                 &node.reference.identity
-            {
-                if *document == context.owner.into_raw() {
-                    semantic_mapping.insert(
-                        node.reference.clone(),
-                        cell_semantics::SemanticRef::document_path(
-                            node.reference.kind.clone(),
-                            context.new_asset.into_raw(),
-                            path.clone(),
-                        ),
-                    );
-                }
-            }
+            && *document == context.owner.into_raw()
+        {
+            semantic_mapping.insert(
+                node.reference.clone(),
+                cell_semantics::SemanticRef::document_path(
+                    node.reference.kind.clone(),
+                    context.new_asset.into_raw(),
+                    path.clone(),
+                ),
+            );
         }
     }
     Ok(cell_project::ProjectDomainExtraction {
@@ -472,7 +469,7 @@ pub(crate) fn remap_with_definition(
             .map_err(|e| invalid(e.to_string()))?;
             let mapped = blueprint_editor::behavior::remap_embedded_behavior_with_sources(
                 &blueprint_definition::EmbeddedBehavior {
-                    definition: definition.clone(),
+                    definition: definition.as_ref().clone(),
                     slot: source.slot.clone(),
                 },
                 &mapping,
@@ -528,7 +525,9 @@ mod tests {
         let slot_id = ids.generate();
         scene.attachment = Some(BehaviorAttachment {
             slot_id,
-            source: BehaviorSource::Inline { definition },
+            source: BehaviorSource::Inline {
+                definition: Box::new(definition),
+            },
             slot: BehaviorSlot {
                 targets: [
                     (entity_binding, SceneBehaviorTarget::Entity { entity }),

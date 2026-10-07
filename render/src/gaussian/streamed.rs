@@ -372,10 +372,10 @@ pub(super) struct Pending {
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        if let Some(source) = &self.source {
-            if let Some(handle) = &source.handle {
-                let _ = self.scheduler.cancel(handle);
-            }
+        if let Some(source) = &self.source
+            && let Some(handle) = &source.handle
+        {
+            let _ = self.scheduler.cancel(handle);
         }
         if let Some(handle) = &self.view_handle {
             let _ = self.scheduler.cancel(handle);
@@ -395,7 +395,10 @@ impl Pending {
         let scheduler = UploadScheduler::shared(domain)?;
         let storage = renderer.storage
             && cloud.len() as u64 * std::mem::size_of::<SourceSplat>() as u64
-                <= (domain.device().limits().max_storage_buffer_binding_size as u64)
+                <= domain
+                    .device()
+                    .limits()
+                    .max_storage_buffer_binding_size
                     .min(domain.device().limits().max_buffer_size);
         let source = if storage {
             let key = source_key(&cloud);
@@ -532,10 +535,10 @@ impl Pending {
             let _gate = domain.allocation_transaction();
             let _candidates = aux.candidates(self.signature);
             let mut reservations = reserve_async(domain.budget(), consumer, pool, aux, &requests)?;
-            if let Some(source) = &self.source {
-                if source.cached.is_none() {
-                    reservations.remove(&source.key);
-                }
+            if let Some(source) = &self.source
+                && source.cached.is_none()
+            {
+                reservations.remove(&source.key);
             }
             // Never park shared shader/layout creation tickets in an inactive view either.
             // Ready publication reserves all four auxiliary objects atomically before creation.
@@ -545,26 +548,27 @@ impl Pending {
             self.reservations = Some(reservations);
         }
         if let Some(source) = &mut self.source {
-            if source.cached.is_none() && source.handle.is_none() {
-                if let Some(upload) = source.work.as_ref().and_then(|w| lock(w).ready.clone()) {
-                    let mut reservation = self.reservations.as_mut().unwrap().remove(&source.key);
-                    match self.scheduler.enqueue_reserved(
-                        consumer,
-                        source.key,
-                        upload,
-                        UploadPriority::Visible,
-                        &mut reservation,
-                    ) {
-                        Ok(handle) => source.handle = Some(handle),
-                        Err(error) => {
-                            if let Some(reservation) = reservation {
-                                self.reservations
-                                    .as_mut()
-                                    .unwrap()
-                                    .insert(source.key, reservation);
-                            }
-                            return Err(error.into());
+            if source.cached.is_none()
+                && source.handle.is_none()
+                && let Some(upload) = source.work.as_ref().and_then(|w| lock(w).ready.clone())
+            {
+                let mut reservation = self.reservations.as_mut().unwrap().remove(&source.key);
+                match self.scheduler.enqueue_reserved(
+                    consumer,
+                    source.key,
+                    upload,
+                    UploadPriority::Visible,
+                    &mut reservation,
+                ) {
+                    Ok(handle) => source.handle = Some(handle),
+                    Err(error) => {
+                        if let Some(reservation) = reservation {
+                            self.reservations
+                                .as_mut()
+                                .unwrap()
+                                .insert(source.key, reservation);
                         }
+                        return Err(error.into());
                     }
                 }
             }
@@ -584,26 +588,26 @@ impl Pending {
                 );
             }
         }
-        if self.view_handle.is_none() {
-            if let Some(upload) = &self.view.ready {
-                let mut reservation = self.reservations.as_mut().unwrap().remove(&self.view.key);
-                match self.scheduler.enqueue_reserved(
-                    consumer,
-                    self.view.key,
-                    upload.clone(),
-                    UploadPriority::Visible,
-                    &mut reservation,
-                ) {
-                    Ok(handle) => self.view_handle = Some(handle),
-                    Err(error) => {
-                        if let Some(reservation) = reservation {
-                            self.reservations
-                                .as_mut()
-                                .unwrap()
-                                .insert(self.view.key, reservation);
-                        }
-                        return Err(error.into());
+        if self.view_handle.is_none()
+            && let Some(upload) = &self.view.ready
+        {
+            let mut reservation = self.reservations.as_mut().unwrap().remove(&self.view.key);
+            match self.scheduler.enqueue_reserved(
+                consumer,
+                self.view.key,
+                upload.clone(),
+                UploadPriority::Visible,
+                &mut reservation,
+            ) {
+                Ok(handle) => self.view_handle = Some(handle),
+                Err(error) => {
+                    if let Some(reservation) = reservation {
+                        self.reservations
+                            .as_mut()
+                            .unwrap()
+                            .insert(self.view.key, reservation);
                     }
+                    return Err(error.into());
                 }
             }
         }

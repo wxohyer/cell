@@ -168,8 +168,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         // can share the destination current identity with its identical author image.
         let package_sources =
             import_package_sources::package_sources(&graph, &self.domain_adapters)?;
-        let mut package_identities = crate::ProjectDocumentIdentityMap::default();
-        package_identities.destination_project = Some(self.state.catalog.project_id);
+        let mut package_identities = crate::ProjectDocumentIdentityMap {
+            destination_project: Some(self.state.catalog.project_id),
+            ..Default::default()
+        };
         if !graph.package_sources.is_empty() {
             if graph.package_sources.len() != graph.assets.len() {
                 return Err(invalid(

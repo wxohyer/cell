@@ -360,13 +360,13 @@ impl RunSession {
             match declaration {
                 CompiledBinding::Resource(resource) => {
                     self.validate_resource(*resource)?;
-                    if let Some(value) = bindings.get(id) {
-                        if value != &Value::Resource(*resource) {
-                            return Err(RuntimeError::new(
-                                RuntimeErrorKind::TypeMismatch,
-                                "frozen resource binding cannot be substituted",
-                            ));
-                        }
+                    if let Some(value) = bindings.get(id)
+                        && value != &Value::Resource(*resource)
+                    {
+                        return Err(RuntimeError::new(
+                            RuntimeErrorKind::TypeMismatch,
+                            "frozen resource binding cannot be substituted",
+                        ));
                     }
                     bindings.insert(*id, Value::Resource(*resource));
                 }
@@ -532,11 +532,14 @@ impl RunSession {
             instance,
             event,
             values,
-            self.limits.queued_events,
-            self.limits.event_bytes,
-            self.limits
-                .live_bytes
-                .saturating_sub(self.live_bytes() - self.events.bytes),
+            crate::events::EventQueueLimits {
+                count: self.limits.queued_events,
+                event_bytes: self.limits.event_bytes,
+                live_bytes: self
+                    .limits
+                    .live_bytes
+                    .saturating_sub(self.live_bytes() - self.events.bytes),
+            },
             None,
         )
     }
@@ -559,14 +562,13 @@ impl RunSession {
                 "exact debug installation is pending",
             ));
         }
-        if let Some(selected) = &self.debug.selected {
-            if let Some(task) = self.scheduler.tasks.get_mut(&selected.scope.task) {
-                if let Some(pause) = task.vm.debug_pause() {
-                    task.vm
-                        .debug_resume(pause.generation, DebugCommand::Continue)
-                        .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
-                }
-            }
+        if let Some(selected) = &self.debug.selected
+            && let Some(task) = self.scheduler.tasks.get_mut(&selected.scope.task)
+            && let Some(pause) = task.vm.debug_pause()
+        {
+            task.vm
+                .debug_resume(pause.generation, DebugCommand::Continue)
+                .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
         }
         self.clear_debug_selection();
         self.state = RunState::Running;

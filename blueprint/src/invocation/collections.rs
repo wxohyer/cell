@@ -142,13 +142,11 @@ impl ProgramInvocation {
             let local_declarations = self.program.locals.get(&entry.graph);
             let mut child = Frame::new(
                 Some(body),
-                entry.graph,
                 graph,
                 entry,
                 matches!(body, EntryKey::Function(_)) || self.frames[index].function,
                 args,
                 self.budget.clone(),
-                None,
                 local_declarations,
             )?;
             child.iteration_return = true;

@@ -12,8 +12,8 @@ use crate::{
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum ProjectChange {
     ProjectSettingsChanged {
-        before: db::ProjectSettings,
-        after: db::ProjectSettings,
+        before: Box<db::ProjectSettings>,
+        after: Box<db::ProjectSettings>,
     },
     EntryCreated {
         entry: Box<ProjectEntrySnapshot>,
@@ -150,6 +150,23 @@ impl ProjectDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boxed_project_settings_keep_the_existing_diff_wire_shape() {
+        let before = serde_json::json!({
+            "name": "Before", "author": "Author", "description": "Description",
+            "version": "1.0", "icon": "cube", "main": null,
+        });
+        let mut after = before.clone();
+        after["name"] = "After".into();
+        let wire = serde_json::json!({
+            "change": "project_settings_changed", "before": before, "after": after,
+        });
+
+        let change: ProjectChange = serde_json::from_value(wire.clone()).unwrap();
+
+        assert_eq!(serde_json::to_value(change).unwrap(), wire);
+    }
 
     #[test]
     fn isolated_author_classifier_rejects_incomplete_or_cross_asset_changes() {

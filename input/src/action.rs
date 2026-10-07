@@ -48,20 +48,15 @@ impl fmt::Display for ActionId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionKind {
     #[serde(rename = "digital")]
+    #[default]
     Digital,
     #[serde(rename = "axis1d")]
     Axis1D,
     #[serde(rename = "axis2d")]
     Axis2D,
-}
-
-impl Default for ActionKind {
-    fn default() -> Self {
-        Self::Digital
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

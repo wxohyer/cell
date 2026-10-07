@@ -49,6 +49,14 @@ pub struct ParameterAction {
     pub kind: SceneComponentKind,
     pub intent: ParameterIntent,
 }
+pub struct ComponentInspectorFrame<'a> {
+    pub snapshot: Option<&'a SceneResourceSnapshot>,
+    pub selected: Option<SceneEntityId>,
+    pub context: Option<&'a MaterialContext>,
+    pub status: MaterialTextStatus<'a>,
+    pub pointer_down: bool,
+    pub author_ready: bool,
+}
 pub struct ComponentInspectors {
     container: WidgetId,
     rows: KeyedFieldRows<Target>,
@@ -161,87 +169,85 @@ impl ComponentInspectors {
         self.management_actions.clear();
         let mut entries = Vec::new();
         let mut add_label = "添加组件";
-        if let Some((snapshot, entity)) = snapshot.zip(selected) {
-            if let Some(owner) = snapshot.scene.entities.get(&entity) {
-                if let Some(anchor) = owner
-                    .components
-                    .iter()
-                    .filter_map(|id| snapshot.scene.component(*id))
-                    .find(|c| matches!(c.kind, SceneComponentKind::Transform(_)))
-                {
-                    let capability = self.capabilities.as_ref().and_then(|caps| {
-                        caps.nodes.iter().find(|node| {
-                            node.reference == scene_editor::entity_ref(snapshot.scene_asset, entity)
-                        })
-                    });
-                    let allows = |name: &str| {
-                        capability.is_some_and(|node| {
-                            node.affordances
-                                .iter()
-                                .any(|action| action.operation.as_str() == name)
-                        })
-                    };
-                    let mut choices = Vec::new();
-                    if allows("scene.camera_add") {
-                        choices.push((
-                            "camera",
-                            "相机 Camera",
-                            "cell/resources/camera",
-                            ParameterIntent::AddCamera,
-                        ));
-                    }
-                    if allows("scene.camera_controller_add") {
-                        add_label = "添加控制器";
-                        for kind in cell_3d::camera_controller::CameraControllerKind::ALL {
-                            choices.push((
-                                crate::inspector_camera_controller::key(kind),
-                                crate::inspector_camera_controller::name(kind),
-                                crate::inspector_camera_controller::icon(kind),
-                                ParameterIntent::AddCameraController(kind),
-                            ));
-                        }
-                    }
-                    if allows("scene.audio_source_add") {
-                        add_label = "添加组件";
-                        choices.push((
-                            "audio-source",
-                            "声音源 AudioSource",
-                            "cell/resources/audio",
-                            ParameterIntent::AddAudioSource,
-                        ));
-                    }
-                    if allows("scene.audio_listener_add") {
-                        add_label = "添加组件";
-                        choices.push((
-                            "audio-listener",
-                            "声音监听器 AudioListener",
-                            "cell/resources/audio",
-                            ParameterIntent::AddAudioListener,
-                        ));
-                    }
-                    for (key, label, icon, intent) in choices {
-                        let key = format!("{}:{key}", self.management_generation);
-                        let item = eui::NavigationMenuItem::new(&key, label)
-                            .with_icon_ref(IconRef::from_static(icon));
-                        entries.push(eui::MenuEntry::Item(item));
-                        if writable {
-                            self.management_actions.insert(
-                                key,
-                                ParameterAction {
-                                    version: (
-                                        snapshot.project,
-                                        snapshot.scene_asset,
-                                        snapshot.project_revision,
-                                        snapshot.author_revision,
-                                    ),
-                                    entity,
-                                    component: anchor.id,
-                                    kind: anchor.kind.clone(),
-                                    intent,
-                                },
-                            );
-                        }
-                    }
+        if let Some((snapshot, entity)) = snapshot.zip(selected)
+            && let Some(owner) = snapshot.scene.entities.get(&entity)
+            && let Some(anchor) = owner
+                .components
+                .iter()
+                .filter_map(|id| snapshot.scene.component(*id))
+                .find(|c| matches!(c.kind, SceneComponentKind::Transform(_)))
+        {
+            let capability = self.capabilities.as_ref().and_then(|caps| {
+                caps.nodes.iter().find(|node| {
+                    node.reference == scene_editor::entity_ref(snapshot.scene_asset, entity)
+                })
+            });
+            let allows = |name: &str| {
+                capability.is_some_and(|node| {
+                    node.affordances
+                        .iter()
+                        .any(|action| action.operation.as_str() == name)
+                })
+            };
+            let mut choices = Vec::new();
+            if allows("scene.camera_add") {
+                choices.push((
+                    "camera",
+                    "相机 Camera",
+                    "cell/resources/camera",
+                    ParameterIntent::AddCamera,
+                ));
+            }
+            if allows("scene.camera_controller_add") {
+                add_label = "添加控制器";
+                for kind in cell_3d::camera_controller::CameraControllerKind::ALL {
+                    choices.push((
+                        crate::inspector_camera_controller::key(kind),
+                        crate::inspector_camera_controller::name(kind),
+                        crate::inspector_camera_controller::icon(kind),
+                        ParameterIntent::AddCameraController(kind),
+                    ));
+                }
+            }
+            if allows("scene.audio_source_add") {
+                add_label = "添加组件";
+                choices.push((
+                    "audio-source",
+                    "声音源 AudioSource",
+                    "cell/resources/audio",
+                    ParameterIntent::AddAudioSource,
+                ));
+            }
+            if allows("scene.audio_listener_add") {
+                add_label = "添加组件";
+                choices.push((
+                    "audio-listener",
+                    "声音监听器 AudioListener",
+                    "cell/resources/audio",
+                    ParameterIntent::AddAudioListener,
+                ));
+            }
+            for (key, label, icon, intent) in choices {
+                let key = format!("{}:{key}", self.management_generation);
+                let item = eui::NavigationMenuItem::new(&key, label)
+                    .with_icon_ref(IconRef::from_static(icon));
+                entries.push(eui::MenuEntry::Item(item));
+                if writable {
+                    self.management_actions.insert(
+                        key,
+                        ParameterAction {
+                            version: (
+                                snapshot.project,
+                                snapshot.scene_asset,
+                                snapshot.project_revision,
+                                snapshot.author_revision,
+                            ),
+                            entity,
+                            component: anchor.id,
+                            kind: anchor.kind.clone(),
+                            intent,
+                        },
+                    );
                 }
             }
         }
@@ -362,13 +368,16 @@ impl ComponentInspectors {
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
-        snapshot: Option<&SceneResourceSnapshot>,
-        selected: Option<SceneEntityId>,
-        context: Option<&MaterialContext>,
-        status: MaterialTextStatus<'_>,
-        pointer_down: bool,
-        author_ready: bool,
+        frame: ComponentInspectorFrame<'_>,
     ) -> Result<(), DeclarativeError> {
+        let ComponentInspectorFrame {
+            snapshot,
+            selected,
+            context,
+            status,
+            pointer_down,
+            author_ready,
+        } = frame;
         self.sync_capabilities(snapshot);
         self.sync_management(
             ui,
@@ -639,29 +648,35 @@ impl ComponentInspectors {
             });
             view.audio.sync(
                 ui,
-                &component.kind,
-                writable && allows(audio_operation),
-                pointer_down || status.author_pending,
-                &self.audio_options,
-                snapshot.scene.main_audio_listener == Some(component.id),
-                can_main_listener,
-                author_ready
-                    && !status.preview_blocked
-                    && !status.author_pending
-                    && match &component.kind {
-                        SceneComponentKind::AudioSource(source) => {
-                            source.clip.is_some_and(|clip| {
-                                clip.revision
-                                    .map(|revision| cell_3d::projection::ResourceVersion {
-                                        asset: clip.asset,
-                                        revision,
-                                    })
-                                    .or_else(|| snapshot.current_versions.get(&clip.asset).copied())
-                                    .is_some_and(|version| snapshot.audios.contains_key(&version))
-                            })
-                        }
-                        _ => true,
-                    },
+                crate::inspector_audio::AudioControlsFrame {
+                    kind: &component.kind,
+                    editable: writable && allows(audio_operation),
+                    preserve_numbers: pointer_down || status.author_pending,
+                    options: &self.audio_options,
+                    is_main: snapshot.scene.main_audio_listener == Some(component.id),
+                    can_main: can_main_listener,
+                    preview_allowed: author_ready
+                        && !status.preview_blocked
+                        && !status.author_pending
+                        && match &component.kind {
+                            SceneComponentKind::AudioSource(source) => {
+                                source.clip.is_some_and(|clip| {
+                                    clip.revision
+                                        .map(|revision| cell_3d::projection::ResourceVersion {
+                                            asset: clip.asset,
+                                            revision,
+                                        })
+                                        .or_else(|| {
+                                            snapshot.current_versions.get(&clip.asset).copied()
+                                        })
+                                        .is_some_and(|version| {
+                                            snapshot.audios.contains_key(&version)
+                                        })
+                                })
+                            }
+                            _ => true,
+                        },
+                },
             );
             view.controller.sync(
                 ui,

@@ -13,22 +13,18 @@ use crate::{
     ProjectCommandId, ProjectCommandRequest, ProjectCommandResult, ProjectEntryRef,
     ProjectExplorerSnapshot, ProjectExternalChangeError, ProjectExternalChangeState,
     ProjectHistoryState, ProjectResourceSession, ProjectResourceSessionError, ProjectRevision,
-    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionCore,
-    ProjectSessionErrorCode, ProjectSessionExternalPort, ProjectSessionExternalState,
-    ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort, ProjectSnapshot,
-    ProjectWriteLease, project_browser_snapshot, project_browser_snapshot_from_resource_state,
-    project_explorer_snapshot_from_resource_state,
+    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionErrorCode,
+    ProjectSessionExternalPort, ProjectSessionExternalState, ProjectSessionFuture,
+    ProjectSessionPortError, ProjectSessionQueryPort, ProjectWriteLease,
+    project_browser_snapshot_from_resource_state, project_explorer_snapshot_from_resource_state,
 };
 
 pub struct DesktopProjectSession {
     root: PathBuf,
     manifest: ProjectManifest,
-    catalog: ResourceCatalog,
     access_mode: ProjectAccessMode,
-    snapshot: ProjectSnapshot,
-    explorer: ProjectExplorerSnapshot,
     principal: PrincipalContext,
-    resource: Option<Mutex<ProjectResourceSession<DesktopFsStorage>>>,
+    resource: Mutex<ProjectResourceSession<DesktopFsStorage>>,
     command_ids: Mutex<SystemIdGenerator>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<ProjectWriteLease>,
@@ -40,23 +36,12 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         query: crate::ProjectSettingsQuery,
     ) -> ProjectSessionFuture<'_, crate::ProjectSettingsView> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "query project settings",
-                        "unmanaged project has no settings session",
-                    )
-                })?
-                .lock()
-                .map_err(|_| {
-                    desktop_port_error(
-                        "query project settings",
-                        DesktopProjectCommandError::Poisoned,
-                    )
-                })?;
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error(
+                    "query project settings",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
             pollster::block_on(resource.query_project_settings(&self.principal, &query)).map_err(
                 |e| {
                     ProjectSessionPortError::from_command(
@@ -74,28 +59,17 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         assets: &[db::AssetId],
         expected_revision: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
-        let resource = self
-            .resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "authorize asset views",
-                    "unmanaged project has no bound asset authority",
-                )
-            })?
-            .try_lock()
-            .map_err(|error| match error {
-                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Busy,
-                    "authorize asset views",
-                    "another operation owns the project session",
-                ),
-                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                    "authorize asset views",
-                    DesktopProjectCommandError::Poisoned,
-                ),
-            })?;
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "authorize asset views",
+                "another operation owns the project session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "authorize asset views",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
         resource.authorize_asset_views(&self.principal, project, assets, expected_revision)
     }
     #[cfg(feature = "memory-first-authoring")]
@@ -105,27 +79,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
 
     #[cfg(feature = "memory-first-authoring")]
     fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
-        let resource = self
-            .resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "edit cursor",
-                    "unmanaged project has no author session",
-                )
-            })?
-            .try_lock()
-            .map_err(|error| match error {
-                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Busy,
-                    "edit cursor",
-                    "resource session is busy",
-                ),
-                std::sync::TryLockError::Poisoned(_) => {
-                    desktop_port_error("edit cursor", DesktopProjectCommandError::Poisoned)
-                }
-            })?;
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "edit cursor",
+                "resource session is busy",
+            ),
+            std::sync::TryLockError::Poisoned(_) => {
+                desktop_port_error("edit cursor", DesktopProjectCommandError::Poisoned)
+            }
+        })?;
         Ok(resource.edit_cursor())
     }
     #[cfg(feature = "memory-first-authoring")]
@@ -137,27 +100,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         expected_cursor: crate::ProjectEditCursor,
         max_bytes: u64,
     ) -> Result<crate::ProjectSessionAuthorImage, ProjectSessionPortError> {
-        let resource = self
-            .resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "session author image",
-                    "unmanaged project has no author session",
-                )
-            })?
-            .try_lock()
-            .map_err(|error| match error {
-                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Busy,
-                    "session author image",
-                    "resource session is busy",
-                ),
-                std::sync::TryLockError::Poisoned(_) => {
-                    desktop_port_error("session author image", DesktopProjectCommandError::Poisoned)
-                }
-            })?;
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "session author image",
+                "resource session is busy",
+            ),
+            std::sync::TryLockError::Poisoned(_) => {
+                desktop_port_error("session author image", DesktopProjectCommandError::Poisoned)
+            }
+        })?;
         resource.session_author_image(
             &self.principal,
             project,
@@ -172,28 +124,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         &self,
     ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "recovery candidates",
-                        "unmanaged project has no author session",
-                    )
-                })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "recovery candidates",
-                        "resource session is busy",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                        "recovery candidates",
-                        DesktopProjectCommandError::Poisoned,
-                    ),
-                })?;
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "recovery candidates",
+                    "resource session is busy",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("recovery candidates", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
             pollster::block_on(resource.recovery_candidates()).map_err(|error| {
                 crate::session_port::recovery_port_error("recovery candidates", error)
             })
@@ -204,28 +144,17 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         assets: &[db::AssetId],
         expected_revision: ProjectRevision,
     ) -> Result<Vec<db::AssetId>, ProjectSessionPortError> {
-        let resource = self
-            .resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "resource package companions",
-                    "unmanaged project has no ownership registry",
-                )
-            })?
-            .try_lock()
-            .map_err(|error| match error {
-                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Busy,
-                    "resource package companions",
-                    "another operation owns the resource session",
-                ),
-                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                    "resource package companions",
-                    DesktopProjectCommandError::Poisoned,
-                ),
-            })?;
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "resource package companions",
+                "another operation owns the resource session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "resource package companions",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
         resource.resource_package_companions(&self.principal, assets, expected_revision)
     }
     fn read_author_document(
@@ -234,28 +163,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "read author document",
-                        "unmanaged project has no author session",
-                    )
-                })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "read author document",
-                        "another operation owns the resource session",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                        "read author document",
-                        DesktopProjectCommandError::Poisoned,
-                    ),
-                })?;
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read author document",
+                    "another operation owns the resource session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("read author document", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
             pollster::block_on(resource.read_author_document(&self.principal, &request, &context))
         })
     }
@@ -265,28 +182,17 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectSavedAuthorDocument> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "read saved author document",
-                        "unmanaged project has no author session",
-                    )
-                })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "read saved author document",
-                        "another operation owns the resource session",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                        "read saved author document",
-                        DesktopProjectCommandError::Poisoned,
-                    ),
-                })?;
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read saved author document",
+                    "another operation owns the resource session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "read saved author document",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
             pollster::block_on(resource.read_saved_author_document(
                 &self.principal,
                 &request,
@@ -300,28 +206,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "read resource blob",
-                        "unmanaged project has no resource session",
-                    )
-                })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "read resource blob",
-                        "another project operation owns the resource session",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                        "read resource blob",
-                        DesktopProjectCommandError::Poisoned,
-                    ),
-                })?;
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read resource blob",
+                    "another project operation owns the resource session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("read resource blob", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
             pollster::block_on(resource.read_resource_blob(&self.principal, &request, &context))
         })
     }
@@ -333,28 +227,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         expected_revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, crate::AuthorizedAssetEntry> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "read asset metadata",
-                        "unmanaged project has no authorized metadata read",
-                    )
-                })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "read asset metadata",
-                        "another operation owns the project session",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
-                        "read asset metadata",
-                        DesktopProjectCommandError::Poisoned,
-                    ),
-                })?;
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "read asset metadata",
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("read asset metadata", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
             pollster::block_on(resource.read_asset_metadata(
                 &self.principal,
                 project,
@@ -376,27 +258,16 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         query: crate::ProjectEntrypointQuery,
     ) -> ProjectSessionFuture<'_, crate::ProjectEntrypointView> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "query entrypoint",
-                        "unmanaged project has no authoritative entrypoint state",
-                    )
-                })?
-                .try_lock()
-                .map_err(|error| match error {
-                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Busy,
-                        "query entrypoint",
-                        "resource session is busy",
-                    ),
-                    std::sync::TryLockError::Poisoned(_) => {
-                        desktop_port_error("query entrypoint", DesktopProjectCommandError::Poisoned)
-                    }
-                })?;
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "query entrypoint",
+                    "resource session is busy",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("query entrypoint", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
             pollster::block_on(resource.query_entrypoint(&self.principal, &query)).map_err(
                 |error| {
                     ProjectSessionPortError::from_command(
@@ -416,14 +287,6 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         Box::pin(async move {
             let resource = self
                 .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "query assets",
-                        "unmanaged project has no authorized asset enumeration",
-                    )
-                })?
                 // Like query_domain, this worker read queues behind short snapshot
                 // critical sections instead of repeatedly racing try_lock().
                 .lock()
@@ -441,20 +304,9 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         request: crate::ProjectDomainQuery,
     ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
         Box::pin(async move {
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    ProjectSessionPortError::new(
-                        ProjectSessionErrorCode::Unsupported,
-                        "query domain",
-                        "unmanaged project has no domain state",
-                    )
-                })?
-                .lock()
-                .map_err(|_| {
-                    desktop_port_error("query domain", DesktopProjectCommandError::Poisoned)
-                })?;
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error("query domain", DesktopProjectCommandError::Poisoned)
+            })?;
             let mut view = pollster::block_on(resource.query_domain(&self.principal, &request))
                 .map_err(|e| {
                     ProjectSessionPortError::from_command("query domain", e.code, e.message)
@@ -518,14 +370,6 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
         adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,
     ) -> Result<(), ProjectSessionPortError> {
         self.resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "configure domain adapter",
-                    "unmanaged project has no local adapter registry",
-                )
-            })?
             .lock()
             .map_err(|_| {
                 desktop_port_error(
@@ -543,14 +387,6 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
         policy: crate::ProjectEntrypointPolicy,
     ) -> Result<(), ProjectSessionPortError> {
         self.resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "register entrypoint policy",
-                    "unmanaged project has no entrypoint state",
-                )
-            })?
             .try_lock()
             .map_err(|error| match error {
                 std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
@@ -575,14 +411,6 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
 
     fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
         self.resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    crate::ProjectSessionErrorCode::Unsupported,
-                    "list adapter domains",
-                    "current project authority is unavailable",
-                )
-            })?
             .lock()
             .map(|resource| resource.domain_adapter_names())
             .map_err(|_| {
@@ -808,16 +636,9 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         Box::pin(async move {
             self.ensure_settings_write_ready(&command)
                 .map_err(|e| desktop_port_error("prepare command", e))?;
-            let resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    desktop_port_error("prepare command", DesktopProjectCommandError::ReadOnly)
-                })?
-                .lock()
-                .map_err(|_| {
-                    desktop_port_error("prepare command", DesktopProjectCommandError::Poisoned)
-                })?;
+            let resource = self.resource.lock().map_err(|_| {
+                desktop_port_error("prepare command", DesktopProjectCommandError::Poisoned)
+            })?;
             let request = ProjectCommandRequest {
                 command_id: SystemIdGenerator.generate(),
                 expected_revision,
@@ -849,22 +670,12 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     "plan principal differs from this session",
                 ));
             }
-            let mut resource = self
-                .resource
-                .as_ref()
-                .ok_or_else(|| {
-                    desktop_port_error(
-                        "apply prepared command",
-                        DesktopProjectCommandError::ReadOnly,
-                    )
-                })?
-                .lock()
-                .map_err(|_| {
-                    desktop_port_error(
-                        "apply prepared command",
-                        DesktopProjectCommandError::Poisoned,
-                    )
-                })?;
+            let mut resource = self.resource.lock().map_err(|_| {
+                desktop_port_error(
+                    "apply prepared command",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
             let result = pollster::block_on(resource.apply_prepared(plan));
             if result.status == crate::ProjectCommandStatus::Applied {
                 self.external
@@ -1017,13 +828,7 @@ fn desktop_port_error(
                 }
                 ProjectResourceSessionError::Commit(_)
                 | ProjectResourceSessionError::Json(_)
-                | ProjectResourceSessionError::Operation(_)
-                | ProjectResourceSessionError::DeltaJournalProtocol(_) => {
-                    ProjectSessionErrorCode::Internal
-                }
-                ProjectResourceSessionError::DeltaJournal(_) => {
-                    ProjectSessionErrorCode::StorageUnavailable
-                }
+                | ProjectResourceSessionError::Operation(_) => ProjectSessionErrorCode::Internal,
             };
             ProjectSessionPortError::new(code, operation, error.to_string())
         }
@@ -1061,8 +866,6 @@ impl DesktopProjectSession {
             }
         }
         self.resource
-            .as_ref()
-            .ok_or_else(|| desktop_port_error(operation, DesktopProjectCommandError::ReadOnly))?
             .lock()
             .map_err(|_| desktop_port_error(operation, DesktopProjectCommandError::Poisoned))
     }
@@ -1184,11 +987,11 @@ impl DesktopProjectSession {
             )
             .build()?;
         let repository = ResourceRepository::open_with_system_ids(storage).await?;
-        let catalog = repository.catalog().clone();
-        if workspace.manifest().project_id != catalog.project_id {
+        let catalog_project = repository.catalog().project_id;
+        if workspace.manifest().project_id != catalog_project {
             return Err(DesktopProjectOpenError::ProjectIdentityMismatch {
                 manifest: workspace.manifest().project_id,
-                catalog: catalog.project_id,
+                catalog: catalog_project,
             });
         }
         let principal = local_principal(workspace.manifest().project_id, "desktop");
@@ -1201,49 +1004,19 @@ impl DesktopProjectSession {
                 .replace_policies_from_trusted_host(authorized_catalog.policies)
                 .await?;
         }
-        let resource = Some(Mutex::new(authority));
-        let mut core = ProjectSessionCore::new(
-            workspace.manifest().project_id,
-            workspace.manifest().name.clone(),
-        );
-        core.set_state(match access_mode {
-            ProjectAccessMode::ReadOnly => crate::ProjectSessionState::ReadOnly,
-            ProjectAccessMode::Writable => crate::ProjectSessionState::Writable,
-        });
-        let explorer = {
-            let authority = resource
-                .as_ref()
-                .expect("current project authority")
-                .lock()
-                .expect("new resource mutex");
-            project_explorer_snapshot_from_resource_state(
-                workspace.manifest(),
-                authority.state(),
-                authority.revision(),
-                access_mode == ProjectAccessMode::ReadOnly,
-            )
-        };
-        let snapshot = core.snapshot_with_entries(explorer.entries.clone());
         let canonical_root = workspace.layout().root().canonicalize()?;
         let mut external = DesktopProjectWatcher::new(&canonical_root)?;
-        if let Some(resource) = &resource {
-            external.initialize_from_publication(
-                resource
-                    .lock()
-                    .expect("new resource mutex")
-                    .last_publication()
-                    .expect("opened resource publication"),
-            );
-        }
+        external.initialize_from_publication(
+            authority
+                .last_publication()
+                .expect("opened resource publication"),
+        );
         Ok(Self {
             root: canonical_root,
             manifest: workspace.manifest().clone(),
-            catalog,
             access_mode,
-            snapshot,
-            explorer,
             principal,
-            resource,
+            resource: Mutex::new(authority),
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
             _lease: lease,
@@ -1258,34 +1031,20 @@ impl DesktopProjectSession {
         &self.manifest
     }
 
-    pub fn catalog(&self) -> &ResourceCatalog {
-        &self.catalog
-    }
-
     pub const fn access_mode(&self) -> ProjectAccessMode {
         self.access_mode
     }
 
-    pub fn snapshot(&self) -> &ProjectSnapshot {
-        &self.snapshot
-    }
-
-    pub fn explorer_snapshot(&self) -> &ProjectExplorerSnapshot {
-        &self.explorer
-    }
-
     pub fn current_explorer_snapshot(&self) -> ProjectExplorerSnapshot {
-        self.resource.as_ref().map_or_else(
-            || self.explorer.clone(),
-            |resource| {
-                let resource = resource.lock().expect("project resource session poisoned");
-                project_explorer_snapshot_from_resource_state(
-                    &self.manifest,
-                    resource.state(),
-                    resource.revision(),
-                    self.access_mode == ProjectAccessMode::ReadOnly,
-                )
-            },
+        let resource = self
+            .resource
+            .lock()
+            .expect("project resource session poisoned");
+        project_explorer_snapshot_from_resource_state(
+            &self.manifest,
+            resource.state(),
+            resource.revision(),
+            self.access_mode == ProjectAccessMode::ReadOnly,
         )
     }
 
@@ -1293,52 +1052,33 @@ impl DesktopProjectSession {
         &self,
         location: Option<&ProjectEntryRef>,
     ) -> Result<ProjectExplorerSnapshot, ProjectBrowserQueryError> {
-        self.resource.as_ref().map_or_else(
-            || {
-                project_browser_snapshot(
-                    &self.manifest,
-                    &self.catalog,
-                    ProjectRevision::INITIAL,
-                    true,
-                    location,
-                )
-            },
-            |resource| {
-                let resource = resource.lock().expect("project resource session poisoned");
-                project_browser_snapshot_from_resource_state(
-                    &self.manifest,
-                    resource.state(),
-                    resource.revision(),
-                    self.access_mode == ProjectAccessMode::ReadOnly,
-                    location,
-                )
-            },
+        let resource = self
+            .resource
+            .lock()
+            .expect("project resource session poisoned");
+        project_browser_snapshot_from_resource_state(
+            &self.manifest,
+            resource.state(),
+            resource.revision(),
+            self.access_mode == ProjectAccessMode::ReadOnly,
+            location,
         )
     }
 
     pub fn history_state(&self) -> ProjectHistoryState {
         self.resource
-            .as_ref()
-            .map_or_else(ProjectHistoryState::default, |resource| {
-                resource
-                    .lock()
-                    .expect("project resource session poisoned")
-                    .history_state()
-            })
+            .lock()
+            .expect("project resource session poisoned")
+            .history_state()
     }
 
     pub fn current_catalog(&self) -> ResourceCatalog {
-        self.resource.as_ref().map_or_else(
-            || self.catalog.clone(),
-            |resource| {
-                resource
-                    .lock()
-                    .expect("project resource session poisoned")
-                    .state()
-                    .catalog
-                    .clone()
-            },
-        )
+        self.resource
+            .lock()
+            .expect("project resource session poisoned")
+            .state()
+            .catalog
+            .clone()
     }
 
     /// Current typed-editor input: working copy first, then saved Blob, then initial document.
@@ -1348,46 +1088,29 @@ impl DesktopProjectSession {
         &self,
         asset: db::AssetId,
     ) -> Result<crate::ProjectWorkingCopy, ProjectSessionPortError> {
-        let resource = self
-            .resource
-            .as_ref()
-            .ok_or_else(|| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::Unsupported,
-                    "read domain document",
-                    "unmanaged project has no domain state",
-                )
-            })?
-            .lock()
-            .map_err(|_| {
-                desktop_port_error("read domain document", DesktopProjectCommandError::Poisoned)
-            })?;
+        let resource = self.resource.lock().map_err(|_| {
+            desktop_port_error("read domain document", DesktopProjectCommandError::Poisoned)
+        })?;
         pollster::block_on(resource.read_domain_document(&self.principal, asset)).map_err(|error| {
             ProjectSessionPortError::from_command("read domain document", error.code, error.message)
         })
     }
 
     pub fn working_copy(&self, asset: db::AssetId) -> Option<crate::ProjectWorkingCopy> {
-        self.resource.as_ref().and_then(|resource| {
-            resource
-                .lock()
-                .expect("project resource session poisoned")
-                .state()
-                .working_copies
-                .get(&asset)
-                .cloned()
-        })
+        self.resource
+            .lock()
+            .expect("project resource session poisoned")
+            .state()
+            .working_copies
+            .get(&asset)
+            .cloned()
     }
 
     pub fn revision(&self) -> ProjectRevision {
         self.resource
-            .as_ref()
-            .map_or(ProjectRevision::INITIAL, |resource| {
-                resource
-                    .lock()
-                    .expect("project resource session poisoned")
-                    .revision()
-            })
+            .lock()
+            .expect("project resource session poisoned")
+            .revision()
     }
 
     pub fn execute_command(
@@ -1433,16 +1156,13 @@ impl DesktopProjectSession {
         {
             return Err(DesktopProjectCommandError::LeaseUnhealthy(message));
         }
-        let resource = self
-            .resource
-            .as_ref()
-            .ok_or(DesktopProjectCommandError::ReadOnly)?;
         let command_id = self
             .command_ids
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?
             .generate::<ProjectCommandId>();
-        let mut resource = resource
+        let mut resource = self
+            .resource
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         let external = self
@@ -1492,8 +1212,6 @@ impl DesktopProjectSession {
         adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,
     ) -> Result<(), DesktopProjectCommandError> {
         self.resource
-            .as_ref()
-            .ok_or(DesktopProjectCommandError::ReadOnly)?
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?
             .register_domain_adapter(adapter)
@@ -1501,23 +1219,20 @@ impl DesktopProjectSession {
     }
 
     pub fn registered_domain_adapter_count(&self) -> usize {
-        self.resource.as_ref().map_or(0, |resource| {
-            resource
-                .lock()
-                .expect("project resource session poisoned")
-                .domain_adapter_count()
-        })
+        self.resource
+            .lock()
+            .expect("project resource session poisoned")
+            .domain_adapter_count()
     }
 
     pub fn poll_external_changes(
         &self,
     ) -> Result<ProjectExternalChangeState, DesktopProjectCommandError> {
-        let dirty = self.resource.as_ref().is_some_and(|resource| {
-            resource
-                .lock()
-                .expect("project resource session poisoned")
-                .has_uncommitted_changes()
-        });
+        let dirty = self
+            .resource
+            .lock()
+            .map_err(|_| DesktopProjectCommandError::Poisoned)?
+            .has_uncommitted_changes();
         Ok(self
             .external
             .lock()
@@ -1536,8 +1251,6 @@ impl DesktopProjectSession {
         };
         let resource = self
             .resource
-            .as_ref()
-            .ok_or(DesktopProjectCommandError::ReadOnly)?
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         pollster::block_on(resource.prepare_external_changes(self.principal.clone(), &paths))
@@ -1561,8 +1274,6 @@ impl DesktopProjectSession {
         }
         let mut resource = self
             .resource
-            .as_ref()
-            .ok_or(DesktopProjectCommandError::ReadOnly)?
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         let result = pollster::block_on(resource.apply_external_changes(plan, resolutions));
@@ -1652,11 +1363,8 @@ impl DesktopProjectSession {
         {
             return Err(DesktopProjectCommandError::ExternalChangesPending(pending));
         }
-        let resource = self
+        let mut resource = self
             .resource
-            .as_ref()
-            .ok_or(DesktopProjectCommandError::ReadOnly)?;
-        let mut resource = resource
             .lock()
             .map_err(|_| DesktopProjectCommandError::Poisoned)?;
         pollster::block_on(resource.reload_from_storage())?;

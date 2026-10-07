@@ -298,15 +298,16 @@ pub fn candidate_at(
                 .position = position;
         }
     }
-    if let SceneComponentKind::TorusMesh(v) = &candidate {
-        if v.major_radius <= v.minor_radius {
-            return Err("主半径必须大于管半径".into());
-        }
+    if let SceneComponentKind::TorusMesh(v) = &candidate
+        && v.major_radius <= v.minor_radius
+    {
+        return Err("主半径必须大于管半径".into());
     }
-    if let SceneComponentKind::ConeMesh(v) = &candidate {
-        if v.bottom_radius < MIN_SIZE && v.top_radius < MIN_SIZE {
-            return Err("锥体至少一个半径必须为正".into());
-        }
+    if let SceneComponentKind::ConeMesh(v) = &candidate
+        && v.bottom_radius < MIN_SIZE
+        && v.top_radius < MIN_SIZE
+    {
+        return Err("锥体至少一个半径必须为正".into());
     }
     Ok(candidate)
 }
@@ -491,43 +492,37 @@ impl ParameterGeometry {
         let mut mesh = GizmoMesh::default();
         let handles = visible_handles(component, self.curve_controls);
         if self.curve_controls {
-            if let SceneComponentKind::BezierCurve(curve) = component {
-                if let BezierShape::Free { points, .. } = &curve.shape {
-                    for point in points.iter().take(cell_3d::parametric::MAX_CURVE_POINTS) {
-                        for offset in [point.handle_left, point.handle_right] {
-                            self.local_line(
-                                &mut mesh,
-                                point.position,
-                                add(point.position, offset),
-                                [0.50, 0.36, 0.11, 0.6],
-                            );
-                        }
+            if let SceneComponentKind::BezierCurve(curve) = component
+                && let BezierShape::Free { points, .. } = &curve.shape
+            {
+                for point in points.iter().take(cell_3d::parametric::MAX_CURVE_POINTS) {
+                    for offset in [point.handle_left, point.handle_right] {
+                        self.local_line(
+                            &mut mesh,
+                            point.position,
+                            add(point.position, offset),
+                            [0.50, 0.36, 0.11, 0.6],
+                        );
                     }
                 }
             }
-            if let SceneComponentKind::NurbsCurve(curve) = component {
-                if let NurbsShape::Free {
+            if let SceneComponentKind::NurbsCurve(curve) = component
+                && let NurbsShape::Free {
                     points,
                     control_sequence,
                     ..
                 } = &curve.shape
+            {
+                for pair in control_sequence
+                    .windows(2)
+                    .take(cell_3d::parametric::MAX_CURVE_POINTS)
                 {
-                    for pair in control_sequence
-                        .windows(2)
-                        .take(cell_3d::parametric::MAX_CURVE_POINTS)
+                    if let Some((a, b)) = points
+                        .iter()
+                        .find(|p| p.id == pair[0])
+                        .zip(points.iter().find(|p| p.id == pair[1]))
                     {
-                        if let Some((a, b)) = points
-                            .iter()
-                            .find(|p| p.id == pair[0])
-                            .zip(points.iter().find(|p| p.id == pair[1]))
-                        {
-                            self.local_line(
-                                &mut mesh,
-                                a.position,
-                                b.position,
-                                [0.50, 0.36, 0.11, 0.6],
-                            );
-                        }
+                        self.local_line(&mut mesh, a.position, b.position, [0.50, 0.36, 0.11, 0.6]);
                     }
                 }
             }
@@ -778,11 +773,12 @@ fn inverse4(matrix: M4) -> Option<M4> {
         for value in &mut augmented[col] {
             *value /= divisor
         }
-        for row in 0..4 {
+        let pivot_row = augmented[col];
+        for (row, values) in augmented.iter_mut().enumerate() {
             if row != col {
-                let factor = augmented[row][col];
-                for i in 0..8 {
-                    augmented[row][i] -= factor * augmented[col][i]
+                let factor = values[col];
+                for (value, pivot) in values.iter_mut().zip(pivot_row) {
+                    *value -= factor * pivot;
                 }
             }
         }

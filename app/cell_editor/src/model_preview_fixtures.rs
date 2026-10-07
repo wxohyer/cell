@@ -7,7 +7,7 @@ pub(crate) fn skinned_fixture() -> Vec<u8> {
     let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
     let mut source: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
     let mut bin = bytes[28 + n..].to_vec();
-    while bin.len() % 4 != 0 {
+    while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
     let time_offset = bin.len();
@@ -32,7 +32,7 @@ pub(crate) fn skinned_fixture() -> Vec<u8> {
     source["animations"] = json!([{"name":"Joint Bounce","samplers":[{"input":time_accessor,"output":position_accessor,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}]);
     source["buffers"][0]["byteLength"] = json!(bin.len());
     let mut header = serde_json::to_vec(&source).unwrap();
-    while header.len() % 4 != 0 {
+    while !header.len().is_multiple_of(4) {
         header.push(b' ');
     }
     let mut result = Vec::new();

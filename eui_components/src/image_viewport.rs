@@ -583,6 +583,10 @@ impl Widget for ImageViewport {
     }
 }
 
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,7 +766,7 @@ mod tests {
                 .actions
                 .iter()
                 .filter_map(|a| G::from_ui(a, id))
-                .last(),
+                .next_back(),
             Some(G::End {
                 button: PointerButton::Secondary,
                 position: Vec2::new(21., 22.)
@@ -1236,8 +1240,4 @@ mod tests {
         });
         assert_eq!(ImageViewportAction::from_ui(&action, id), None);
     }
-}
-
-fn rect_contains(rect: Rect, point: Vec2) -> bool {
-    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }

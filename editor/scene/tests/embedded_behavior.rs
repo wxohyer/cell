@@ -491,10 +491,10 @@ fn unsupported_target_event_stale_revision_and_permission_keep_confirmed_state_a
                     ),
                 ]),
             );
-            if variant == 1 {
-                if let ProjectCommand::ApplySemanticAction { request, .. } = &mut request.command {
-                    request.expected_revision = Some(0);
-                }
+            if variant == 1
+                && let ProjectCommand::ApplySemanticAction { request, .. } = &mut request.command
+            {
+                request.expected_revision = Some(0);
             }
             if variant == 2 {
                 request.principal = PrincipalContext::new(f.ids.generate());

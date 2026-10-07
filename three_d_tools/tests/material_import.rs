@@ -228,14 +228,18 @@ fn pbr_texture_semantics_precision_sampler_uv_and_pixels_survive() {
     let primitive = &model.meshes[0].primitives[0];
     let colors = stream_bytes(primitive.colors.as_ref().unwrap(), &model.blocks, &sink);
     let colors: Vec<_> = colors
-        .chunks_exact(4)
-        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| f32::from_le_bytes(*v))
         .collect();
     assert_eq!(colors, vec![1., 0., 0., 1., 0., 1., 0., 1., 0., 0., 1., 1.]);
     let uv = stream_bytes(&primitive.texcoords[0], &model.blocks, &sink);
     let uv: Vec<_> = uv
-        .chunks_exact(4)
-        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|v| f32::from_le_bytes(*v))
         .collect();
     assert_eq!(uv, vec![0., 0., 1., 0., 0., 1.]);
     let mut ids = SequenceIdGenerator::new(99000);

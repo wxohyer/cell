@@ -56,6 +56,9 @@ GGX 仍用未相关的 Smith `G1(wo)G1(wi)`。以单位 Fresnel 的方向反照�
 
 [离线生成器](../scripts/generate-bsdf-energy.py) 使用确定性 65,536 VNDF samples/node，
 129² log-alpha／log-cosine 节点。消费时对 cosine 线性插值，平均值也按同一分段函数积分。
+每个 roughness 行的半球平均值仅沿 roughness 插值，不再沿 cosine 混合常量，避免近光滑处
+`1-Eavg` 放大方向相关的舍入差并破坏互易性。UV 的重心插值保留顶点坐标的凸范围，
+使常量 UV 在不同后端保持精确值，不改变空间过滤器、mip 选择或覆盖率规则。
 16,641 个 vec4 共 266,256 字节，追加在 HDR 后，计入原有 8 Mi texels、128 MiB binding 和
 512 MiB CPU 布局预算；上限未提高。静态代码数据、allocator、驱动和 SDK 工作集仍不在布局估算内。
 输入摘要包括实际系数，Renderer／Prepared profiles 变更后旧快照严格拒绝。

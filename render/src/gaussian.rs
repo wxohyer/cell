@@ -127,15 +127,23 @@ impl PreparedGaussian {
         pass.draw(0..6, 0..self.count);
     }
 }
+type ManagedGaussian = (
+    Arc<DeviceResources>,
+    ConsumerLease,
+    Arc<SourcePool>,
+    Arc<GaussianAuxiliary>,
+);
+type ManagedGaussianRef<'a> = (
+    &'a Arc<DeviceResources>,
+    &'a ConsumerLease,
+    &'a Arc<SourcePool>,
+    &'a Arc<GaussianAuxiliary>,
+);
+
 pub struct GaussianRenderer {
     legacy: Option<LegacyProgram>,
     current: Option<Arc<PreparedGaussian>>,
-    managed: Option<(
-        Arc<DeviceResources>,
-        ConsumerLease,
-        Arc<SourcePool>,
-        Arc<GaussianAuxiliary>,
-    )>,
+    managed: Option<ManagedGaussian>,
     storage: bool,
     formats: (wgpu::TextureFormat, Option<wgpu::TextureFormat>),
     streamed: Option<streamed::Pending>,
@@ -271,17 +279,14 @@ impl GaussianRenderer {
         device: &wgpu::Device,
         cloud: &GaussianCloud,
         camera: GaussianCamera,
-        managed: Option<(
-            &Arc<DeviceResources>,
-            &ConsumerLease,
-            &Arc<SourcePool>,
-            &Arc<GaussianAuxiliary>,
-        )>,
+        managed: Option<ManagedGaussianRef<'_>>,
     ) -> Result<PreparedGaussian, GaussianRenderError> {
         validate_camera(camera)?;
         let storage = self.storage
             && cloud.len() as u64 * std::mem::size_of::<SourceSplat>() as u64
-                <= (device.limits().max_storage_buffer_binding_size as u64)
+                <= device
+                    .limits()
+                    .max_storage_buffer_binding_size
                     .min(device.limits().max_buffer_size);
         let signature = Signature {
             storage,
@@ -309,7 +314,7 @@ impl GaussianRenderer {
             || bytes > device.limits().max_buffer_size
             || (storage
                 && (source_bytes > device.limits().max_buffer_size
-                    || source_bytes > device.limits().max_storage_buffer_binding_size as u64))
+                    || source_bytes > device.limits().max_storage_buffer_binding_size))
         {
             return Err(GaussianRenderError::Budget);
         }
@@ -1407,8 +1412,7 @@ mod tests {
             assert_eq!(b.visible_count(), 512);
             assert_eq!(fallback_upload, 256 + 512 * 64);
             assert!(
-                b.instance_bytes()
-                    > domain.device().limits().max_uniform_buffer_binding_size as u64,
+                b.instance_bytes() > domain.device().limits().max_uniform_buffer_binding_size,
                 "large combined buffer uses only its 96-byte uniform prefix"
             );
             let actual = read_pixels(domain.device(), domain.queue(), &b, 1.).await;

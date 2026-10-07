@@ -1,7 +1,7 @@
 //! Disposable Model/Material thumbnails advanced only by the host's shared GPU frame.
 //! Start queues authorized immutable input; the host alone pumps and submits GPU uploads.
 
-mod sphere;
+pub(crate) mod sphere;
 #[cfg(test)]
 mod tests;
 
@@ -622,7 +622,9 @@ impl GpuState {
             }
         };
         self.readback.unmap();
-        if pixels.len() as u64 != READBACK_BYTES || !pixels.chunks_exact(4).all(|p| p[3] == 255) {
+        if pixels.len() as u64 != READBACK_BYTES
+            || !pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
+        {
             return Err("缩略图 GPU 输出不满足不透明 RGBA 合同".into());
         }
         Ok(ImageRaster {

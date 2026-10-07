@@ -93,32 +93,31 @@ impl CellEditor {
         if refresh {
             self.behavior_reuse.declarations.failed = None;
         }
-        if let Some((proof, definition)) = &self.behavior_reuse.declarations.snapshot {
-            if proof.context.project == lease.project
-                && proof.context.asset == lease.asset
-                && proof.context.project_revision == lease.revision
-                && proof.session_generation == lease.generation
-                && proof.cursor == lease.cursor
+        if let Some((proof, definition)) = &self.behavior_reuse.declarations.snapshot
+            && proof.context.project == lease.project
+            && proof.context.asset == lease.asset
+            && proof.context.project_revision == lease.revision
+            && proof.session_generation == lease.generation
+            && proof.cursor == lease.cursor
+        {
+            let mut context = proof.context;
+            if let Some(graph) = self
+                .project_controller
+                .blueprint_edit_context()
+                .filter(|g| g.asset == context.asset)
+                .and_then(|g| match g.graph {
+                    blueprint_editor::GraphTarget::Definition {
+                        definition: id,
+                        graph,
+                    } if id == context.definition && definition.graph(graph).is_some() => {
+                        Some(graph)
+                    }
+                    _ => None,
+                })
             {
-                let mut context = proof.context;
-                if let Some(graph) = self
-                    .project_controller
-                    .blueprint_edit_context()
-                    .filter(|g| g.asset == context.asset)
-                    .and_then(|g| match g.graph {
-                        blueprint_editor::GraphTarget::Definition {
-                            definition: id,
-                            graph,
-                        } if id == context.definition && definition.graph(graph).is_some() => {
-                            Some(graph)
-                        }
-                        _ => None,
-                    })
-                {
-                    context.graph = Some(graph);
-                }
-                return Ok(Some((context, definition.clone())));
+                context.graph = Some(graph);
             }
+            return Ok(Some((context, definition.clone())));
         }
         if self.behavior_reuse.declarations.active.as_ref() != Some(&lease)
             && !self.behavior_reuse.declarations.tasks.is_pending()
@@ -168,13 +167,12 @@ impl CellEditor {
                 Ok(false) => return Err("蓝图库声明来源已变化".into()),
                 Ok(true) => {}
             }
-            if let Err(error) = &reply {
-                if error.code() == cell_project::ProjectSessionErrorCode::Busy
-                    && self.behavior_reuse.declarations.retries < 8
-                {
-                    self.behavior_reuse.declarations.retries += 1;
-                    return self.dispatch_declaration_read(lease);
-                }
+            if let Err(error) = &reply
+                && error.code() == cell_project::ProjectSessionErrorCode::Busy
+                && self.behavior_reuse.declarations.retries < 8
+            {
+                self.behavior_reuse.declarations.retries += 1;
+                return self.dispatch_declaration_read(lease);
             }
             let document = reply.map_err(|e| e.to_string())?;
             if document.project != lease.project
@@ -242,7 +240,7 @@ impl CellEditor {
         {
             return Ok(None);
         }
-        if self
+        if !self
             .behavior_read_epoch(
                 context.project,
                 context.asset,
@@ -251,7 +249,6 @@ impl CellEditor {
                 lease.cursor,
             )
             .map_err(|error| error.to_string())?
-            != true
         {
             return Ok(None);
         }

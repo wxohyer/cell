@@ -479,7 +479,7 @@ async fn read_pixels_with_camera(
     buffer.unmap();
     if clear[3] == 1. {
         assert!(
-            rgba.chunks_exact(4).all(|p| p[3] == 255),
+            rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
             "thumbnail output must stay opaque"
         );
     }
@@ -502,8 +502,10 @@ fn same_pixels(actual: &[u8], expected: &[u8], label: &str, tolerance: u8) {
 }
 fn different_pixels(a: &[u8], b: &[u8], label: &str) {
     let count = a
-        .chunks_exact(4)
-        .zip(b.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) >= 3))
         .count();
     assert!(
@@ -1779,7 +1781,7 @@ async fn fitted_preview_preserves_camera_aspect_and_display_background_coverage(
         "margin is independent of content background"
     );
     assert_eq!(pixel(&white, 32, 48), pixel(&transparent, 32, 48));
-    assert!(white.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(white.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     assert!(
         view.set_preview_display(PreviewDisplay {
             content_size: Some((0, 256)),
@@ -1807,6 +1809,7 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
         gpu_work::{GpuWorkPriority, GpuWorkScheduler},
     };
     use render::pathtrace::{CameraSnapshot, input::*, job::RenderJob, prepare};
+    use std::time::{Duration, Instant};
     pollster::block_on(async {
         let ctx = context().await;
         let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1862,9 +1865,11 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
         let admission = domain
             .shared(GpuWorkScheduler::default)
             .register(GpuWorkPriority::Background);
+        let initialization_started = Instant::now();
         let mut job =
             RenderJob::new(domain.clone(), prepared.clone(), base, EDGE, EDGE, 4).unwrap();
-        for camera in [
+        let initialization_elapsed = initialization_started.elapsed();
+        for (camera_index, camera) in [
             base,
             TraceCamera {
                 projection: TraceProjection::Orthographic { half_height: 1.5 },
@@ -1879,7 +1884,10 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 far: Some(10.),
                 ..base
             },
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let snapshot =
                 CameraSnapshot::new(camera, origin, prepared.bounds(), (EDGE, EDGE)).unwrap();
             job.set_view(
@@ -1890,33 +1898,70 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 },
                 snapshot.output_size(),
             );
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let started = Instant::now();
+            let deadline = started + Duration::from_secs(20);
+            let mut max_stage_times = [Duration::ZERO; 4];
+            let mut submissions = 0;
+            let mut last_submission = None;
+            let completions = Arc::new(std::sync::Mutex::new([None::<(usize, Duration)>; 8]));
             while !job.is_complete() {
                 assert!(
-                    std::time::Instant::now() < deadline,
-                    "camera trace job timed out"
+                    Instant::now() < deadline,
+                    "camera trace job timed out: case={camera_index}, camera={camera:?}, \
+                     elapsed={:?}, initialization={initialization_elapsed:?}, \
+                     completed_spp={}, image_spp={:?}, pending={}, needs_encode={}, \
+                     uploads={:?}, submissions={submissions}, callbacks(last 8 slots; batch, elapsed)={:?}, \
+                     max_stage_times(poll, retire, encode, submit)={max_stage_times:?}, \
+                     last_submission(elapsed, completed_spp, uploads)={last_submission:?}",
+                    started.elapsed(),
+                    job.completed_spp(),
+                    job.image.as_ref().map(|image| image.min_spp()),
+                    job.pending(),
+                    job.needs_encode(),
+                    job.tracer.preparation_progress(),
+                    completions.lock().unwrap(),
                 );
+                let stage_started = Instant::now();
                 domain.device().poll(wgpu::PollType::Poll).unwrap();
+                max_stage_times[0] = max_stage_times[0].max(stage_started.elapsed());
+                let stage_started = Instant::now();
                 job.retire_completed().unwrap();
+                max_stage_times[1] = max_stage_times[1].max(stage_started.elapsed());
                 if job.needs_encode() {
                     if let Some(permit) = admission.try_acquire() {
+                        let stage_started = Instant::now();
                         let mut encoder =
                             domain.device().create_command_encoder(&Default::default());
                         let mut pins = domain.new_frame().unwrap();
-                        if let Some(batch) = job
+                        let batch = job
                             .encode_next(
                                 &mut encoder,
                                 &mut pins,
                                 &mut FrameResourceBudget::default(),
                             )
-                            .unwrap()
-                        {
+                            .unwrap();
+                        max_stage_times[2] = max_stage_times[2].max(stage_started.elapsed());
+                        if let Some(batch) = batch {
+                            let stage_started = Instant::now();
                             domain.submit_tracked(encoder.finish(), pins).unwrap();
+                            submissions += 1;
+                            last_submission = Some((
+                                started.elapsed(),
+                                job.completed_spp(),
+                                job.tracer.preparation_progress(),
+                            ));
                             let complete = batch.into_completion();
+                            let completions = completions.clone();
+                            let submission = submissions;
                             domain.queue().on_submitted_work_done(move || {
                                 complete();
                                 drop(permit);
+                                // Record after the original receipt and permit release sequence.
+                                let mut completions = completions.lock().unwrap();
+                                let slot = (submission - 1) % completions.len();
+                                completions[slot] = Some((submission, started.elapsed()));
                             });
+                            max_stage_times[3] = max_stage_times[3].max(stage_started.elapsed());
                         }
                     }
                 } else {
@@ -1936,7 +1981,9 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
             .await;
             let trace = job.image.as_ref().unwrap();
             let disagreement = raster
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .zip(&trace.pixels)
                 .filter(|(a, b)| (a[3] >= 128) != (b[3] >= 0.5))
                 .count();
@@ -1944,7 +1991,12 @@ fn frozen_camera_matches_raster_and_trace_primary_visibility_native() {
                 disagreement < 50,
                 "{camera:?}: {disagreement} coverage pixels disagree"
             );
-            let coverage = raster.chunks_exact(4).filter(|p| p[3] > 0).count();
+            let coverage = raster
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 0)
+                .count();
             eprintln!(
                 "shared camera {:?}, clip {}..{:?}: raster coverage {coverage}, disagreements {disagreement}",
                 camera.projection,

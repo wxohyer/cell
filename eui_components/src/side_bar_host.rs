@@ -1594,7 +1594,7 @@ impl Widget for SideBarHost {
     fn apply_theme(&mut self, theme: &eui::Theme) {
         // Dynamic page wrappers must use the latest scene theme even when the
         // host's own chrome has explicit style overrides.
-        self.theme = theme.clone();
+        self.theme = *theme;
         if self.theme_managed {
             let mut style = SideBarHostStyle::from_theme(theme);
             self.style_patch.apply_to(&mut style);
@@ -1682,7 +1682,7 @@ mod tests {
         destination.add_page("target", "Target", Box::new(Label::new("target")));
         let id = destination.id();
         let mut scene = UiScene::new(destination);
-        scene.set_theme(light.clone()).unwrap();
+        scene.set_theme(light).unwrap();
         scene
             .with_widget_mut(id, |widget| {
                 let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();

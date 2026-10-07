@@ -17,7 +17,6 @@
 - `pathtrace`：默认关闭的[软件路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成；算法与接入范围见模块说明。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
-- `transform`：共享矩阵转换工具。
 
 Scene 的地面网格采用三档尺度交接、解析像素覆盖抗锯齿、逐方向密度淡出和独立世界轴；
 实现、参考与质量验收见[编辑器网格过滤](docs/editor-grid-filtering.md)。
@@ -41,7 +40,7 @@ fill、stroke 和 glow coverage；默认圆角矩形仍走无纹理 analytic qua
 
 ## 依赖边界
 
-- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`cell_core`、`math`、`eui` 和 `input`；
+- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`math`、`eui` 和 `input`；
   平台及第三方依赖以 [Cargo.toml](Cargo.toml) 为准。
 - CPU 二维 UiMesh、SVG 规范化与三角化属于 `cell_graphics`；render 消费这些数据并拥有 GPU 准备/提交。
 - CPU 三维格式、校验、解码与实例投影属于 `cell_3d`；render 只消费宿主冻结的资源快照，不读 ProjectSession 或来源文件。

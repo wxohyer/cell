@@ -832,7 +832,7 @@ fn plain_material_import_records_a_typed_pinned_texture_dependency() {
             )
             .await
             .unwrap();
-        let texture = prepared.imported_assets()[&key("texture")].clone();
+        let texture = prepared.imported_assets()[&key("texture")];
         assert_eq!(
             f.session.apply_prepared(prepared).await.status,
             ProjectCommandStatus::Applied

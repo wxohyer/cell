@@ -52,18 +52,18 @@ impl<'a> FrozenSceneReader<'a> {
         for (key, asset) in &input.assets {
             // Published pins retain their real identity. Author bytes always use
             // a private cache identity, including clean or never-saved documents.
-            let revision = if asset.author_revision.is_none() {
-                key.pinned
-                    .or(asset.saved_revision)
-                    .ok_or_else(|| error(Code::InvalidTarget, "发布来源缺少版本"))?
-            } else {
+            let revision = if let Some(author_revision) = asset.author_revision {
                 namespace.derive::<AssetRevisionId>(format!(
                     "runtime-view:{}:{}:{}:{}",
                     key.asset,
                     input.project_revision.value(),
-                    asset.author_revision.unwrap(),
+                    author_revision,
                     asset.fingerprint
                 ))
+            } else {
+                key.pinned
+                    .or(asset.saved_revision)
+                    .ok_or_else(|| error(Code::InvalidTarget, "发布来源缺少版本"))?
             };
             let view = ResourceVersion {
                 asset: key.asset,
@@ -338,11 +338,13 @@ pub async fn prepare_scene_with_cache(
     let reader = FrozenSceneReader::new(input, session, key).map_err(|e| e.to_string())?;
     let mut plan = scene_editor::SceneLoadPlan::describe_with_reader(
         &reader,
-        input.project,
         key.asset,
-        input.project_revision,
-        Default::default(),
-        context.clone(),
+        scene_editor::SceneSnapshotRequest {
+            project: input.project,
+            revision: input.project_revision,
+            limits: Default::default(),
+            context: context.clone(),
+        },
         cell_3d::display::ResourceDemand::FULL,
         cache,
     )

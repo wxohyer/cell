@@ -102,7 +102,7 @@ pub(super) enum BlueprintTaskEvent {
         generation: u64,
         label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
-        delivery: Option<Result<BlueprintEditDelivery, ProjectSessionPortError>>,
+        delivery: Option<Box<Result<BlueprintEditDelivery, ProjectSessionPortError>>>,
     },
     #[cfg(feature = "memory-authoring-test")]
     SessionEdited {
@@ -524,10 +524,10 @@ impl ProjectController {
         if self.blueprint_key().is_none() {
             return "从 Projects 打开 Blueprint 资源".into();
         }
-        if self.blueprint_author.attempted == self.blueprint_key() {
-            if let Some(error) = &self.blueprint_author.error {
-                return error.clone();
-            }
+        if self.blueprint_author.attempted == self.blueprint_key()
+            && let Some(error) = &self.blueprint_author.error
+        {
+            return error.clone();
         }
         match self.blueprint_snapshot() {
             Some(s) => format!(
@@ -722,7 +722,7 @@ impl ProjectController {
                     && result
                         .as_ref()
                         .is_ok_and(|r| r.status == ProjectCommandStatus::Applied)
-                    && let Some(Ok(delivery)) = delivery
+                    && let Some(Ok(delivery)) = delivery.map(|delivery| *delivery)
                 {
                     let (snapshot, model_changed) = match delivery {
                         BlueprintEditDelivery::Full {
@@ -849,23 +849,22 @@ impl ProjectController {
                     self.blueprint_author.selected =
                         self.blueprint_author.selected_nodes.last().copied();
                 }
-                if let Some((context, previous)) = self.blueprint_author.created_selection.take() {
-                    if context.project == snapshot.project
-                        && context.asset == snapshot.asset
-                        && context.graph == snapshot.graph
-                        && context.document_revision < snapshot.document_revision
-                    {
-                        let nodes = snapshot
-                            .document
-                            .nodes
-                            .iter()
-                            .map(|n| n.id)
-                            .filter(|id| !previous.contains(id))
-                            .collect::<Vec<_>>();
-                        if !nodes.is_empty() {
-                            self.blueprint_author.selected = nodes.last().copied();
-                            self.blueprint_author.selected_nodes = nodes;
-                        }
+                if let Some((context, previous)) = self.blueprint_author.created_selection.take()
+                    && context.project == snapshot.project
+                    && context.asset == snapshot.asset
+                    && context.graph == snapshot.graph
+                    && context.document_revision < snapshot.document_revision
+                {
+                    let nodes = snapshot
+                        .document
+                        .nodes
+                        .iter()
+                        .map(|n| n.id)
+                        .filter(|id| !previous.contains(id))
+                        .collect::<Vec<_>>();
+                    if !nodes.is_empty() {
+                        self.blueprint_author.selected = nodes.last().copied();
+                        self.blueprint_author.selected_nodes = nodes;
                     }
                 }
                 self.blueprint_author.snapshot = Some(snapshot);
@@ -2041,7 +2040,7 @@ impl ProjectController {
                     generation,
                     label,
                     result,
-                    delivery,
+                    delivery: delivery.map(Box::new),
                 })
             },
             "正在更新 Blueprint…".into(),

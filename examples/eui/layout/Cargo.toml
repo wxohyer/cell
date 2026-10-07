@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-cell_core = { workspace = true }
 anyhow = { workspace = true }
 eui = { path = "../../../eui" }
 eui_winit = { workspace = true }

@@ -49,7 +49,9 @@ pub use shader_source::{static_preview_shader_source, tonemap_shader_source};
 pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};
 pub use shared_resources::StaticPreparationStats;
 pub use studio_environment::{EnvironmentPrepareLimits, PreparedEnvironment, StudioEnvironment};
-pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
+pub use view::{
+    StaticCamera, StaticSceneFrame, StaticSceneView, StaticViewLimits, StaticViewStats,
+};
 
 use cell_3d::{
     asset::{AssetRef, DataBlock, MaterialAsset, ModelAsset, TextureAsset},

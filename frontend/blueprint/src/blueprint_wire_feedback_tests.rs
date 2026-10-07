@@ -118,7 +118,7 @@ fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
     let (origin, scale) = v.transform(&f.graph);
     let release = v.released_fusion.filter(|e| v.released_fusion_valid(*e));
     let mut actual = Renderer::new(font, None);
-    v.draw_connections(&mut actual, &f.graph, origin, scale, None, true, release);
+    v.draw_connections(&mut actual, &f.graph, (origin, scale), None, true, release);
     if let Some(e) = release {
         let (a, b) = e.wire_ends();
         BlueprintPaint::draw_wire(&mut actual, a, b, e.data_type, 1.);

@@ -45,7 +45,7 @@ impl GizmoMesh {
         if self.vertices.len() > MAX_GIZMO_VERTICES {
             return Err(StaticRenderError::Budget("gizmo vertices"));
         }
-        if self.vertices.len() % 3 != 0 {
+        if !self.vertices.len().is_multiple_of(3) {
             return Err(StaticRenderError::Unsupported("incomplete gizmo triangle"));
         }
         if !logical_size.x.is_finite()

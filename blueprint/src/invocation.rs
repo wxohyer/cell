@@ -83,13 +83,11 @@ struct Frame {
 impl Frame {
     fn new(
         entry_key: Option<EntryKey>,
-        graph_id: GraphId,
         graph: Arc<Graph>,
         entry: CompiledEntry,
         function: bool,
         args: NamedValues,
         budget: RunBudget,
-        _return_to: Option<NodeId>,
         local_declarations: Option<
             &BTreeMap<blueprint_definition::LocalVariableId, crate::CompiledLocalVariable>,
         >,
@@ -137,7 +135,7 @@ impl Frame {
             !node.kind.has_execution_input() && !matches!(node.kind, NodeKind::BeginPlay);
         Ok(Self {
             id: cell_id::SystemIdGenerator.generate(),
-            graph_id,
+            graph_id: entry.graph,
             graph,
             entry: entry.clone(),
             entry_key,
@@ -258,13 +256,11 @@ impl ProgramInvocation {
         let local_declarations = program.locals.get(&compiled.graph);
         let frame = Frame::new(
             Some(entry),
-            compiled.graph,
             graph,
             compiled,
             matches!(entry, EntryKey::Function(_)),
             args,
             budget.clone(),
-            None,
             local_declarations,
         )?;
         Ok(Self {
@@ -464,11 +460,11 @@ impl ProgramInvocation {
         self.debug_request_pause()?;
         let debug = self.debug.as_mut().unwrap();
         debug.install = identity;
-        if debug.install.is_some() {
-            if let Some(pause) = &mut debug.pause {
-                pause.cursor.phase = crate::DebugPhase::AwaitInstall;
-                pause.reason = crate::DebugPauseReason::HostBoundary;
-            }
+        if debug.install.is_some()
+            && let Some(pause) = &mut debug.pause
+        {
+            pause.cursor.phase = crate::DebugPhase::AwaitInstall;
+            pause.reason = crate::DebugPauseReason::HostBoundary;
         }
         Ok(())
     }
@@ -626,7 +622,7 @@ impl ProgramInvocation {
         self.last_source = Some(pause.cursor.source.clone());
         debug.request = None;
         debug.pause = Some(pause.clone());
-        self.state = InvocationState::DebugPaused(pause);
+        self.state = InvocationState::DebugPaused(Box::new(pause));
         Ok(true)
     }
     pub fn debug_snapshot(
@@ -761,21 +757,21 @@ impl ProgramInvocation {
                     }
                 }
             }
-            if frame.id == pause.cursor.frame {
-                if let Some(effect) = frame.effects.get(&pause.cursor.runtime_node) {
-                    let mut outputs = effect.values.iter().collect::<Vec<_>>();
-                    outputs.sort_by_key(|(name, _)| *name);
-                    for (name, value) in outputs {
-                        if let Some(value) = row(
-                            format!("output.{name}"),
-                            None,
-                            value.value_type(),
-                            Some(value),
-                        ) {
-                            temporaries.push(value);
-                        } else {
-                            break;
-                        }
+            if frame.id == pause.cursor.frame
+                && let Some(effect) = frame.effects.get(&pause.cursor.runtime_node)
+            {
+                let mut outputs = effect.values.iter().collect::<Vec<_>>();
+                outputs.sort_by_key(|(name, _)| *name);
+                for (name, value) in outputs {
+                    if let Some(value) = row(
+                        format!("output.{name}"),
+                        None,
+                        value.value_type(),
+                        Some(value),
+                    ) {
+                        temporaries.push(value);
+                    } else {
+                        break;
                     }
                 }
             }
@@ -999,17 +995,17 @@ impl ProgramInvocation {
             self.invalidate();
             // A yielded pure/input evaluation is not a committed effect. Its already-read
             // stateful dependencies must be refreshed when the model epoch changed.
-            if let Some(frame) = self.frames.last_mut() {
-                if let Some(root) = frame.eval.first().cloned() {
-                    frame.eval.clear();
-                    frame.result = None;
-                    frame.eval.push(Evaluation::new(
-                        root.node,
-                        root.pin,
-                        root.flow,
-                        root.ordinal,
-                    ));
-                }
+            if let Some(frame) = self.frames.last_mut()
+                && let Some(root) = frame.eval.first().cloned()
+            {
+                frame.eval.clear();
+                frame.result = None;
+                frame.eval.push(Evaluation::new(
+                    root.node,
+                    root.pin,
+                    root.flow,
+                    root.ordinal,
+                ));
             }
             self.host_epoch = Some(epoch);
         }
@@ -1212,16 +1208,16 @@ impl ProgramInvocation {
                 .push(Evaluation::new(upstream, output, false, frame.ordinal));
             return Ok(());
         }
-        if let Some(remaining) = top.loop_remaining {
-            if remaining > 0 {
-                top.loop_last = top.inputs.get("body").cloned().unwrap_or(Value::None);
-                top.loop_remaining = Some(remaining - 1);
-                if remaining > 1 {
-                    top.inputs.remove("body");
-                    top.index = 1;
-                    frame.cache.clear();
-                    return Ok(());
-                }
+        if let Some(remaining) = top.loop_remaining
+            && remaining > 0
+        {
+            top.loop_last = top.inputs.get("body").cloned().unwrap_or(Value::None);
+            top.loop_remaining = Some(remaining - 1);
+            if remaining > 1 {
+                top.inputs.remove("body");
+                top.index = 1;
+                frame.cache.clear();
+                return Ok(());
             }
         }
         let evaluation = frame.eval.pop().unwrap();
@@ -1603,13 +1599,11 @@ impl ProgramInvocation {
                 let local_declarations = self.program.locals.get(&compiled.graph);
                 let mut child = Frame::new(
                     Some(entry),
-                    compiled.graph,
                     graph,
                     compiled,
                     matches!(entry, EntryKey::Function(_)) || self.frames[index].function,
                     args,
                     self.budget.clone(),
-                    Some(node.id.clone()),
                     local_declarations,
                 )?;
                 child.return_evaluation = Some(evaluation);
@@ -1658,13 +1652,11 @@ impl ProgramInvocation {
                 let local_declarations = self.program.locals.get(&compiled.graph);
                 let mut child = Frame::new(
                     None,
-                    compiled.graph,
                     graph.clone(),
                     compiled,
                     self.frames[index].function,
                     args,
                     self.budget.clone(),
-                    Some(node.id.clone()),
                     local_declarations,
                 )?;
                 child.return_evaluation = Some(evaluation);
@@ -2059,23 +2051,23 @@ fn validate_parameters(
                 "host reference parameter requires a non-null typed handle/resource".into(),
             );
         }
-        if let Some(kind) = port.object_kind {
-            if !matches!(value,Value::Handle(RuntimeHandle::Object(object))if object.kind==kind) {
-                let actual = match value {
-                    Value::Handle(RuntimeHandle::Object(object)) => {
-                        format!("Object({:?})", object.kind)
-                    }
-                    Value::Handle(RuntimeHandle::Owner(_)) => "Owner".into(),
-                    Value::Handle(RuntimeHandle::Instance(_)) => "Instance".into(),
-                    Value::Handle(RuntimeHandle::HostTask(_)) => "HostTask".into(),
-                    Value::Handle(RuntimeHandle::PublicSlot(_)) => "PublicSlot".into(),
-                    _ => format!("non-handle({:?})", value.value_type()),
-                };
-                return Err(format!(
-                    "host object handle has the wrong declared category; parameter={}; expected=Object({kind:?}); actual={actual}",
-                    port.name,
-                ));
-            }
+        if let Some(kind) = port.object_kind
+            && !matches!(value,Value::Handle(RuntimeHandle::Object(object))if object.kind==kind)
+        {
+            let actual = match value {
+                Value::Handle(RuntimeHandle::Object(object)) => {
+                    format!("Object({:?})", object.kind)
+                }
+                Value::Handle(RuntimeHandle::Owner(_)) => "Owner".into(),
+                Value::Handle(RuntimeHandle::Instance(_)) => "Instance".into(),
+                Value::Handle(RuntimeHandle::HostTask(_)) => "HostTask".into(),
+                Value::Handle(RuntimeHandle::PublicSlot(_)) => "PublicSlot".into(),
+                _ => format!("non-handle({:?})", value.value_type()),
+            };
+            return Err(format!(
+                "host object handle has the wrong declared category; parameter={}; expected=Object({kind:?}); actual={actual}",
+                port.name,
+            ));
         }
     }
     Ok(())

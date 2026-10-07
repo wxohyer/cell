@@ -113,7 +113,7 @@ pub enum GltfImportError {
     InvalidInput(String),
     Session(ProjectSessionPortError),
     Import(ImportError),
-    NotApplied(ProjectCommandResult),
+    NotApplied(Box<ProjectCommandResult>),
     Cleanup {
         error: Box<GltfImportError>,
         cleanup: ImportError,
@@ -359,26 +359,6 @@ fn declares_node_animation(bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(test)]
-mod profile_tests {
-    use super::declares_node_animation;
-
-    #[test]
-    fn glb_with_clips_selects_animation_profile() {
-        let json = br#"{"asset":{"version":"2.0"},"animations":[{"channels":[]}]}"#;
-        let mut glb = Vec::new();
-        glb.extend_from_slice(b"glTF");
-        glb.extend_from_slice(&2_u32.to_le_bytes());
-        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
-        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
-        glb.extend_from_slice(b"JSON");
-        glb.extend_from_slice(json);
-        assert!(declares_node_animation(&glb));
-        assert!(!declares_node_animation(br#"{"asset":{"version":"2.0"}}"#));
-        assert!(!declares_node_animation(&glb[..glb.len() - 1]));
-    }
-}
-
 /// Import a bounded animated glTF/GLB package. Node TRS clips become Animation resources;
 /// skin/morph profiles remain explicitly rejected by the converter until their geometry profile
 /// is enabled. The ProjectSession staging and authorization path is identical to static import.
@@ -515,9 +495,12 @@ async fn apply_gltf_prepared(
             // A late token must never hide an already-published project change.
             Ok(ImportedScenePrefab { prefab, applied })
         }
-        Ok(result) => {
-            Err(cancel_failed(&cleanup.job, port, GltfImportError::NotApplied(result)).await)
-        }
+        Ok(result) => Err(cancel_failed(
+            &cleanup.job,
+            port,
+            GltfImportError::NotApplied(Box::new(result)),
+        )
+        .await),
         // A transport/provider failure is not proof that publication failed.
         // Keep staging conservatively; never cancel an already-published or
         // unknown result, and never replay the consumed prepared command.
@@ -738,5 +721,25 @@ impl ProjectSessionCommandPort for ImportPrefixPort<'_> {
         label: String,
     ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
         self.port.execute_command(command, label)
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::declares_node_animation;
+
+    #[test]
+    fn glb_with_clips_selects_animation_profile() {
+        let json = br#"{"asset":{"version":"2.0"},"animations":[{"channels":[]}]}"#;
+        let mut glb = Vec::new();
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2_u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        assert!(declares_node_animation(&glb));
+        assert!(!declares_node_animation(br#"{"asset":{"version":"2.0"}}"#));
+        assert!(!declares_node_animation(&glb[..glb.len() - 1]));
     }
 }

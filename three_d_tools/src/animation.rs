@@ -246,7 +246,7 @@ fn split_values<const N: usize, T: Into<[f64; N]>>(
             let mut in_tangent = Vec::with_capacity(key_count * 3);
             let mut actual = Vec::with_capacity(key_count * 3);
             let mut out_tangent = Vec::with_capacity(key_count * 3);
-            for chunk in values.chunks_exact(3) {
+            for chunk in values.as_chunks::<3>().0 {
                 in_tangent.extend(&chunk[0]);
                 actual.extend(&chunk[1]);
                 out_tangent.extend(&chunk[2]);
@@ -305,7 +305,7 @@ mod tests {
             "animations": [{"name": "Piston cycle", "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]}]
         });
         let mut json = serde_json::to_vec(&document).unwrap();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let mut bin = Vec::new();

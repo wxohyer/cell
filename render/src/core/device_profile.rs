@@ -101,8 +101,10 @@ mod tests {
     }
     #[test]
     fn reserves_eight_and_falls_back_to_four_explicitly() {
-        let mut available = wgpu::Limits::default();
-        available.max_storage_buffers_per_shader_stage = 8;
+        let mut available = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 8,
+            ..Default::default()
+        };
         let p = negotiate(
             wgpu::Limits::downlevel_defaults(),
             &available,
@@ -133,8 +135,10 @@ mod tests {
     }
     #[test]
     fn optional_preference_reports_actual_four_buffer_baseline() {
-        let mut available = wgpu::Limits::default();
-        available.max_storage_buffers_per_shader_stage = 4;
+        let available = wgpu::Limits {
+            max_storage_buffers_per_shader_stage: 4,
+            ..Default::default()
+        };
         let p = negotiate(
             wgpu::Limits::downlevel_defaults(),
             &available,

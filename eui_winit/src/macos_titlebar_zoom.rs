@@ -22,6 +22,17 @@ type NativeBool = bool;
 #[cfg(not(target_arch = "aarch64"))]
 type NativeBool = i8;
 
+fn native_bool(value: bool) -> NativeBool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        value
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        i8::from(value)
+    }
+}
+
 fn native_bool_is_true(value: NativeBool) -> bool {
     #[cfg(target_arch = "aarch64")]
     {
@@ -180,13 +191,13 @@ unsafe extern "C" fn should_zoom(
         .ok()
         .and_then(|guards| guards.get(&(window as usize)).cloned());
     let Some(gate) = gate else {
-        return true.into();
+        return native_bool(true);
     };
     if gate.explicit_zoom_depth > 0 {
-        return true.into();
+        return native_bool(true);
     }
     let mouse = unsafe { current_mouse_event(window, gate.view as *mut c_void) };
-    (!gate.should_block_zoom(mouse)).into()
+    native_bool(!gate.should_block_zoom(mouse))
 }
 
 fn install_delegate_method() -> anyhow::Result<()> {

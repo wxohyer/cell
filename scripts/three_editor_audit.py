@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate once in a detached worktree, or strictly summarize the legacy audit logs."""
+"""Run archived generated audit binaries, or strictly summarize their historical logs."""
 import argparse
 import hashlib
 import json
@@ -9,10 +9,6 @@ from pathlib import Path
 import subprocess
 import time
 
-GENERATORS = [
-    ".github/transaction-profile.py", ".github/three-editor-audit.py",
-    ".github/three-editor-audit-followup.py", ".github/three-editor-audit-ready.py",
-]
 MANIFEST = ".three-editor-audit.json"
 
 
@@ -23,44 +19,6 @@ def digest(path):
 def git(root, *args):
     return subprocess.check_output(
         ["git", "-c", "core.fsmonitor=false", "-C", str(root), *args], text=True).strip()
-
-
-def prepare(root):
-    root = root.resolve()
-    if not (root / ".git").is_file() or git(root, "rev-parse", "--abbrev-ref", "HEAD") != "HEAD":
-        raise ValueError("generation requires a detached linked worktree")
-    identity = {"source_sha": git(root, "rev-parse", "HEAD"),
-                "generators": {name: digest(root / name) for name in GENERATORS},
-                "orchestrator_sha256": digest(Path(__file__)), "schema": 1}
-    manifest = root / MANIFEST
-    if manifest.exists():
-        existing = json.loads(manifest.read_text())
-        if existing.get("identity") != identity or existing.get("state") != "complete":
-            raise ValueError("changed or interrupted generation; use a fresh worktree")
-        for name, sha in existing["outputs"].items():
-            if not (root / name).is_file() or digest(root / name) != sha:
-                raise ValueError(f"generated file changed: {name}; use a fresh worktree")
-        print("verified generation unchanged; no files rewritten")
-        return
-    if git(root, "status", "--porcelain", "--untracked-files=all"):
-        raise ValueError("worktree must be clean before first generation")
-    manifest.write_text(json.dumps({"identity": identity, "state": "preparing"}, indent=2) + "\n")
-    previous = Path.cwd()
-    try:
-        os.chdir(root)
-        # Match the existing workflow's compatibility edit, without mutating generators.
-        script = Path(GENERATORS[1]).read_text().replace(", 'validate_identities'", "")
-        exec(compile(script, GENERATORS[1], "exec"), {"__name__": "__main__"})
-        for name in GENERATORS[2:]:
-            exec(compile(Path(name).read_text(), name, "exec"), {"__name__": "__main__"})
-    finally:
-        os.chdir(previous)
-    outputs = set(git(root, "diff", "--name-only").splitlines())
-    outputs.update([f"{p}/examples/transaction_audit.rs" for p in ["editor/blueprint", "editor/ui", "editor/scene"]])
-    outputs.add("storage/src/tx_probe.rs")
-    manifest.write_text(json.dumps({"identity": identity, "state": "complete",
-        "outputs": {name: digest(root / name) for name in sorted(outputs)}}, indent=2) + "\n")
-    print(f"generated once: {identity['source_sha']}")
 
 
 def distribution(values):
@@ -190,8 +148,6 @@ def run(worktree, binaries, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("prepare")
-    p.add_argument("worktree", type=Path)
     p = sub.add_parser("summarize")
     p.add_argument("logs", nargs=3, type=Path)
     p.add_argument("--output", required=True, type=Path)
@@ -200,9 +156,7 @@ def main():
     p.add_argument("--binaries", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
-    if args.command == "prepare":
-        prepare(args.worktree)
-    elif args.command == "run":
+    if args.command == "run":
         run(args.worktree, args.binaries, args.output)
     else:
         report = summarize(args.logs)

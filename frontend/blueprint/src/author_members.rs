@@ -507,23 +507,23 @@ impl BlueprintAuthorForm {
                 }
             }
             MemberCategory::Local => {
-                if let Some(graph) = self.context.graph {
-                    if let Some(g) = self.definition.graphs.iter().find(|g| g.id == graph) {
-                        for item in &g.locals {
-                            self.choices.push((
-                                item.name.clone(),
-                                Draft {
-                                    target: Some(blueprint_editor::local_authoring::local_ref(
-                                        doc, def, graph, item.id,
-                                    )),
-                                    name: item.name.clone(),
-                                    ty: item.data_type,
-                                    initial: scalar_text(&item.default).unwrap_or_default(),
-                                    original: Some(item.default.clone()),
-                                    ..Default::default()
-                                },
-                            ));
-                        }
+                if let Some(graph) = self.context.graph
+                    && let Some(g) = self.definition.graphs.iter().find(|g| g.id == graph)
+                {
+                    for item in &g.locals {
+                        self.choices.push((
+                            item.name.clone(),
+                            Draft {
+                                target: Some(blueprint_editor::local_authoring::local_ref(
+                                    doc, def, graph, item.id,
+                                )),
+                                name: item.name.clone(),
+                                ty: item.data_type,
+                                initial: scalar_text(&item.default).unwrap_or_default(),
+                                original: Some(item.default.clone()),
+                                ..Default::default()
+                            },
+                        ));
                     }
                 }
             }
@@ -887,16 +887,16 @@ impl BlueprintAuthorForm {
                 && self.template.id("member-cancel") == Some(action.source)
     }
     pub fn action(&mut self, action: &UiAction) -> Result<Option<MemberFormEvent>, String> {
-        if let Some(complex) = &mut self.complex {
-            if let Some(event) = complex.action(action)? {
-                self.dirty = true;
-                return Ok(Some(if complex.needs_rebuild() {
-                    MemberFormEvent::Rebuild
-                } else {
-                    let _ = event; // Slot confirmation only stages this declaration Draft.
-                    MemberFormEvent::Changed
-                }));
-            }
+        if let Some(complex) = &mut self.complex
+            && let Some(event) = complex.action(action)?
+        {
+            self.dirty = true;
+            return Ok(Some(if complex.needs_rebuild() {
+                MemberFormEvent::Rebuild
+            } else {
+                let _ = event; // Slot confirmation only stages this declaration Draft.
+                MemberFormEvent::Changed
+            }));
         }
         let choice = match &action.value {
             UiActionValue::Selection {
@@ -912,15 +912,14 @@ impl BlueprintAuthorForm {
         ] {
             if self.template.id(key) == Some(action.source)
                 && action.kind == UiActionKind::ValueChanged
+                && let UiActionValue::Text(text) = &action.value
             {
-                if let UiActionValue::Text(text) = &action.value {
-                    if text.len() > 1024 {
-                        return Err("输入超过 1024 字符预算".into());
-                    }
-                    *value = text.clone();
-                    self.dirty = true;
-                    return Ok(Some(MemberFormEvent::Changed));
+                if text.len() > 1024 {
+                    return Err("输入超过 1024 字符预算".into());
                 }
+                *value = text.clone();
+                self.dirty = true;
+                return Ok(Some(MemberFormEvent::Changed));
             }
         }
         if let Some(index) = choice {
@@ -995,22 +994,21 @@ impl BlueprintAuthorForm {
             };
             if row.id("row-name") == Some(action.source)
                 && action.kind == UiActionKind::ValueChanged
+                && let UiActionValue::Text(text) = &action.value
             {
-                if let UiActionValue::Text(text) = &action.value {
-                    if text.len() > 1024 {
-                        return Err("成员名称超出预算".into());
-                    }
-                    values[*index].name = text.clone();
-                    self.dirty = true;
-                    return Ok(Some(MemberFormEvent::Changed));
+                if text.len() > 1024 {
+                    return Err("成员名称超出预算".into());
                 }
+                values[*index].name = text.clone();
+                self.dirty = true;
+                return Ok(Some(MemberFormEvent::Changed));
             }
-            if row.id("row-type") == Some(action.source) {
-                if let Some(i) = choice {
-                    values[*index].ty = self.types.get(i).ok_or("类型已失效")?.1;
-                    self.dirty = true;
-                    return Ok(Some(MemberFormEvent::Changed));
-                }
+            if row.id("row-type") == Some(action.source)
+                && let Some(i) = choice
+            {
+                values[*index].ty = self.types.get(i).ok_or("类型已失效")?.1;
+                self.dirty = true;
+                return Ok(Some(MemberFormEvent::Changed));
             }
             if row.id("row-remove") == Some(action.source) && action.kind == UiActionKind::Activated
             {
@@ -1893,30 +1891,24 @@ pub enum LibraryFormIntent {
     Use,
     Extract,
 }
+
+/// Read-only state shared by the library selection and extraction controls.
+#[derive(Clone, Copy)]
+pub struct LibraryFormState<'a> {
+    pub choices: &'a [String],
+    pub selected: Option<usize>,
+    pub asset_name: &'a str,
+    pub status: &'a str,
+    pub ready: bool,
+    pub can_extract: bool,
+}
+
 impl BlueprintAuthorForm {
     pub fn library_intent(&self, action: &UiAction) -> Option<LibraryFormIntent> {
         library_intent_for(&self.template, action)
     }
-    pub fn sync_library(
-        &self,
-        ui: &mut DeclarativeUi,
-        choices: &[String],
-        selected: Option<usize>,
-        asset_name: &str,
-        status: &str,
-        ready: bool,
-        can_extract: bool,
-    ) {
-        sync_library_for(
-            &self.template,
-            ui,
-            choices,
-            selected,
-            asset_name,
-            status,
-            ready,
-            can_extract,
-        )
+    pub fn sync_library(&self, ui: &mut DeclarativeUi, state: LibraryFormState<'_>) {
+        sync_library_for(&self.template, ui, state)
     }
 }
 thread_local! {static SOURCE_FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","behavior-source",1,include_str!("../ui/behavior-source.eui.xml"),"").expect("source form");}
@@ -1950,33 +1942,32 @@ impl LibrarySourceView {
         sync_library_for(
             &self.template,
             ui,
-            choices,
-            selected,
-            asset_name,
-            status,
-            ready,
-            false,
+            LibraryFormState {
+                choices,
+                selected,
+                asset_name,
+                status,
+                ready,
+                can_extract: false,
+            },
         )
     }
 }
 fn library_intent_for(template: &TemplateInstance, action: &UiAction) -> Option<LibraryFormIntent> {
     if template.id("library-choice") == Some(action.source)
         && action.kind == UiActionKind::SelectionChanged
-    {
-        if let UiActionValue::Selection {
+        && let UiActionValue::Selection {
             key: Some(UiSelectionKey::Text(key)),
             ..
         } = &action.value
-        {
-            return key.parse().ok().map(LibraryFormIntent::Select);
-        }
+    {
+        return key.parse().ok().map(LibraryFormIntent::Select);
     }
     if template.id("library-name") == Some(action.source)
         && action.kind == UiActionKind::ValueChanged
+        && let UiActionValue::Text(text) = &action.value
     {
-        if let UiActionValue::Text(text) = &action.value {
-            return Some(LibraryFormIntent::Name(text.clone()));
-        }
+        return Some(LibraryFormIntent::Name(text.clone()));
     }
     if action.kind != UiActionKind::Activated {
         return None;
@@ -1996,13 +1987,16 @@ fn library_intent_for(template: &TemplateInstance, action: &UiAction) -> Option<
 fn sync_library_for(
     template: &TemplateInstance,
     ui: &mut DeclarativeUi,
-    choices: &[String],
-    selected: Option<usize>,
-    asset_name: &str,
-    status: &str,
-    ready: bool,
-    can_extract: bool,
+    state: LibraryFormState<'_>,
 ) {
+    let LibraryFormState {
+        choices,
+        selected,
+        asset_name,
+        status,
+        ready,
+        can_extract,
+    } = state;
     let scene = ui.runtime_mut().scene_mut();
     scene.with_widget_mut_preserving_structure(template.id("library-choice").unwrap(), |w| {
         let select = w.as_any_mut().downcast_mut::<Select>().unwrap();

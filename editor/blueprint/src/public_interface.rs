@@ -137,16 +137,14 @@ fn validate_interface_imports_parts_checked<R, L>(
             actual.declaration_source = Some(origin);
         }
         let mut expected = import.signature.clone();
-        if template {
-            if let Some(declaration) = expected.declaration_source {
-                if actual.declaration_source != Some(declaration) {
-                    return Err(invalid(
-                        "template requires the same exact declaration source",
-                    ));
-                }
-                actual.qualified.owner_asset = declaration.asset;
-                expected.qualified.owner_asset = declaration.asset;
+        if template && let Some(declaration) = expected.declaration_source {
+            if actual.declaration_source != Some(declaration) {
+                return Err(invalid(
+                    "template requires the same exact declaration source",
+                ));
             }
+            actual.qualified.owner_asset = declaration.asset;
+            expected.qualified.owner_asset = declaration.asset;
         }
         if actual != expected {
             return Err(invalid("NeedsRebind: public interface signature changed"));
@@ -596,7 +594,7 @@ pub fn enrich_attachment_public_interface_query<R, L>(
             export: export.id,
         };
         if let Ok(mut signature) = public_interface_signature(definition, qualified) {
-            signature.declaration_source = Some(declaration_source.clone());
+            signature.declaration_source = Some(declaration_source);
             node.properties.insert(
                 name("behavior.public_state"),
                 SemanticProperty {
@@ -1189,10 +1187,10 @@ fn remap_imported_definition_symbols(
         }
     };
     let map_type = |ty: &mut PinType| -> Result<(), ProjectCommandError> {
-        if let Some(n) = namespace(*ty)? {
-            if let PinType::ImportedType { type_id, .. } = ty {
-                *type_id = blueprint_definition::copied_behavior_identity(n, "type", *type_id);
-            }
+        if let Some(n) = namespace(*ty)?
+            && let PinType::ImportedType { type_id, .. } = ty
+        {
+            *type_id = blueprint_definition::copied_behavior_identity(n, "type", *type_id);
         }
         Ok(())
     };
@@ -1206,24 +1204,24 @@ fn remap_imported_definition_symbols(
             remap_imported_literal(&mut local.default, &original, identities)?;
         }
         for node in &mut graph.data.nodes {
-            if let NodeProperty::Collection(p) = &mut node.property {
-                if let Some(ty) = p.ty {
-                    if let Some(n) = namespace(ty)? {
-                        if let Some(id) = p.field {
-                            p.field = Some(blueprint_definition::copied_behavior_identity(
-                                n, "field", id,
-                            ));
-                        }
-                        if let Some(id) = p.variant {
-                            p.variant = Some(blueprint_definition::copied_behavior_identity(
-                                n, "variant", id,
-                            ));
-                        }
+            if let NodeProperty::Collection(p) = &mut node.property
+                && let Some(ty) = p.ty
+            {
+                if let Some(n) = namespace(ty)? {
+                    if let Some(id) = p.field {
+                        p.field = Some(blueprint_definition::copied_behavior_identity(
+                            n, "field", id,
+                        ));
                     }
-                    let mut next = ty;
-                    map_type(&mut next)?;
-                    p.ty = Some(next);
+                    if let Some(id) = p.variant {
+                        p.variant = Some(blueprint_definition::copied_behavior_identity(
+                            n, "variant", id,
+                        ));
+                    }
                 }
+                let mut next = ty;
+                map_type(&mut next)?;
+                p.ty = Some(next);
             }
             for pin in &mut node.dynamic_pins {
                 if !matches!(node.property, NodeProperty::PublicInterface(_)) {

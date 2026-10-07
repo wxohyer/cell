@@ -95,18 +95,16 @@ impl PrefabDocument {
         controller.request_model_preview(asset);
         if let Some(ModelPreviewData::Prefab(snapshot)) =
             controller.model_preview_data(asset).as_deref()
-        {
-            if self
+            && self
                 .data
                 .as_ref()
                 .is_none_or(|old| !Arc::ptr_eq(old, snapshot))
-            {
-                self.preview.accept_snapshot(snapshot);
-                self.preview.fit_requested = true;
-                self.data = Some(snapshot.clone());
-                self.error = None;
-                let _ = self.preview.ensure_first_animation(snapshot);
-            }
+        {
+            self.preview.accept_snapshot(snapshot);
+            self.preview.fit_requested = true;
+            self.data = Some(snapshot.clone());
+            self.error = None;
+            let _ = self.preview.ensure_first_animation(snapshot);
         }
         let message = controller
             .model_preview_error(asset)

@@ -679,12 +679,11 @@ impl Drop for Reservation {
         if self.active {
             let mut state = lock(&self.binding.allocation.inner.state);
             state.reservations -= 1;
-            if let Some(record) = state.physical.get_mut(&self.key()) {
-                if let Phase::Reserved { owner } = &mut record.phase {
-                    if *owner == Some(self.ticket) {
-                        *owner = None;
-                    }
-                }
+            if let Some(record) = state.physical.get_mut(&self.key())
+                && let Phase::Reserved { owner } = &mut record.phase
+                && *owner == Some(self.ticket)
+            {
+                *owner = None;
             }
         }
         // The binding field is released after this destructor's mutex guard is gone.

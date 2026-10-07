@@ -198,6 +198,10 @@ impl ThumbnailMemoryPolicy {
     pub fn len(&self) -> usize {
         self.cache.len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.cache.is_empty()
+    }
 }
 
 pub fn validate_raster(raster: ImageRaster) -> Result<ImageRaster, String> {

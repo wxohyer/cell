@@ -69,7 +69,7 @@ struct PreviewGpu {
 enum Subject {
     Mesh {
         snapshot: Arc<AssetResourceSnapshot>,
-        model: Versioned<ModelAsset>,
+        model: Box<Versioned<ModelAsset>>,
         rest: ModelProjection,
     },
     Gaussian(Arc<GaussianPreviewResource>),
@@ -390,9 +390,11 @@ impl ModelPreview {
                 .encode_with_linear_overlay(
                     &mut gpu.view,
                     frame.encoder,
-                    &target,
-                    camera,
-                    [0.028, 0.033, 0.043, 1.],
+                    render::three_d::StaticSceneFrame {
+                        target: &target,
+                        camera,
+                        clear: [0.028, 0.033, 0.043, 1.],
+                    },
                     None,
                     |pass| gaussian.encode_in_linear_pass(pass),
                 )
@@ -479,7 +481,7 @@ impl PreparedSource {
                 (
                     Subject::Mesh {
                         snapshot: snapshot.clone(),
-                        model,
+                        model: Box::new(model),
                         rest,
                     },
                     bounds,

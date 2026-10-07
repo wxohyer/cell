@@ -108,7 +108,7 @@ fn triangle() -> (Value, Vec<u8>) {
 
 fn glb(document: &Value, bin: &[u8]) -> Vec<u8> {
     let mut json = serde_json::to_vec(document).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let padded_bin = (bin.len() + 3) & !3;
@@ -724,7 +724,7 @@ fn invalid_oversized_and_external_inputs_never_publish_assets_folders_or_history
             assert_eq!(probe.begin_calls.get(), 0);
             probe.assert_unpublished();
         }
-        assert_eq!(MAX_SELF_CONTAINED_GLB_BYTES as u64, 64 * 1024 * 1024);
+        assert_eq!(MAX_SELF_CONTAINED_GLB_BYTES, 64 * 1024 * 1024);
         let mut oversized = vec![0; MAX_SELF_CONTAINED_GLB_BYTES as usize + 1];
         oversized[..4].copy_from_slice(b"glTF");
         let probe = Probe::new(&f.session, Fault::None);

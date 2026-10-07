@@ -39,6 +39,47 @@ struct TestCase { base_metal:vec4<f32>, rough_view:vec4<f32> }
 "#;
 
 #[test]
+fn cpu_hemisphere_energy_table_averages_are_constant_across_directions() {
+    let (rows, remainder) = coefficients::ENERGY_TABLE.as_chunks::<129>();
+    assert!(remainder.is_empty());
+    assert_eq!(rows.len(), 129);
+    for (roughness, row) in rows.iter().enumerate() {
+        for (cosine, entry) in row.iter().enumerate() {
+            assert_eq!(
+                entry[2..],
+                row[0][2..],
+                "hemisphere average varies at roughness {roughness}, cosine {cosine}"
+            );
+        }
+    }
+}
+
+fn furnace_source() -> String {
+    format!("{}\n{HARNESS}", render::pathtrace::shader_sources()[0].1).replace(
+        "@group(0) @binding(0) var<uniform> p:Parameters;",
+        "var<private> p:Parameters;",
+    )
+}
+
+#[test]
+fn cpu_production_shaders_and_furnace_validate_without_adapter() {
+    let furnace = furnace_source();
+    for (label, source) in render::pathtrace::shader_sources()
+        .into_iter()
+        .chain([("BSDF furnace", furnace.as_str())])
+    {
+        let module = wgpu::naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|error| panic!("{label}: {}", error.emit_to_string(source)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    }
+}
+
+#[test]
 fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
     let (device, queue, adapter_info) = pollster::block_on(async {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -83,10 +124,7 @@ fn white_furnace_reciprocity_and_pmf_invariance_on_production_wgsl() {
         cases.push([[1., 1., 1., 0.], [0., 0.3, ad, ag]]);
         cases.push([[1., 1., 1., 0.], [1., 0.3, ad, ag]]);
     }
-    let source = format!("{}\n{HARNESS}", render::pathtrace::shader_sources()[0].1).replace(
-        "@group(0) @binding(0) var<uniform> p:Parameters;",
-        "var<private> p:Parameters;",
-    );
+    let source = furnace_source();
     // Test-only private p defaults to zero, so table starts at texel zero. Other
     // production entry points and their unused bindings are not in this pipeline.
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {

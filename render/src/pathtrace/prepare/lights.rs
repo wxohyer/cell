@@ -48,11 +48,12 @@ fn sample(
         map.rotation[0] * scaled[0] - map.rotation[1] * scaled[1] + map.transform[0],
         map.rotation[1] * scaled[0] + map.rotation[0] * scaled[1] + map.transform[1],
     ];
-    for k in 0..2 {
-        uv[k] = match map.sampler[k] {
-            1 => uv[k].clamp(0., 1.),
-            2 => uv[k] - 2. * (uv[k] * 0.5).floor(),
-            _ => uv[k] - uv[k].floor(),
+    for (k, coordinate) in uv.iter_mut().enumerate() {
+        let value = *coordinate;
+        *coordinate = match map.sampler[k] {
+            1 => value.clamp(0., 1.),
+            2 => value - 2. * (value * 0.5).floor(),
+            _ => value - value.floor(),
         };
     }
     let coord = [uv[0] * width as f32 - 0.5, uv[1] * height as f32 - 0.5];

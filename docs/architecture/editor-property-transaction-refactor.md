@@ -4,6 +4,8 @@
 
 > 当前实施状态以[纠正记录](../development/property-refactor-correction.md)为准。
 > 下列 R1a–R7g 叙述为早期过程记录，未通过完整验收；其中关系证书和 Journal 会话接入已撤下。
+> 2026-10-06 清理进一步删除未接入的 `cell_project::delta_journal` 协议模型与独立写入助手；
+> 下文 R7 系列 API 均为历史记录。当前持久发布与作者恢复帧见 [cell_project 架构](../../project/docs/architecture.md)。
 
 日期：2026-09-19。状态：**R0 外部变更基线修复已实施；R1 尚未开始，未取得优化后性能数据**。
 

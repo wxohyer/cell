@@ -152,9 +152,7 @@ impl StaticSceneRenderer {
                 let pipeline = match family {
                     2..=4 | 12 => super::view::pipeline_for(
                         &self.device,
-                        &self.view_layout,
-                        &self.material_layout,
-                        &self.skin_layout,
+                        [&self.view_layout, &self.material_layout, &self.skin_layout],
                         match family {
                             3 => Some(SceneHighlight::Selected),
                             4 => Some(SceneHighlight::Hovered),

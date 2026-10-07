@@ -164,10 +164,6 @@ fn titlebar_blueprint_trial_uses_application_runtime_and_retires_old_run_control
     );
     wait_graph_trial(&mut app);
     assert!(app.application_run_ui.running());
-    assert!(
-        !app.blueprint_run.is_running(),
-        "one ApplicationRun owns graph trials"
-    );
     let stop = action_id(&mut app, PrimaryAction::ApplicationStop);
     assert!(enabled(&app, stop));
     assert!(activate(&mut app, stop));

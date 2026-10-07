@@ -21,7 +21,9 @@ if let Some(prepared) = candidate {
 }
 accepted.pin_frame(frame.pins)?;
 scene.encode_with_linear_overlay(
-    view, frame.encoder, target, accepted_camera, clear, Some(environment),
+    view, frame.encoder,
+    StaticSceneFrame { target, camera: accepted_camera, clear },
+    Some(environment),
     |pass| effects.encode(&accepted, pass),
 )?;
 // Host在全部producer结束后才执行一次共享上传pump。

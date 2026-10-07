@@ -488,7 +488,7 @@ fn geometry_vertex(
             let u = (index / 2) as f64 / *segments as f64;
             let theta = u * std::f64::consts::TAU;
             let v = (index % 2) as f32;
-            let y = if index % 2 == 0 {
+            let y = if index.is_multiple_of(2) {
                 center + height / 2.
             } else {
                 center - height / 2.

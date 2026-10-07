@@ -500,10 +500,10 @@ impl Menu {
                 if event.clicked.is_none() {
                     event.clicked = released_key;
                 }
-                if let Some((key, open)) = &event.open_changed {
-                    if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
-                        submenu.open = *open;
-                    }
+                if let Some((key, open)) = &event.open_changed
+                    && let Some(submenu) = find_submenu_mut(&mut self.entries, key)
+                {
+                    submenu.open = *open;
                 }
                 if let Some(clicked) = event.clicked.clone() {
                     if self.selectable && self.selected_key.as_deref() != Some(clicked.as_str()) {
@@ -877,10 +877,10 @@ impl Menu {
             }
         } else if let Some(popup) = self.horizontal_popup.as_mut() {
             event = popup.navigate_key(key);
-            if let Some((key, open)) = &event.open_changed {
-                if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
-                    submenu.open = *open;
-                }
+            if let Some((key, open)) = &event.open_changed
+                && let Some(submenu) = find_submenu_mut(&mut self.entries, key)
+            {
+                submenu.open = *open;
             }
             if let Some(clicked) = event.clicked.clone() {
                 if self.selectable && self.selected_key.as_deref() != Some(&clicked) {
@@ -977,13 +977,12 @@ impl Widget for Menu {
     }
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
         let mut rows = self.semantic_rows(self.id);
-        if let (Some(key), Some(popup)) = (&self.horizontal_popup_owner, &self.horizontal_popup) {
-            if let Some(header) = rows
+        if let (Some(key), Some(popup)) = (&self.horizontal_popup_owner, &self.horizontal_popup)
+            && let Some(header) = rows
                 .iter_mut()
                 .find(|node| node.id == crate::virtual_semantics_id(self.id, key))
-            {
-                header.children.extend(popup.semantic_rows(self.id));
-            }
+        {
+            header.children.extend(popup.semantic_rows(self.id));
         }
         rows
     }
@@ -1071,10 +1070,10 @@ impl Widget for Menu {
                 self.horizontal_popup
                     .as_mut()?
                     .activate_key(&key, &mut event);
-                if let Some((key, open)) = &event.open_changed {
-                    if let Some(submenu) = find_submenu_mut(&mut self.entries, key) {
-                        submenu.open = *open;
-                    }
+                if let Some((key, open)) = &event.open_changed
+                    && let Some(submenu) = find_submenu_mut(&mut self.entries, key)
+                {
+                    submenu.open = *open;
                 }
                 if let Some(clicked) = event.clicked.clone() {
                     if self.selectable && self.selected_key.as_deref() != Some(&clicked) {

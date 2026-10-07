@@ -1,7 +1,7 @@
 #![cfg(target_arch = "wasm32")]
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
-    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef,
+    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectHistoryState,
     ProjectSessionErrorCode, ProjectSessionQueryPort, WebProjectSessionRegistry,
 };
 use wasm_bindgen_test::*;
@@ -36,6 +36,15 @@ async fn web_bound_asset_group_authorization_is_synchronous_revisioned_and_reado
     let assets = catalog.assets.keys().copied().collect::<Vec<_>>();
     let revision = session.revision().unwrap();
     let history = session.history_state().unwrap();
+    assert_eq!(
+        history,
+        ProjectHistoryState {
+            can_undo: true,
+            can_redo: false,
+            undo_len: 2,
+            redo_len: 0,
+        }
+    );
     ProjectSessionQueryPort::authorize_asset_views(session.as_ref(), project, &assets, revision)
         .unwrap();
     assert_eq!(
@@ -69,13 +78,21 @@ async fn web_bound_asset_group_authorization_is_synchronous_revisioned_and_reado
         .await
         .unwrap();
     assert_eq!(readonly.access_mode().unwrap(), ProjectAccessMode::ReadOnly);
+    let readonly_revision = readonly.revision().unwrap();
+    let readonly_history = readonly.history_state().unwrap();
+    // Reopening restores published state and revision, but starts a new session's
+    // Undo/Redo history. Authorization must preserve this session's own baseline.
+    assert_eq!(readonly_revision, revision);
+    assert_eq!(readonly_history, ProjectHistoryState::default());
     ProjectSessionQueryPort::authorize_asset_views(
         readonly.as_ref(),
         project,
         &assets,
-        readonly.revision().unwrap(),
+        readonly_revision,
     )
     .unwrap();
+    assert_eq!(readonly.access_mode().unwrap(), ProjectAccessMode::ReadOnly);
     assert_eq!(readonly.current_catalog().unwrap(), catalog);
-    assert_eq!(readonly.history_state().unwrap(), history);
+    assert_eq!(readonly.history_state().unwrap(), readonly_history);
+    assert_eq!(readonly.revision().unwrap(), readonly_revision);
 }

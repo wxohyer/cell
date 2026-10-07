@@ -468,6 +468,9 @@ impl BuildOutput {
     }
 }
 
+type WidgetTransform<'a> =
+    dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError> + 'a;
+
 impl UiDocument {
     /// 按 XML 节点递归构建 Widget 树，并收集 id、绑定和命令元数据。
     pub fn build(
@@ -508,9 +511,7 @@ impl UiDocument {
         styles: &'a StyleSheet,
         factories: &'a WidgetFactoryRegistry,
         theme: &'a Theme,
-        transform: Option<
-            &'a mut dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError>,
-        >,
+        transform: Option<&'a mut WidgetTransform<'a>>,
     ) -> Result<BuildOutput, DeclarativeError> {
         let mut builder = Builder {
             transform,
@@ -556,8 +557,7 @@ impl UiDocument {
 }
 
 struct Builder<'a> {
-    transform:
-        Option<&'a mut dyn FnMut(&UiElement, WidgetRef) -> Result<WidgetRef, DeclarativeError>>,
+    transform: Option<&'a mut WidgetTransform<'a>>,
     styles: &'a StyleSheet,
     factories: &'a WidgetFactoryRegistry,
     theme: &'a Theme,

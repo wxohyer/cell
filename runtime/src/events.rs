@@ -19,15 +19,18 @@ pub(crate) struct EventQueue {
     pub last_sequence: u64,
     pub bytes: usize,
 }
+pub(crate) struct EventQueueLimits {
+    pub count: usize,
+    pub event_bytes: usize,
+    pub live_bytes: usize,
+}
 impl EventQueue {
     pub fn enqueue(
         &mut self,
         target: InstanceHandle,
         event: EventId,
         values: NamedValues,
-        count_limit: usize,
-        event_limit: usize,
-        live_limit: usize,
+        limits: EventQueueLimits,
         entry_filter: Option<Vec<(usize, EntryKey)>>,
     ) -> RuntimeResult<u64> {
         let bytes = values_bytes(&values)?
@@ -39,9 +42,12 @@ impl EventQueue {
             .ok_or_else(|| {
                 RuntimeError::new(RuntimeErrorKind::Budget, "event route size overflow")
             })?;
-        if self.events.len() >= count_limit
-            || bytes > event_limit
-            || self.bytes.checked_add(bytes).is_none_or(|v| v > live_limit)
+        if self.events.len() >= limits.count
+            || bytes > limits.event_bytes
+            || self
+                .bytes
+                .checked_add(bytes)
+                .is_none_or(|v| v > limits.live_bytes)
         {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,

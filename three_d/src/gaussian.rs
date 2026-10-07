@@ -197,23 +197,21 @@ fn covariance_axes(mut value: [[f64; 3]; 3]) -> Option<([f32; 3], [f32; 4])> {
         }
         let angle = 0.5 * (2. * value[p][q]).atan2(value[q][q] - value[p][p]);
         let (s, c) = angle.sin_cos();
-        for row in 0..3 {
-            let rp = value[row][p];
-            let rq = value[row][q];
-            value[row][p] = c * rp - s * rq;
-            value[row][q] = s * rp + c * rq;
+        for row in &mut value {
+            let rp = row[p];
+            let rq = row[q];
+            row[p] = c * rp - s * rq;
+            row[q] = s * rp + c * rq;
         }
-        for column in 0..3 {
-            let rp = value[p][column];
-            let rq = value[q][column];
+        for (column, (rp, rq)) in value[p].into_iter().zip(value[q]).enumerate() {
             value[p][column] = c * rp - s * rq;
             value[q][column] = s * rp + c * rq;
         }
-        for row in 0..3 {
-            let rp = axes[row][p];
-            let rq = axes[row][q];
-            axes[row][p] = c * rp - s * rq;
-            axes[row][q] = s * rp + c * rq;
+        for row in &mut axes {
+            let rp = row[p];
+            let rq = row[q];
+            row[p] = c * rp - s * rq;
+            row[q] = s * rp + c * rq;
         }
     }
     let mut order = [0, 1, 2];

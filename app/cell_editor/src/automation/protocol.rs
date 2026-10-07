@@ -261,11 +261,10 @@ impl From<std::io::Error> for BridgeError {
 impl From<cell_project::ProjectSessionPortError> for BridgeError {
     fn from(e: cell_project::ProjectSessionPortError) -> Self {
         Self::new(
-            &serde_json::to_value(e.code())
+            serde_json::to_value(e.code())
                 .unwrap()
                 .as_str()
-                .unwrap_or("internal")
-                .to_owned(),
+                .unwrap_or("internal"),
             e.provider_message(),
         )
     }

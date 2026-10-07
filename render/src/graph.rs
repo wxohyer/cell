@@ -583,10 +583,10 @@ impl GraphBuilder {
         if let Some(before) = previous_producer {
             dependencies.insert(before);
         }
-        if mode == WriteMode::Preserve {
-            if let Some(before) = previous_producer {
-                self.passes[p].data_dependencies.insert(before);
-            }
+        if mode == WriteMode::Preserve
+            && let Some(before) = previous_producer
+        {
+            self.passes[p].data_dependencies.insert(before);
         }
         self.passes[p].dependencies.extend(dependencies);
         self.passes[p].resources.insert(h.resource);

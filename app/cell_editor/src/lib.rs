@@ -6,7 +6,6 @@ use blueprint_editor_frontend::blueprint_messages;
 #[cfg(test)]
 use blueprint_editor_frontend::blueprint_paint;
 use blueprint_editor_frontend::blueprint_palette;
-use blueprint_editor_frontend::blueprint_runtime;
 use blueprint_editor_frontend::blueprint_surface;
 pub mod application_run;
 mod application_run_control;
@@ -35,6 +34,8 @@ mod runtime_scene_host;
 mod runtime_scene_surface;
 pub mod runtime_ui_host;
 mod spatial_author_document;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_session;
 mod titlebar_toolbar;
 mod ui_editor_document;
 mod ui_test_layer;

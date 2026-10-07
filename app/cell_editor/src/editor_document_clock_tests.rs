@@ -77,7 +77,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                 title: "Clock fixture".into(),
                 blueprint_metadata_context: None,
                 spatial: None,
-                surface: Surface::Scene(SceneDocumentView {
+                surface: Surface::Scene(Box::new(SceneDocumentView {
                     image: ExternalImageId::new(),
                     ids: SceneCanvasIds {
                         viewport: id,
@@ -103,7 +103,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                     toolbar: id,
                     preview,
                     snapshot: Some(snapshot.clone()),
-                }),
+                })),
             },
         );
         documents.active = Some("clock".into());
@@ -111,8 +111,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
             documents.tick_scene_animation(delta).unwrap();
         }
         let time = |documents: &EditorDocuments| {
-            let Surface::Scene(SceneDocumentView { preview, .. }) =
-                &documents.records["clock"].surface
+            let Some(SceneDocumentView { preview, .. }) =
+                documents.records["clock"].surface.scene()
             else {
                 panic!()
             };

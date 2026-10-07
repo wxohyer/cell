@@ -5,9 +5,9 @@ mod current_project_fixture;
 
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
-    DesktopProjectOpenError, DesktopProjectSession, DesktopProjectSessionRegistry,
-    ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectEntryState,
-    ProjectExternalChangeState,
+    DesktopProjectCommandError, DesktopProjectOpenError, DesktopProjectSession,
+    DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand, ProjectCommandStatus,
+    ProjectEntryRef, ProjectEntryState, ProjectExternalChangeState, ProjectSessionQueryPort,
 };
 use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
@@ -52,11 +52,12 @@ fn opens_metadata_only_and_projects_a_read_only_tree() {
     .unwrap();
 
     assert_eq!(session.manifest().name, "Demo");
-    assert_eq!(
-        session.snapshot().entries,
-        session.explorer_snapshot().entries
-    );
-    assert!(session.explorer_snapshot().entries.iter().any(|entry| {
+    let explorer = session.current_explorer_snapshot();
+    let browser = session.current_browser_snapshot(None).unwrap();
+    assert_eq!(explorer.project_id, session.manifest().project_id);
+    assert_eq!(explorer.generation, session.revision().value());
+    assert_eq!(browser.generation, explorer.generation);
+    assert!(explorer.entries.iter().any(|entry| {
         matches!(entry.key, ProjectEntryRef::Asset { .. })
             && entry.state == ProjectEntryState::ReadOnly
     }));
@@ -242,7 +243,73 @@ fn writable_session_routes_explorer_commands_through_one_history_and_reopens() {
             .any(|entry| matches!(entry.key, ProjectEntryRef::Asset { id } if id == asset))
     );
     assert_eq!(reopened.revision(), published_revision);
+    assert_eq!(
+        reopened.current_explorer_snapshot().generation,
+        published_revision.value()
+    );
+    assert_eq!(
+        reopened.current_browser_snapshot(None).unwrap().generation,
+        published_revision.value()
+    );
     assert!(!reopened.history_state().can_undo);
+    let published_catalog = reopened.current_catalog();
+    drop(reopened);
+
+    let head_path = root.join(cell_project::publication::PROJECT_HEAD_PATH);
+    let head_before = std::fs::read(&head_path).unwrap();
+    let read_only = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    assert!(published_revision.value() > 0);
+    assert_eq!(read_only.revision(), published_revision);
+    let explorer = ProjectSessionQueryPort::current_explorer_snapshot(&read_only).unwrap();
+    assert_eq!(explorer.generation, published_revision.value());
+    assert_eq!(explorer, read_only.current_explorer_snapshot());
+    assert_eq!(
+        ProjectSessionQueryPort::current_catalog(&read_only).unwrap(),
+        published_catalog
+    );
+    let browser = ProjectSessionQueryPort::current_browser_snapshot(
+        &read_only,
+        Some(&ProjectEntryRef::Folder {
+            path: AssetPath::new("Scratch").unwrap(),
+        }),
+    )
+    .unwrap();
+    assert_eq!(browser.generation, published_revision.value());
+    assert!(
+        !browser
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.key, ProjectEntryRef::Asset { id } if id == asset))
+    );
+    assert!(
+        explorer
+            .entries
+            .iter()
+            .all(|entry| entry.state == ProjectEntryState::ReadOnly)
+    );
+    assert!(
+        !ProjectSessionQueryPort::history_state(&read_only)
+            .unwrap()
+            .can_undo
+    );
+    assert!(matches!(
+        read_only.execute_command(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project {
+                    id: read_only.manifest().project_id
+                },
+                name: "Forbidden".into(),
+            },
+            "Read-only create",
+        ),
+        Err(DesktopProjectCommandError::ReadOnly)
+    ));
+    assert!(!root.join(".cell/session.lock").exists());
+    assert_eq!(std::fs::read(&head_path).unwrap(), head_before);
 }
 
 #[test]

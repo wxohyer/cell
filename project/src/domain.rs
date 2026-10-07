@@ -196,8 +196,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
         Ok(crate::ProjectDomainRelationCheck::Complete)
     }
 
-    /// Per-image requirement, for domains that continue to support older author formats.
-
+    /// Stable semantic namespace for this domain adapter.
     fn domain(&self) -> SemanticName;
     fn supports(&self, kind: &AssetKind) -> bool;
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError>;

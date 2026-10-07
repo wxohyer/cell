@@ -137,28 +137,27 @@ impl EffectDocument {
             return;
         }
         controller.request_model_preview(asset);
-        if let Some(data) = controller.model_preview_data(asset) {
-            if let ModelPreviewData::Effect(snapshot) = data.as_ref() {
-                let preserve_camera =
-                    self.version == Some(snapshot.root) && !self.preview.is_ready();
-                let previous_fit = self.preview.fit_requested;
-                match self.preview.set_source(snapshot.clone()) {
-                    Ok((duration, periodic)) => {
-                        if preserve_camera {
-                            self.preview.fit_requested = previous_fit;
-                        }
-                        if self.version != Some(snapshot.root) {
-                            self.clock = PlaybackGroup::new(duration).ok();
-                            if let Some(c) = &mut self.clock {
-                                c.looping = periodic;
-                            }
-                            self.version = Some(snapshot.root);
-                            self.error = None;
-                        }
-                        self.sample();
+        if let Some(data) = controller.model_preview_data(asset)
+            && let ModelPreviewData::Effect(snapshot) = data.as_ref()
+        {
+            let preserve_camera = self.version == Some(snapshot.root) && !self.preview.is_ready();
+            let previous_fit = self.preview.fit_requested;
+            match self.preview.set_source(snapshot.clone()) {
+                Ok((duration, periodic)) => {
+                    if preserve_camera {
+                        self.preview.fit_requested = previous_fit;
                     }
-                    Err(error) => self.error = Some(error),
+                    if self.version != Some(snapshot.root) {
+                        self.clock = PlaybackGroup::new(duration).ok();
+                        if let Some(c) = &mut self.clock {
+                            c.looping = periodic;
+                        }
+                        self.version = Some(snapshot.root);
+                        self.error = None;
+                    }
+                    self.sample();
                 }
+                Err(error) => self.error = Some(error),
             }
         }
         if let Some(error) = controller.model_preview_error(asset) {
@@ -192,11 +191,11 @@ impl EffectDocument {
         if !self.is_playing() {
             return;
         }
-        if let Some(c) = &mut self.clock {
-            if let Err(e) = c.advance(f64::from(dt.max(0.))) {
-                c.playing = false;
-                self.error = Some(e.to_string());
-            }
+        if let Some(c) = &mut self.clock
+            && let Err(e) = c.advance(f64::from(dt.max(0.)))
+        {
+            c.playing = false;
+            self.error = Some(e.to_string());
         }
         self.sample();
         self.update_widgets(ui);

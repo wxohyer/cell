@@ -1,7 +1,6 @@
 //! Disposable material studio on the window's shared GPU. No project or storage writes.
 pub mod geometry;
-#[path = "asset_thumbnail/sphere.rs"]
-mod sphere;
+use crate::asset_thumbnail::sphere;
 #[cfg(test)]
 mod tests;
 
@@ -208,7 +207,7 @@ impl MaterialPreview {
             let studio =
                 StudioSource::new(material, model.map(Arc::as_ref), self.shape, self.ground)?;
             gpu.renderer
-                .begin_streamed_models(&[studio.projection.clone()], &studio)
+                .begin_streamed_models(std::slice::from_ref(&studio.projection), &studio)
                 .map_err(|e| e.to_string())?;
             if !gpu
                 .renderer
@@ -464,17 +463,15 @@ impl SceneRenderSource for StudioSource<'_> {
             self.floor
                 .as_ref()
                 .and_then(|floor| floor.verified.get(&key.primitive))
-        }) {
-            if self
-                .geometry
-                .model
-                .document
-                .primitive_fingerprint(&key.primitive)
-                .ok()
-                == Some(value.fingerprint())
-            {
-                return Some(value.clone());
-            }
+        }) && self
+            .geometry
+            .model
+            .document
+            .primitive_fingerprint(&key.primitive)
+            .ok()
+            == Some(value.fingerprint())
+        {
+            return Some(value.clone());
         }
         let snapshot = self.model_snapshot?;
         let canonical = cell_3d::projection::PrimitiveKey {
@@ -522,10 +519,10 @@ impl SceneRenderSource for StudioSource<'_> {
         self.material.textures.get(&version).map(AsRef::as_ref)
     }
     fn block(&self, block: &DataBlock) -> Option<&[u8]> {
-        if let Some(floor) = &self.floor {
-            if floor.model.document.blocks.contains(block) {
-                return Some(&floor.bytes);
-            }
+        if let Some(floor) = &self.floor
+            && floor.model.document.blocks.contains(block)
+        {
+            return Some(&floor.bytes);
         }
         if !self.geometry.bytes.is_empty() && self.geometry.model.document.blocks.contains(block) {
             return Some(&self.geometry.bytes);

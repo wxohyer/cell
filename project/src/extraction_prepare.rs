@@ -109,9 +109,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &self.state,
             &request.principal,
             &self.domain_adapters,
-            adapter.as_ref(),
-            *asset,
-            &current.bytes,
+            crate::domain_relations::DomainSourceDocument {
+                adapter: adapter.as_ref(),
+                asset: *asset,
+                bytes: &current.bytes,
+            },
             action,
             &OperationContext::default().with_budget(64 * 1024 * 1024),
         )

@@ -10,7 +10,6 @@ pathtrace-denoise-oidn = ["pathtrace", "dep:libloading"]
 
 [dependencies]
 cell_graphics = { workspace = true }
-cell_core = { workspace = true }
 cell_3d = { workspace = true }
 math = { path = "../math" }
 wgpu = { workspace = true }

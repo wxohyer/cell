@@ -23,8 +23,14 @@ mod tests {
         let (pixels, width, height) = window_icon_rgba().unwrap();
         assert_eq!((width, height), (256, 256));
         assert_eq!(pixels.len(), 256 * 256 * 4);
-        assert!(pixels.chunks_exact(4).any(|p| p[3] == 0));
-        assert!(pixels.chunks_exact(4).any(|p| p[3] > 200 && p[2] > p[0]));
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 200 && p[2] > p[0])
+        );
         assert_ne!(DARK_PNG, LIGHT_PNG);
     }
 }

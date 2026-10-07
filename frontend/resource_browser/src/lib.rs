@@ -297,8 +297,10 @@ mod tests {
     #[test]
     fn projection_and_versioned_view_state_follow_current_browser_location() {
         let project = ProjectId::from_bytes(1_u128.to_be_bytes()).unwrap();
-        let mut state = eui_components::ProjectBrowserState::default();
-        state.asset_view_visible = false;
+        let mut state = eui_components::ProjectBrowserState {
+            asset_view_visible: false,
+            ..Default::default()
+        };
         assert_eq!(
             BrowserProjection::from_state(&state, project),
             Some(BrowserProjection::Full)

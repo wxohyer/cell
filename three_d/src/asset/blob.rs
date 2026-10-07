@@ -49,8 +49,8 @@ impl BlobSpan {
         require(
             self.len > 0
                 && end <= *limit
-                && self.offset % alignment == 0
-                && self.len % alignment == 0,
+                && self.offset.is_multiple_of(alignment)
+                && self.len.is_multiple_of(alignment),
             "span range or alignment",
         )
     }

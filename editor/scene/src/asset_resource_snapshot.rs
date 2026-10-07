@@ -8,11 +8,10 @@ use cell_project::{
     ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPortError as Error,
     ProjectSessionQueryPort,
 };
-use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, BlobId, ProjectId};
 
 use crate::{
-    SceneSnapshotLimits, SceneSnapshotStats,
+    SceneSnapshotRequest, SceneSnapshotStats,
     resource_snapshot::{Loader, Pending, check_generation},
 };
 
@@ -42,22 +41,16 @@ impl AssetResourceSnapshot {
     /// fall back to a current revision. Even reused blocks require a freshly authorized header.
     pub async fn load(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
         Self::load_with_demand(
             port,
-            project,
             root,
             kind,
-            revision,
-            limits,
-            context,
+            request,
             previous,
             cell_3d::display::ResourceDemand::FULL,
         )
@@ -66,51 +59,42 @@ impl AssetResourceSnapshot {
 
     pub async fn load_with_demand(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
-        Self::load_with_cache(
-            port, project, root, kind, revision, limits, context, previous, demand, None,
-        )
-        .await
+        Self::load_with_cache(port, root, kind, request, previous, demand, None).await
     }
 
     pub async fn load_with_cache(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
         let reader = ProjectSceneReadPort::new(port);
-        Self::load_with_reader(
-            &reader, project, root, kind, revision, limits, context, previous, demand, cache,
-        )
-        .await
+        Self::load_with_reader(&reader, root, kind, request, previous, demand, cache).await
     }
     pub async fn load_with_reader(
         port: &dyn crate::SceneSnapshotReadPort,
-        project: ProjectId,
         root: ResourceVersion,
         kind: AssetKind,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
+        let SceneSnapshotRequest {
+            project,
+            revision,
+            limits,
+            context,
+        } = request;
         let error = |code, message| Error::new(code, "load asset resource snapshot", message);
         if !matches!(kind, AssetKind::Model | AssetKind::Material)
             && kind != crate::effect_asset_kind()

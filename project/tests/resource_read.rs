@@ -40,11 +40,13 @@ enum ReadInjection {
     ChangeHead(Vec<u8>),
 }
 
+type ReadLog = Arc<Mutex<Vec<(String, Option<u64>)>>>;
+
 /// A real MemoryStorage with observations and one deterministic I/O race injection.
 #[derive(Clone, Default)]
 struct ProbeStorage {
     inner: Arc<MemoryStorage>,
-    reads: Arc<Mutex<Vec<(String, Option<u64>)>>>,
+    reads: ReadLog,
     injection: Arc<Mutex<Option<(VirtualPath, ReadInjection)>>>,
 }
 

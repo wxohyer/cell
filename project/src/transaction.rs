@@ -1063,21 +1063,6 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
     }
 }
 
-#[cfg(test)]
-mod gaussian_source_classification_tests {
-    #[test]
-    fn raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry() {
-        for name in ["cloud.ply", "cloud.SPLAT", "cloud.ksplat", "cloud.KSPLAT"] {
-            assert_eq!(
-                super::imported_kind(name),
-                db::AssetKind::Custom("gaussian-splat".into())
-            );
-        }
-        assert_eq!(super::imported_kind("cloud.bin"), db::AssetKind::Binary);
-        assert_eq!(super::imported_kind("model.glb"), db::AssetKind::Model);
-    }
-}
-
 fn tombstone_entries(
     catalog: &db::ResourceCatalog,
     tombstone: &ProjectResourceTombstone,
@@ -1232,18 +1217,17 @@ pub(crate) fn validate_domain_reference_details(
                 "asset kind does not match the domain reference slot",
             ));
         }
-        if let Some(revision) = reference.pinned_revision {
-            if !state
+        if let Some(revision) = reference.pinned_revision
+            && !state
                 .catalog
                 .revisions
                 .get(&revision)
                 .is_some_and(|record| record.asset_id == reference.asset)
-            {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::InvalidTarget,
-                    "pinned domain reference has a missing revision or wrong owner",
-                ));
-            }
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "pinned domain reference has a missing revision or wrong owner",
+            ));
         }
     }
     Ok(references)
@@ -1261,4 +1245,19 @@ pub(crate) fn require_content_only_revision(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod gaussian_source_classification_tests {
+    #[test]
+    fn raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry() {
+        for name in ["cloud.ply", "cloud.SPLAT", "cloud.ksplat", "cloud.KSPLAT"] {
+            assert_eq!(
+                super::imported_kind(name),
+                db::AssetKind::Custom("gaussian-splat".into())
+            );
+        }
+        assert_eq!(super::imported_kind("cloud.bin"), db::AssetKind::Binary);
+        assert_eq!(super::imported_kind("model.glb"), db::AssetKind::Model);
+    }
 }

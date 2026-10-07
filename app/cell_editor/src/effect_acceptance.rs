@@ -308,12 +308,14 @@ async fn generate(
         };
         let snapshot = AssetResourceSnapshot::load(
             port,
-            project,
             version,
             scene_editor::effect_asset_kind(),
-            saved_revision,
-            limits,
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: saved_revision,
+                limits,
+                context: OperationContext::default(),
+            },
             None,
         )
         .await?;
@@ -341,11 +343,13 @@ async fn generate(
     for fixture in &scenes {
         let snapshot = SceneResourceSnapshot::load(
             port,
-            project,
             fixture.asset,
-            saved_revision,
-            limits,
-            OperationContext::default(),
+            scene_editor::SceneSnapshotRequest {
+                project,
+                revision: saved_revision,
+                limits,
+                context: OperationContext::default(),
+            },
             previous.as_ref(),
         )
         .await?;
@@ -902,14 +906,12 @@ async fn import_fixtures(
         Ok(ids)
     }
     .await;
-    if result.is_err() {
-        if let Err(error) = port.cancel_import(&run, OperationContext::default()).await {
-            return Err(format!(
-                "Effect 导入失败且暂存清理失败：{error}; 原始错误：{}",
-                result.as_ref().unwrap_err()
-            )
-            .into());
-        }
+    if let Err(original_error) = &result
+        && let Err(error) = port.cancel_import(&run, OperationContext::default()).await
+    {
+        return Err(
+            format!("Effect 导入失败且暂存清理失败：{error}; 原始错误：{original_error}").into(),
+        );
     }
     result
 }
@@ -917,16 +919,21 @@ async fn import_fixtures(
 fn transform(translation: [f64; 3]) -> Value {
     json!({"translation":translation,"rotation":[0,0,0,1],"scale":[1,1,1]})
 }
-fn envelope(
-    name: &str,
-    duration: u32,
-    periodic: bool,
+struct EffectContent {
     resources: Value,
     anchors: Value,
     paths: Value,
     emitters: Value,
     surfaces: Value,
-) -> Value {
+}
+fn envelope(name: &str, duration: u32, periodic: bool, content: EffectContent) -> Value {
+    let EffectContent {
+        resources,
+        anchors,
+        paths,
+        emitters,
+        surfaces,
+    } = content;
     json!({"format_generation":db::CELL_FORMAT_GENERATION,"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
         "name":name,"profile":"teaching_v1","tick_rate":120,"duration_ticks":duration,
         "play_mode":if periodic {"periodic"} else {"once"},"seed":42,
@@ -1019,8 +1026,15 @@ fn native_effects() -> Result<Vec<EffectFixture>> {
         "output":{"texture":"spark","blend":"additive","intensity":5},
         "size_over_life":[{"u":0,"value":0.0025},{"u":0.2,"value":0.004},{"u":1,"value":0}],
         "color_over_life":[{"u":0,"value":[1.,0.9,0.55,1.]},{"u":0.35,"value":[1.,0.55,0.12,0.9]},{"u":1,"value":[1.,0.12,0.015,0.]}]});
+    // Preserve the fixture's neighboring f64 values for the 90-degree X rotation.
+    let combustion_rotation = json!([
+        std::f64::consts::FRAC_1_SQRT_2.next_down(),
+        0,
+        0,
+        std::f64::consts::FRAC_1_SQRT_2,
+    ]);
     let combustion = json!({"id":"combustion","anchor":"engine","space":"anchor_local",
-        "transform":{"translation":[0,0.211,0.0009],"rotation":[0.7071067811865475,0,0,0.7071067811865476],"scale":[1,1,1]},
+        "transform":{"translation":[0,0.211,0.0009],"rotation":combustion_rotation,"scale":[1,1,1]},
         "window":[480,690],"rate_per_second":36,"bursts":[],"lifetime_ticks":[18,30],
         "motion":{"kind":"ballistic","speed":[0.006,0.025],"cone_degrees":40,"acceleration":[0,0,0]},
         "output":{"texture":"flame-atlas","blend":"additive","intensity":2.2,
@@ -1090,7 +1104,16 @@ fn native_effects() -> Result<Vec<EffectFixture>> {
         fixtures.push(EffectFixture {
             key: key.into(),
             document: envelope(
-                key, PERIOD, true, resources, anchors, paths, emitters, surfaces,
+                key,
+                PERIOD,
+                true,
+                EffectContent {
+                    resources,
+                    anchors,
+                    paths,
+                    emitters,
+                    surfaces,
+                },
             ),
         });
     }
@@ -1106,17 +1129,19 @@ fn flipbook_effect(name: &str, texture: &str, fps: u32, metadata: Value) -> Valu
         name,
         duration,
         false,
-        json!([resource(texture)]),
-        json!([anchor("root", [0.; 3])]),
-        json!([]),
-        json!([]),
-        json!([{"id":"flipbook","anchor":"root","transform":transform([0.,0.065,0.]),
+        EffectContent {
+            resources: json!([resource(texture)]),
+            anchors: json!([anchor("root", [0.; 3])]),
+            paths: json!([]),
+            emitters: json!([]),
+            surfaces: json!([{"id":"flipbook","anchor":"root","transform":transform([0.,0.065,0.]),
             "window":[0,duration],"geometry":{"kind":"quad","size":[0.13,0.13]},
             "output":{"texture":texture,"blend":"alpha","intensity":1,
                 "flipbook":{"columns":4,"rows":4,"first_frame":0,"frame_count":16,"padding_pixels":2,
                     "order":"row_major_top_left","sampling":{"mode":"fps","fps":fps,"wrap":"clamp"}}},
             "color_over_phase":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}],
             "scale_over_phase":[{"u":0,"value":[1,1,1]},{"u":1,"value":[1,1,1]}]}]),
+        },
     );
     document["data"]["value"]["metadata"] = metadata;
     document
@@ -1431,7 +1456,7 @@ mod tests {
         let original = json!({"asset":{"version":"2.0"},"nodes":nodes,
             "animations":[{"name":"Cycle_720","channels":channels,"samplers":[]}]});
         let mut json = serde_json::to_vec(&original).unwrap();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
         let binary = [4u32.to_le_bytes().as_slice(), b"BIN\0", &[1, 2, 3, 4]].concat();

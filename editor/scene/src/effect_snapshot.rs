@@ -338,14 +338,13 @@ impl SceneResourceSnapshot {
         if !clips.contains(&clip.asset) {
             return Err(invalid("clip does not belong to Animator"));
         }
-        if let Some(pin) = clip.revision {
-            if self
+        if let Some(pin) = clip.revision
+            && self
                 .current_versions
                 .get(&clip.asset)
                 .is_none_or(|v| v.revision != pin)
-            {
-                return Err(invalid("clip pin differs from Animator's current revision"));
-            }
+        {
+            return Err(invalid("clip pin differs from Animator's current revision"));
         }
         let root = instance
             .map(|instance| ProjectedEntityId::Prefab {

@@ -66,6 +66,11 @@ struct AudioPayloadTask {
     version: ResourceVersion,
     content: db::BlobReference,
 }
+pub(super) struct SceneLoadDescriptors {
+    pub documents: Vec<(ResourceVersion, AssetDocument)>,
+    pub audio_resources: Vec<ResourceVersion>,
+    pub requested_textures: BTreeSet<ResourceVersion>,
+}
 /// An owned plan returned after the descriptor/reference graph is frozen and validated.
 /// Raw audio remains Pending until a bounded step authorizes its exact content. Public snapshots
 /// are immutable borrows; callers cannot mutate the internal proof.
@@ -100,60 +105,37 @@ impl std::fmt::Debug for SceneLoadPlan {
 impl SceneLoadPlan {
     pub async fn describe(
         port: &dyn ProjectSessionQueryPort,
-        project: ProjectId,
         scene_asset: AssetId,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
         let reader = ProjectSceneReadPort::new(port);
-        Self::describe_with_reader(
-            &reader,
-            project,
-            scene_asset,
-            revision,
-            limits,
-            context,
-            demand,
-            cache,
-        )
-        .await
+        Self::describe_with_reader(&reader, scene_asset, request, demand, cache).await
     }
     pub async fn describe_with_reader(
         reader: &dyn SceneSnapshotReadPort,
-        project: ProjectId,
         scene_asset: AssetId,
-        revision: ProjectRevision,
-        limits: SceneSnapshotLimits,
-        context: OperationContext,
+        request: SceneSnapshotRequest,
         demand: cell_3d::display::ResourceDemand,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
-        SceneResourceSnapshot::describe_plan(
-            reader,
-            project,
-            scene_asset,
-            revision,
-            limits,
-            context,
-            demand,
-            cache,
-        )
-        .await
+        SceneResourceSnapshot::describe_plan(reader, scene_asset, request, demand, cache).await
     }
     pub(super) fn new(
         mut snapshot: SceneResourceSnapshot,
-        documents: Vec<(ResourceVersion, AssetDocument)>,
-        audio_resources: Vec<ResourceVersion>,
-        requested_textures: BTreeSet<ResourceVersion>,
+        descriptors: SceneLoadDescriptors,
         catalog: SceneProjectionCatalog,
         author: SceneAuthorInput,
         limits: SceneSnapshotLimits,
         context: OperationContext,
         cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     ) -> Result<Self, Error> {
+        let SceneLoadDescriptors {
+            documents,
+            audio_resources,
+            requested_textures,
+        } = descriptors;
         snapshot.prepared.cache = cache.clone();
         let mut tasks = VecDeque::new();
         let mut unique = BTreeMap::new();
@@ -313,13 +295,12 @@ impl SceneLoadPlan {
         {
             *project_revision = new_revision;
         }
-        if let Some(source) = self.snapshot.provenance.as_mut() {
-            if let SceneSourceProvenance::Author {
+        if let Some(source) = self.snapshot.provenance.as_mut()
+            && let SceneSourceProvenance::Author {
                 project_revision, ..
             } = &mut source.author
-            {
-                *project_revision = new_revision;
-            }
+        {
+            *project_revision = new_revision;
         }
         self.catalog = catalog;
         Ok(())

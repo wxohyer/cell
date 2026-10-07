@@ -9,6 +9,9 @@ use cell_project::{
 use cell_storage::{DesktopFsStorage, MemoryStorage, Storage, StorageScheme};
 use db::{AssetKind, AssetPath, BlobId, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
 
+// Historical, untrusted sidecar: never part of current publication or recovery.
+const RETIRED_DELTA_JOURNAL_PATH: &str = ".cell/session/delta-journal.json";
+
 const CAPABILITIES: &[&str] = &[
     "asset.view",
     "project.resource.create",
@@ -471,12 +474,12 @@ fn managed_desktop_commands_and_reopen_use_current_publication() {
             command_id: ids.generate(),
             expected_revision: session.revision(),
             principal: principal.clone(),
-            label: "journal folder".into(),
+            label: "published folder".into(),
             merge_key: None,
             dry_run: false,
             command: ProjectCommand::CreateFolder {
                 parent: ProjectEntryRef::Project { id: project },
-                name: "Journalled".into(),
+                name: "Published".into(),
             },
         };
         assert_eq!(
@@ -497,17 +500,12 @@ fn managed_desktop_commands_and_reopen_use_current_publication() {
         )
         .await
         .unwrap();
-        assert!(
-            !directory
-                .path()
-                .join(cell_project::delta_journal::DELTA_JOURNAL_PATH)
-                .exists()
-        );
+        assert!(!directory.path().join(RETIRED_DELTA_JOURNAL_PATH).exists());
         assert!(
             reopened
                 .state()
                 .folders
-                .contains(&AssetPath::new("Journalled").unwrap())
+                .contains(&AssetPath::new("Published").unwrap())
         );
     });
 }
@@ -518,17 +516,25 @@ fn untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis() {
         let directory = tempfile::tempdir().unwrap();
         let mut ids = SequenceIdGenerator::new(420_000);
         let project = ids.generate::<ProjectId>();
-        let _principal = PrincipalContext::new(ids.generate());
-        let catalog = ResourceCatalog::new(project, "Replay Journal");
+        let mut catalog = ResourceCatalog::new(project, "Replay Journal");
+        // Keep the state matched to the committed record in the frozen historical
+        // fixture. A stale precondition must not be what prevents its replay.
+        catalog.created_at = "2026-09-19T00:00:00Z".parse().unwrap();
+        catalog.updated_at = catalog.created_at;
         let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
-        let precondition = BlobId::for_bytes(&serde_json::to_vec(&state).unwrap());
+        let sidecar = include_bytes!("fixtures/retired-delta-journal.json");
+        let record: serde_json::Value = serde_json::from_slice(sidecar).unwrap();
+        assert_eq!(
+            record["records"][0]["precondition"],
+            BlobId::for_bytes(&serde_json::to_vec(&state).unwrap()).to_string()
+        );
         let storage = DesktopFsStorage::builder()
             .mount(StorageScheme::Project, directory.path())
             .build()
             .unwrap();
         let session = ProjectResourceSession::create(
             storage,
-            state,
+            state.clone(),
             ProjectAccessMode::Writable,
             SequenceIdGenerator::new(421_000),
             HistoryLimits::default(),
@@ -537,66 +543,39 @@ fn untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis() {
         .unwrap();
         drop(session);
 
-        let storage = DesktopFsStorage::builder()
-            .mount(StorageScheme::Project, directory.path())
-            .build()
-            .unwrap();
-        let path = AssetPath::new("Recovered").unwrap();
-        let payload = cell_project::delta_journal::DeltaReplayPayload::forward(vec![
-            cell_project::ProjectResourceOperation::SetFolder {
-                path: path.clone(),
-                before: false,
-                after: true,
-            },
-        ]);
-        let mut journal = cell_project::delta_journal::DeltaJournal::default();
-        let record = cell_project::delta_journal::DeltaJournalRecord::prepared(
-            0,
-            project.to_string(),
-            "replay",
-            0,
-            1,
-            "project.change_set",
-            1,
-            serde_json::to_vec(&payload).unwrap(),
-            precondition,
-        )
-        .unwrap();
-        journal.append_prepared(record).unwrap();
-        journal.commit(0).unwrap();
-        cell_project::delta_journal::persist_delta_journal(
-            &storage,
-            &journal,
-            &cell_storage::OperationContext::default(),
-        )
-        .await
-        .unwrap();
-        drop(storage);
-
-        let storage = DesktopFsStorage::builder()
-            .mount(StorageScheme::Project, directory.path())
-            .build()
-            .unwrap();
-        let reopened = ProjectResourceSession::open(
-            storage,
-            ProjectAccessMode::Writable,
-            SequenceIdGenerator::new(422_000),
-            HistoryLimits::default(),
-        )
-        .await
-        .unwrap();
-        let journal_path = directory
-            .path()
-            .join(cell_project::delta_journal::DELTA_JOURNAL_PATH);
+        let journal_path = directory.path().join(RETIRED_DELTA_JOURNAL_PATH);
+        std::fs::create_dir_all(journal_path.parent().unwrap()).unwrap();
+        std::fs::write(&journal_path, sidecar).unwrap();
         let head_path = directory
             .path()
             .join(cell_project::publication::PROJECT_HEAD_PATH);
+        // Capture both images before opening, so recovery cannot alter the evidence.
         let journal_before = std::fs::read(&journal_path).unwrap();
         let head_before = std::fs::read(&head_path).unwrap();
-        assert_eq!(reopened.revision().value(), 0);
-        assert!(!reopened.state().folders.contains(&path));
-        assert_eq!(std::fs::read(&journal_path).unwrap(), journal_before);
-        assert_eq!(std::fs::read(&head_path).unwrap(), head_before);
+        for access in [ProjectAccessMode::ReadOnly, ProjectAccessMode::Writable] {
+            let storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, directory.path())
+                .build()
+                .unwrap();
+            let reopened = ProjectResourceSession::open(
+                storage,
+                access,
+                SequenceIdGenerator::new(422_000),
+                HistoryLimits::default(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(reopened.revision().value(), 0);
+            assert_eq!(reopened.state(), &state);
+            assert!(
+                !reopened
+                    .state()
+                    .folders
+                    .contains(&AssetPath::new("Recovered").unwrap())
+            );
+            assert_eq!(std::fs::read(&journal_path).unwrap(), journal_before);
+            assert_eq!(std::fs::read(&head_path).unwrap(), head_before);
+        }
     });
 }
 

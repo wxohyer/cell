@@ -97,7 +97,7 @@ pub(super) fn append(
     // them. This runs inside the one cache-miss decode pass, never per binding.
     let unit_tolerance = 3f64.sqrt() / 255.;
     for mip in &texture.mips {
-        for (i, rgba) in mip.rgba8.chunks_exact(4).enumerate() {
+        for (i, rgba) in mip.rgba8.as_chunks::<4>().0.iter().enumerate() {
             if i % 4096 == 0 {
                 check()?;
             }

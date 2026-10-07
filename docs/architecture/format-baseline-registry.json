@@ -97,21 +97,6 @@
       ]
     },
     {
-      "schema_id": "cell.delta_journal",
-      "schema_version": 1,
-      "owner": "project/src/delta_journal.rs",
-      "type": "DeltaJournalRecord",
-      "generation_field": "format_generation",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "version_constant": "DELTA_JOURNAL_SCHEMA_VERSION",
-      "constant_source": "project/src/delta_journal.rs",
-      "codec_sources": [
-        "project/src/delta_journal.rs"
-      ]
-    },
-    {
       "schema_id": "cell.recovery",
       "schema_version": 1,
       "owner": "project/src/session_recovery.rs",
@@ -1091,11 +1076,6 @@
       "policy": "fixed_role_decode_and_validate"
     },
     {
-      "owner": "project/src/delta_journal.rs",
-      "format": "cell.delta_journal",
-      "policy": "fixed_role_decode_and_validate"
-    },
-    {
       "owner": "project/src/session_recovery.rs",
       "format": "cell.recovery",
       "policy": "fixed_role_decode_and_validate"
@@ -1641,6 +1621,14 @@
       ]
     },
     {
+      "owner": "app/cell_editor/src/automation/runtime_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party; strict CLI/MCP DebugIntent and RuntimeIntent arguments validated before nesting in Request::Runtime; no independent envelope",
+      "families": []
+    },
+    {
       "owner": "app/cell_editor/src/automation/schema.rs",
       "function": "bundle",
       "serde_call": "serde_json::to_value",
@@ -1937,6 +1925,30 @@
       "families": [
         "cell.three-d-acceptance-report"
       ]
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "import_fixture",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party; bundled glTF 2 GLB JSON chunk for fixture transformation; no Cell envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "sanitize_engine_mvp_glb",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party; glTF 2 GLB JSON chunk after magic, version and chunk bounds checks; no Cell envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "encode_glb",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; glTF 2 GLB JSON chunk; existing Serde encoding, space padding, little-endian lengths and zero-padded BIN unchanged",
+      "families": []
     },
     {
       "owner": "app/cell_editor/src/ui/automation_host.rs",
@@ -2782,56 +2794,6 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "compute_checksum",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "replay_payload",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "persist_delta_journal",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "load_delta_journal",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
-      "owner": "project/src/delta_journal.rs",
-      "function": "replay_payload_roundtrips_typed_operations_and_applies_atomically",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
     },
     {
       "owner": "project/src/domain_query.rs",

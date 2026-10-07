@@ -409,21 +409,20 @@ impl CellEditor {
                 views
                     .perform_preview_automation(&lease, action.into_semantics(), host_focused)
                     .map_err(preview_error)?;
-                if needs_owner_focus {
-                    if let Some(canvas) = views.canvas_widget_id(self.declarative.runtime().scene())
-                    {
-                        // Focus joins the same ordered semantic Input transaction as native AX;
-                        // subsequent keyboard/IME/clipboard events belong to this preview owner.
-                        self.declarative
-                            .runtime_mut()
-                            .perform_semantics_action_after_input(
-                                eui::SemanticsActionRequest {
-                                    target: canvas,
-                                    action: eui::SemanticsAction::Focus,
-                                },
-                                0,
-                            );
-                    }
+                if needs_owner_focus
+                    && let Some(canvas) = views.canvas_widget_id(self.declarative.runtime().scene())
+                {
+                    // Focus joins the same ordered semantic Input transaction as native AX;
+                    // subsequent keyboard/IME/clipboard events belong to this preview owner.
+                    self.declarative
+                        .runtime_mut()
+                        .perform_semantics_action_after_input(
+                            eui::SemanticsActionRequest {
+                                target: canvas,
+                                action: eui::SemanticsAction::Focus,
+                            },
+                            0,
+                        );
                 }
                 views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
                 return self.preview_observation(None);
@@ -833,7 +832,7 @@ mod delegation_tests {
             .chain([0_u16, 1, 2].into_iter().flat_map(u16::to_le_bytes))
             .collect::<Vec<_>>();
         let mut json=serde_json::to_vec(&serde_json::json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"name":"Triangle"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"buffers":[{"byteLength":bin.len()}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})).unwrap();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ')
         }
         let mut bin = bin;

@@ -172,9 +172,7 @@ impl BlueprintInspectorRows {
             }
             return Some(true);
         }
-        let Some(mut draft) = self.color_draft.take() else {
-            return None;
-        };
+        let mut draft = self.color_draft.take()?;
         if draft.key != *key {
             self.color_draft = Some(draft);
             return None;
@@ -259,14 +257,13 @@ impl BlueprintInspectorRows {
                     })
                     .unwrap_or_default()
                 });
-                if let UiActionValue::Text(value) = &action.value {
-                    if let Some(index) = controls
+                if let UiActionValue::Text(value) = &action.value
+                    && let Some(index) = controls
                         .channels
                         .iter()
                         .position(|id| *id == Some(action.source))
-                    {
-                        values[index] = value.clone();
-                    }
+                {
+                    values[index] = value.clone();
                 }
                 draft
                     .editor

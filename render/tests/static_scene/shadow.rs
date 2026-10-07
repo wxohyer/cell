@@ -20,7 +20,7 @@ fn fixture() -> Fixture {
     f.projection.draws[1].cast_shadows = true;
     f.projection.draws[1].world = world([0.3; 3], [-0.25, 0., 0.75]);
     f.projection.lights.push(ProjectedLight {
-        id: ProjectedLightId::Author(f.projection.draws[0].id.component.clone()),
+        id: ProjectedLightId::Author(f.projection.draws[0].id.component),
         light: cell_3d::light::PunctualLight::Directional {
             color_linear: [1.; 3],
             illuminance_lux: 3.,
@@ -47,8 +47,10 @@ fn lit(view: &mut StaticSceneView) {
     });
 }
 fn darkened(a: &[u8], b: &[u8]) -> usize {
-    a.chunks_exact(4)
-        .zip(b.chunks_exact(4))
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a[3] > 200 && a[0] > b[0].saturating_add(20))
         .count()
 }
@@ -59,7 +61,7 @@ async fn spot_cone_faces_receiver_and_turns_off_when_reversed() {
     let mut f = fixture();
     f.projection.lights.clear();
     f.projection.lights.push(ProjectedLight {
-        id: ProjectedLightId::Author(f.projection.draws[0].id.component.clone()),
+        id: ProjectedLightId::Author(f.projection.draws[0].id.component),
         light: cell_3d::light::PunctualLight::Spot {
             color_linear: [1.; 3],
             intensity_candela: 8.,
@@ -253,8 +255,10 @@ async fn shadow_mask_skin_and_two_views_keep_independent_results() {
     rebased.view_projection[3][0] = 0.25;
     let equivalent = pixels(&ctx, &renderer, &mut a, &ta, rebased).await;
     let changed = equivalent
-        .chunks_exact(4)
-        .zip(shadow.chunks_exact(4))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(shadow.as_chunks::<4>().0.iter())
         .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 4))
         .count();
     assert!(

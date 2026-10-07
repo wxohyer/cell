@@ -215,87 +215,86 @@ pub(super) fn validate(
     let mut done = BTreeSet::new();
     visit(root_key, &resolved, &mut visiting, &mut done, 0)?;
     for doc in resolved.values() {
-        if let Some(a) = &doc.attachment {
-            if let Some(definition) = a.source.inline_definition() {
-                let check = blueprint_editor::public_interface::validate_interface_imports_parts(
-                    definition,
-                    &a.slot,
+        if let Some(a) = &doc.attachment
+            && let Some(definition) = a.source.inline_definition()
+        {
+            let check = blueprint_editor::public_interface::validate_interface_imports_parts(
+                definition,
+                &a.slot,
+                descriptors,
+                Clone::clone,
+            )?;
+            if check != Check::Complete {
+                return Ok(check);
+            }
+        }
+        if let Some(attachment) = &doc.attachment
+            && let BehaviorSource::Shared { .. } = &attachment.source
+        {
+            let source = blueprint_editor::attachment_resolution::resolve_attachment_definition(
+                attachment,
+                descriptors,
+                Clone::clone,
+            )?;
+            blueprint_editor::behavior::validate_behavior_parts(
+                &source.definition,
+                &attachment.slot,
+                &crate::behavior::UiBehaviorHost {
+                    asset: None,
+                    document: doc,
+                },
+            )?;
+            let check =
+                blueprint_editor::public_interface::validate_interface_imports_template_parts(
+                    &source.definition,
+                    &attachment.slot,
                     descriptors,
                     Clone::clone,
                 )?;
-                if check != Check::Complete {
-                    return Ok(check);
-                }
+            if check != Check::Complete {
+                return Ok(check);
             }
-        }
-        if let Some(attachment) = &doc.attachment {
-            if let BehaviorSource::Shared { .. } = &attachment.source {
-                let source =
-                    blueprint_editor::attachment_resolution::resolve_attachment_definition(
-                        attachment,
-                        descriptors,
-                        Clone::clone,
-                    )?;
-                blueprint_editor::behavior::validate_behavior_parts(
-                    &source.definition,
-                    &attachment.slot,
-                    &crate::behavior::UiBehaviorHost {
-                        asset: None,
-                        document: doc,
-                    },
-                )?;
-                let check =
-                    blueprint_editor::public_interface::validate_interface_imports_template_parts(
-                        &source.definition,
-                        &attachment.slot,
-                        descriptors,
-                        Clone::clone,
-                    )?;
+            if let Some(requirements) = &source.requirements {
+                let check=blueprint_editor::attachment_authoring::validate_attachment_binding_requirements(attachment,requirements,descriptors,&crate::behavior::UiBehaviorHost {asset:None,document:doc},Clone::clone)?;
                 if check != Check::Complete {
                     return Ok(check);
                 }
-                if let Some(requirements) = &source.requirements {
-                    let check=blueprint_editor::attachment_authoring::validate_attachment_binding_requirements(attachment,requirements,descriptors,&crate::behavior::UiBehaviorHost {asset:None,document:doc},Clone::clone)?;
-                    if check != Check::Complete {
-                        return Ok(check);
-                    }
-                    for (binding, requirement) in &requirements.bindings {
-                        if let Some(target) = attachment.slot.targets.get(binding) {
-                            match requirement {
-                                blueprint_definition::BindingRequirement::Local {
-                                    object_kind: blueprint_definition::ObjectKind::UiWidget,
-                                } if doc
-                                    .nodes
-                                    .get(&target.node())
-                                    .is_some_and(|n| n.resource_instance.is_none()) => {}
-                                blueprint_definition::BindingRequirement::Local {
-                                    object_kind: blueprint_definition::ObjectKind::UiInstance,
-                                } => {
-                                    return Err(ProjectCommandError::new(
-                                        ProjectErrorCode::Unsupported,
-                                        "UI-instance local requirement needs a typed owner binding; Widget IDs do not confer owner capabilities",
-                                    ));
-                                }
-                                _ => {
-                                    return Err(invalid(
-                                        "shared local binding requirement does not match the actual UI target kind",
-                                    ));
-                                }
+                for (binding, requirement) in &requirements.bindings {
+                    if let Some(target) = attachment.slot.targets.get(binding) {
+                        match requirement {
+                            blueprint_definition::BindingRequirement::Local {
+                                object_kind: blueprint_definition::ObjectKind::UiWidget,
+                            } if doc
+                                .nodes
+                                .get(&target.node())
+                                .is_some_and(|n| n.resource_instance.is_none()) => {}
+                            blueprint_definition::BindingRequirement::Local {
+                                object_kind: blueprint_definition::ObjectKind::UiInstance,
+                            } => {
+                                return Err(ProjectCommandError::new(
+                                    ProjectErrorCode::Unsupported,
+                                    "UI-instance local requirement needs a typed owner binding; Widget IDs do not confer owner capabilities",
+                                ));
+                            }
+                            _ => {
+                                return Err(invalid(
+                                    "shared local binding requirement does not match the actual UI target kind",
+                                ));
                             }
                         }
                     }
                 }
-                if source.requirements.as_ref().is_some_and(|r| {
-                    !matches!(
-                        r.host_kind,
-                        blueprint_definition::LibraryHostKind::Ui
-                            | blueprint_definition::LibraryHostKind::Utility
-                    )
-                }) {
-                    return Err(invalid(
-                        "shared definition host kind is incompatible with UI",
-                    ));
-                }
+            }
+            if source.requirements.as_ref().is_some_and(|r| {
+                !matches!(
+                    r.host_kind,
+                    blueprint_definition::LibraryHostKind::Ui
+                        | blueprint_definition::LibraryHostKind::Utility
+                )
+            }) {
+                return Err(invalid(
+                    "shared definition host kind is incompatible with UI",
+                ));
             }
         }
         for node in doc.nodes.values() {
@@ -363,7 +362,7 @@ pub(super) fn validate(
                         signature.declaration_source = Some(
                             shared
                                 .as_ref()
-                                .and_then(|s| s.declaration_source.clone())
+                                .and_then(|s| s.declaration_source)
                                 .unwrap_or(blueprint_definition::DeclarationSource {
                                     project: project.into_raw(),
                                     asset: instance.resource.asset.into_raw(),

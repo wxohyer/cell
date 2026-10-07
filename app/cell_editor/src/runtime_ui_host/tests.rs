@@ -215,11 +215,11 @@ async fn connect(
     principal: &PrincipalContext,
     asset: db::AssetId,
     target: GraphTarget,
-    from: NodeId,
-    out: &str,
-    to: NodeId,
-    input: &str,
+    from: (NodeId, &str),
+    to: (NodeId, &str),
 ) {
+    let (from, out) = from;
+    let (to, input) = to;
     let GraphTarget::Definition { graph, .. } = target;
     let data = document(session, asset)
         .attachment
@@ -530,7 +530,15 @@ impl Fixture {
             (convert, "out", write, "value"),
             (label_node, "out", write, "target"),
         ] {
-            connect(&mut session, &principal, asset, target, a, out, b, input).await;
+            connect(
+                &mut session,
+                &principal,
+                asset,
+                target,
+                (a, out),
+                (b, input),
+            )
+            .await;
         }
         execute(&mut session, &principal, ProjectCommand::SaveAll).await;
         let prepared = frozen(&session, asset);
@@ -548,7 +556,7 @@ impl Fixture {
     fn host(&self) -> RuntimeUiHost {
         let mut host = RuntimeUiHost::new(
             self.prepared.clone(),
-            Arc::new(WidgetFactoryRegistry::default()),
+            WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             Theme::default(),
@@ -805,8 +813,10 @@ fn runtime_ui_host_typed_get_set_is_silent_pause_blocks_edits_and_theme_resize_p
             )
             .is_err()
         );
-        let mut theme = Theme::default();
-        theme.mode = eui::ThemeMode::Light;
+        let theme = Theme {
+            mode: eui::ThemeMode::Light,
+            ..Default::default()
+        };
         host.set_theme(theme).unwrap();
         host.set_region_size("main", Vec2::new(1200., 800.))
             .unwrap();
@@ -926,10 +936,8 @@ fn runtime_ui_host_close_invalidates_old_input_and_pending_delay_without_changin
             &f.principal,
             f.asset,
             graph,
-            write,
-            "then",
-            delay,
-            "exec",
+            (write, "then"),
+            (delay, "exec"),
         )
         .await;
         execute(&mut f.session, &f.principal, ProjectCommand::SaveAll).await;
@@ -1125,10 +1133,8 @@ fn runtime_ui_host_password_handler_loads_but_protected_payload_never_reaches_bl
             &f.principal,
             f.asset,
             graph,
-            handler.entry,
-            "then",
-            set,
-            "exec",
+            (handler.entry, "then"),
+            (set, "exec"),
         )
         .await;
         connect(
@@ -1136,10 +1142,8 @@ fn runtime_ui_host_password_handler_loads_but_protected_payload_never_reaches_bl
             &f.principal,
             f.asset,
             graph,
-            read,
-            "out",
-            set,
-            "value",
+            (read, "out"),
+            (set, "value"),
         )
         .await;
         execute(&mut f.session, &f.principal, ProjectCommand::SaveAll).await;
@@ -1423,10 +1427,8 @@ fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecy
                 &f.principal,
                 f.asset,
                 graph,
-                a,
-                out,
-                b,
-                input,
+                (a, out),
+                (b, input),
             )
             .await;
         }
@@ -1583,7 +1585,7 @@ fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
         assert!(input.programs.is_empty());
         let mut host = RuntimeUiHost::new(
             input.clone(),
-            Arc::new(WidgetFactoryRegistry::default()),
+            WidgetFactoryRegistry::default(),
             eui::FontAtlas::default_shared(),
             eui::UiTextureAtlas::default_shared(),
             Theme::default(),
@@ -1685,10 +1687,8 @@ fn runtime_ui_host_paused_close_delivers_one_unmount_and_clears_owner_now() {
             &f.principal,
             f.asset,
             graph,
-            handler.entry,
-            "then",
-            log,
-            "exec",
+            (handler.entry, "then"),
+            (log, "exec"),
         )
         .await;
         connect(
@@ -1696,10 +1696,8 @@ fn runtime_ui_host_paused_close_delivers_one_unmount_and_clears_owner_now() {
             &f.principal,
             f.asset,
             graph,
-            message,
-            "value",
-            log,
-            "value",
+            (message, "value"),
+            (log, "value"),
         )
         .await;
         execute(&mut f.session, &f.principal, ProjectCommand::SaveAll).await;
@@ -1765,8 +1763,10 @@ fn runtime_ui_host_focus_intents_are_owned_coalesced_and_retire_on_layout_theme_
         assert_ne!(old, host.input_lease(owner).unwrap());
         focus(&mut host);
         let old = host.take_focus_intents()[0];
-        let mut theme = Theme::default();
-        theme.mode = eui::ThemeMode::Light;
+        let theme = Theme {
+            mode: eui::ThemeMode::Light,
+            ..Default::default()
+        };
         host.set_theme(theme).unwrap();
         assert_ne!(old, host.input_lease(owner).unwrap());
         host.driver_mut(owner)

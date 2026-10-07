@@ -470,10 +470,10 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             ids,
         )? {
             Some(mut command) => {
-                if is_prefab {
-                    if let ProjectCommand::ApplySemanticAction { request, .. } = &mut command {
-                        crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
-                    }
+                if is_prefab
+                    && let ProjectCommand::ApplySemanticAction { request, .. } = &mut command
+                {
+                    crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
                 }
                 prepare_command(port, target, command, label, &context, read_bytes)
                     .await
@@ -1431,10 +1431,8 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             dry_run: false,
         },
     };
-    if is_prefab {
-        if let ProjectCommand::ApplySemanticAction { request, .. } = &mut command {
-            crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
-        }
+    if is_prefab && let ProjectCommand::ApplySemanticAction { request, .. } = &mut command {
+        crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
     }
     prepare_command(port, target, command, label, &context, read_bytes)
         .await

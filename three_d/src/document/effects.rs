@@ -131,10 +131,10 @@ impl EffectComponent {
             a.offset.validate()?;
         }
         for target in self.targets() {
-            if let EffectTarget::Scene { instance_path, .. } = target {
-                if instance_path.len() > 1 {
-                    return Err(invalid());
-                }
+            if let EffectTarget::Scene { instance_path, .. } = target
+                && instance_path.len() > 1
+            {
+                return Err(invalid());
             }
         }
         let mut clips = std::collections::BTreeSet::new();

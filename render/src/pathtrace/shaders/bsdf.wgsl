@@ -29,8 +29,15 @@ fn bsdf_energy(roughness:f32,mu:f32)->vec4<f32> {
     let b=exp2(-19.931568569324174+f32(c+1u)*(19.931568569324174/128.0));
     let t=clamp((mu-a)/(b-a),0.0,1.0);
     let offset=p.env.w+r*129u+c;
-    return mix(mix(texels[offset],texels[offset+1u],t),
-               mix(texels[offset+129u],texels[offset+130u],t),row-f32(r));
+    let directional=mix(mix(texels[offset].xy,texels[offset+1u].xy,t),
+                        mix(texels[offset+129u].xy,texels[offset+130u].xy,t),row-f32(r));
+    // Hemisphere averages are constant across each cosine row. Interpolating them
+    // through mu adds direction-dependent rounding, amplified by the small 1-Eavg
+    // denominator near the smooth limit, and breaks BSDF reciprocity.
+    let average_offset=p.env.w+r*129u;
+    let average_low=texels[average_offset].zw;
+    let average=average_low+(texels[average_offset+129u].zw-average_low)*(row-f32(r));
+    return vec4<f32>(directional,average);
 }
 fn bsdf_reflectance(f0:vec3<f32>,ms:vec3<f32>,energy:vec2<f32>)->vec3<f32> {
     return clamp(f0*energy.x+(vec3<f32>(1.0)-f0)*energy.y+ms*(1.0-energy.x),vec3<f32>(0.0),vec3<f32>(1.0));

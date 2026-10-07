@@ -2,10 +2,9 @@
 //!
 //! Desktop/Web adapters compose storage, leases, recovery and registered domain implementations.
 
-mod adapter;
+mod access;
 mod change_set;
 mod command;
-pub mod delta_journal;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
 mod diff;
@@ -52,7 +51,6 @@ pub use resource_package::{
 };
 pub mod retention;
 mod revision;
-mod session;
 mod session_port;
 mod session_refs;
 mod snapshot;
@@ -73,9 +71,7 @@ mod web_resource_cell;
 #[cfg(target_arch = "wasm32")]
 mod web_session;
 
-pub use adapter::{
-    ProjectOperation, ProjectPrepareContext, ProjectResourceAdapter, ProjectTransactionContext,
-};
+pub use access::ProjectAccessMode;
 pub use change_set::{ProjectChangeSet, ProjectDependencyImpact};
 pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
@@ -143,7 +139,6 @@ pub use resource_operation::{
 };
 pub use resource_read::{ProjectResourceBlob, ProjectResourceBlobRequest};
 pub use revision::{ProjectRevision, ProjectRevisionError};
-pub use session::{ProjectAccessMode, ProjectSessionCore};
 pub use session_port::{
     ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionErrorCode,
     ProjectSessionExternalPort, ProjectSessionExternalState, ProjectSessionFuture,
@@ -153,7 +148,7 @@ pub use snapshot::{
     ProjectEntryKind, ProjectEntrySnapshot, ProjectEntryState, ProjectHistoryState,
     ProjectSessionState, ProjectSnapshot,
 };
-pub use staging::{ProjectCommitError, ProjectCommitId, ProjectCommitPlan, ProjectRecoveryReport};
+pub use staging::{ProjectCommitError, ProjectCommitId};
 pub(crate) use staging::{
     commit_resource_state, initialize_resource_state, recover_resource_state,
 };

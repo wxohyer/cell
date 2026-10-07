@@ -73,7 +73,7 @@ Snapshot：2026-09-05。下表描述当前实现；历史实施步骤不作为�
 | --- | --- | --- |
 | 工程容器 | Implemented：Workspace、Catalog 在 staging 内完整初始化后原子发布，失败不留下半初始化最终目录 | 平台目录刷盘保证见 Storage 文档 |
 | 项目会话契约 | Implemented：Revision、Command/Result、Snapshot、Diff、三个领域 Adapter、资源事务、联合发布和统一 OperationHistory | 远程服务部署由 Gateway 提供方负责 |
-| Desktop 项目会话 | 已实现 MetadataOnly 只读、可写 ProjectResourceSession、规范化路径 Registry、非抢占单写者租约和动态 ExplorerSnapshot | 大项目延迟加载与结构化外部变化合并仍未实现 |
+| Desktop 项目会话 | 只读与可写打开均持有 ProjectResourceSession；规范化路径 Registry、非抢占写租约和动态 Explorer/Browser 投影统一读取当前内核 | 大项目延迟加载仍待后续阶段；外部变化接收走当前摘要绑定计划 |
 | 资源目录 | `ResourceCatalog`、显式文件夹投影、tombstone、AssetRecord、不可变 Revision、内容寻址对象和 Checkpoint 已实现 | 文件夹仍以规范化路径为身份；延迟子树与增量索引待大项目阶段 |
 | 存储 | `cell_storage` 已提供 Desktop、Memory、Package 和 IndexedDB 异步契约；Memory/Web 已支持原子批量变更，Desktop 由 M4B journal 协调；Web Session 通过 Web Locks 持有跨 Tab 写租约 | 大文件分块和外部写入结构化合并仍未实现 |
 | 操作历史 | Implemented：资源与 Blueprint/UI/Scene 领域写操作接到同一 ProjectResourceSession，权限与 Revision 在 Session 重检 | 当前新项目保留同一历史与恢复；旧项目已退出支持 |
@@ -190,7 +190,7 @@ ProjectCommand::ApplySemanticAction
     -> ProjectSession：权限 / 基线 / Transaction / 发布 / History
 ```
 
-ProjectResourceAdapter / ProjectOperation 是更低层资源执行契约，不是另一个前端写入入口。
+资源操作由 `ProjectResourceOperation` 组成 `ProjectChangeSet`，复用 `db::OperationHistory`。
 领域 Adapter 不直接保存文件、提交 Catalog / Head 或维护独立历史；修改候选与发布权威状态分离，
 最终由 ProjectSession 一次提交。
 
@@ -222,22 +222,19 @@ ProjectResourceAdapter / ProjectOperation 是更低层资源执行契约，不�
 
 ## ProjectSession
 
-目标结构示意，不是已实现 API：
+当前内核是 `ProjectResourceSession<S, G>`，平台宿主通过 `ProjectSessionPort` 暴露能力：
 
-```rust
-pub struct ProjectSession {
-    project_id: ProjectId,
-    revision: ProjectRevision,
-    workspace: ProjectWorkspaceHandle,
-    catalog: ProjectCatalogSnapshot,
-    working_copies: WorkingCopyRegistry,
-    adapters: ProjectResourceAdapterRegistry,
-    transactions: ProjectTransactionManager,
-    history: OperationHistory<ProjectChangeSet>,
-    subscribers: ProjectDiffSubscribers,
-    write_lease: ProjectWriteLease,
-}
-```
+| 权威或宿主职责 | 当前拥有者 |
+| --- | --- |
+| Catalog、目录、WorkingCopy、Revision、领域 Adapter、Undo/Redo | `ProjectResourceSession` |
+| 命令准备、权限与关系校验、发布后的状态安装 | `ProjectResourceSession` 与内部事务实现 |
+| 单一 Head、不可变对象、当前发布日志恢复 | `ProjectPublisher`，由会话编排 |
+| Desktop 写租约、外改通道、规范化路径 | `DesktopProjectSession`；只读与可写打开都必有资源内核 |
+| Web 锁、存储借用与 generation 通知 | `WebProjectSession` |
+
+Desktop 的当前 Catalog、Explorer/Browser、历史和 Revision 均查询同一资源内核；
+不会在缺少内核时返回打开时快照或初始版本。仅访问模式独立为 `ProjectAccessMode`，
+它不持有或模拟作者状态与命令执行。
 
 ### 生命周期
 
@@ -369,16 +366,9 @@ stateDiagram-v2
 
 ### ProjectChangeSet
 
-```rust
-pub struct ProjectChangeSet {
-    pub id: ChangeSetId,
-    pub label: String,
-    pub merge_key: Option<String>,
-    pub affected_assets: Vec<AssetId>,
-    pub operations: Vec<ProjectOperation>,
-    pub estimated_bytes: usize,
-}
-```
+`ProjectChangeSet` 保存 ID、标签、合并键、受影响资产与依赖影响；内部操作使用
+`db::ChangeSet<ProjectResourceOperation>`，同时携带正反语义 Diff、授权要求、对象与关系证明。
+候选在统一会话内准备，成功发布后才进入历史；没有独立的低层 Adapter 事务入口。
 
 一个命令可以修改多个资源，但只能进入一个 ChangeSet。典型示例：移动一个文件夹时，同时更新
 目录投影、多个 AssetPath、入口角色和必要的派生索引，任一子操作失败则全部回退。

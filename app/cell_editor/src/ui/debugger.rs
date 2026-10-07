@@ -45,27 +45,6 @@ fn selected_debug_status(state: &cell_runtime::DebugTargetState) -> &'static str
     }
 }
 
-#[cfg(test)]
-mod status_tests {
-    use super::selected_debug_status;
-    use cell_runtime::DebugTargetState;
-
-    #[test]
-    fn debugger_status_tracks_selected_task_after_external_steps() {
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Paused),
-            "当前调用已在真实节点边界暂停。"
-        );
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Waiting),
-            "当前调用正在等待异步结果；运行仍暂停。"
-        );
-        assert_eq!(
-            selected_debug_status(&DebugTargetState::Faulted),
-            "当前调用已发生故障。"
-        );
-    }
-}
 impl DebuggerUi {
     pub(super) fn template_output_mut(&mut self) -> Option<&mut eui::BuildOutput> {
         self.view.as_mut().map(DebuggerView::output_mut)
@@ -453,17 +432,16 @@ impl CellEditor {
             && (self.debugger_ui.start_graph != self.project_controller.blueprint_edit_context()
                 || self.debugger_ui.start_session
                     != self.project_controller.application_session_generation())
+            && self.mount_runtime_debugger().is_ok()
         {
-            if self.mount_runtime_debugger().is_ok() {
-                self.sync_runtime_debugger();
-            }
+            self.sync_runtime_debugger();
         }
         if self.debugger_ui.proof.is_none() {
-            if self.application_run_ui.shared.borrow().is_some() {
-                if let Err(error) = self.refresh_runtime_debugger(true) {
-                    self.debugger_ui.status = error;
-                    self.sync_runtime_debugger();
-                }
+            if self.application_run_ui.shared.borrow().is_some()
+                && let Err(error) = self.refresh_runtime_debugger(true)
+            {
+                self.debugger_ui.status = error;
+                self.sync_runtime_debugger();
             }
             return self.debugger_ui.needs_frame();
         }
@@ -472,12 +450,12 @@ impl CellEditor {
             if self.debugger_ui.proof != Some(proof) {
                 return Err("调试运行已退休".into());
             }
-            if self.debugger_ui.needs_frame() {
-                if let Err(error) = self.authorize_debug_access(DebugAccess::Control) {
-                    self.debugger_ui.status = error;
-                    self.sync_runtime_debugger();
-                    return Ok(());
-                }
+            if self.debugger_ui.needs_frame()
+                && let Err(error) = self.authorize_debug_access(DebugAccess::Control)
+            {
+                self.debugger_ui.status = error;
+                self.sync_runtime_debugger();
+                return Ok(());
             }
             if let Some(permit) = self.debugger_ui.pending_install.as_ref() {
                 if !self.application_debug_install_ready(permit)? {
@@ -667,5 +645,27 @@ impl CellEditor {
         }
         .into();
         self.refresh_runtime_debugger(true)
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::selected_debug_status;
+    use cell_runtime::DebugTargetState;
+
+    #[test]
+    fn debugger_status_tracks_selected_task_after_external_steps() {
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Paused),
+            "当前调用已在真实节点边界暂停。"
+        );
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Waiting),
+            "当前调用正在等待异步结果；运行仍暂停。"
+        );
+        assert_eq!(
+            selected_debug_status(&DebugTargetState::Faulted),
+            "当前调用已发生故障。"
+        );
     }
 }

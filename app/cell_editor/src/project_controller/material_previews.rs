@@ -347,12 +347,14 @@ async fn load_preview_with_cache(
     let read = |root, kind, demand| {
         AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
-            key.project,
             root,
             kind,
-            key.project_revision,
-            limits,
-            context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            scene_editor::SceneSnapshotRequest {
+                project: key.project,
+                revision: key.project_revision,
+                limits,
+                context: context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            },
             None,
             demand,
             cache.clone(),

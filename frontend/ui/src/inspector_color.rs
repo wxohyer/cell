@@ -390,10 +390,10 @@ impl UiInspectorRows {
                     })
                     .unwrap_or_default();
             }
-            if let UiActionValue::Text(value) = &action.value {
-                if let Some(index) = numeric.iter().position(|id| *id == Some(action.source)) {
-                    values[index] = value.clone();
-                }
+            if let UiActionValue::Text(value) = &action.value
+                && let Some(index) = numeric.iter().position(|id| *id == Some(action.source))
+            {
+                values[index] = value.clone();
             }
             draft
                 .editor

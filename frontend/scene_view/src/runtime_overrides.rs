@@ -498,82 +498,6 @@ impl RuntimeSceneState {
     }
 }
 
-#[cfg(test)]
-mod effect_fit_tests {
-    use super::*;
-
-    #[test]
-    fn presentation_wait_holds_only_effect_animator_without_catchup_or_cross_instance_state() {
-        let fixture = crate::scene_effects::tests::fixture(true, true);
-        let source = Arc::new(fixture.snapshot);
-        let mut a = RuntimeSceneState::new(source.clone()).unwrap();
-        let mut b = RuntimeSceneState::new(source).unwrap();
-        let id = *a.animators.keys().next().unwrap();
-        let before = a.animator(id).unwrap().sample();
-        a.defer_effect_animators_until_presented().unwrap();
-        assert!(a.presentation_waiting.contains(&id));
-        a.advance(0.5).unwrap();
-        b.advance(0.5).unwrap();
-        assert_eq!(a.animator(id).unwrap().sample(), before);
-        assert_ne!(b.animator(id).unwrap().sample(), before);
-        assert_eq!(
-            a.sample(),
-            b.sample(),
-            "unrelated Scene clock keeps advancing"
-        );
-        a.effects_presented();
-        a.advance(0.125).unwrap();
-        assert_eq!(a.animator(id).unwrap().sample().seconds, 0.125);
-        assert_eq!(b.animator(id).unwrap().sample().seconds, 0.5);
-        a.pause();
-        let stopped = a.animator(id).unwrap().sample();
-        a.advance(1.).unwrap();
-        assert_eq!(a.animator(id).unwrap().sample(), stopped);
-    }
-    #[test]
-    fn runtime_samples_current_effect_frame_without_editor_whole_cycle_fit() {
-        let fixture = crate::scene_effects::tests::fixture(true, true);
-        let source = Arc::new(fixture.snapshot);
-        let mut runtime = RuntimeSceneState::new(source.clone()).unwrap();
-        runtime.advance(0.25).unwrap();
-        assert!(runtime.effects.bounds.is_none());
-        let frames: Vec<_> = runtime
-            .effect_inputs()
-            .into_iter()
-            .map(|input| input.frame)
-            .collect();
-        assert!(!frames.is_empty());
-        let samples = runtime
-            .animators
-            .iter()
-            .map(|(&id, animator)| (id, animator.sample()))
-            .collect();
-        let mut fitted = SceneEffects::default();
-        let projection = fitted
-            .sample_runtime(
-                &source,
-                runtime.clock.sample(),
-                &runtime.overrides,
-                &samples,
-                true,
-            )
-            .unwrap();
-        assert!(
-            fitted.bounds.is_some(),
-            "explicit viewport fit still computes bounds"
-        );
-        let fitted_frames: Vec<_> = fitted
-            .inputs()
-            .into_iter()
-            .map(|input| input.frame)
-            .collect();
-        assert_eq!(
-            fitted_frames, frames,
-            "fitting does not change the current FX frame"
-        );
-        assert_eq!(projection, runtime.projection);
-    }
-}
 fn entity_id(id: SceneEntityId, instance: Option<PrefabInstanceId>) -> ProjectedEntityId {
     instance.map_or(ProjectedEntityId::Author(id), |instance| {
         ProjectedEntityId::Prefab {
@@ -608,10 +532,9 @@ fn documents(source: &SceneResourceSnapshot) -> Vec<(&SceneDocument, Option<Pref
         if let SceneComponentKind::PrefabInstance {
             prefab, instance, ..
         } = c.kind
+            && let Some(p) = source.resources.prefabs.get(&prefab)
         {
-            if let Some(p) = source.resources.prefabs.get(&prefab) {
-                docs.push((&p.document.scene, Some(instance)));
-            }
+            docs.push((&p.document.scene, Some(instance)));
         }
     }
     docs
@@ -696,4 +619,81 @@ fn animator_validation_projection(
         &|| false,
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod effect_fit_tests {
+    use super::*;
+
+    #[test]
+    fn presentation_wait_holds_only_effect_animator_without_catchup_or_cross_instance_state() {
+        let fixture = crate::scene_effects::tests::fixture(true, true);
+        let source = Arc::new(fixture.snapshot);
+        let mut a = RuntimeSceneState::new(source.clone()).unwrap();
+        let mut b = RuntimeSceneState::new(source).unwrap();
+        let id = *a.animators.keys().next().unwrap();
+        let before = a.animator(id).unwrap().sample();
+        a.defer_effect_animators_until_presented().unwrap();
+        assert!(a.presentation_waiting.contains(&id));
+        a.advance(0.5).unwrap();
+        b.advance(0.5).unwrap();
+        assert_eq!(a.animator(id).unwrap().sample(), before);
+        assert_ne!(b.animator(id).unwrap().sample(), before);
+        assert_eq!(
+            a.sample(),
+            b.sample(),
+            "unrelated Scene clock keeps advancing"
+        );
+        a.effects_presented();
+        a.advance(0.125).unwrap();
+        assert_eq!(a.animator(id).unwrap().sample().seconds, 0.125);
+        assert_eq!(b.animator(id).unwrap().sample().seconds, 0.5);
+        a.pause();
+        let stopped = a.animator(id).unwrap().sample();
+        a.advance(1.).unwrap();
+        assert_eq!(a.animator(id).unwrap().sample(), stopped);
+    }
+    #[test]
+    fn runtime_samples_current_effect_frame_without_editor_whole_cycle_fit() {
+        let fixture = crate::scene_effects::tests::fixture(true, true);
+        let source = Arc::new(fixture.snapshot);
+        let mut runtime = RuntimeSceneState::new(source.clone()).unwrap();
+        runtime.advance(0.25).unwrap();
+        assert!(runtime.effects.bounds.is_none());
+        let frames: Vec<_> = runtime
+            .effect_inputs()
+            .into_iter()
+            .map(|input| input.frame)
+            .collect();
+        assert!(!frames.is_empty());
+        let samples = runtime
+            .animators
+            .iter()
+            .map(|(&id, animator)| (id, animator.sample()))
+            .collect();
+        let mut fitted = SceneEffects::default();
+        let projection = fitted
+            .sample_runtime(
+                &source,
+                runtime.clock.sample(),
+                &runtime.overrides,
+                &samples,
+                true,
+            )
+            .unwrap();
+        assert!(
+            fitted.bounds.is_some(),
+            "explicit viewport fit still computes bounds"
+        );
+        let fitted_frames: Vec<_> = fitted
+            .inputs()
+            .into_iter()
+            .map(|input| input.frame)
+            .collect();
+        assert_eq!(
+            fitted_frames, frames,
+            "fitting does not change the current FX frame"
+        );
+        assert_eq!(projection, runtime.projection);
+    }
 }

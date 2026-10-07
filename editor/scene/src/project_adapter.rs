@@ -290,7 +290,6 @@ impl SceneProjectAdapter {
     }
 
     /// Current baseline author adapter.
-
     pub fn new() -> Self {
         Self
     }
@@ -456,18 +455,17 @@ impl SceneProjectAdapter {
                 },
             );
             for action in &mut owner.affordances {
-                if action.operation.as_str() == "behavior.event_handler_ensure" {
-                    if let Some(parameter) = action
+                if action.operation.as_str() == "behavior.event_handler_ensure"
+                    && let Some(parameter) = action
                         .parameters
                         .iter_mut()
                         .find(|parameter| parameter.name.as_str() == "behavior.host_event")
-                    {
-                        parameter.schema.allowed = host
-                            .owner_events()
-                            .iter()
-                            .map(|value| SemanticValue::Text((*value).into()))
-                            .collect();
-                    }
+                {
+                    parameter.schema.allowed = host
+                        .owner_events()
+                        .iter()
+                        .map(|value| SemanticValue::Text((*value).into()))
+                        .collect();
                 }
             }
             owner.relations.push(SemanticRelation {
@@ -618,10 +616,10 @@ impl SceneProjectAdapter {
                 })
                 .map(|op| op.action.clone())
                 .collect();
-            if let Ok(id) = target_component(&node.reference) {
-                if let Some(component) = scene.component(id) {
-                    asset_slots::decorate(&component.kind, node);
-                }
+            if let Ok(id) = target_component(&node.reference)
+                && let Some(component) = scene.component(id)
+            {
+                asset_slots::decorate(&component.kind, node);
             }
         }
         Ok(snapshot)

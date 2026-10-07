@@ -58,10 +58,10 @@ pub(crate) fn scene_exact_resources(
                 }
                 let mut result = Ok(());
                 effect.visit_targets_mut(|target| {
-                    if let Some(node) = target.model_node_mut() {
-                        if let Err(error) = remap(&mut node.model) {
-                            result = Err(error);
-                        }
+                    if let Some(node) = target.model_node_mut()
+                        && let Err(error) = remap(&mut node.model)
+                    {
+                        result = Err(error);
                     }
                 });
                 result?;
@@ -125,20 +125,18 @@ pub(crate) fn import_record_exact_resources(
             })?;
             target.asset = mapped.asset;
             target.baseline_revision = mapped.revision;
-            if identities.assets.contains_key(&original) {
-                if let Some(local) = &mut target.local_id {
-                    let namespace = cell_id::NamespacedIdGenerator::new(*mapped.asset.as_raw());
-                    if let Ok(id) = local.parse::<cell_3d::document::SceneEntityId>() {
-                        *local = namespace
-                            .derive::<cell_3d::document::SceneEntityId>(format!("entity/{id}"))
-                            .to_string();
-                    } else if let Ok(id) = local.parse::<cell_3d::document::SceneComponentId>() {
-                        *local = namespace
-                            .derive::<cell_3d::document::SceneComponentId>(format!(
-                                "component/{id}"
-                            ))
-                            .to_string();
-                    }
+            if identities.assets.contains_key(&original)
+                && let Some(local) = &mut target.local_id
+            {
+                let namespace = cell_id::NamespacedIdGenerator::new(*mapped.asset.as_raw());
+                if let Ok(id) = local.parse::<cell_3d::document::SceneEntityId>() {
+                    *local = namespace
+                        .derive::<cell_3d::document::SceneEntityId>(format!("entity/{id}"))
+                        .to_string();
+                } else if let Ok(id) = local.parse::<cell_3d::document::SceneComponentId>() {
+                    *local = namespace
+                        .derive::<cell_3d::document::SceneComponentId>(format!("component/{id}"))
+                        .to_string();
                 }
             }
             Ok(())

@@ -178,7 +178,8 @@ pub(crate) fn properties(
             cell_3d::parametric::ParametricMeshKind::Torus => "scene.component.mesh.torus",
             cell_3d::parametric::ParametricMeshKind::Grid => "scene.component.mesh.grid",
         }
-    } else if let Some(curve) = ParametricCurve::from_component(kind) {
+    } else {
+        let curve = ParametricCurve::from_component(kind)?;
         values.insert(
             name("scene.curve"),
             SemanticProperty {
@@ -215,8 +216,6 @@ pub(crate) fn properties(
             ParametricCurve::Bezier(_) => "scene.component.curve.bezier",
             ParametricCurve::Nurbs(_) => "scene.component.curve.nurbs",
         }
-    } else {
-        return None;
     };
     Some((name(semantic), values))
 }

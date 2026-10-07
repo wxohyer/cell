@@ -315,7 +315,9 @@ async fn pixels_in_domain(
         .to_vec();
     buffer.unmap();
     bytes
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|pixel| {
             std::array::from_fn(|i| half(u16::from_le_bytes([pixel[i * 2], pixel[i * 2 + 1]])))
         })

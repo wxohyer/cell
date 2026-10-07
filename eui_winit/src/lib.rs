@@ -945,12 +945,11 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             }
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
-            if let Some(host) = windows.get_mut(&window_id) {
-                if host.state.app.service_host_work() {
+            if let Some(host) = windows.get_mut(&window_id)
+                && host.state.app.service_host_work() {
                     host.state.advance_frame();
                     host.state.window.request_redraw();
                 }
-            }
         }
         Event::AboutToWait => {
             #[cfg(target_os = "macos")]
@@ -2343,10 +2342,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_gpu_completions(&mut self, drawing_allowed: bool) -> bool {
         let resources = self.bootstrap.context.device_resources();
-        if resources.has_pending_frames() || self.submitted_readback_pending() {
-            if let Err(error) = resources.device().poll(wgpu::PollType::Poll) {
-                log::error!("GPU completion poll failed: {error}");
-            }
+        if (resources.has_pending_frames() || self.submitted_readback_pending())
+            && let Err(error) = resources.device().poll(wgpu::PollType::Poll)
+        {
+            log::error!("GPU completion poll failed: {error}");
         }
         self.collect_resource_completions(drawing_allowed);
         self.retry_deferred_gpu_frame(drawing_allowed);

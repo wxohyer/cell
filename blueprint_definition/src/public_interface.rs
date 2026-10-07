@@ -470,10 +470,10 @@ fn validate_public_sync_graph(
                 "public synchronous entry cannot suspend or call another owner",
             ));
         }
-        if node.template == NodeTemplate::CallFunction {
-            if let NodeProperty::Export(Some(child)) = node.property {
-                validate_public_sync_graph(definition, child, active, done)?;
-            }
+        if node.template == NodeTemplate::CallFunction
+            && let NodeProperty::Export(Some(child)) = node.property
+        {
+            validate_public_sync_graph(definition, child, active, done)?;
         }
     }
     active.remove(&export.id);

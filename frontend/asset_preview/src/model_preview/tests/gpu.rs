@@ -84,13 +84,15 @@ pub(super) fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
     let context = context();
     let mut ui =
         render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
-    let mut images = ui.external_images_mut();
+    let images = ui.external_images_mut();
     let mut preview = ModelPreview::default();
     let image = ExternalImageId::new();
     let source = ModelPreviewSource::Mesh(snapshot);
-    let (_, rest) = pixels(&context, &mut images, &mut preview, image, source, None);
+    let (_, rest) = pixels(&context, images, &mut preview, image, source, None);
     assert!(
-        rest.chunks_exact(4)
+        rest.as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[0] != pixel[1] || pixel[1] != pixel[2])
     );
     image::save_buffer(
@@ -106,7 +108,7 @@ pub(super) fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
         let mut differences = 0;
         let (_, first) = pixels(
             &context,
-            &mut images,
+            images,
             &mut preview,
             image,
             source,
@@ -115,7 +117,7 @@ pub(super) fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
         for fraction in [0.25, 0.5, 0.75, 1.] {
             let (_, frame) = pixels(
                 &context,
-                &mut images,
+                images,
                 &mut preview,
                 image,
                 source,
@@ -267,12 +269,14 @@ fn pixels(
         .expect("GPU readback range must be mapped")
         .to_vec();
     buffer.unmap();
-    assert!(bytes.chunks_exact(4).all(|p| p[3] == 255));
+    assert!(bytes.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     (target, bytes)
 }
 fn changed(a: &[u8], b: &[u8]) -> usize {
-    a.chunks_exact(4)
-        .zip(b.chunks_exact(4))
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
         .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 12))
         .count()
 }
@@ -319,7 +323,9 @@ fn model_fit_uses_current_pose_without_tracking_playback_or_floor() {
         expected
     );
     let visible_blue = fitted
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[2] > p[0].saturating_add(25))
         .count();
     assert!(
@@ -459,7 +465,9 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
     );
     assert!(
         gaussian
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[0] > p[1].saturating_add(25))
             .count()
             > 100,

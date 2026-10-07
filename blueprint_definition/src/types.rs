@@ -700,7 +700,7 @@ pub enum NodeProperty {
     None,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CollectionProperty {
     pub ty: Option<PinType>,
@@ -708,17 +708,6 @@ pub struct CollectionProperty {
     pub variant: Option<crate::VariantId>,
     pub body: Option<crate::ExportId>,
     pub count: u32,
-}
-impl Default for CollectionProperty {
-    fn default() -> Self {
-        Self {
-            ty: None,
-            field: None,
-            variant: None,
-            body: None,
-            count: 0,
-        }
-    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

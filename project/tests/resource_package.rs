@@ -29,7 +29,7 @@ async fn create(root: &std::path::Path, seed: u128) -> DesktopProjectSession {
             .await
             .unwrap();
     drop(repository);
-    crate::current_project_fixture::initialize(&root);
+    crate::current_project_fixture::initialize(root);
     let session = DesktopProjectSession::open(root, ProjectAccessMode::Writable)
         .await
         .unwrap();

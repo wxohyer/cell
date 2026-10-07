@@ -41,7 +41,10 @@ Inline/Shared attachment、Slot 初值/绑定、抽取 Library、来源重绑定
 事件 Handler 共享唯一 main_event_graph，首次事件创建建立该画布，参数化事件入口直接提供真实数据输出。
 Function/Task/Command 图保持独立作用域；没有事件的 Definition 可使用 `main_event_graph=None`。
 
-编译从当前 Definition、已冻结的资源/声明来源、宿主目录和 Slot 初值构建运行程序。
+编译只通过 `compile_definition` / `compile_definition_with_types`，从当前 Definition、
+必填的精确 `DefinitionSourceKey`、抽象绑定类别、类型化导入和宿主目录构建共享运行程序。
+Slot 初值、实际对象与资源绑定由组合根生成独立 `InstanceBindingPlan`；编译器不接受具体实例初值/绑定。
+已公开的接口同时登记类型化签名；无公开接口的程序与零端口接口均合法。
 运行时不读 Widget 状态，不改作者文档；Shared code 来源与实例 Slot/Owner 状态分离。
 公开 ABI 校验引用实际完整来源，支持当前多端口、Function/Task 与受控 nominal 类型。
 声音控制复用 HostQuery/HostCommand 的动态签名、Inspector 操作选项和统一行为作者命令。

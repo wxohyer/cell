@@ -182,16 +182,16 @@ pub fn sync_scene_document_view(
     commands: &[(WidgetId, &'static str)],
     frame: SceneViewFrame<'_>,
 ) {
-    if let Some(current) = frame.current {
-        if snapshot.as_ref().is_none_or(|old| {
+    if let Some(current) = frame.current
+        && snapshot.as_ref().is_none_or(|old| {
             old.project_revision != current.project_revision
                 || old.author_revision != current.author_revision
                 || old.demand != current.demand
                 || old.residency_generation != current.residency_generation
-        }) {
-            preview.accept_snapshot(current);
-            *snapshot = Some(Arc::new(current.clone()));
-        }
+        })
+    {
+        preview.accept_snapshot(current);
+        *snapshot = Some(Arc::new(current.clone()));
     }
     if let Some((button, _)) = commands
         .iter()

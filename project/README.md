@@ -69,6 +69,16 @@ Desktop/Web 共用资源会话实现和其绑定 Principal，先检查 `asset.vi
 `current_catalog` / `current_explorer_snapshot` / `current_browser_snapshot` 仍是可信宿主视图，
 外部端点不能把它们当成此授权 API 的回退。Remote 尚未实现该枚举协议，明确返回 Unsupported。
 
+`has_unsaved_author_changes` 从会话权威 WorkingCopy 查询是否仍有 dirty 作者修改，
+不读取正文、不把 Undo 可用或 Explorer 状态当 dirty 证明。Desktop/Web 为窄同步查询；
+不支持的 provider 返回 Unsupported，恢复调用方不得据此假定项目干净。
+
+`ProjectStoreProvider::open_project_readonly_recovery` 是用户显式选择的独立只读恢复视图：
+Desktop 使用同一正式 Project 打开、身份和权限校验，核对预期 ProjectId；
+不替换 Registry 的 writer、不自动重载、不释放旧租约、不复制原会话 Undo 历史。
+旧 writer 及未知命令见证由调用方保活，确定核实后才退休。普通 open 的同项目复用规则保持；
+Web/Remote 默认 Unsupported。此能力只提供读取资格，不宣称自动完成存储发布恢复。
+
 `read_asset_metadata(project, asset, expected_revision)` 提供同 Principal 的点查：先验证
 `asset.view` 再返回同一 `AuthorizedAssetEntry`，不要求资源拥有领域 Adapter。它保留原项目版本并
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须

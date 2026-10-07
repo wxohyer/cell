@@ -132,6 +132,21 @@ pub trait ProjectStoreProvider {
         access_mode: ProjectAccessMode,
     ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
 
+    /// Explicitly open a separate read-only recovery view of the selected project.
+    /// It does not replace, reload or release an existing writer, nor carry its
+    /// in-memory Undo history. The caller retains unknown-operation evidence.
+    fn open_project_readonly_recovery(
+        &self,
+        _locator: ProjectLocator,
+        _expected_project: ProjectId,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "open read-only recovery view",
+            })
+        })
+    }
+
     fn delete_project(&self, _locator: ProjectLocator) -> ProjectStoreFuture<'_, ()> {
         Box::pin(async {
             Err(ProjectStoreError::Unsupported {
@@ -533,6 +548,36 @@ mod desktop {
     }
 
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn open_project_readonly_recovery(
+            &self,
+            locator: ProjectLocator,
+            expected_project: ProjectId,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                // Normal open retains its one-session-per-project registry contract.
+                // This explicit view uses the same validated, permission-bound Project
+                // reader, without registering a second writer or downgrading the first.
+                let session =
+                    crate::DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
+                        .await
+                        .map_err(|error| {
+                            desktop_open_error("open read-only recovery view", error)
+                        })?;
+                if session.manifest().project_id != expected_project {
+                    return Err(ProjectStoreError::provider_with_code(
+                        ProjectStoreErrorCode::InvalidLocator,
+                        "open read-only recovery view",
+                        "selected project does not match the recovery evidence",
+                    ));
+                }
+                let session: ProjectSessionHandle = Arc::new(session);
+                Ok(session)
+            })
+        }
+
         fn capabilities(&self) -> ProjectStoreCapabilities {
             ProjectStoreCapabilities {
                 create: true,

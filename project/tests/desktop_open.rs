@@ -9,8 +9,130 @@ use cell_project::{
     DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand, ProjectCommandStatus,
     ProjectEntryRef, ProjectEntryState, ProjectExternalChangeState, ProjectSessionQueryPort,
 };
+use cell_project::{DesktopProjectStoreProvider, ProjectLocator, ProjectStoreProvider};
 use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{AssetKind, AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
+
+#[test]
+fn authoritative_unsaved_query_distinguishes_dirty_from_available_undo() {
+    struct Adapter;
+    impl cell_project::ProjectDomainAdapter for Adapter {
+        fn domain(&self) -> cell_semantics::SemanticName {
+            "test.unsaved_query".parse().unwrap()
+        }
+        fn supports(&self, kind: &AssetKind) -> bool {
+            *kind == AssetKind::Binary
+        }
+        fn create_document(
+            &self,
+            _: db::AssetId,
+        ) -> Result<Vec<u8>, cell_project::ProjectCommandError> {
+            Ok(b"initial".to_vec())
+        }
+        fn validate_document(&self, bytes: &[u8]) -> Result<(), cell_project::ProjectCommandError> {
+            if matches!(bytes, b"initial" | b"edited") {
+                Ok(())
+            } else {
+                Err(cell_project::ProjectCommandError::new(
+                    cell_project::ProjectErrorCode::InvalidRequest,
+                    "invalid query test body",
+                ))
+            }
+        }
+        fn apply_action(
+            &self,
+            _: db::AssetId,
+            _: &[u8],
+            _: u64,
+            _: &cell_semantics::SemanticActionRequest,
+        ) -> Result<cell_project::ProjectDomainApplyResult, cell_project::ProjectCommandError>
+        {
+            Ok(cell_project::ProjectDomainApplyResult {
+                bytes: b"edited".to_vec(),
+                diff: Default::default(),
+                reverse_diff: Default::default(),
+            })
+        }
+    }
+    let (_temporary, root) = project_fixture();
+    let session = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    session
+        .register_domain_adapter(std::sync::Arc::new(Adapter))
+        .unwrap();
+    assert!(!session.has_unsaved_author_changes().unwrap());
+    let created = session
+        .execute_command_with_merge(
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                kind: AssetKind::Binary,
+                name: "Query.bin".into(),
+            },
+            "Create",
+            None,
+        )
+        .unwrap();
+    assert_eq!(created.status, ProjectCommandStatus::Applied);
+    let catalog = session.current_catalog();
+    let asset = catalog
+        .assets
+        .values()
+        .find(|asset| asset.path.as_str() == "Query.bin")
+        .unwrap()
+        .id;
+    assert!(session.history_state().can_undo);
+    assert!(
+        !session.has_unsaved_author_changes().unwrap(),
+        "history availability is not unsaved author data"
+    );
+    let request = cell_semantics::SemanticActionRequest {
+        request_id: SequenceIdGenerator::new(91_900_010).generate(),
+        operation: "test.edit".parse().unwrap(),
+        target: cell_semantics::SemanticRef::document_path(
+            "test.document".parse().unwrap(),
+            asset.into_raw(),
+            cell_semantics::SemanticPath::new("root").unwrap(),
+        ),
+        expected_revision: Some(0),
+        arguments: Default::default(),
+        dry_run: false,
+    };
+    let edited = session
+        .execute_command_with_merge(
+            ProjectCommand::ApplySemanticAction { asset, request },
+            "Edit",
+            None,
+        )
+        .unwrap();
+    assert_eq!(edited.status, ProjectCommandStatus::Applied);
+    assert!(session.has_unsaved_author_changes().unwrap());
+    let saved = session
+        .execute_command_with_merge(
+            ProjectCommand::CommitWorkingCopy {
+                asset,
+                message: "Save".into(),
+            },
+            "Save",
+            None,
+        )
+        .unwrap();
+    assert_eq!(saved.status, ProjectCommandStatus::Applied);
+    assert!(session.history_state().can_undo);
+    assert!(!session.has_unsaved_author_changes().unwrap());
+    let undo = session
+        .execute_command_with_merge(ProjectCommand::Undo, "Undo", None)
+        .unwrap();
+    assert_eq!(undo.status, ProjectCommandStatus::Applied);
+    assert!(
+        session.has_unsaved_author_changes().unwrap(),
+        "Undo Save restores the confirmed dirty author state"
+    );
+}
 
 fn project_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     let temporary = tempfile::tempdir().unwrap();
@@ -40,6 +162,57 @@ fn project_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     .unwrap();
     crate::current_project_fixture::initialize(&root);
     (temporary, root)
+}
+
+#[test]
+fn explicit_readonly_recovery_view_preserves_the_registered_writer_and_head() {
+    let (temporary, root) = project_fixture();
+    let provider =
+        DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("users"));
+    let locator = ProjectLocator::DesktopPath(root.clone());
+    let writer =
+        pollster::block_on(provider.open_project(locator.clone(), ProjectAccessMode::Writable))
+            .unwrap();
+    let project = writer.manifest().project_id;
+    let head = std::fs::read(root.join(".cell/HEAD.json")).unwrap();
+    let normal =
+        pollster::block_on(provider.open_project(locator.clone(), ProjectAccessMode::ReadOnly))
+            .unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&writer, &normal),
+        "ordinary open retains its registry contract"
+    );
+    assert_eq!(normal.access_mode().unwrap(), ProjectAccessMode::Writable);
+    let view =
+        pollster::block_on(provider.open_project_readonly_recovery(locator.clone(), project))
+            .unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&writer, &view));
+    assert_eq!(view.access_mode().unwrap(), ProjectAccessMode::ReadOnly);
+    assert_eq!(view.manifest().project_id, project);
+    assert_eq!(view.current_catalog().unwrap().project_id, project);
+    assert_eq!(std::fs::read(root.join(".cell/HEAD.json")).unwrap(), head);
+    assert!(root.join(".cell/session.lock").exists());
+    assert!(
+        pollster::block_on(DesktopProjectSession::open(
+            &root,
+            ProjectAccessMode::Writable
+        ))
+        .is_err()
+    );
+    let wrong = SequenceIdGenerator::new(91_910_010).generate();
+    assert!(
+        pollster::block_on(provider.open_project_readonly_recovery(locator.clone(), wrong))
+            .is_err()
+    );
+    assert_eq!(std::fs::read(root.join(".cell/HEAD.json")).unwrap(), head);
+    drop(normal);
+    drop(writer);
+    assert!(!root.join(".cell/session.lock").exists());
+    // A read-only recovery view did not occupy the registry's writer slot.
+    let reopened =
+        pollster::block_on(provider.open_project(locator, ProjectAccessMode::Writable)).unwrap();
+    assert_eq!(reopened.access_mode().unwrap(), ProjectAccessMode::Writable);
+    assert_eq!(view.access_mode().unwrap(), ProjectAccessMode::ReadOnly);
 }
 
 #[test]

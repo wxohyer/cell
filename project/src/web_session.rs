@@ -39,6 +39,28 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        let resource = self.resource.try_borrow().map_err(|_| {
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "query unsaved author changes",
+                "another operation owns the project session",
+            )
+        })?;
+        if self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "query unsaved author changes",
+                "external project generation changed",
+            ));
+        }
+        Ok(resource
+            .state()
+            .working_copies
+            .values()
+            .any(|copy| copy.dirty))
+    }
+
     fn query_project_settings(
         &self,
         query: crate::ProjectSettingsQuery,

@@ -120,6 +120,17 @@ pub trait ProjectSessionQueryPort {
         Ok(None)
     }
 
+    /// Query the bound session's authoritative unsaved author state without
+    /// materializing bodies. Undo availability and Explorer display state are
+    /// not dirty-state proofs. Providers without this query must fail closed.
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "query unsaved author changes",
+            "provider has no authoritative unsaved author query",
+        ))
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
         Err(ProjectSessionPortError::new(

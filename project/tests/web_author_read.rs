@@ -193,6 +193,7 @@ async fn assert_no_working_copy(session: &WebProjectSession, asset: AssetId) {
 #[wasm_bindgen_test(async)]
 async fn browser_initial_author_reads_do_not_create_working_copies_or_history() {
     let (_registry, session, asset) = initial_project("initial").await;
+    assert!(!session.has_unsaved_author_changes().unwrap());
     let before = SessionImage::capture(&session);
     let before_head = head_bytes(&session).await;
     let mut bounded = request(&session, asset);
@@ -229,6 +230,7 @@ async fn browser_initial_author_reads_do_not_create_working_copies_or_history() 
 async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() {
     let (registry, session, asset) = initial_project("saved and draft").await;
     edit(&session, asset).await;
+    assert!(session.has_unsaved_author_changes().unwrap());
     applied(
         &session,
         ProjectCommand::CommitWorkingCopy {
@@ -237,6 +239,8 @@ async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() 
         },
     )
     .await;
+    assert!(session.history_state().unwrap().can_undo);
+    assert!(!session.has_unsaved_author_changes().unwrap());
     let project = session.manifest().project_id;
     let saved_revision = session.current_catalog().unwrap().assets[&asset]
         .current_revision
@@ -309,6 +313,7 @@ async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() 
     );
     assert_eq!(draft.document.revision, 1);
     assert!(draft.document.dirty);
+    assert!(session.has_unsaved_author_changes().unwrap());
     assert_eq!(SessionImage::capture(&session), before_draft_read);
     assert_eq!(head_bytes(&session).await, before_draft_head);
     drop(session);
@@ -330,6 +335,7 @@ async fn browser_author_reads_saved_baseline_then_draft_and_reopens_read_only() 
         .await
         .unwrap();
     assert_eq!(restored, draft);
+    assert!(reopened.has_unsaved_author_changes().unwrap());
     assert_eq!(SessionImage::capture(&reopened), before_reopened_read);
     assert_eq!(head_bytes(&reopened).await, before_reopened_head);
 }

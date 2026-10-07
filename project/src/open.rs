@@ -31,6 +31,25 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
+        let resource = self.resource.try_lock().map_err(|error| match error {
+            std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "query unsaved author changes",
+                "another operation owns the project session",
+            ),
+            std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                "query unsaved author changes",
+                DesktopProjectCommandError::Poisoned,
+            ),
+        })?;
+        Ok(resource
+            .state()
+            .working_copies
+            .values()
+            .any(|copy| copy.dirty))
+    }
+
     fn query_project_settings(
         &self,
         query: crate::ProjectSettingsQuery,

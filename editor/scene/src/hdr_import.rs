@@ -168,6 +168,17 @@ impl ProjectHdrTextureImport {
     pub fn revision(&self) -> ProjectRevision {
         self.revision
     }
+    /// Explicit original-session reconciliation. True is a Project proof that
+    /// the exact pre-import Head remains settled, and staging has been retired.
+    /// False/error never authorizes a retry or a guessed cancellation.
+    pub async fn retire_if_not_published<P: ProjectSessionPort + ?Sized>(
+        &self,
+        port: &P,
+        context: OperationContext,
+    ) -> Result<bool, ProjectSessionPortError> {
+        port.retire_import_if_not_published(&self.run, context)
+            .await
+    }
     /// Explicit pre-apply/definite-rejection cleanup. Unknown apply must be reconciled first.
     pub async fn cancel<P: ProjectSessionPort + ?Sized>(
         &self,

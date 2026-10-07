@@ -394,6 +394,38 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.imports.runs.insert(run.id, state.clone());
         self.write_import_manifest(&state, context).await
     }
+    /// Retire an unknown local import only when its complete original Head is
+    /// still installed and every publication intent is settled. Output/path
+    /// absence or a matching revision number alone is never proof.
+    pub async fn retire_import_if_not_published(
+        &mut self,
+        run: &ImportRun,
+        principal: &PrincipalContext,
+        context: &OperationContext,
+    ) -> Result<bool, ProjectResourceSessionError> {
+        let mut state = self.import_run(run, principal)?.clone();
+        context.check(0)?;
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let Some((head, _, _)) = publisher.load_state().await? else {
+            return Err(invalid("original import publication is absent"));
+        };
+        if head != state.head || head.generation != self.revision.value() {
+            return Ok(false);
+        }
+        // Validate settled state, then repeat the exact Head check before retiring
+        // even a consumed seal. No published bytes, assets or history are removed.
+        if publisher.head().await?.as_ref() != Some(&state.head) {
+            return Ok(false);
+        }
+        context.check(0)?;
+        state.phase = Phase::Cancelled;
+        self.imports.runs.insert(run.id, state.clone());
+        self.write_import_manifest(&state, context).await?;
+        Ok(true)
+    }
+
     pub(super) async fn validate_import_seal(
         &self,
         seal: &SealedImport,

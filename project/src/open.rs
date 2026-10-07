@@ -618,6 +618,22 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 .map_err(|e| desktop_port_error("cancel import", e.into()))
         })
     }
+    fn retire_import_if_not_published<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, bool> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("retire import if not published", true)?;
+            pollster::block_on(resource.retire_import_if_not_published(
+                run,
+                &self.principal,
+                &context,
+            ))
+            .map_err(|e| desktop_port_error("retire import if not published", e.into()))
+        })
+    }
+
     fn prepare_import_graph(
         &self,
         seal: crate::SealedImport,
@@ -788,6 +804,64 @@ impl ProjectSessionExternalPort for DesktopProjectSession {
         Box::pin(async move {
             DesktopProjectSession::reload_external_changes(self)
                 .map_err(|error| desktop_port_error("reload external changes", error))
+        })
+    }
+
+    fn recover_failed_publication_and_reset_history(
+        &self,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async move {
+            if self.access_mode == ProjectAccessMode::ReadOnly {
+                return Err(desktop_port_error(
+                    "recover failed publication and reset history",
+                    DesktopProjectCommandError::ReadOnly,
+                ));
+            }
+            if let Some(message) = self
+                ._lease
+                .as_ref()
+                .and_then(ProjectWriteLease::health_error)
+            {
+                return Err(desktop_port_error(
+                    "recover failed publication and reset history",
+                    DesktopProjectCommandError::LeaseUnhealthy(message),
+                ));
+            }
+            let mut resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "recover failed publication and reset history",
+                    "another operation owns the original writer",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "recover failed publication and reset history",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+            // Acquire every fallible guard before recovery can install state or
+            // reset history. A watcher-lock error must not disguise known success.
+            let mut external = self.external.lock().map_err(|_| {
+                desktop_port_error(
+                    "recover failed publication and reset history",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
+            pollster::block_on(
+                resource.recover_failed_publication_and_reset_history(expected_revision),
+            )
+            .map_err(|e| {
+                desktop_port_error(
+                    "recover failed publication and reset history",
+                    DesktopProjectCommandError::ResourceSession(e),
+                )
+            })?;
+            external.acknowledge(
+                resource
+                    .last_publication()
+                    .expect("validated recovered publication"),
+            );
+            Ok(())
         })
     }
 }

@@ -660,6 +660,20 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 .map_err(|e| web_port_error("cancel import", e.into()))
         })
     }
+    fn retire_import_if_not_published<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, bool> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("retire import if not published", true)?;
+            resource
+                .retire_import_if_not_published(run, &self.principal, &context)
+                .await
+                .map_err(|e| web_port_error("retire import if not published", e.into()))
+        })
+    }
+
     fn prepare_import_graph(
         &self,
         seal: crate::SealedImport,
@@ -803,6 +817,34 @@ impl ProjectSessionExternalPort for WebProjectSession {
             WebProjectSession::reload_external_changes(self)
                 .await
                 .map_err(|error| web_port_error("reload external changes", error))
+        })
+    }
+
+    fn recover_failed_publication_and_reset_history(
+        &self,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async move {
+            let mut resource = self.resource.take().map_err(|error| {
+                web_port_error("recover failed publication and reset history", error)
+            })?;
+            resource.begin_write();
+            let result = resource
+                .recover_failed_publication_and_reset_history(expected_revision)
+                .await;
+            let recovered_revision = resource.revision();
+            resource.finish();
+            result.map_err(|error| {
+                web_port_error("recover failed publication and reset history", error.into())
+            })?;
+            if let Err(error) = self.generation.publish(recovered_revision) {
+                // Recovery has already installed a durable, validated Head. A
+                // best-effort notification failure must not invite write replay.
+                eprintln!(
+                    "publication recovery completed at {recovered_revision:?}; cross-tab notification failed: {error:?}"
+                );
+            }
+            Ok(())
         })
     }
 }

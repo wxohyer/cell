@@ -472,6 +472,15 @@ pub trait ProjectSessionCommandPort {
     ) -> ProjectSessionFuture<'a, ()> {
         unsupported_import("cancel import")
     }
+    /// Original-session, full-Head and settled-intent proof; false remains unknown.
+    fn retire_import_if_not_published<'a>(
+        &'a self,
+        _run: &'a crate::ImportRun,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, bool> {
+        unsupported_import("retire import if not published")
+    }
+
     fn prepare_import_graph(
         &self,
         _seal: crate::SealedImport,
@@ -591,6 +600,22 @@ pub trait ProjectSessionExternalPort {
                 ProjectSessionErrorCode::Unsupported,
                 "apply external changes",
                 "this backend does not expose external author files",
+            ))
+        })
+    }
+
+    /// Explicit original-writer publication recovery, with a frozen baseline.
+    /// Success resets saved Undo/Redo. Providers must reject dirty author data,
+    /// healthy sessions and missing writer authority; no author command is replayed.
+    fn recover_failed_publication_and_reset_history(
+        &self,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "recover failed publication and reset history",
+                "provider has no explicit original-writer publication recovery",
             ))
         })
     }

@@ -476,6 +476,48 @@ where
         if self.has_uncommitted_changes() {
             return Err(ProjectResourceSessionError::DirtyExternalReload);
         }
+        self.reload_validated_publication().await
+    }
+
+    /// Explicit recovery on the original writer. This resets saved Undo/Redo
+    /// only after a complete validated publication is installed. Dirty confirmed
+    /// author data is never discarded, and a healthy session cannot use this
+    /// operation as an unrestricted history reset.
+    pub async fn recover_failed_publication_and_reset_history(
+        &mut self,
+        expected_revision: ProjectRevision,
+    ) -> Result<(), ProjectResourceSessionError> {
+        if self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "publication recovery requires the original writable session",
+                ),
+            ));
+        }
+        if self.revision != expected_revision {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "publication recovery baseline changed",
+                ),
+            ));
+        }
+        if !self.recovery_required {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "session has no failed publication to recover",
+                ),
+            ));
+        }
+        if self.state.working_copies.values().any(|copy| copy.dirty) {
+            return Err(ProjectResourceSessionError::DirtyExternalReload);
+        }
+        self.reload_validated_publication().await
+    }
+
+    async fn reload_validated_publication(&mut self) -> Result<(), ProjectResourceSessionError> {
         if self.access_mode == ProjectAccessMode::Writable {
             recover_resource_state(&self.storage).await?;
         }

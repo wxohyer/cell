@@ -79,6 +79,16 @@ Desktop 使用同一正式 Project 打开、身份和权限校验，核对预期
 旧 writer 及未知命令见证由调用方保活，确定核实后才退休。普通 open 的同项目复用规则保持；
 Web/Remote 默认 Unsupported。此能力只提供读取资格，不宣称自动完成存储发布恢复。
 
+`recover_failed_publication_and_reset_history(expected_revision)` 是另一项显式恢复能力：
+原 writable Session 确认存在 publication fault、基线未变且无 dirty 作者修改后，
+沿既有 publication journal 恢复并完整读取已验证的 Head。成功才安装状态并清除原已保存
+Undo/Redo；失败保留旧状态和恢复标记。Native 检查原租约健康，Web 保留在途写保护；
+普通 reload 的保护条件不变，健康会话不能把此入口当任意清历史操作。
+
+`retire_import_if_not_published` 使用原 Session 的 opaque ImportRun、绑定 Principal、
+完整原 Head 及 settled intent 证明未发布，再退休暂存 manifest，包含已消费但未发布的 seal。
+它不凭路径缺失或仅相同 revision 推断结果，不删除任何发布字节，false/错误仍为未知。
+
 `read_asset_metadata(project, asset, expected_revision)` 提供同 Principal 的点查：先验证
 `asset.view` 再返回同一 `AuthorizedAssetEntry`，不要求资源拥有领域 Adapter。它保留原项目版本并
 核验读取前后的权威 Head，可用于打开缓存视图前的授权预检；Host 在预检返回后的安全调度点仍须

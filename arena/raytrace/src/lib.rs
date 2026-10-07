@@ -23,6 +23,8 @@ pub mod job;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod navigation_diagnostics;
+#[cfg(not(target_arch = "wasm32"))]
 mod raster;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod raster_source;

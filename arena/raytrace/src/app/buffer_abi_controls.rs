@@ -141,6 +141,7 @@ impl RaytraceApp {
         self.last_navigation = None;
         self.fatal = false;
         self.job = Some(candidate);
+        self.navigation_job_replaced();
         self.applied_buffer_abi = requested;
         self.buffer_abi_waiting_for_presentation = true;
         let now = Instant::now();

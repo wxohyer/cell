@@ -825,3 +825,23 @@ abandoned、生产Host开关逐bit等价分别记录。Core／Arena wasm编译�
 更大批次收益。默认调度保持；矩阵不是纯GPU或Native输入延迟基准。
 最终报告scope补齐后严格重放M42 GUI八槽Rover768²64SPP，PNG／配方仍逐字节一致。
 RT3剩余、RT4几何压缩／refit／交互计量与RT5–RT9继续。
+
+## RT4k 第四十四段：有界Native语义导航三端点
+
+基线`53228bf0`。可选环境变量启用，默认关闭。有效Orbit／Pan／Zoom后以新epoch fence与
+完整实际配置绑定请求，Weak区分已应用scene／job／device，材质／ABI／SPP／tile／模式变化
+失效旧记录。连续输入supersede、同相机回返拒旧front；只观察真实GPU完整发布和Registry Arc
+更换，回调挂对应UI encoder，未提交则abandoned。三端点都不是屏幕时间；原250ms／质量／
+调度／shader／配方与作者状态不改。固定256记录／CPU owner保活，报告阶段缺失、全部分母和
+条件成功pXX，不把成功样本推成整体GUI p95。
+
+[证据](evidence/pathtrace-rt4k-2026-10-07/README.md)：最终CPU133通过／10忽略，新collector10＋
+controller2；actualMetal controller3通过，包括开关Raw/guides逐位、相机回返／身份／SPP与tile
+失效、实际注册/encoder callback及abandon，Native构建／Arena wasm分列。预算测试PathBuf
+clone容量预期及新时钟测试多份快照默认栈溢出日志保留，精确门槛和默认测试栈下修复后通过。
+
+实际Rover窗口Raw512²16SPP／8槽，Orbit、Zoom及Split轨迹生成5请求，4完成／1superseded；
+preview5/5发布与注册、4/5 timely回调，full4/5。报告valid/complete、无截断或矛盾，late1单列。
+条件达到端点小样本preview注册p95约147ms，full UI-command callback p95约583ms，不是显示器／
+全输入保证。真实导航后PNG／配方CLI严格回放逐字节一致。Pan未做窗口轨迹、自然负载跨窗
+原因仍未证实；默认策略不变。RT3剩余／RT4压缩、refit与完整交互矩阵／RT5–RT9继续。

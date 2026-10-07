@@ -10,6 +10,13 @@ Native 目录发现与下载环境缓存检查在独立后台执行，取消／�
 实际启动、三模式视口及 GUI→CLI 配方回放证据见
 [Native 补验收](../../docs/development/evidence/pathtrace-native-startup-2026-10-06/README.md)。
 
+可选 Native 导航诊断：启动前设置`RAYTRACE_NAVIGATION_REPORT`为新的绝对JSON路径，关闭应用时
+冻结并原子导出会话。默认关闭；不改变250ms导航窗口、质量或调度。最多保留256个请求，
+分别统计有效Orbit／Pan／Zoom的完整帧发布观察、真实外部图像注册及对应UI命令完成回调。
+报告包含被取代、取消、abandoned、pending、容量丢弃和阶段缺失率；条件成功pXX不能代替
+全部输入或屏幕显示时延。所有权／CPU与实际Metal／窗口证据见
+[RT4k导航诊断](../../docs/development/evidence/pathtrace-rt4k-2026-10-07/README.md)。
+
 输出页可选“独立随机”与“低差异 · Sobol”；档案改变重置采样，增加目标SPP继续同一前缀。
 CLI用`--sampling counter-hash-v1|sobol4-shuffled-scrambled-v1`，严格配方保存明确版本且不允许覆盖。
 默认保留独立随机，低SPP与不同场景收益／退化见

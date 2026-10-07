@@ -1,0 +1,17 @@
+    Finished `test` profile [optimized] target(s) in 0.36s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-656d421e2c227624)
+
+running 10 tests
+test navigation_diagnostics::tests::abandoned_preview_keeps_full_eligible_and_final_abandon_is_a_failure ... ok
+test navigation_diagnostics::tests::callback_before_supersede_remains_success_and_callback_after_it_is_late ... ok
+test navigation_diagnostics::tests::callback_guard_keeps_cpu_owner_and_drop_records_abandonment ... ok
+test navigation_diagnostics::tests::capacity_never_reuses_active_slots_and_reports_all_dropped_attempts ... ok
+test navigation_diagnostics::tests::explicit_snapshot_clocks_before_origin_events_or_close_are_unqualified ... ok
+test navigation_diagnostics::tests::export_freezes_pending_state_and_never_overwrites_an_existing_report ... ok
+test navigation_diagnostics::tests::raster_publication_is_retained_but_not_a_visible_success_and_no_op_is_counted ... ok
+test navigation_diagnostics::tests::staged_cycle_requires_encoder_callback_and_preserves_actual_configuration ... ok
+test navigation_diagnostics::tests::stale_session_generation_and_non_monotonic_events_do_not_rewrite_records ... ok
+test navigation_diagnostics::tests::success_denominators_include_superseded_cancelled_and_pending_requests ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 133 filtered out; finished in 0.02s
+

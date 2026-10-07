@@ -3,6 +3,7 @@ mod buffer_abi_controls;
 mod catalog_controls;
 mod catcher_controls;
 mod grounded_controls;
+mod navigation_diagnostics_controls;
 mod raster_controls;
 mod recipe_controls;
 mod sampling_clock;
@@ -167,6 +168,7 @@ pub struct RaytraceApp {
     wake: Option<HostWaker>,
     sampling_clock: SamplingClock,
     last_navigation: Option<Instant>,
+    navigation_diagnostics: Option<navigation_diagnostics_controls::NavigationController>,
     export_requested: Option<(u64, u64)>,
     export_result: Option<Receiver<Result<String, String>>>,
     fatal: bool,
@@ -513,6 +515,7 @@ impl RaytraceApp {
         self.denoise_failed = None;
     }
     fn queue_source(&mut self, request: LoadRequest) {
+        self.navigation_invalidate("source_requested");
         if !matches!(&request.model, ModelSource::Existing(_)) {
             self.requested_model = Some(request.model.clone());
             if !matches!(&request.model, ModelSource::Frozen(_)) {
@@ -742,6 +745,7 @@ impl RaytraceApp {
                             self.material_controls_dirty = false;
                         }
                         self.job = None;
+                        self.navigation_invalidate("source_replaced");
                         self.material_generation = self.material_generation.saturating_add(1);
                         self.last_navigation = None;
                         self.sampling_clock.reset_at(Instant::now());
@@ -930,6 +934,7 @@ impl RaytraceApp {
                             }
                         }
                         self.job = Some(j);
+                        self.navigation_job_replaced();
                         self.buffer_abi_waiting_for_presentation = true;
                         self.sync_buffer_abi_controls();
                     }
@@ -1013,6 +1018,7 @@ impl RaytraceApp {
             self.status(format!("渲染停止：{invalid} 个无效样本"));
             self.sync_sampling_clock(Instant::now());
         }
+        self.navigation_observe_publication();
         self.sync_comparison_source();
         self.pump_denoise();
         if self.export_requested.is_some_and(|(generation, serial)| {
@@ -1048,6 +1054,7 @@ impl RaytraceApp {
         self.set_text("lab.pause", if self.paused { "继续" } else { "暂停" });
     }
     fn reset_job(&mut self) {
+        self.navigation_validate_configuration();
         self.retire_denoise();
         self.export_requested = None;
         self.fatal = false;
@@ -1139,6 +1146,7 @@ impl RaytraceApp {
                 self.sync_sampling_clock(Instant::now());
             }
             "cancel" => {
+                self.navigation_invalidate("cancelled");
                 self.cancel_catalog();
                 if self.loading.is_some()
                     || self.next_source.is_some()
@@ -1604,6 +1612,7 @@ impl RaytraceApp {
         self.reset_job();
     }
     fn navigate(&mut self, intent: ViewportIntent) {
+        let navigation = self.navigation_started(intent);
         self.denoise_touched = true;
         self.selected_camera = "custom".into();
         self.sync_source_views();
@@ -1654,6 +1663,7 @@ impl RaytraceApp {
         };
         c.position = [p.x, p.y, p.z];
         self.last_navigation = Some(Instant::now());
+        self.navigation_accepted(navigation);
         self.reset_job();
     }
 }
@@ -1753,6 +1763,7 @@ impl RaytraceApp {
             wake: None,
             sampling_clock: SamplingClock::new(Instant::now()),
             last_navigation: None,
+            navigation_diagnostics: None,
             export_requested: None,
             export_result: None,
             fatal: false,
@@ -1791,6 +1802,7 @@ impl EuiApplication for RaytraceApp {
             diagnostics: vec![],
         };
         let mut app = Self::with_catalog(catalog, false);
+        app.navigation_diagnostics_from_env();
         app.set_text("lab.catalog", "正在发现资源 · 可使用内置场景或打开文件");
         app.reload_scene();
         app
@@ -1862,6 +1874,7 @@ impl EuiApplication for RaytraceApp {
             .as_ref()
             .is_some_and(|j| !Arc::ptr_eq(&j.domain, frame.context.device_resources()))
         {
+            self.navigation_invalidate("device_replaced");
             self.job = None;
             self.retire_denoise();
             self.export_requested = None;
@@ -1899,10 +1912,12 @@ impl EuiApplication for RaytraceApp {
         // display identity only when the registered external image really changes.
         let trace_image = self.trace_preview_image_id();
         let before = trace_image.and_then(|image| frame.images.get(image).cloned());
+        let navigation_frame = self.navigation_frame_snapshot();
         self.encode_previews(frame);
         if let Some(after) = trace_image.and_then(|image| frame.images.get(image)) {
             if before.as_ref().is_none_or(|old| !Arc::ptr_eq(old, after)) {
                 self.accept_buffer_abi_presentation();
+                self.navigation_registered(frame, navigation_frame);
             }
         }
     }
@@ -1914,6 +1929,7 @@ impl RaytraceApp {
 }
 impl Drop for RaytraceApp {
     fn drop(&mut self) {
+        self.navigation_close_report();
         if let Some(work) = &self.denoise_probe {
             work.cancel.store(true, Ordering::Release);
         }

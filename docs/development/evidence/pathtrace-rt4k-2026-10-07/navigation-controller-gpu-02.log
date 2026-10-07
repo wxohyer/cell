@@ -1,0 +1,15 @@
+   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+    Finished `test` profile [optimized] target(s) in 56.13s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-656d421e2c227624)
+
+running 3 tests
+test app::navigation_diagnostics_controls::tests::native_navigation_abandoned_encoder_and_raster_registration_are_not_successes ... Native navigation GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+test app::navigation_diagnostics_controls::tests::native_navigation_publication_registration_completion_and_output_equivalence ... Native navigation GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+NATIVE_NAVIGATION_REPORT /Volumes/App/codex/Cell-raytrace-qa/rt4k/tmp/raytrace-navigation-equivalence-79256-1791368638622408000.json
+ok
+test app::navigation_diagnostics_controls::tests::native_navigation_return_to_camera_and_owner_changes_do_not_accept_old_front ... Native navigation GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 139 filtered out; finished in 5.09s
+

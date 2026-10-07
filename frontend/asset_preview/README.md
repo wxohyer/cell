@@ -50,6 +50,11 @@ entries, so temporarily hidden pixels remain eligible for LRU reuse.
 and four 3D preview kinds. `AssetDocument` owns image canvas navigation, the toolbar
 and its reflow; the host supplies authorized pixels through `PreviewProjectPort`.
 `registration` contributes asset routing descriptors to the Shell.
+Canonical HDR Texture display uses the shared pure `image_decode` helper with a
+fixed Reinhard/EV policy, Host-declared residency admission and finite half checks.
+The original Texture remains linear half data; only the disposable raster is RGBA8.
+See [HDR display](docs/hdr-texture-display.md) for the exact memory/identity and
+cancellation boundaries. Ordinary file images and RGBA8 retain their existing path.
 
 ## Material parameter Inspector
 

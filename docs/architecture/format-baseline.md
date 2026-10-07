@@ -17,6 +17,9 @@
 函数拆分或测试模块移位使扫描结果变化时，先复核解析类型、校验与编码，再更新对应记录。
 CLI/MCP 工具请求的内部 DTO 和第三方 GLB JSON 块也需登记审查理由，但不因此新增 Cell 格式类；
 GLB 的 JSON/BIN 填充、块长度与端序继续由既有编码逻辑负责。
+Material Action 的计数 Writer 只核请求编码预算；Material／TextureBinding 的 to_value
+用于完整语义投影和类型化参数，from_value 只解析有界 enum 文本。这些属于所属资源／
+语义协议内部 DTO，不另设持久 envelope；真实正文仍由 AssetDocument 唯一 codec 编解码。
 
 作者资源、剪贴板、Icon Pack、设置和性能报告通过自己的身份字段校验。
 Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，Automation 沿用

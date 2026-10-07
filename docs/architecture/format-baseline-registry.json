@@ -3665,6 +3665,54 @@
       "count": 1,
       "review": "nested_dto_or_third_party; admission_precedes_parser; snapshot_uses_strict_deserializer_callback",
       "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_actions.rs",
+      "function": "request_budget",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_actions.rs",
+      "function": "snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 3,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "append_snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "enumeration",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "material_texture_binding_add_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_texture_actions.rs",
+      "function": "material_texture_binding_set_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
     }
   ]
 }

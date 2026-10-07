@@ -4185,6 +4185,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
+        Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
     ];
     for adapter in adapters {

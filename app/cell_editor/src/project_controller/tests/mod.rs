@@ -4,6 +4,7 @@ use cell_id::IdGeneratorExt;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
 pub(crate) mod material_author_tests;
+mod render_recipe_registration_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
 #[cfg(feature = "memory-authoring-test")]

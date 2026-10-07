@@ -234,3 +234,64 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
         Kind::Author
     );
 }
+fn visible_source_text(app: &CellEditor, asset: db::AssetId) -> String {
+    let root = app.editor_documents.material_view_identity(asset).unwrap();
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(root, |widget| {
+            let mut text = None;
+            widget.visit_all_children(&mut |child| {
+                if let Some(label) = child.as_any().downcast_ref::<eui::Label>()
+                    && label.text().contains("预览：")
+                {
+                    text = Some(label.text().to_owned());
+                }
+            });
+            text.expect("Material source label must exist in actual widget tree")
+        })
+        .unwrap()
+}
+#[test]
+fn material_overlay_draft_source_label_updates_immediately_and_stays_correct_in_idle_frames() {
+    let (_dir, controller, asset) =
+        crate::project_controller::tests::material_author_tests::fixture(
+            "MaterialOverlaySourceLabel",
+        );
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开材质"));
+    frames(&mut app, asset, Kind::Author);
+    let initial = candidate_roughness(&app);
+    let id = app
+        .material_inspector
+        .control_id("ma-author-roughness")
+        .unwrap();
+    assert!(visible_source_text(&app, asset).contains("预览：作者参数"));
+    assert!(app.handle_material_author_action(&UiAction::new(id, UiActionKind::EditStarted)));
+    assert!(app.handle_material_author_action(
+        &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Number(0.12))
+    ));
+    let text = visible_source_text(&app, asset);
+    assert!(text.contains("粗糙度 0.12"), "{text}");
+    assert!(text.contains("预览：临时参数草稿"), "{text}");
+    for _ in 0..5 {
+        let _ = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+        let text = visible_source_text(&app, asset);
+        assert!(
+            text.contains("粗糙度 0.12") && text.contains("预览：临时参数草稿"),
+            "{text}"
+        );
+    }
+    let cancel = app
+        .material_inspector
+        .control_id("ma-author-cancel")
+        .unwrap();
+    assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
+    let text = visible_source_text(&app, asset);
+    assert!(
+        text.contains(&format!("粗糙度 {initial:.2}")) && text.contains("预览：作者参数"),
+        "{text}"
+    );
+}

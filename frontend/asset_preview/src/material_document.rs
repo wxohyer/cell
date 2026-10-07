@@ -34,6 +34,7 @@ pub struct MaterialDocument {
     exposure_ev: f32,
     message: String,
     render_error: Option<String>,
+    preview_read_error: Option<String>,
     feedback_pending: bool,
     author_feedback: String,
     overlay_update: Result<Option<MaterialPreviewOverlay>, String>,
@@ -101,6 +102,7 @@ impl MaterialDocument {
                 exposure_ev: 0.,
                 message: String::new(),
                 render_error: None,
+                preview_read_error: None,
                 feedback_pending: false,
                 author_feedback: String::new(),
                 overlay_update: Ok(None),
@@ -189,10 +191,17 @@ impl MaterialDocument {
             self.render_error = None;
         }
         self.data = data;
+        self.preview_read_error = controller.material_preview_error(asset).map(str::to_owned);
+        self.refresh_source_message(ui);
+    }
+
+    /// Refresh the visible source/parameter label from already accepted read projections.
+    /// Scalar updates do not query a Project port or reparse author bytes.
+    pub fn refresh_source_message(&mut self, ui: &mut DeclarativeUi) {
         let source_status = self.preview_source_status();
         let message = if let Some(error) = &source_status.reason {
             format!("材质预览不可用：{error}")
-        } else if let Some(error) = controller.material_preview_error(asset) {
+        } else if let Some(error) = self.preview_read_error.as_deref() {
             format!("材质预览失败：{error}")
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")

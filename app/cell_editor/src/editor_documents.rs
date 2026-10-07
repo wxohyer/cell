@@ -1285,6 +1285,7 @@ impl EditorDocuments {
     }
     pub(crate) fn retire_material_overlays(
         &mut self,
+        ui: &mut DeclarativeUi,
         lease: asset_preview::material_overlay::MaterialPreviewLease,
     ) {
         for record in self.records.values_mut() {
@@ -1292,11 +1293,13 @@ impl EditorDocuments {
                 && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
             {
                 view.set_material_overlay(lease, Err("材质预览视图来源已退休".into()));
+                view.refresh_source_message(ui);
             }
         }
     }
     pub(crate) fn set_material_overlay(
         &mut self,
+        ui: &mut DeclarativeUi,
         asset: AssetId,
         lease: asset_preview::material_overlay::MaterialPreviewLease,
         overlay: Result<Option<asset_preview::material_overlay::MaterialPreviewOverlay>, String>,
@@ -1310,6 +1313,7 @@ impl EditorDocuments {
                 && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
             {
                 view.set_material_overlay(lease, overlay.clone());
+                view.refresh_source_message(ui);
             }
         }
     }

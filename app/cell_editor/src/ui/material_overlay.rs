@@ -53,7 +53,8 @@ impl CellEditor {
             view_generation: self.material_overlay.view_generation,
         };
         if changed {
-            self.editor_documents.retire_material_overlays(lease);
+            self.editor_documents
+                .retire_material_overlays(&mut self.declarative, lease);
         }
         let Some((_, asset, _)) = owner else {
             return;
@@ -124,6 +125,6 @@ impl CellEditor {
             (None, _, _) => Err("当前作者材质无法生成基础 PBR 预览候选".into()),
         };
         self.editor_documents
-            .set_material_overlay(asset, lease, overlay);
+            .set_material_overlay(&mut self.declarative, asset, lease, overlay);
     }
 }

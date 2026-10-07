@@ -370,3 +370,55 @@ fn optional_extension_loss_is_explicit_and_required_extension_fails() {
     assert!(matches!(result, Err(ImportError::Unsupported(_))));
     assert!(sink.blobs.is_empty());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn jpeg_remains_rgba8_and_hdr_codec_features_do_not_expand_gltf_texture_policy() {
+    let (mut raw, mut resolver) = fixture();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+        .write_image(&[128, 64, 32], 1, 1, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let expected = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+        .unwrap()
+        .into_rgba8()
+        .into_raw();
+    raw["images"][0]["uri"] = json!("pixel.jpg");
+    raw["images"][0]["mimeType"] = json!("image/jpeg");
+    resolver.files.insert("pixel.jpg".into(), Arc::from(jpeg));
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    let result = result.unwrap();
+    let texture = result
+        .assets
+        .iter()
+        .find_map(|a| {
+            if let ResourceDraftData::Texture(t) = &a.document.data {
+                Some(t)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(texture.format, PixelFormat::Rgba8Unorm);
+    let pixels: Vec<_> = texture.mips[0]
+        .chunks
+        .iter()
+        .flat_map(|span| {
+            let block = texture.blocks.iter().find(|b| b.role == span.role).unwrap();
+            sink.blobs[&block.blob][span.offset as usize..(span.offset + span.len) as usize]
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(pixels, expected);
+    assert_eq!(pixels[3], 255);
+
+    let mut hdr = Vec::new();
+    image::codecs::hdr::HdrEncoder::new(&mut hdr)
+        .encode(&[image::Rgb([2., 4., 8.])], 1, 1)
+        .unwrap();
+    raw["images"][0]["uri"] = json!("pixel.hdr");
+    raw["images"][0].as_object_mut().unwrap().remove("mimeType");
+    resolver.files.insert("pixel.hdr".into(), Arc::from(hdr));
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Unsupported(_))));
+}

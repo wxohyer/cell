@@ -76,7 +76,9 @@ fn texture(pixels: [[u8; 4]; 4]) -> TraceTexture {
         mips: vec![DecodedTextureMip {
             width: 2,
             height: 2,
-            rgba8: pixels.into_iter().flatten().collect(),
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(
+                pixels.into_iter().flatten().collect(),
+            ),
         }],
     }
 }

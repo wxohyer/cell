@@ -157,9 +157,7 @@ impl VerifiedTextureMips {
             + self
                 .decoded
                 .iter()
-                .map(|m| {
-                    m.rgba8.capacity() as u64 + std::mem::size_of::<DecodedTextureMip>() as u64
-                })
+                .map(|m| m.capacity_bytes() + std::mem::size_of::<DecodedTextureMip>() as u64)
                 .sum::<u64>()
     }
 }
@@ -233,7 +231,7 @@ impl TextureAsset {
             n.checked_add(
                 u64::from(m.width)
                     .checked_mul(u64::from(m.height))
-                    .and_then(|v| v.checked_mul(4))
+                    .and_then(|v| v.checked_mul(self.format.bytes_per_pixel()))
                     .ok_or(AssetError::Budget)?,
             )
             .ok_or(AssetError::Budget)
@@ -268,7 +266,7 @@ mod generated_origin_tests {
         decoded.push(Arc::new(DecodedTextureMip {
             width: 1,
             height: 1,
-            rgba8,
+            pixels: crate::asset::TexturePixels::Rgba8Unorm(rgba8),
         }));
         let proof = VerifiedTextureMips {
             fingerprint: BlobId::for_bytes(b"layout"),

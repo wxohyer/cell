@@ -960,3 +960,15 @@ Project/Asset/kind/下一提交版本。raw Add禁止客户端id，LocalId由完
 [证据](evidence/material-texture-author-actions/README.md)：scene_editor累计194独立项、
 Project lib154、专项unit9/集成3及两包wasm通过，旧schema断言失败修复原日志保留。
 只读审查未见确定阻断；纹理GUI、HDR像素、浏览器/作者实时预览另继续，不称RT5完成。
+
+## RT5 半浮点 Texture、HDR来源与通用上传
+
+基线`3eb24e1d`。显式Rgba16Float/LE8Bpixel、typed单payload、finite role/proof、预算与
+共享pool/scheduler贯通，RGBA8字节/指纹/双view保持。HDR RGBE/EXR转换保留source SHA，
+显式RGB-radiance/alpha discard及RNE量化，沿原Sink/候选图，无新存储。
+[证据](evidence/material-hdr-texture/README.md)：格式10、cache23、snapshot19、MetalHDR3+
+旧RGBA8两项，Root旧pose/static四文件bit相同/Arena152通过；tools78独立/1忽略、
+最终codec14、真实ProjectTexture导入读取复制保存重开2通过。
+审查修复scheduler4B尾数、consumer早拒、RLE膨胀预检/PIZfixed reserve，不升总额度。
+原失败保留；wasm/featureoff编译分列，实际browser session失败零测试，Native仍等待解锁。
+正式HDR环境/Recipe引用、SourceRecord与HDR图像显示尚未接入，不称RT5完成。

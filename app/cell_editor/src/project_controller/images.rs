@@ -627,6 +627,9 @@ async fn read_preview_with_context(
     let cell_3d::asset::AssetData::Texture(texture) = &document.data else {
         return Err(image_error("资源不是 Cell 贴图"));
     };
+    // Capability admission precedes pixel budgets and I/O. A valid HDR resource
+    // must not become a misleading RGBA8 budget error after reading its blocks.
+    admit_texture_preview_format(texture.format, resource.asset, resource.revision)?;
     let mip = texture
         .mips
         .first()
@@ -659,8 +662,21 @@ async fn read_preview_with_context(
         })
         .map_err(|e| image_error(format!("Cell 贴图像素无效：{e}")))?;
     drop(blocks);
+    let rgba8 = match decoded.pixels {
+        cell_3d::asset::TexturePixels::Rgba8Unorm(bytes) => bytes,
+        cell_3d::asset::TexturePixels::Rgba16Float(_) => {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "preview Cell Texture",
+                format!(
+                    "HDR 贴图图像查看器尚未支持 RGBA16Float：Asset {} · Revision {}",
+                    resource.asset, resource.revision
+                ),
+            ));
+        }
+    };
     let mut preview = preview_from_owned_rgba(
-        decoded.rgba8,
+        rgba8,
         decoded.width,
         decoded.height,
         "Cell Texture",
@@ -677,4 +693,19 @@ async fn read_preview_with_context(
     }
     super::read_tasks::checkpoint(&context)?;
     Ok(preview)
+}
+
+fn admit_texture_preview_format(
+    format: cell_3d::asset::PixelFormat,
+    asset: AssetId,
+    revision: AssetRevisionId,
+) -> Result<(), ProjectSessionPortError> {
+    if format == cell_3d::asset::PixelFormat::Rgba8Unorm {
+        return Ok(());
+    }
+    Err(ProjectSessionPortError::new(
+        ProjectSessionErrorCode::Unsupported,
+        "preview Cell Texture",
+        format!("HDR 贴图图像查看器尚未支持 RGBA16Float：Asset {asset} · Revision {revision}"),
+    ))
 }

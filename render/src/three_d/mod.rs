@@ -169,6 +169,12 @@ pub enum StaticRenderError {
     Budget(&'static str),
     #[error("unsupported preview feature: {0}")]
     Unsupported(&'static str),
+    #[error("unsupported texture {texture:?} ({format:?}): {reason}")]
+    UnsupportedTexture {
+        texture: cell_3d::projection::ResourceVersion,
+        format: cell_3d::asset::PixelFormat,
+        reason: &'static str,
+    },
     #[error("invalid or overflowing camera, transform or material value")]
     NonFinite,
     #[error("view or target belongs to a different shared device ownership domain")]

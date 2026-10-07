@@ -203,16 +203,16 @@ fn fixture() -> TraceScene {
                 mips: vec![DecodedTextureMip {
                     width: 2,
                     height: 2,
-                    rgba8: vec![
+                    pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
                         255, 128, 64, 255, 64, 255, 128, 0, 128, 64, 255, 0, 255, 255, 255, 255,
-                    ],
+                    ]),
                 }],
             },
             TraceTexture {
                 mips: vec![DecodedTextureMip {
                     width: 1,
                     height: 1,
-                    rgba8: vec![128, 128, 255, 255],
+                    pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![128, 128, 255, 255]),
                 }],
             },
         ],

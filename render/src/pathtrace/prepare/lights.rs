@@ -370,7 +370,9 @@ mod tests {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 1,
-                rgba8: vec![255, 255, 255, 255, 0, 0, 0, 255],
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
+                    255, 255, 255, 255, 0, 0, 0, 255,
+                ]),
             }],
         });
         let out = prepare(&s).unwrap();
@@ -393,7 +395,7 @@ mod tests {
             mips: vec![DecodedTextureMip {
                 width: 256,
                 height: 256,
-                rgba8: rgba,
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba),
             }],
         });
         sparse.environment = TraceEnvironment {

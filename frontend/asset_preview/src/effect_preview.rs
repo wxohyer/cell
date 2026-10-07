@@ -314,7 +314,7 @@ fn path_guides(
         Arc::new(DecodedTextureMip {
             width: 1,
             height: 1,
-            rgba8: vec![255; 4],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255; 4]),
         }),
     );
     let size = bounds

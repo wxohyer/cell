@@ -61,6 +61,10 @@ lighting、Spot、skinning 和 typed streams 的完整能力；能力不同不�
 其他当前可空字段保持既定语义。原始 Blob 不套 JSON 信封，由描述验证布局、摘要和预算。
 正式字段和预算见[资源格式](docs/asset-format-v1.md)。
 
+Texture 同时有显式 RGBA8 与线性 RGBA16F 格式。浮点像素按8字节完整pixel分块，
+little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed验证与sealed mip证明。
+中性signed存储不自动授权所有渲染角色，具体消费者须明确验证或拒绝；正式环境引用仍在后续接入。
+
 `decode_primitive` / `decode_mip(s)` 在输出预算内校验元数据、Blob 长度/摘要及 typed 内容。
 `VerifiedPrimitive` / `VerifiedTextureMips` 只能由规范 decoder 构造不可变证明；不能从数组
 伪造。`validated()` 创建只读借用，并索引每个 Blob role 的全部使用方，逐块验证不跳过

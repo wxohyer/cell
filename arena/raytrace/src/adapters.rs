@@ -718,7 +718,7 @@ impl TraceAllocation {
                 layout::multiply(proof.len(), size_of::<DecodedTextureMip>())?,
             )?;
             for mip in proof.iter() {
-                heap = layout::add(heap, mip.rgba8.capacity())?;
+                heap = layout::add(heap, mip.capacity_bytes() as usize)?;
             }
         }
         for (_, asset) in source.assets.values() {
@@ -1098,6 +1098,12 @@ fn adapt_material(
         } else {
             let t = source.texture(version).ok_or("missing frozen texture")?;
             t.validate().map_err(|e| e.to_string())?;
+            if t.format != cell_3d::asset::PixelFormat::Rgba8Unorm {
+                return Err(format!(
+                    "texture {version:?} ({:?}): RGBA16F is unsupported for this pathtrace material profile",
+                    binding.usage
+                ));
+            }
             let bytes = t.mips.iter().try_fold(0u64, |sum, mip| {
                 sum.checked_add(mip.width as u64 * mip.height as u64 * 4)
                     .ok_or("texture byte overflow")
@@ -1207,4 +1213,106 @@ fn add_model_lights(
 /// Reads only a Radiance HDR byte stream, with dimensions checked before float allocation.
 pub fn import_hdr(bytes: &[u8]) -> TraceResult<TraceEnvironment> {
     crate::environment_decode::import_hdr(bytes)
+}
+
+#[cfg(test)]
+mod hdr_material_tests {
+    use super::*;
+    #[test]
+    fn hdr_material_refusal_precedes_rgba8_budget_or_decode_without_a_mip_proof() {
+        let mut ids = SystemIdGenerator;
+        let version = ResourceVersion {
+            asset: ids.generate::<AssetId>(),
+            revision: ids.generate::<AssetRevisionId>(),
+        };
+        // Logical >32MiB RGBA8 old-budget limit, with no payload/proof. Metadata
+        // is valid; the consumer must report format+source rather than budget.
+        let texture = TextureAsset {
+            format: PixelFormat::Rgba16Float,
+            origin: PixelOrigin::TopLeft,
+            blocks: vec![DataBlock {
+                role: "pixels".into(),
+                blob: BlobId::for_bytes(b"unread-payload"),
+                len: 4 * 1024 * 1024,
+            }],
+            mips: vec![TextureMip {
+                width: 4096,
+                height: 4096,
+                chunks: (0..32)
+                    .map(|_| BlobSpan {
+                        role: "pixels".into(),
+                        offset: 0,
+                        len: 4 * 1024 * 1024,
+                    })
+                    .collect(),
+            }],
+        };
+        texture.validate().unwrap();
+        let source = FrozenResources {
+            assets: BTreeMap::from([(
+                version.asset,
+                (version.revision, AssetData::Texture(texture)),
+            )]),
+            models: Default::default(),
+            blocks: Default::default(),
+            primitives: Default::default(),
+            mips: Default::default(),
+            payload_bytes: 0,
+        };
+        let material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![TextureBinding {
+                id: LocalId::new("base").unwrap(),
+                texture: AssetRef {
+                    asset: version.asset,
+                    revision: Some(version.revision),
+                },
+                usage: TextureUsage::BaseColor,
+                color_space: ColorSpace::Srgb,
+                channels: TextureChannels::Rgba,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }],
+        };
+        let mut scene = TraceScene::default();
+        let mut decoded = 0;
+        let mut indices = BTreeMap::new();
+        let error = adapt_material(
+            &material,
+            &source,
+            &mut indices,
+            &mut scene,
+            &mut decoded,
+            &|| false,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("RGBA16F is unsupported")
+                && error.contains("BaseColor")
+                && error.contains(&format!("{version:?}")),
+            "{error}"
+        );
+        assert_eq!(decoded, 0);
+        assert!(scene.textures.is_empty() && indices.is_empty());
+    }
 }

@@ -17,3 +17,10 @@ point count and actual retained byte capacity before accepting a producer result
 Validate with `cargo test --locked -p editor_resources` and the workspace dependency
 checker. Scene-specific document traversal, SceneLoadPlan and Snapshot statistics
 remain under `editor/scene` until their neutral boundaries are separated.
+
+Canonical mip preparation is format driven: RGBA8 and finite linear RGBA16F
+share the existing sealed proof and cache. Actual payload capacity and decoded
+mip headers are charged; the original raw/decoded/scratch/total limits remain.
+Format changes alter the descriptor fingerprint, so the same blob cannot alias
+an incompatible decoded layout. This CPU readiness does not imply a consumer
+supports HDR material/FX roles or project environment references.

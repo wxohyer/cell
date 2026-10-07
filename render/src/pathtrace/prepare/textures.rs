@@ -45,6 +45,9 @@ pub(super) fn dimensions(
     let mut size = [base.width, base.height];
     let mut count = 0usize;
     for (i, mip) in texture.mips.iter().enumerate() {
+        if mip.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
+            return Err("RGBA16F material texture is unsupported by the pathtrace material profile; use the separate linear environment input".into());
+        }
         if i > 0 {
             if size == [1, 1] {
                 return Err("extra mip after 1x1".into());
@@ -55,7 +58,7 @@ pub(super) fn dimensions(
             .checked_mul(size[1] as usize)
             .ok_or("texture overflow")?;
         if [mip.width, mip.height] != size
-            || mip.rgba8.len() != pixels.checked_mul(4).ok_or("texture overflow")?
+            || mip.bytes().len() != pixels.checked_mul(4).ok_or("texture overflow")?
         {
             return Err("texture mip dimensions/bytes invalid".into());
         }
@@ -97,7 +100,7 @@ pub(super) fn append(
     // them. This runs inside the one cache-miss decode pass, never per binding.
     let unit_tolerance = 3f64.sqrt() / 255.;
     for mip in &texture.mips {
-        for (i, rgba) in mip.rgba8.as_chunks::<4>().0.iter().enumerate() {
+        for (i, rgba) in mip.bytes().as_chunks::<4>().0.iter().enumerate() {
             if i % 4096 == 0 {
                 check()?;
             }
@@ -170,13 +173,28 @@ pub(super) fn append(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn float_material_mips_are_explicitly_rejected_before_rgba8_interpretation() {
+        let texture = super::TraceTexture {
+            mips: vec![cell_3d::asset::DecodedTextureMip {
+                width: 1,
+                height: 1,
+                pixels: cell_3d::asset::TexturePixels::Rgba16Float(vec![0; 8]),
+            }],
+        };
+        let error = super::dimensions(&texture, false).unwrap_err();
+        assert!(error.contains("RGBA16F material texture is unsupported"));
+        let mut texels = Vec::with_capacity(16);
+        assert!(super::append(&texture, 0, false, &mut texels, &|| Ok(())).is_err());
+        assert!(texels.is_empty());
+    }
     use super::*;
     use cell_3d::asset::DecodedTextureMip;
     fn mip(w: u32, h: u32, values: Vec<u8>) -> DecodedTextureMip {
         DecodedTextureMip {
             width: w,
             height: h,
-            rgba8: values,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(values),
         }
     }
     #[test]
@@ -231,7 +249,7 @@ mod tests {
         invalid.mips[1].width = 1;
         assert!(dimensions(&invalid, true).is_err());
         invalid = source.clone();
-        invalid.mips[1].rgba8.pop();
+        invalid.mips[1].rgba8_bytes_mut().unwrap().pop();
         assert!(dimensions(&invalid, true).is_err());
         let long = TraceTexture {
             mips: vec![mip(1, 8, vec![0; 32])],
@@ -343,8 +361,9 @@ mod tests {
         );
         // A bad last texel must invalidate the entire cache certificate, not
         // merely the mip or binding that happened to inspect that texel.
-        let last = source.mips[0].rgba8.len() - 4;
-        source.mips[0].rgba8[last..last + 4].copy_from_slice(&[128, 128, 192, 255]);
+        let last = source.mips[0].bytes().len() - 4;
+        source.mips[0].rgba8_bytes_mut().unwrap()[last..last + 4]
+            .copy_from_slice(&[128, 128, 192, 255]);
         assert!(!prepared_normal(&source, true).0.normal_aa_certified);
     }
 

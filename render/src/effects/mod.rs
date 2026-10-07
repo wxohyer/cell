@@ -117,6 +117,8 @@ pub enum EffectRenderError {
     Budget(&'static str),
     #[error("missing effect snapshot resource: {0}")]
     Missing(String),
+    #[error("unsupported effect texture: {0}")]
+    UnsupportedTexture(String),
     #[error("invalid frozen effect frame, camera or resource: {0}")]
     Invalid(&'static str),
 }
@@ -617,6 +619,12 @@ impl EffectRenderer {
             .get(&output.texture)
             .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", output.texture)))?;
         let key = Arc::as_ptr(source) as usize;
+        if source.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
+            return Err(EffectRenderError::UnsupportedTexture(format!(
+                "{:?}: RGBA16F is outside the effect color/alpha profile",
+                output.texture
+            )));
+        }
         atlas_bounds(output.frame.as_ref(), source.width, source.height)?;
         if let Some(found) = self.textures.get(&key) {
             return Ok(found.clone());
@@ -625,7 +633,7 @@ impl EffectRenderer {
             .checked_mul(u64::from(source.height))
             .and_then(|bytes| bytes.checked_mul(4))
             .ok_or(EffectRenderError::Budget("texture dimensions"))?;
-        if source.width == 0 || source.height == 0 || bytes != source.rgba8.len() as u64 {
+        if source.width == 0 || source.height == 0 || bytes != source.bytes().len() as u64 {
             return Err(EffectRenderError::Invalid("RGBA8 dimensions"));
         }
         if source.width.max(source.height)
@@ -663,7 +671,7 @@ impl EffectRenderer {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            &source.rgba8,
+            &source.bytes(),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(source.width * 4),
@@ -939,6 +947,12 @@ impl CpuFrame {
             .get(&output.texture)
             .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", output.texture)))?;
         let verified = resources.verified_textures.get(&output.texture);
+        if source.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
+            return Err(EffectRenderError::UnsupportedTexture(format!(
+                "{:?}: RGBA16F is outside the effect color/alpha profile",
+                output.texture
+            )));
+        }
         if verified.is_some_and(|v| v.first().is_none_or(|base| !Arc::ptr_eq(base, source))) {
             return Err(EffectRenderError::Invalid(
                 "verified texture must retain its canonical base mip Arc",
@@ -955,7 +969,7 @@ impl CpuFrame {
             .checked_mul(u64::from(source.height))
             .and_then(|n| n.checked_mul(4))
             .ok_or(EffectRenderError::Budget("texture dimensions"))?;
-        if source.width == 0 || source.height == 0 || base_bytes != source.rgba8.len() as u64 {
+        if source.width == 0 || source.height == 0 || base_bytes != source.bytes().len() as u64 {
             return Err(EffectRenderError::Invalid("RGBA8 dimensions"));
         }
         if source.width.max(source.height)

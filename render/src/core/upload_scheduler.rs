@@ -88,7 +88,7 @@ impl SourceMip {
     fn pixels(&self) -> &[u8] {
         match &self.pixels {
             MipPixels::Owned(bytes) => bytes,
-            MipPixels::Decoded(mip) => &mip.rgba8,
+            MipPixels::Decoded(mip) => mip.bytes(),
         }
     }
 }
@@ -147,6 +147,17 @@ enum Source {
         format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
     },
+}
+impl Source {
+    fn copy_quantum(&self) -> u64 {
+        match self {
+            Self::Texture {
+                format: wgpu::TextureFormat::Rgba16Float,
+                ..
+            } => 8,
+            _ => 4,
+        }
+    }
 }
 /// Immutable bytes plus validated layout and a once-computed identity. Cloning its Arc does not
 /// repeat hashing. All views requesting one physical key must supply the same prepared identity.
@@ -304,11 +315,16 @@ impl PreparedUpload {
     pub fn decoded_rgba8_base(
         mip: Arc<cell_3d::asset::DecodedTextureMip>,
     ) -> Result<Arc<Self>, UploadError> {
+        if mip.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
+            return Err(UploadError::Invalid(
+                "RGBA8 base consumer does not support RGBA16F",
+            ));
+        }
         let bytes = u64::from(mip.width)
             .checked_mul(u64::from(mip.height))
             .and_then(|n| n.checked_mul(4))
             .ok_or(UploadError::Invalid("decoded base level size overflow"))?;
-        if mip.width == 0 || mip.height == 0 || bytes != mip.rgba8.len() as u64 {
+        if mip.width == 0 || mip.height == 0 || bytes != mip.bytes().len() as u64 {
             return Err(UploadError::Invalid("decoded base level dimensions/bytes"));
         }
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
@@ -318,7 +334,7 @@ impl PreparedUpload {
         hash.update(usage.bits().to_le_bytes());
         hash.update(mip.width.to_le_bytes());
         hash.update(mip.height.to_le_bytes());
-        hash.update(&mip.rgba8);
+        hash.update(&mip.bytes());
         Ok(Arc::new(Self {
             fingerprint: hash.finalize().into(),
             info: ResourceInfo {
@@ -344,15 +360,31 @@ impl PreparedUpload {
     pub fn verified_rgba8_mips(
         verified: Arc<cell_3d::asset::VerifiedTextureMips>,
     ) -> Result<Arc<Self>, UploadError> {
+        if verified
+            .first()
+            .is_some_and(|m| m.format() != cell_3d::asset::PixelFormat::Rgba8Unorm)
+        {
+            return Err(UploadError::Invalid(
+                "RGBA8 consumer does not support RGBA16F texture",
+            ));
+        }
+        Self::verified_texture_mips(verified)
+    }
+    /// Format-aware sealed decoder output. RGBA8 keeps its exact legacy key and
+    /// dual views; RGBA16F is intrinsic linear with a distinct representation.
+    pub fn verified_texture_mips(
+        verified: Arc<cell_3d::asset::VerifiedTextureMips>,
+    ) -> Result<Arc<Self>, UploadError> {
         if verified.is_empty() {
             return Err(UploadError::Invalid("empty verified mip chain"));
         }
         let bytes = verified
             .iter()
-            .try_fold(0u64, |sum, mip| sum.checked_add(mip.rgba8.len() as u64))
+            .try_fold(0u64, |sum, mip| sum.checked_add(mip.bytes().len() as u64))
             .ok_or(UploadError::Invalid("verified mip size overflow"))?;
         let fingerprint = *verified.fingerprint().as_bytes();
-        let key = super::gpu_texture::texture_key_from_fingerprint(fingerprint);
+        let format = verified[0].format();
+        let key = super::gpu_texture::texture_key_from_format_fingerprint(format, fingerprint);
         let mips = verified
             .iter()
             .map(|mip| SourceMip {
@@ -364,7 +396,10 @@ impl PreparedUpload {
         Ok(Arc::new(Self {
             source: Source::Texture {
                 mips,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format: match format {
+                    cell_3d::asset::PixelFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8UnormSrgb,
+                    cell_3d::asset::PixelFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+                },
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             },
             fingerprint,
@@ -877,7 +912,11 @@ impl UploadScheduler {
                 });
                 let view = texture.create_view(&Default::default());
                 let linear_view = texture.create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(wgpu::TextureFormat::Rgba8Unorm),
+                    format: Some(if *format == wgpu::TextureFormat::Rgba8UnormSrgb {
+                        wgpu::TextureFormat::Rgba8Unorm
+                    } else {
+                        *format
+                    }),
                     ..Default::default()
                 });
                 Destination::Texture {
@@ -1095,42 +1134,6 @@ impl UploadScheduler {
         while report.staging_bytes + 4 <= byte_cap
             && report.chunks < self.limits.max_chunks_per_pump
         {
-            let selected = jobs
-                .iter()
-                .filter(|job| {
-                    job.active()
-                        && !job.cancelled.load(Ordering::Acquire)
-                        && !planned.get(&job.sequence).map_or_else(
-                            || lock(&job.progress).cursor.done,
-                            |(_, cursor, _)| cursor.done,
-                        )
-                })
-                .max_by_key(|job| {
-                    let progress = lock(&job.progress);
-                    let last = if planned.contains_key(&job.sequence) {
-                        tick
-                    } else {
-                        progress.last_served
-                    };
-                    drop(progress);
-                    (
-                        (job.priority() * 8)
-                            .saturating_add(tick.saturating_sub(last) / self.limits.aging_pumps),
-                        std::cmp::Reverse(job.sequence),
-                    )
-                })
-                .cloned();
-            let Some(job) = selected else {
-                break;
-            };
-            let progress = lock(&job.progress);
-            let Some(source) = progress.source.as_ref().cloned() else {
-                break;
-            };
-            let cursor = planned
-                .get(&job.sequence)
-                .map_or(progress.cursor, |(_, cursor, _)| *cursor);
-            drop(progress);
             let device_room = self
                 .budget
                 .limits()
@@ -1156,6 +1159,60 @@ impl UploadScheduler {
                 );
                 break;
             }
+            let selected = jobs
+                .iter()
+                .filter(|job| {
+                    if !job.active() || job.cancelled.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    let progress = lock(&job.progress);
+                    let done = planned
+                        .get(&job.sequence)
+                        .map_or(progress.cursor.done, |(_, cursor, _)| cursor.done);
+                    // Rank only jobs which fit a complete source element. A
+                    // half tail preserves prior copies and leaves RGBA8 eligible.
+                    !done
+                        && progress
+                            .source
+                            .as_ref()
+                            .is_some_and(|source| source.source.copy_quantum() <= chunk_cap)
+                })
+                .max_by_key(|job| {
+                    let progress = lock(&job.progress);
+                    let last = if planned.contains_key(&job.sequence) {
+                        tick
+                    } else {
+                        progress.last_served
+                    };
+                    drop(progress);
+                    (
+                        (job.priority() * 8)
+                            .saturating_add(tick.saturating_sub(last) / self.limits.aging_pumps),
+                        std::cmp::Reverse(job.sequence),
+                    )
+                })
+                .cloned();
+            let Some(job) = selected else {
+                if jobs.iter().any(|job| {
+                    job.active()
+                        && !job.cancelled.load(Ordering::Acquire)
+                        && !planned.get(&job.sequence).map_or_else(
+                            || lock(&job.progress).cursor.done,
+                            |(_, cursor, _)| cursor.done,
+                        )
+                }) {
+                    report.blocked = Some(UploadError::BudgetTooSmall);
+                }
+                break;
+            };
+            let progress = lock(&job.progress);
+            let Some(source) = progress.source.as_ref().cloned() else {
+                break;
+            };
+            let cursor = planned
+                .get(&job.sequence)
+                .map_or(progress.cursor, |(_, cursor, _)| *cursor);
+            drop(progress);
             let chunk = chunk(&source, cursor, chunk_cap)?;
             let lease = match self.allocate_staging(chunk.bytes.len() as u64) {
                 Ok(lease) => lease,
@@ -1377,11 +1434,19 @@ fn chunk(source: &PreparedUpload, cursor: Cursor, cap: u64) -> Result<Chunk, Upl
                 payload: count,
             })
         }
-        Source::Texture { mips, .. } => {
+        Source::Texture { mips, format, .. } => {
+            let bpp = match format {
+                wgpu::TextureFormat::Rgba16Float => 8,
+                _ => 4,
+            };
+            let cap = cap / bpp * bpp;
+            if cap < bpp {
+                return Err(UploadError::BudgetTooSmall);
+            }
             let mip = &mips[cursor.mip];
-            let row = u64::from(mip.width) * 4;
+            let row = u64::from(mip.width) * bpp;
             let y = cursor.byte / row;
-            let x = (cursor.byte % row) / 4;
+            let x = (cursor.byte % row) / bpp;
             let aligned = row.div_ceil(256) * 256;
             let (width, height, stride) = if x == 0 && cap >= aligned {
                 let rows = ((cap - row) / aligned + 1).min(u64::from(mip.height) - y);
@@ -1391,18 +1456,18 @@ fn chunk(source: &PreparedUpload, cursor: Cursor, cap: u64) -> Result<Chunk, Upl
                     if rows > 1 { Some(aligned as u32) } else { None },
                 )
             } else {
-                ((cap / 4).min(u64::from(mip.width) - x) as u32, 1, None)
+                ((cap / bpp).min(u64::from(mip.width) - x) as u32, 1, None)
             };
-            let stride_bytes = u64::from(stride.unwrap_or(width * 4));
-            let length = stride_bytes * u64::from(height - 1) + u64::from(width) * 4;
+            let stride_bytes = u64::from(stride.unwrap_or(width * bpp as u32));
+            let length = stride_bytes * u64::from(height - 1) + u64::from(width) * bpp;
             let mut bytes = vec![0; length as usize];
             for line in 0..u64::from(height) {
-                let start = ((y + line) * row + x * 4) as usize;
+                let start = ((y + line) * row + x * bpp) as usize;
                 let dst = (line * stride_bytes) as usize;
-                bytes[dst..dst + width as usize * 4]
-                    .copy_from_slice(&mip.pixels()[start..start + width as usize * 4]);
+                bytes[dst..dst + width as usize * bpp as usize]
+                    .copy_from_slice(&mip.pixels()[start..start + width as usize * bpp as usize]);
             }
-            let payload = u64::from(width) * u64::from(height) * 4;
+            let payload = u64::from(width) * u64::from(height) * bpp;
             let mut next = Cursor {
                 byte: cursor.byte + payload,
                 ..cursor
@@ -1443,14 +1508,16 @@ mod tests {
         let mip = Arc::new(cell_3d::asset::DecodedTextureMip {
             width: 2,
             height: 1,
-            rgba8: vec![20, 40, 60, 255, 80, 100, 120, 255],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
+                20, 40, 60, 255, 80, 100, 120, 255,
+            ]),
         });
         let prepared = PreparedUpload::decoded_rgba8_base(mip.clone()).unwrap();
         let ordinary = PreparedUpload::rgba8_mips(
             vec![Rgba8UploadMip {
                 width: 2,
                 height: 1,
-                pixels: Arc::from(mip.rgba8.clone()),
+                pixels: Arc::from(mip.bytes().to_vec()),
             }],
             true,
             wgpu::TextureUsages::TEXTURE_BINDING,
@@ -1471,7 +1538,7 @@ mod tests {
             PreparedUpload::decoded_rgba8_base(Arc::new(cell_3d::asset::DecodedTextureMip {
                 width: 2,
                 height: 2,
-                rgba8: vec![0; 4]
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![0; 4])
             }))
             .is_err()
         );

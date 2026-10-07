@@ -4,6 +4,10 @@
 导入候选描述，并通过调用方提供的 Sink 逐块输出数据。本库不读取原生文件路径、不写
 ProjectSession/Catalog/Head，不拥有 GPU 或编辑器状态。
 
+`import_hdr_texture` 提供[有界 HDR/EXR 环境来源转换](docs/hdr-texture.md)，输出显式
+线性 `Rgba16Float` Texture 候选、原来源留存与量化报告。PNG/JPEG glTF 路径的 RGBA8
+语义保持原有档案；该转换器不拥有正式环境引用或 Project 发布。
+
 临时展示几何可使用[有界规范封装](docs/preview-geometry.md)：先估算，再将一个静态
 DecodedPrimitive编码为Model／Blob，通过正式解码取得VerifiedPrimitive。它不分配
 Catalog身份，Host仍负责预览版本、整体内存准入与后续所有权。

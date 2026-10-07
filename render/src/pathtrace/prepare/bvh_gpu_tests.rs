@@ -225,9 +225,9 @@ fn scene() -> TraceScene {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 2,
-                rgba8: vec![
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
                     255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255,
-                ],
+                ]),
             }],
         }],
         ..Default::default()

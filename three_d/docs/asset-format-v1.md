@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | Model | `cell.model` | `.cellmodel` | 静态节点、网格、三角面、稳定材质槽 |
 | Material | `cell.material` | `.cellmaterial` | PBR、Unlit 或 MatCap 参数及纹理绑定 |
-| Texture | `cell.texture` | `.celltexture` | RGBA8 原始像素、连续 mip、分块描述 |
+| Texture | `cell.texture` | `.celltexture` | RGBA8／线性 RGBA16F 原始像素、连续 mip、分块描述 |
 
 外层必填 `format_generation: "cell-baseline-1"`、资源对应 `schema_id`、`schema_version: 1`、
 `data: { kind, value }`。Model、Material、Texture、Animation、Effect 共享该严格信封。
@@ -83,12 +83,18 @@ sampler、UV set、UV transform 属于绑定，不属于像素身份。同一像
 变换为 `offset + rotation * (scale * uv)`。MatCap 使用 view-space normal 生成 UV：
 `u=(nx+1)/2, v=(1-ny)/2`，不读取网格 UV；其 uv_set 固定为 0。
 
-Texture v1 固定 rgba8_unorm、top-left、逐行无 padding、straight alpha。
+Texture v1 显式支持 `rgba8_unorm`（原有解释保持）与线性 `rgba16_float`，
+均为 top-left、逐行无 padding、straight alpha。RGBA8 每像素4字节；RGBA16F 每像素8字节，
+四个 little-endian IEEE binary16 通道，拒绝所有 NaN／Infinity；signed zero、subnormal及
+有限负值作为中性浮点数据保留。环境等具体消费者另行验证非负 radiance／alpha／色彩角色。
 每个 mip 按 span 顺序拼接像素，允许跨行分块但不拆一个 RGBA 像素。
 最大边长 16,384；后续 mip 每边 floor(size/2) 且最少 1，允许只有 base 或部分连续链。
 重复 1x1、跳级、缺像素、多字节或未引用块均拒绝。没有 mip 的采样降级由后续 renderer
 明确实现；不据文件名声明 PNG/JPEG 已解码，也不把 GPU 压缩格式作为唯一作者数据。
-HDR/压缩/多层/立方体等另加版本或明确档案，不在 v1 中静默转换。
+新增16F是当前 baseline-1/v1 的显式增量格式，旧二进制会拒绝未知 variant，不能静默
+转换或clamp到RGBA8。来源HDR codec及其量化档案、项目环境引用属于后续独立边界；
+压缩／多层／立方体不在此档案中。8B float像素同样不得拆分或错位；blob长度／SHA与
+每个role的全部typed spans须验证，解码与缓存／GPU准入按实际bytes-per-pixel计费。
 
 ## 项目发布与来源记录
 

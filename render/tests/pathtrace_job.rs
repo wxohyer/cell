@@ -191,7 +191,7 @@ fn rough_white_furnace_uploads_real_nonzero_energy_table_offsets() {
                 mips: vec![DecodedTextureMip {
                     width: 2,
                     height: 2,
-                    rgba8: vec![255; 16],
+                    pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255; 16]),
                 }],
             });
             input.materials[0].maps[0] = Some(TraceTextureBinding {
@@ -369,7 +369,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
         mips: vec![DecodedTextureMip {
             width: 4,
             height: 4,
-            rgba8: checker,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(checker),
         }],
     }];
     let mut binding = TraceTextureBinding {
@@ -471,7 +471,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
     source.textures[0].mips.push(DecodedTextureMip {
         width: 2,
         height: 2,
-        rgba8: [255, 0, 0, 255].repeat(4),
+        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([255, 0, 0, 255].repeat(4)),
     });
     let authored = render(&source);
     assert!(
@@ -486,12 +486,12 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
         DecodedTextureMip {
             width: 4,
             height: 1,
-            rgba8: [255, 0, 0, 255].repeat(4),
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([255, 0, 0, 255].repeat(4)),
         },
         DecodedTextureMip {
             width: 2,
             height: 1,
-            rgba8: [0, 0, 255, 255].repeat(2),
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([0, 0, 255, 255].repeat(2)),
         },
     ];
     let span = 8. * 2f32.powf(0.25);
@@ -508,12 +508,14 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
     source.textures[0].mips = vec![DecodedTextureMip {
         width: 4,
         height: 4,
-        rgba8: (0..16)
-            .flat_map(|i| {
-                let v = if (i % 4 + i / 4) % 2 == 0 { 0 } else { 255 };
-                [v, v, v, 255]
-            })
-            .collect(),
+        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(
+            (0..16)
+                .flat_map(|i| {
+                    let v = if (i % 4 + i / 4) % 2 == 0 { 0 } else { 255 };
+                    [v, v, v, 255]
+                })
+                .collect(),
+        ),
     }];
     source.meshes[0].geometry.positions = vec![[-1., -1e-4, 0.], [1., -1e-4, 0.], [1., 1e-4, 0.]];
     source.instances[0].world[1][1] = 10000.;
@@ -531,7 +533,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
     source.textures[0].mips = vec![DecodedTextureMip {
         width: 2,
         height: 1,
-        rgba8: vec![255, 0, 0, 255, 0, 0, 255, 255],
+        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255, 0, 0, 255, 0, 0, 255, 255]),
     }];
     source.meshes[0].geometry.texcoords = vec![vec![[0.5, 0.5]; 3]];
     binding.sampler.mag = FilterMode::Linear;

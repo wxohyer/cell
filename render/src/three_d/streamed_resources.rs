@@ -459,7 +459,7 @@ impl StaticSceneRenderer {
                 || {
                     prepared.new_textures[key]
                         .iter()
-                        .map(|m| m.rgba8.len() as u64)
+                        .map(|m| m.bytes().len() as u64)
                         .sum()
                 },
                 |v| v.bytes,

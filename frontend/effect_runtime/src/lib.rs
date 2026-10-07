@@ -58,10 +58,10 @@ pub fn build_render_resources<'a>(
                             .map_err(|e| e.to_string())?,
                     )
                 };
-                if value.rgba8.len() as u64 > 64 * 1024 * 1024 - texture_bytes {
+                if value.bytes().len() as u64 > 64 * 1024 * 1024 - texture_bytes {
                     return Err("特效贴图超过CPU工作集预算".into());
                 }
-                texture_bytes += value.rgba8.len() as u64;
+                texture_bytes += value.bytes().len() as u64;
                 decoded.insert(v, value.clone());
                 value
             };

@@ -823,7 +823,7 @@ fn shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot
                 .prepared
                 .mips(port.texture, &material.textures[&port.texture])
                 .unwrap()[0]
-                .rgba8,
+                .bytes(),
             [64, 128, 255, 255]
         );
         drop(material);
@@ -835,7 +835,7 @@ fn shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot
             "a retained mip leaf must remain charged after its snapshot closes"
         );
         assert_eq!(cache.stats().entries, 1);
-        assert_eq!(leaf.rgba8, [64, 128, 255, 255]);
+        assert_eq!(leaf.bytes(), [64, 128, 255, 255]);
         drop(leaf);
         cache.clear_unused();
         let empty = cache.stats();
@@ -938,7 +938,7 @@ fn warm_shared_cpu_cache_does_not_bypass_texture_descriptor_authorization() {
                 .prepared
                 .mips(port.texture, &first.textures[&port.texture])
                 .unwrap()[0]
-                .rgba8,
+                .bytes(),
             [64, 128, 255, 255]
         );
         port.fault = Fault::None;
@@ -1009,8 +1009,8 @@ fn shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_owne
             .mips(old_texture, &pinned.textures[&old_texture])
             .unwrap();
         assert!(!Arc::ptr_eq(&a, &b));
-        assert_eq!(a[0].rgba8, [64, 128, 255, 255]);
-        assert_eq!(b[0].rgba8, [201, 31, 17, 255]);
+        assert_eq!(a[0].bytes(), [64, 128, 255, 255]);
+        assert_eq!(b[0].bytes(), [201, 31, 17, 255]);
         port.reads.borrow_mut().clear();
         let again = load_shared_asset(&port, old_material, AssetKind::Material, &cache, None)
             .await
@@ -1032,7 +1032,7 @@ fn shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_owne
             .await
             .unwrap_err();
         assert_eq!(error.code(), Code::InvalidRequest);
-        assert_eq!(b[0].rgba8, [201, 31, 17, 255]);
+        assert_eq!(b[0].bytes(), [201, 31, 17, 255]);
     });
 }
 
@@ -1127,7 +1127,7 @@ fn shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout() {
         let normal_mips = full.prepared.mips(normal, &full.textures[&normal]).unwrap();
         assert_eq!((normal_mips[0].width, normal_mips[0].height), (1, 2));
         assert!(!Arc::ptr_eq(&base, &normal_mips));
-        assert_eq!(normal_mips[0].rgba8, pixels);
+        assert_eq!(normal_mips[0].bytes(), pixels);
         assert_eq!(
             cache.stats().preparations,
             3,

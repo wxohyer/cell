@@ -17,9 +17,9 @@ pub type ImportFuture<'a, T> = Pin<Box<dyn Future<Output = ImportResult<T>> + 'a
 
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
-    #[error("invalid glTF input: {0}")]
+    #[error("invalid source input: {0}")]
     Invalid(String),
-    #[error("unsupported static glTF input: {0}")]
+    #[error("unsupported source input: {0}")]
     Unsupported(String),
     #[error("import budget exceeded: {0}")]
     Budget(&'static str),

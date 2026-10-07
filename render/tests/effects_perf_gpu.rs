@@ -71,7 +71,7 @@ async fn benchmark() {
             Arc::new(DecodedTextureMip {
                 width,
                 height,
-                rgba8,
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba8),
             }),
         );
     }

@@ -964,6 +964,13 @@ impl StaticSceneRenderer {
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
             texture.validate()?;
+            if texture.format != cell_3d::asset::PixelFormat::Rgba8Unorm {
+                return Err(StaticRenderError::UnsupportedTexture {
+                    texture: *key,
+                    format: texture.format,
+                    reason: "RGBA16F material bindings are not supported by this preview profile; HDR texture storage/upload is available independently",
+                });
+            }
             let physical = texture_key(texture)?;
             physical_textures.insert(*key, physical);
             let cached = self
@@ -973,6 +980,13 @@ impl StaticSceneRenderer {
                 .cloned()
                 .or_else(|| self.texture_pool.peek(physical));
             let bytes = if let Some(old) = cached {
+                if old.format != texture.format {
+                    return Err(StaticRenderError::UnsupportedTexture {
+                        texture: *key,
+                        format: texture.format,
+                        reason: "cached texture format differs from the qualified source",
+                    });
+                }
                 candidate_textures.insert(*key, old.clone());
 
                 if self
@@ -1010,7 +1024,7 @@ impl StaticSceneRenderer {
                 {
                     return Err(StaticRenderError::Budget("device texture dimensions"));
                 }
-                let bytes = mips.iter().map(|m| m.rgba8.len() as u64).sum();
+                let bytes = mips.iter().map(|m| m.bytes().len() as u64).sum();
                 if cpu_textures.insert(physical, mips.clone()).is_none() {
                     add_bytes(
                         &mut decode_bytes,
@@ -1153,7 +1167,12 @@ impl StaticSceneRenderer {
         }
         for key in &texture_keys {
             let bytes = candidate_textures.get(key).map_or_else(
-                || new_textures[key].iter().map(|m| m.rgba8.len() as u64).sum(),
+                || {
+                    new_textures[key]
+                        .iter()
+                        .map(|m| m.bytes().len() as u64)
+                        .sum()
+                },
                 |v| v.bytes,
             );
             requests.insert(
@@ -2048,7 +2067,7 @@ pub(super) fn create_builtins(
         &[DecodedTextureMip {
             width: 1,
             height: 1,
-            rgba8: vec![255; 4],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255; 4]),
         }],
     );
     let identity = SkinPaletteUniform {

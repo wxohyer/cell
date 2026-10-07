@@ -125,7 +125,9 @@ fn textured_emitter(mode: &str) -> TraceScene {
         mips: vec![DecodedTextureMip {
             width: 2,
             height: 1,
-            rgba8: vec![64, 32, 16, 64, 255, 128, 64, 192],
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
+                64, 32, 16, 64, 255, 128, 64, 192,
+            ]),
         }],
     });
     let m = &mut s.materials[0];
@@ -467,7 +469,7 @@ fn production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor() {
         mips: vec![DecodedTextureMip {
             width: 64,
             height: 64,
-            rgba8: pixels,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(pixels),
         }],
     });
     sparse.materials[0].emissive = [20.; 3];

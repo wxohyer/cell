@@ -275,7 +275,7 @@ pub(crate) fn register_mips(
     for mip in p.iter() {
         let bytes = add(
             size_of::<DecodedTextureMip>() + ARC_HEADER,
-            mip.rgba8.capacity(),
+            mip.capacity_bytes() as usize,
         )?;
         phase.bind_arc(mip, bytes).map_err(|e| e.to_string())?;
     }

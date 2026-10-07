@@ -201,7 +201,8 @@ pub fn estimate_preparation_with_cancel(
     for (texture, _, generate) in keys {
         check()?;
         let t = scene.textures.get(texture).ok_or("missing texture")?;
-        let (_, _, pixels) = textures::dimensions(t, generate)?;
+        let (_, _, pixels) = textures::dimensions(t, generate)
+            .map_err(|error| format!("texture {texture}: {error}"))?;
         texels = add(texels, pixels)?;
         if texels > MAX_TEXELS {
             return Err("texture chain budget invalid".into());

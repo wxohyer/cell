@@ -79,7 +79,9 @@ fn input() -> TraceScene {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 1,
-                rgba8: vec![32, 64, 128, 255, 192, 128, 64, 255],
+                pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![
+                    32, 64, 128, 255, 192, 128, 64, 255,
+                ]),
             }],
         }],
         lights: vec![

@@ -7,6 +7,24 @@ use cell_project::{
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+#[test]
+fn hdr_texture_preview_capability_is_explicit_before_pixel_budget_admission() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let mut ids = SequenceIdGenerator::new(170083);
+    let asset: AssetId = ids.generate();
+    let revision: AssetRevisionId = ids.generate();
+    assert!(
+        admit_texture_preview_format(cell_3d::asset::PixelFormat::Rgba8Unorm, asset, revision)
+            .is_ok()
+    );
+    let error =
+        admit_texture_preview_format(cell_3d::asset::PixelFormat::Rgba16Float, asset, revision)
+            .unwrap_err();
+    assert_eq!(error.code(), ProjectSessionErrorCode::Unsupported);
+    assert!(error.to_string().contains(&asset.to_string()));
+    assert!(error.to_string().contains(&revision.to_string()));
+}
+
 fn import(controller: &mut ProjectController, names: &[&str]) -> Vec<AssetId> {
     let project = controller.current_project_id().unwrap();
     let result = controller.handle(

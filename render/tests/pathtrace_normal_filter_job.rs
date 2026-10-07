@@ -59,7 +59,7 @@ fn checker(a: [u8; 4], b: [u8; 4]) -> DecodedTextureMip {
     DecodedTextureMip {
         width: 16,
         height: 16,
-        rgba8,
+        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(rgba8),
     }
 }
 
@@ -368,7 +368,7 @@ fn uncertified_or_inapplicable_normal_filter_paths_preserve_exact_job_output() {
     authored.textures[0].mips.push(DecodedTextureMip {
         width: 8,
         height: 8,
-        rgba8: [128, 128, 204, 255].repeat(64),
+        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([128, 128, 204, 255].repeat(64)),
     });
     cases.push((
         "explicit nonunit authored mip has no provenance certificate",

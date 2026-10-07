@@ -384,7 +384,8 @@ pub fn prepare_with_cancel(
             let layout = if let Some(value) = texture_offsets.get(&key) {
                 *value
             } else {
-                let value = textures::append(t, key.1, key.2, &mut out.texels, &check)?;
+                let value = textures::append(t, key.1, key.2, &mut out.texels, &check)
+                    .map_err(|error| format!("texture {}: {error}", binding.texture))?;
                 texture_offsets.insert(key, value);
                 value
             };

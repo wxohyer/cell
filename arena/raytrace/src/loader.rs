@@ -739,10 +739,13 @@ mod tests {
         for binding in &material.textures {
             let version = source.resolve(&binding.texture).unwrap();
             let proof = source.decoded_mips(version).unwrap();
-            assert_eq!(proof[0].rgba8, [128, 64, 32, 255]);
+            assert_eq!(proof[0].bytes(), [128, 64, 32, 255]);
         }
         assert_eq!(imported.scene.textures.len(), 1);
-        assert_eq!(imported.scene.textures[0].mips[0].rgba8, [128, 64, 32, 255]);
+        assert_eq!(
+            imported.scene.textures[0].mips[0].bytes(),
+            [128, 64, 32, 255]
+        );
         let proof = source.decoded_primitive(&draw.geometry).unwrap();
         assert_eq!(proof.texcoords, imported.scene.meshes[0].geometry.texcoords);
         assert!(
@@ -787,7 +790,7 @@ mod tests {
         let mip = mips[0].clone();
         let mip_bytes = std::mem::size_of::<cell_3d::asset::DecodedTextureMip>()
             + layout::ARC_HEADER
-            + mip.rgba8.capacity();
+            + mip.capacity_bytes() as usize;
         assert!(budget.stats().unwrap().tracked_allocations >= 8);
         drop(mips);
         drop(proof);
@@ -801,7 +804,7 @@ mod tests {
         drop(model);
         assert_eq!(budget.stats().unwrap().used, decoded_bytes + mip_bytes);
         assert_eq!(decoded.positions.len(), 3);
-        assert_eq!(mip.rgba8, [128, 64, 32, 255]);
+        assert_eq!(mip.bytes(), [128, 64, 32, 255]);
         drop(decoded);
         assert_eq!(budget.stats().unwrap().used, mip_bytes);
         drop(mip);

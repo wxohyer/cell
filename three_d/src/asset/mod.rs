@@ -196,6 +196,9 @@ impl AssetDocument {
         if let AssetData::Model(model) = &self.data {
             model.validate_blob(role, bytes)?;
         }
+        if let AssetData::Texture(texture) = &self.data {
+            texture.validate_blob_contents(role, bytes)?;
+        }
         Ok(())
     }
     fn validate_blob_identity(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {

@@ -95,7 +95,14 @@ fn layout(
         bytes = add(bytes, vector(&texture.mips, retained)?)?;
         for mip in &texture.mips {
             check(cancelled)?;
-            bytes = add(bytes, vector(&mip.rgba8, retained)?)?;
+            bytes = add(
+                bytes,
+                if retained {
+                    mip.capacity_bytes() as usize
+                } else {
+                    mip.bytes().len()
+                },
+            )?;
         }
     }
     for diagnostic in &scene.diagnostics {
@@ -236,7 +243,14 @@ pub(crate) fn copy_scene_with_capacity(
             mips.push(cell_3d::asset::DecodedTextureMip {
                 width: mip.width,
                 height: mip.height,
-                rgba8: copy(&mip.rgba8, cancelled)?,
+                pixels: match mip.format() {
+                    cell_3d::asset::PixelFormat::Rgba8Unorm => {
+                        cell_3d::asset::TexturePixels::Rgba8Unorm(copy(mip.bytes(), cancelled)?)
+                    }
+                    cell_3d::asset::PixelFormat::Rgba16Float => {
+                        cell_3d::asset::TexturePixels::Rgba16Float(copy(mip.bytes(), cancelled)?)
+                    }
+                },
             });
         }
         textures.push(TraceTexture { mips });
@@ -288,17 +302,20 @@ mod tests {
                 cell_3d::asset::DecodedTextureMip {
                     width: 2,
                     height: 1,
-                    rgba8: vec![31; 8],
+                    pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![31; 8]),
                 },
                 cell_3d::asset::DecodedTextureMip {
                     width: 1,
                     height: 1,
-                    rgba8: vec![63; 4],
+                    pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![63; 4]),
                 },
             ],
         });
         source.textures[0].mips.reserve(5);
-        source.textures[0].mips[0].rgba8.reserve(30);
+        source.textures[0].mips[0]
+            .rgba8_bytes_mut()
+            .unwrap()
+            .reserve(30);
         source.environment = TraceEnvironment {
             width: 8,
             height: 4,

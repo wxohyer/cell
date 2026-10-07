@@ -46,6 +46,7 @@
 - [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
 - [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
 - [可选光追与渲染工作台升级设计（实施中）](architecture/path-tracing-upgrade-design.md)
+- [光追历史引用与 GPU 资源退休（未来约束）](architecture/path-tracing-temporal-resource-lifetime.md)
 - [课件特效系统精简架构（已实施）](architecture/courseware-effects-system.md)
 - [Effect v1 文件与第三方交换规格（草案）](architecture/courseware-effect-format-v1.md)
 - [课件特效、气流、火焰与流体系统（早期总体提案，后续参考）](architecture/three-d-effects-system.md)

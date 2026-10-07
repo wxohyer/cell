@@ -333,6 +333,12 @@ GUI、缩略图和 CLI 都提交冻结的输入、配方、质量／内存／时
 
 ## 8 参考依据与证据边界
 
+Bevy Solari 作为补充学习对象。已核实 #25996 的 Alpha Mask、实例槽位／几何范围延后回收
+与实际 CPU 回归执行；Cell 当前没有 ReSTIR／几何索引 history 的同等生产入口。
+未来时域算法必须满足逻辑历史引用与 GPU 使用均结束后才复用的约束，预算及同帧删除创建
+验收见[光追历史引用与 GPU 资源退休](path-tracing-temporal-resource-lifetime.md)。
+本条补充未来设计边界，不将实验性硬件光追直接视为 Cell Metal／WebGPU 已支持能力。
+
 - Cell 当前源码和相关 README 为事实；早期[现代三维渲染提案](three-d-rendering-system.md)只提供长期方向。
 - 本机 DropMesh 归档：`/Volumes/App/AppAnatomy/extracted/compiled/webgpu-raytrace.shader.wgsl`，
   SHA256 `443dc21edf99637da8c628e24bec72e94d882095c2e2aae43f54023cb1a0b62b`；

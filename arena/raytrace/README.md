@@ -390,3 +390,7 @@ compute storage binding，不足时禁用并明确说明。切换共享已准备
 [实现与实际Native证据](../../docs/development/evidence/pathtrace-rt4h-2026-10-07/README.md)
 包括四／八槽往返与同镜头分屏、768²64SPP GUI→CLI PNG／配方逐字节一致，以及设备不足、
 预算不足和材质配置错误的回滚。异步GPU验证／device loss仍沿用作业失败路径；没有运行浏览器GPU。
+
+同设备重建作业已复用正式资源池中的不可变trace与display支持资源，来源上传仍逐作业完成；
+[RT4i实测与边界](../../docs/development/evidence/pathtrace-rt4i-2026-10-07/README.md)说明小场景
+初始化收益、租约和缓存留存。缓存版原生现场验收被Mac锁屏阻止，不能据M40截图认定已验。

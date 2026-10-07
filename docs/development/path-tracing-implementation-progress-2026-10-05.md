@@ -13,7 +13,7 @@
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
 | RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
-| RT4 性能 | M36有界SAH、M37有界来源工作项；M38拒绝退化冷热候选；M39显式8槽同输入收益、M40原生切换与严格回放；默认Compact4/BVH2 | 属性压缩、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
+| RT4 性能 | M36有界SAH、M37有界来源工作项；M38拒绝退化冷热候选；M39显式8槽同输入收益、M40原生切换与严格回放、M41设备流水线复用；默认Compact4/BVH2 | 属性压缩、refit、大室内、纯BVH/遍历、缓存版Native、GUI p95及峰值内存 |
 | RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
 
 ## RT0／RT1 已完成的实现
@@ -776,3 +776,25 @@ Rover8严格回放与实际空light80B验证通过。Native选项与GUI回放另
 导出曾短暂等待macOS SavePanel／动态库／文件系统，恢复后保存成功，未据此修改可疑源码。
 生成物统一`/Volumes/App/codex/Cell-raytrace-qa/rt4h/`。RT3剩余／RT4属性压缩、refit、调度
 与RT5–RT9继续；未接时域历史或ReSTIR。
+
+## RT4i 第四十一段：三种有界流水线key与正式租约
+
+基线`e8edbda7`。正式DeviceResources typed service与SharedGpuPool缓存两ABI各一份trace
+布局／compute pipeline，加一份显示shader／绑定／pipeline布局；总三种编译时key。
+key包含实际shader SHA-256、用途和固定descriptor版本，服务只持预算，不反向持Domain。
+每tracer保留resource＋consumer lease；trace/readback与resolve提交分别pin。未知driver字节
+按现有PipelineAuxiliary bytes0规则登记资源数；不把0当作真实内存成本。来源、Pixel和动态
+bind group仍独立，不省略上传；resolve格式pipeline仍每tracer最后format，不扩格式缓存。
+
+[证据](evidence/pathtrace-rt4i-2026-10-07/README.md)分列CPU key1、实际ABI3、Job17/shader1、
+Arena114与原生controller2、Native／feature-off／core wasm／Arena wasm。真实缓存GPU3验证
+覆盖两ABI重复作业、两个显示格式、创建／命中计数、实际compute在途退休、场景／图像／Domain释放、
+新设备隔离及exact7显示准入失败的退款／有界warm留存；初测试消息断言错误与修正日志保留。
+768²64SPP旧实际GUI配方在新headless严格回放，PNG／配方逐字节相同，未改shader或档案。
+单三角32²同设备热constructor每ABI n5，p50约182／139ms降到0.371／0.329ms；只证明
+此作业初始化观测，不是纯driver时间、采样速度、cold收益或输入p95。
+
+新应用包生成在`/Volumes/App/codex/Cell-raytrace-qa/rt4i/`，Computer Use被Mac锁屏挡住，
+已请求解锁；M40窗口证据不冒充M41验收。新材质候选失败允许已创建immutable warm entry留存，
+候选consumer／私有payload返还；异步GPU错误与实物device loss仍单列。RT3剩余／RT4压缩、
+refit、调度与RT5–RT9继续，未接时域复用。

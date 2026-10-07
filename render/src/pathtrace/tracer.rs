@@ -633,10 +633,9 @@ pub struct PathTracer {
     next_denoise_serial: u64,
     pending_material_patches: BTreeMap<usize, [f32; 4]>,
     material_patch_receipt: Option<MaterialPatchReceipt>,
-    trace_pipeline: wgpu::ComputePipeline,
-    trace_layout: wgpu::BindGroupLayout,
-    resolve_shader: wgpu::ShaderModule,
-    resolve_layout: wgpu::BindGroupLayout,
+    pipeline_cache: Arc<super::pipelines::PipelineCache>,
+    trace: crate::core::shared_gpu_pool::SharedGpuAcquire<super::pipelines::TracePipeline>,
+    display: crate::core::shared_gpu_pool::SharedGpuAcquire<super::pipelines::DisplayPipeline>,
     resolve_pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
     width: u32,
     height: u32,
@@ -750,63 +749,18 @@ impl PathTracer {
             ResourceClass::ViewTarget,
             "raytrace complete presentation back",
         )?;
-        let device = domain.device();
-        let mut bindings = vec![buffer_layout(
-            0,
-            wgpu::ShaderStages::COMPUTE,
-            wgpu::BufferBindingType::Uniform,
-        )];
-        let pixel_binding = scene_buffers.len() as u32 + 1;
-        for i in 1..=pixel_binding {
-            bindings.push(buffer_layout(
-                i,
-                wgpu::ShaderStages::COMPUTE,
-                wgpu::BufferBindingType::Storage {
-                    read_only: i != pixel_binding,
-                },
-            ));
-        }
-        let trace_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("raytrace trace layout"),
-            entries: &bindings,
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("raytrace trace pipeline layout"),
-            bind_group_layouts: &[Some(&trace_layout)],
-            immediate_size: 0,
-        });
-        let [(_, trace_source), (_, resolve_source)] = super::shader_sources_for_abi(abi);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("raytrace integrator"),
-            source: wgpu::ShaderSource::Wgsl(trace_source.into()),
-        });
-        let trace_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("raytrace trace"),
-            layout: Some(&layout),
-            module: &shader,
-            entry_point: Some("trace_main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("raytrace display"),
-            source: wgpu::ShaderSource::Wgsl(resolve_source.into()),
-        });
-        let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("raytrace display layout"),
-            entries: &[
-                buffer_layout(
-                    0,
-                    wgpu::ShaderStages::FRAGMENT,
-                    wgpu::BufferBindingType::Uniform,
-                ),
-                buffer_layout(
-                    1,
-                    wgpu::ShaderStages::FRAGMENT,
-                    wgpu::BufferBindingType::Storage { read_only: true },
-                ),
-            ],
-        });
+        let pipeline_cache =
+            domain.shared(|| super::pipelines::PipelineCache::new(domain.budget().clone()));
+        let (trace, display) = {
+            let _transaction = domain.allocation_transaction();
+            let trace = pipeline_cache
+                .trace(domain.device(), &consumer, abi)
+                .map_err(|e| e.to_string())?;
+            let display = pipeline_cache
+                .display(domain.device(), &consumer)
+                .map_err(|e| e.to_string())?;
+            (trace, display)
+        };
         Ok(Self {
             domain,
             consumer,
@@ -823,10 +777,9 @@ impl PathTracer {
             next_denoise_serial: 1,
             pending_material_patches: BTreeMap::new(),
             material_patch_receipt: None,
-            trace_pipeline,
-            trace_layout,
-            resolve_shader,
-            resolve_layout,
+            pipeline_cache,
+            trace,
+            display,
             resolve_pipeline: None,
             width,
             height,
@@ -840,6 +793,9 @@ impl PathTracer {
     }
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+    pub fn shared_pipeline_stats(&self) -> super::TracePipelinePoolStats {
+        self.pipeline_cache.stats()
     }
     pub fn actual_abi(&self) -> TraceAbi {
         self.actual_abi
@@ -1437,6 +1393,8 @@ impl PathTracer {
         if !pins.belongs_to(self.domain.budget()) {
             return Err("Raytrace frame belongs to another device".into());
         }
+        pins.retain_resource(&self.trace.lease)
+            .map_err(|e| e.to_string())?;
         for b in &self.scene_buffers {
             pins.retain_resource(&b.lease).map_err(|e| e.to_string())?;
         }
@@ -1700,14 +1658,14 @@ impl PathTracer {
             .device()
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("raytrace dispatch"),
-                layout: &self.trace_layout,
+                layout: &self.trace.resource.layout,
                 entries: &entries,
             });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("raytrace tile"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.trace_pipeline);
+        pass.set_pipeline(&self.trace.resource.pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(tile.count.div_ceil(64), 1, 1);
         Ok(true)
@@ -1779,26 +1737,23 @@ impl PathTracer {
         if !pins.belongs_to(self.domain.budget()) {
             return Err("Raytrace frame belongs to another device".into());
         }
+        pins.retain_resource(&self.display.lease)
+            .map_err(|e| e.to_string())?;
         pins.retain_resource(&self.presentation_front.lease)
             .map_err(|e| e.to_string())?;
         let device = self.domain.device();
         if self.resolve_pipeline.as_ref().is_none_or(|p| p.0 != format) {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("raytrace resolve pipeline layout"),
-                bind_group_layouts: &[Some(&self.resolve_layout)],
-                immediate_size: 0,
-            });
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("raytrace resolve"),
-                layout: Some(&layout),
+                layout: Some(&self.display.resource.pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &self.resolve_shader,
+                    module: &self.display.resource.shader,
                     entry_point: Some("vs_main"),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &self.resolve_shader,
+                    module: &self.display.resource.shader,
                     entry_point: Some("fs_main"),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
@@ -1846,7 +1801,7 @@ impl PathTracer {
             .device()
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("raytrace resolve bindings"),
-                layout: &self.resolve_layout,
+                layout: &self.display.resource.layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -1951,20 +1906,4 @@ fn allocate_buffer(
         buffer,
         lease: allocation,
     })
-}
-fn buffer_layout(
-    binding: u32,
-    visibility: wgpu::ShaderStages,
-    ty: wgpu::BufferBindingType,
-) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
 }

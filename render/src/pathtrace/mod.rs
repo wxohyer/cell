@@ -7,6 +7,8 @@ pub mod denoise_oidn;
 pub mod input;
 pub mod job;
 pub mod normal_filter;
+mod pipelines;
+pub use pipelines::TracePipelinePoolStats;
 pub mod prepare;
 pub mod tracer;
 

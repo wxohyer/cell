@@ -1,0 +1,26 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.50s
+     Running tests/pathtrace_pipeline_cache.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_pipeline_cache-86ea2c8a8f1d6c3f)
+
+running 3 tests
+test display_pool_admission_failure_refunds_private_resources_and_keeps_only_bounded_trace_entry ... pipeline cache adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+
+thread 'display_pool_admission_failure_refunds_private_resources_and_keeps_only_bounded_trace_entry' (448395) panicked at render/tests/pathtrace_pipeline_cache.rs:549:9:
+device resource count exceeded
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test repeated_jobs_share_only_two_trace_and_one_display_bundles_without_output_changes ... pipeline cache adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+PIPELINE_CACHE_STATS trace=SharedGpuPoolStats { hits: 4, allocations: 2, adoptions: 0, evictions: 0, resources: 2, bytes: 0 }, display=SharedGpuPoolStats { hits: 5, allocations: 1, adoptions: 0, evictions: 0, resources: 1, bytes: 0 }; two formats and exact beauty/guides passed
+ok
+test retired_inflight_jobs_and_new_devices_do_not_retain_scenes_or_share_foreign_pipelines ... pipeline cache adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+pipeline cache adapter: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+ok
+
+failures:
+
+failures:
+    display_pool_admission_failure_refunds_private_resources_and_keeps_only_bounded_trace_entry
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.55s
+
+error: test failed, to rerun pass `-p render --test pathtrace_pipeline_cache`

@@ -9,7 +9,7 @@ render = { path = "../render", features = ["pathtrace"] }
 ```
 
 入口为 `render::pathtrace::{input, prepare, tracer, job}`。材质、几何与着色器来自 Arena 的
-等价提升；保持四个 storage binding。当前 BSDF 为 GGX、互易多散射补偿与能量耦合漫反射，
+等价提升；默认四个 storage binding，可显式请求同算法八槽布局。当前 BSDF 为 GGX、互易多散射补偿与能量耦合漫反射，
 包含独立镜面 delta 和既有 NEE/MIS。guides来自实际primary样本，
 纹理接入完整来源mip及primary footprint；secondary／shadow／emitter仍LOD0。
 玻璃、生产烘焙与浏览器宿主尚未接入。
@@ -150,6 +150,23 @@ Extended8将相同canonical AoS／typedrecords／texels尾部BSDF表借片分为
 有效payload与4槽相同，不复制CPU全量、不扩CPU／binding预算。
 不足8槽明确拒绝；shader只替换ABI bindings／取数，共享物理算法。
 资格、逐bit测试和本机性能见[RT4g](../../docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md)。
+
+## 设备域内流水线共享
+
+`PathTracer`通过既有`DeviceResources::shared`与`SharedGpuPool`复用不可变计算流水线：
+Compact4／Extended8分别一份完整trace绑定布局与pipeline，显示shader／绑定布局／pipeline
+布局共用一份。三种编译时key以实际shader SHA-256、用途及布局版本限定；场景、镜头、种子、
+尺寸与运行时设置不进入key。新DeviceResources使用新pool；服务只持DeviceBudget，不反向持设备域。
+
+每tracer保留acquire返回的资源owner与consumer租约，trace及resolve提交分别pin对应租约。
+三个条目计入`PipelineAuxiliary`资源数量；driver字节不可查询，bytes0表示未知成本。
+`shared_pipeline_stats()`返回正式pool的已提交创建／命中计数；不是driver编译时间或RSS。
+成功创建后即使上层材质候选失败，空闲流水线可保留作warm cache；私有来源／图像资源与候选
+consumer仍返还，不能要求device物理资源条目总数完全回到候选前。
+正式pool按资源压力回收可释放未引用条目；active／inflight租约防止过早释放，失效设备拒绝acquire。
+
+不共享来源buffer、Pixel、动态bind group或可变材质；来源上传仍逐作业完成。
+resolve render pipeline继续按每tracer最后输出格式缓存，不新增无界格式条目或跨进程driver缓存。
 
 ## 相机投影与裁剪
 

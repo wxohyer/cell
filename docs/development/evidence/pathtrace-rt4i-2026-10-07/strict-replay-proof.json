@@ -1,0 +1,22 @@
+{
+  "comparisons": [
+    {
+      "baseline_file": "/Volumes/App/codex/Cell-raytrace-qa/rt4h/native-extended8.png",
+      "cache_file": "/Volumes/App/codex/Cell-raytrace-qa/rt4i/cache-extended8.png",
+      "bytes_equal": true,
+      "sha256": "0af9c1e3b8bf9ea568fe162671dce50036cb15bc84b94a705cf23c1a9da38910"
+    },
+    {
+      "baseline_file": "/Volumes/App/codex/Cell-raytrace-qa/rt4h/native-extended8-recipe.json",
+      "cache_file": "/Volumes/App/codex/Cell-raytrace-qa/rt4i/cache-extended8-recipe.json",
+      "bytes_equal": true,
+      "sha256": "058b3e70c0c93996df6076cbc12c043221c39c531d6e14f284112d819dc26ede"
+    }
+  ],
+  "renderer_semantics_unchanged": true,
+  "output": [
+    768,
+    768
+  ],
+  "spp": 64
+}

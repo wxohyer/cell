@@ -46,6 +46,7 @@ pub(crate) fn convert_material(
             emissive: array(raw.get("emissiveFactor"), [0.; 3])?,
             normal_scale: number(raw["normalTexture"].get("scale"), 1.)?,
             occlusion_strength: number(raw["occlusionTexture"].get("strength"), 1.)?,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         }
     };
     // Validate shared parameter contracts without allocating placeholder project identities.

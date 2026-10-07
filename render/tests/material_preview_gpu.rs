@@ -167,6 +167,7 @@ fn pbr() -> MaterialAsset {
             emissive: [0.; 3],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Opaque,
         double_sided: false,
@@ -215,7 +216,9 @@ fn binding(
         TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
         TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
         TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
-        TextureUsage::MatCap => unreachable!(),
+        TextureUsage::MatCap | TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
+            unreachable!("neutral rendering profile fixture")
+        }
     };
     TextureBinding {
         id: local(&format!("map-{usage:?}")),
@@ -537,7 +540,9 @@ fn texel(usage: TextureUsage, x: usize, y: usize) -> [u8; 4] {
         TextureUsage::MetallicRoughness => [0, 32 + 62 * y, 32 + 62 * x, 255],
         TextureUsage::Normal => [72 + 40 * x, 72 + 40 * y, 224, 255],
         TextureUsage::Occlusion => [16 + 32 * x + 44 * y, 0, 0, 255],
-        TextureUsage::MatCap => unreachable!(),
+        TextureUsage::MatCap | TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
+            unreachable!("neutral rendering profile fixture")
+        }
     }
 }
 
@@ -823,6 +828,9 @@ async fn map_color_spaces_and_normal_xy_scale_match_untextured_materials() {
                     }
                 }
                 TextureUsage::Normal | TextureUsage::MatCap => {}
+                TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
+                    unreachable!("neutral rendering profile fixture")
+                }
             }
         }
         if usage == TextureUsage::Occlusion {

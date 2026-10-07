@@ -27,6 +27,7 @@ fn material() -> AssetDocument {
             emissive: [2., 1., 0.],
             normal_scale: 3.,
             occlusion_strength: 0.7,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Mask { cutoff: 0.23 },
         double_sided: true,
@@ -73,6 +74,7 @@ fn request(asset: AssetId) -> SemanticActionRequest {
                 emissive: [20., 4., 0.123456789012345],
                 normal_scale: 0.,
                 occlusion_strength: 0.3,
+                extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
             }),
         )]),
         expected_revision: Some(4),
@@ -99,7 +101,7 @@ fn six_parameters_preserve_complete_bindings_and_generate_reversible_complete_di
     let (AssetData::Material(old), AssetData::Material(new)) = (&before.data, &after.data) else {
         panic!()
     };
-    assert_eq!(new.model, parameters(&r).unwrap());
+    assert_eq!(new.model.base_parameters(), Some(parameters(&r).unwrap()));
     assert_eq!(old.alpha, new.alpha);
     assert_eq!(old.double_sided, new.double_sided);
     assert_eq!(old.textures, new.textures);
@@ -563,4 +565,51 @@ fn texture_bad_nested_schema_role_target_and_budget_are_rejected() {
         .arguments
         .insert(name(textures::ARGUMENT), SemanticValue::Null);
     assert!(parsed(asset, &bytes, Some(4), &request).is_err());
+}
+
+#[test]
+fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
+    let a = asset();
+    let mut before = material();
+    let AssetData::Material(m) = &mut before.data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = &mut m.model else {
+        panic!()
+    };
+    *extensions = PbrExtensions {
+        ior: 0.,
+        specular_weight: 0.4,
+        specular_color: [2., 0.3, 1.],
+    };
+    let extension = *extensions;
+    let bytes = before.encode().unwrap();
+    let r = request(a);
+    let applied = apply(a, &bytes, 4, &r).unwrap();
+    let after = AssetDocument::decode(&applied.bytes).unwrap();
+    let AssetData::Material(m) = after.data else {
+        panic!()
+    };
+    assert!(matches!(m.model,MaterialModel::Pbr {extensions,..} if extensions==extension));
+    assert_eq!(applied.diff.changes.len(), 6);
+    let view = snapshot(a, &applied.bytes, 5).unwrap();
+    let prop = &view
+        .nodes
+        .iter()
+        .find(|n| n.reference == root_ref(a))
+        .unwrap()
+        .properties[&name("material.pbr.extensions")];
+    assert!(!prop.mutable);
+    let mut noop = r;
+    noop.expected_revision = Some(5);
+    assert!(
+        apply(a, &applied.bytes, 5, &noop)
+            .unwrap_err()
+            .message
+            .contains(NO_CHANGE)
+    );
+    assert_eq!(
+        applied.reverse_diff,
+        diff_complete_snapshots(&view, &snapshot(a, &bytes, 4).unwrap()).unwrap()
+    );
 }

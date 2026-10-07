@@ -177,6 +177,7 @@ fn pbr(base: [f64; 3], metallic: f64, roughness: f64) -> MaterialAsset {
             emissive: [0.; 3],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Opaque,
         double_sided: false,

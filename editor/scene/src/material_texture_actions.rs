@@ -205,9 +205,12 @@ fn fields(
         ),
         TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
         TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
+        TextureUsage::SpecularColor | TextureUsage::Emissive => {
+            (ColorSpace::Srgb, TextureChannels::Rgb)
+        }
         TextureUsage::MatCap => {
-            return Err(invalid("PBR texture action accepts only five PBR usages"));
+            return Err(invalid("PBR texture action accepts only seven PBR usages"));
         }
     };
     if (color_space, channels) != expected {
@@ -314,10 +317,10 @@ pub(super) fn parse(
             {
                 return Err(invalid("Material already has this texture usage"));
             }
-            if material.textures.len() >= 5 {
+            if material.textures.len() >= 7 {
                 return Err(error(
                     ProjectErrorCode::BudgetExceeded,
-                    "PBR material supports at most five texture usages",
+                    "PBR material supports at most seven texture usages",
                 ));
             }
             Ok(Edit::Add(fields))

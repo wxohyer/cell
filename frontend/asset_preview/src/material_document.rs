@@ -207,18 +207,25 @@ impl MaterialDocument {
             format!("材质预览失败：{error}")
         } else if let Some(data) = &self.data {
             let material = &data.material.materials[&data.material.root];
-            let displayed_model = match &self.overlay_update {
-                Ok(Some(overlay)) if source_status.eligible => overlay.parameters(),
-                _ => &material.model,
-            };
-            let description = match displayed_model {
-                cell_3d::asset::MaterialModel::Pbr {
-                    metallic,
-                    roughness,
-                    ..
-                } => format!("PBR · 金属度 {metallic:.2} · 粗糙度 {roughness:.2}"),
-                cell_3d::asset::MaterialModel::Unlit { .. } => "无光照材质".into(),
-                cell_3d::asset::MaterialModel::MatCap { .. } => "MatCap 材质".into(),
+            let description = match &self.overlay_update {
+                Ok(Some(overlay)) if source_status.eligible => {
+                    let parameters = overlay.parameters();
+                    format!(
+                        "PBR · 金属度 {:.2} · 粗糙度 {:.2}",
+                        parameters.metallic, parameters.roughness
+                    )
+                }
+                _ => match material.model.base_parameters() {
+                    Some(parameters) => format!(
+                        "PBR · 金属度 {:.2} · 粗糙度 {:.2}",
+                        parameters.metallic, parameters.roughness
+                    ),
+                    None => match &material.model {
+                        cell_3d::asset::MaterialModel::Unlit { .. } => "无光照材质".into(),
+                        cell_3d::asset::MaterialModel::MatCap { .. } => "MatCap 材质".into(),
+                        _ => "材质".into(),
+                    },
+                },
             };
             format!(
                 "{description} · {} 张贴图 · 曝光 {:+.1} EV · 拖动旋转 / 右键平移 / 滚轮缩放",

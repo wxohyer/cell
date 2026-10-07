@@ -21,6 +21,7 @@ fn material() -> Arc<AssetResourceSnapshot> {
                     emissive: [0.; 3],
                     normal_scale: 1.,
                     occlusion_strength: 1.,
+                    extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                 },
                 alpha: AlphaMode::Opaque,
                 double_sided: false,
@@ -190,10 +191,7 @@ fn hundred_draft_updates_reuse_geometry_projection_metadata_and_verified_texels(
     let pixels = base.blocks.values().next().unwrap().clone();
     for n in 0..100 {
         candidate.generation += 1;
-        let MaterialModel::Pbr { roughness, .. } = &mut candidate.parameters else {
-            panic!()
-        };
-        *roughness = n as f64 / 100.;
+        candidate.parameters.roughness = n as f64 / 100.;
         let overlay = qualified.overlay(&candidate).unwrap();
         let studio = cache
             .prepare(
@@ -223,7 +221,10 @@ fn hundred_draft_updates_reuse_geometry_projection_metadata_and_verified_texels(
         } else {
             texture_allocation = Some(allocation);
         }
-        assert_eq!(studio.display_material.model, candidate.parameters);
+        assert_eq!(
+            studio.display_material.model.base_parameters(),
+            Some(candidate.parameters)
+        );
         assert_eq!(
             studio.display_material.textures,
             base.materials[&base.root].textures
@@ -584,16 +585,13 @@ fn gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement() {
         .unwrap();
     candidate.kind = MaterialPreviewSourceKind::Draft;
     candidate.generation += 1;
-    let MaterialModel::Pbr {
+    let PbrBaseParameters {
         base_color,
         metallic,
         roughness,
         emissive,
         ..
-    } = &mut candidate.parameters
-    else {
-        panic!()
-    };
+    } = &mut candidate.parameters;
     *base_color = [0.05, 0.8, 0.1, 1.];
     *metallic = 0.7;
     *roughness = 0.9;
@@ -644,7 +642,10 @@ fn gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement() {
     let AssetData::Material(value) = &mut document.data else {
         panic!()
     };
-    value.model = candidate.parameters.clone();
+    value
+        .model
+        .apply_base_parameters(candidate.parameters)
+        .unwrap();
     next_author.document.bytes = Arc::new(document.encode().unwrap());
     next_author.document.dirty = true;
     let mut next_scope = material.as_ref().clone();
@@ -757,4 +758,57 @@ fn gpu_material_overlay_saved_draft_cancel_dirty_author_and_retirement() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn draft_cache_preserves_author_extensions_and_restores_saved_model() {
+    use crate::material_overlay::{MaterialPreviewSourceKind, QualifiedMaterialAuthor};
+    let (base, mut author, lease) = crate::material_overlay::tests::fixture();
+    let mut document = AssetDocument::decode(&author.document.bytes).unwrap();
+    let AssetData::Material(m) = &mut document.data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = &mut m.model else {
+        panic!()
+    };
+    *extensions = PbrExtensions {
+        ior: 0.,
+        specular_weight: 0.2,
+        specular_color: [2., 3., 4.],
+    };
+    let expected = *extensions;
+    author.document.bytes = Arc::new(document.encode().unwrap());
+    let qualified = QualifiedMaterialAuthor::new(&base, &author, lease).unwrap();
+    let mut candidate = crate::material_overlay::tests::candidate(&author);
+    candidate.kind = MaterialPreviewSourceKind::Draft;
+    let mut cache = StudioCache::default();
+    for n in 0..10 {
+        candidate.parameters.roughness = n as f64 / 10.;
+        let overlay = qualified.overlay(&candidate).unwrap();
+        let studio = cache
+            .prepare(
+                &base,
+                None,
+                PreviewShape::Sphere,
+                true,
+                Some(&overlay),
+                Some(lease),
+            )
+            .unwrap();
+        assert!(
+            matches!(studio.display_material.model,MaterialModel::Pbr {extensions,..} if extensions==expected)
+        );
+        assert_eq!(
+            studio.display_material.model.base_parameters(),
+            Some(candidate.parameters)
+        );
+        assert!(studio.display_material.requires_pbr_extensions());
+    }
+    let restored = cache
+        .prepare(&base, None, PreviewShape::Sphere, true, None, None)
+        .unwrap();
+    assert_eq!(
+        restored.display_material.model,
+        base.materials[&base.root].model
+    );
 }

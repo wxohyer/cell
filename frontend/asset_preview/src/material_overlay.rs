@@ -25,7 +25,7 @@ pub struct MaterialPreviewCandidate {
     pub saved_revision: Option<AssetRevisionId>,
     pub kind: MaterialPreviewSourceKind,
     pub generation: u64,
-    pub parameters: MaterialModel,
+    pub parameters: PbrBaseParameters,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialPreviewSourceStatus {
@@ -142,7 +142,7 @@ impl QualifiedMaterialAuthor {
             return Err("无有效作者候选来源".into());
         }
         if candidate.kind == MaterialPreviewSourceKind::Author
-            && candidate.parameters != self.data.material.model
+            && Some(candidate.parameters) != self.data.material.model.base_parameters()
         {
             return Err("作者参数与授权作者快照不一致".into());
         }
@@ -166,7 +166,7 @@ impl MaterialPreviewOverlay {
     pub fn lease(&self) -> MaterialPreviewLease {
         self.data.lease
     }
-    pub fn parameters(&self) -> &MaterialModel {
+    pub fn parameters(&self) -> &PbrBaseParameters {
         &self.candidate.parameters
     }
     pub(crate) fn metadata(&self) -> &Arc<MaterialAsset> {
@@ -219,26 +219,16 @@ fn texture_version(base: &AssetResourceSnapshot, reference: &AssetRef) -> Option
         None => base.current_versions.get(&reference.asset).copied(),
     }
 }
-fn validate_parameters(model: &MaterialModel) -> Result<(), String> {
-    let MaterialModel::Pbr {
+fn validate_parameters(model: &PbrBaseParameters) -> Result<(), String> {
+    let PbrBaseParameters {
         base_color,
         metallic,
         roughness,
         emissive,
         normal_scale,
         occlusion_strength,
-    } = model
-    else {
-        return Err("预览覆盖需要 PBR 参数".into());
-    };
-    MaterialAsset {
-        model: model.clone(),
-        alpha: AlphaMode::Opaque,
-        double_sided: false,
-        textures: Vec::new(),
-    }
-    .validate()
-    .map_err(|e| e.to_string())?;
+    } = model;
+    model.validate().map_err(|e| e.to_string())?;
     if base_color
         .iter()
         .chain(emissive)

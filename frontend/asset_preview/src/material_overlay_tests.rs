@@ -46,6 +46,7 @@ pub(crate) fn fixture() -> (
             emissive: [2., 0., 0.],
             normal_scale: 1.,
             occlusion_strength: 1.,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
         },
         alpha: AlphaMode::Mask { cutoff: 0.25 },
         double_sided: true,
@@ -146,7 +147,7 @@ pub(crate) fn candidate(author: &ProjectAuthorDocument) -> MaterialPreviewCandid
         saved_revision: author.saved_revision,
         kind: MaterialPreviewSourceKind::Author,
         generation: 1,
-        parameters: material.model,
+        parameters: material.model.base_parameters().unwrap(),
     }
 }
 #[test]
@@ -216,9 +217,7 @@ fn hundred_candidates_share_fixed_metadata_and_reject_gpu_range_without_clamping
     value.kind = MaterialPreviewSourceKind::Draft;
     for n in 0..100 {
         value.generation += 1;
-        if let MaterialModel::Pbr { roughness, .. } = &mut value.parameters {
-            *roughness = n as f64 / 100.;
-        }
+        value.parameters.roughness = n as f64 / 100.;
         let overlay = qualified.overlay(&value).unwrap();
         assert!(Arc::ptr_eq(overlay.metadata(), &metadata));
         assert_eq!(
@@ -227,15 +226,9 @@ fn hundred_candidates_share_fixed_metadata_and_reject_gpu_range_without_clamping
         );
     }
     assert!(Arc::ptr_eq(&author.document.bytes, &bytes));
-    let MaterialModel::Pbr { emissive, .. } = &mut value.parameters else {
-        panic!()
-    };
-    *emissive = [1e100, 0., 0.];
+    value.parameters.emissive = [1e100, 0., 0.];
     assert!(qualified.overlay(&value).unwrap_err().contains("f32"));
-    let MaterialModel::Pbr { emissive, .. } = &value.parameters else {
-        panic!()
-    };
-    assert_eq!(emissive[0], 1e100);
+    assert_eq!(value.parameters.emissive[0], 1e100);
     let mut stale = value.clone();
     stale.version.author_revision += 1;
     assert!(qualified.overlay(&stale).is_err());

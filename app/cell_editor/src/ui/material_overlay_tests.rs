@@ -1,6 +1,5 @@
 use super::*;
 use asset_preview::material_overlay::MaterialPreviewSourceKind as Kind;
-use cell_3d::asset::MaterialModel;
 use eui::UiAction;
 
 fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
@@ -38,10 +37,7 @@ fn edit(app: &mut CellEditor, value: f64) {
 }
 fn candidate_roughness(app: &CellEditor) -> f64 {
     let candidate = app.material_inspector.preview_candidate().unwrap();
-    let MaterialModel::Pbr { roughness, .. } = candidate.parameters else {
-        panic!()
-    };
-    roughness
+    candidate.parameters.roughness
 }
 #[test]
 fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {

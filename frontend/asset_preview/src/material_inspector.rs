@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::material_overlay::{MaterialPreviewCandidate, MaterialPreviewSourceKind};
-use cell_3d::asset::{AlphaMode, AssetData, AssetDocument, MaterialAsset, MaterialModel};
+use cell_3d::asset::{AssetData, AssetDocument, MaterialModel, PbrBaseParameters};
 use cell_project::{
     ProjectAuthorDocument, ProjectPreparedCommand, ProjectRevision, ProjectSessionPort,
     ProjectSessionPortError,
@@ -76,28 +76,21 @@ pub struct MaterialInspectorFrame<'a> {
 pub struct MaterialApplyRequest {
     pub version: MaterialAuthorVersion,
     pub target: SemanticRef,
-    pub parameters: MaterialModel,
+    pub parameters: PbrBaseParameters,
 }
 impl MaterialApplyRequest {
     pub fn semantic_request(
         &self,
         request_id: SemanticRequestId,
     ) -> Result<SemanticActionRequest, ProjectSessionPortError> {
-        let MaterialModel::Pbr {
+        let PbrBaseParameters {
             base_color,
             metallic,
             roughness,
             emissive,
             normal_scale,
             occlusion_strength,
-        } = &self.parameters
-        else {
-            return Err(cell_project::ProjectSessionPortError::new(
-                cell_project::ProjectSessionErrorCode::InvalidRequest,
-                "Material Inspector",
-                "PBR parameters required",
-            ));
-        };
+        } = &self.parameters;
         let fields = BTreeMap::from([
             (
                 name("material.base_color"),
@@ -550,15 +543,7 @@ impl MaterialInspector {
                     } else if let UiActionValue::Number(value) = action.value {
                         let mut candidate = self.draft.unwrap_or(base);
                         candidate[index] = value;
-                        if (MaterialAsset {
-                            model: model(candidate),
-                            alpha: AlphaMode::Opaque,
-                            double_sided: false,
-                            textures: vec![],
-                        })
-                        .validate()
-                        .is_err()
-                        {
+                        if model(candidate).validate().is_err() {
                             self.message = "数值无效，保留上次合法参数".into();
                             MaterialInspectorDecision::Rejected
                         } else {
@@ -617,7 +602,7 @@ impl MaterialInspector {
             }
             MaterialSubmissionResult::NoChange => "参数未改变".into(),
             MaterialSubmissionResult::Rejected(error) => {
-                self.draft = values(&submitted.parameters);
+                self.draft = Some(base_values(&submitted.parameters));
                 format!("材质修改未被接受：{error}")
             }
         };
@@ -629,18 +614,18 @@ fn name(value: &str) -> SemanticName {
     value.parse().expect("built-in material name")
 }
 fn values(model: &MaterialModel) -> Option<[f64; 11]> {
-    let MaterialModel::Pbr {
+    model.base_parameters().map(|p| base_values(&p))
+}
+fn base_values(model: &PbrBaseParameters) -> [f64; 11] {
+    let PbrBaseParameters {
         base_color,
         metallic,
         roughness,
         emissive,
         normal_scale,
         occlusion_strength,
-    } = model
-    else {
-        return None;
-    };
-    Some([
+    } = model;
+    [
         base_color[0],
         base_color[1],
         base_color[2],
@@ -652,10 +637,10 @@ fn values(model: &MaterialModel) -> Option<[f64; 11]> {
         emissive[2],
         *normal_scale,
         *occlusion_strength,
-    ])
+    ]
 }
-fn model(v: [f64; 11]) -> MaterialModel {
-    MaterialModel::Pbr {
+fn model(v: [f64; 11]) -> PbrBaseParameters {
+    PbrBaseParameters {
         base_color: [v[0], v[1], v[2], v[3]],
         metallic: v[4],
         roughness: v[5],

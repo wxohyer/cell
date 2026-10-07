@@ -1044,6 +1044,11 @@ fn adapt_material(
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceMaterial> {
     c.validate().map_err(|e| e.to_string())?;
+    if c.requires_pbr_extensions() {
+        return Err(
+            "Unsupported PBR IOR/specular extensions for this pathtrace material profile".into(),
+        );
+    }
     let MaterialModel::Pbr {
         base_color,
         metallic,
@@ -1089,6 +1094,9 @@ fn adapt_material(
             TextureUsage::Occlusion => {
                 scene.diagnostics.push("Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.".into());
                 continue;
+            }
+            TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
+                return Err("Unsupported PBR specular map".into());
             }
             TextureUsage::MatCap => return Err("MatCap texture is unsupported".into()),
         };
@@ -1267,6 +1275,7 @@ mod hdr_material_tests {
                 emissive: [0.; 3],
                 normal_scale: 1.,
                 occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
             },
             alpha: AlphaMode::Opaque,
             double_sided: false,
@@ -1314,5 +1323,133 @@ mod hdr_material_tests {
         );
         assert_eq!(decoded, 0);
         assert!(scene.textures.is_empty() && indices.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pbr_extension_tests {
+    use super::*;
+    #[test]
+    fn nonneutral_extensions_and_new_maps_are_rejected_without_payload_work() {
+        let source = FrozenResources {
+            assets: Default::default(),
+            models: Default::default(),
+            blocks: Default::default(),
+            primitives: Default::default(),
+            mips: Default::default(),
+            payload_bytes: 0,
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        };
+        let mut scene = TraceScene::default();
+        let mut textures = BTreeMap::new();
+        let mut decoded = 0;
+        for extension in [
+            PbrExtensions {
+                ior: 0.,
+                ..Default::default()
+            },
+            PbrExtensions {
+                specular_weight: 0.,
+                ..Default::default()
+            },
+            PbrExtensions {
+                specular_color: [2.; 3],
+                ..Default::default()
+            },
+        ] {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                panic!()
+            };
+            *extensions = extension;
+            assert!(
+                adapt_material(
+                    &material,
+                    &source,
+                    &mut textures,
+                    &mut scene,
+                    &mut decoded,
+                    &|| false
+                )
+                .unwrap_err()
+                .contains("Unsupported PBR")
+            );
+        }
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        adapt_material(
+            &material,
+            &source,
+            &mut textures,
+            &mut scene,
+            &mut decoded,
+            &|| false,
+        )
+        .unwrap();
+        let mut ids = SystemIdGenerator;
+        for (usage, color_space, channels) in [
+            (
+                TextureUsage::SpecularWeight,
+                ColorSpace::Linear,
+                TextureChannels::Alpha,
+            ),
+            (
+                TextureUsage::SpecularColor,
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ] {
+            material.textures = vec![TextureBinding {
+                id: LocalId::new("specular").unwrap(),
+                texture: AssetRef {
+                    asset: ids.generate(),
+                    revision: None,
+                },
+                usage,
+                color_space,
+                channels,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }];
+            assert!(
+                adapt_material(
+                    &material,
+                    &source,
+                    &mut textures,
+                    &mut scene,
+                    &mut decoded,
+                    &|| false
+                )
+                .unwrap_err()
+                .contains("Unsupported PBR")
+            );
+        }
+        assert_eq!(decoded, 0);
+        assert!(textures.is_empty() && scene.textures.is_empty());
     }
 }

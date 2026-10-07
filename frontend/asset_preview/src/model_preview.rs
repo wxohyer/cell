@@ -504,6 +504,7 @@ impl PreparedSource {
                     emissive: [0.; 3],
                     normal_scale: 1.,
                     occlusion_strength: 1.,
+                    extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                 },
                 alpha: AlphaMode::Opaque,
                 double_sided: true,

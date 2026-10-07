@@ -50,8 +50,8 @@ fn source_status_distinguishes_saved_author_draft_submitted_and_ineligible_closu
         MaterialPreviewSourceKind::Saved
     );
     assert_eq!(
-        base.materials[&base.root].model,
-        crate::material_overlay::tests::candidate(&author).parameters
+        base.materials[&base.root].model.base_parameters(),
+        Some(crate::material_overlay::tests::candidate(&author).parameters)
     );
 }
 

@@ -70,6 +70,14 @@ PBR 使用 metallic-roughness；base color（线性数值）、metallic、roughn
 Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaque、Mask(cutoff) 或 Blend；
 所有 cutoff 在 [0,1]，double-sided 明确记录。具体 shader 与 GPU 验证由 render 拥有。
 
+PBR 的可选 `extensions` 严格对象当前只有 `ior`、`specular_weight`、`specular_color`。
+缺失对象或对象内缺失字段取中性值 `1.5 / 1 / [1,1,1]`；显式 null、错型及未知字段拒绝。
+全部字段精确等于中性值时省略整个对象，旧 Material 与 ImportDraft canonical bytes 不变。
+IOR 必须有限且为 0 或 >=1；weight 在 [0,1]；color 为有限非负 RGB，允许大于 1。
+这些是作者存储范围；目前非中性扩展或任何 Specular 贴图在 raster / Arena pathtrace
+CPU 准备入口明确报 Unsupported，不会静默套用中性着色。基础六字段编辑和临时 Overlay
+只替换 `PbrBaseParameters`，保留作者扩展与完整绑定。当前没有 glTF KHR 解析或新 GPU 布局。
+
 | 纹理用途 | 解码色彩空间 | 通道 |
 | --- | --- | --- |
 | BaseColor | sRGB | RGBA（alpha 不做 sRGB 转换） |
@@ -77,6 +85,12 @@ Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaq
 | MetallicRoughness | Linear | G=roughness，B=metallic |
 | Normal | Linear | RGB，切线空间 +Y |
 | Occlusion | Linear | R |
+| SpecularWeight | Linear | A |
+| SpecularColor | sRGB | RGB |
+
+PBR 最多七种唯一用途绑定；Unlit/MatCap 的允许用途不变。引用枚举、复制、Diff 和资源
+依赖仍覆盖所有七项；ResourceDemand 只决定临时像素需求，不裁剪作者引用。未来 glTF
+接入只能为实际出现的新贴图分配 locator/身份，不得为中性或缺失扩展消耗旧身份序列。
 
 sampler、UV set、UV transform 属于绑定，不属于像素身份。同一像素数据允许不同用途绑定，
 具体色彩空间不能根据 PNG 扩展名猜测。绑定的 offset、scale、rotation 为有限值，

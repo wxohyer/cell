@@ -5,7 +5,7 @@
 
 本提案落实[光追实施计划 RT5](../development/path-tracing-implementation-plan-2026-10-05.md#rt5-正式材质-作者命令与来源保真)
 的基础材质作者子阶段，遵守[输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
-先为现有六个 PBR 参数及五个纹理用途建立 GUI、Agent、CLI 共用的正式操作，再扩展高级 PBR。
+六个 PBR 基础参数和七个纹理用途使用统一 Project Command 入口。IOR/Specular 扩展先接作者格式，当前基础 Inspector 不编辑扩展数值。
 RenderRecipe 项目资源、HDR 像素格式及高级 BSDF 按[升级设计](path-tracing-upgrade-design.md)的独立边界实施；
 本提案提供其可复用的作者合同，不将这些能力并入首批完成标准。
 
@@ -84,9 +84,9 @@ FieldKindScalar 必须携带单位、硬范围及精度。所有语义数字保�
 现有共享 `ColorEditController` 以 f32 normalized RGBA 和 0..1 工作，且不做 gamma 转换；
 不能直接用于本批 HDR emission 或替换原 f64 正文。实施需保留 f64 候选及明确域转换，未触碰分量原样保留。
 
-### 3.2 五个纹理用途与完整绑定
+### 3.2 七个纹理用途与完整绑定
 
-本批公开五个用途；Material 可以绑定其中任意子集，不强制四张或五张纹理齐全。
+Material 支持七个用途的任意子集；SpecularWeight 为 Linear/Alpha，SpecularColor 为 sRGB/RGB。新增用途不增加基础 Inspector 数值项。
 Occlusion 是独立可选第五槽；metallic/roughness 共用同一绑定，不拆出第二个像素引用权威。
 
 | usage | `color_space` | `channels` |
@@ -96,6 +96,8 @@ Occlusion 是独立可选第五槽；metallic/roughness 共用同一绑定，不
 | normal | linear | normal_rgb_positive_y |
 | occlusion | linear | red |
 | emissive | srgb | rgb |
+| specular_weight | linear | alpha |
+| specular_color | srgb | rgb |
 
 `textureReference` 不是一个资产下拉框的字符串。完整参数对象必须包括：
 
@@ -144,7 +146,7 @@ set 可更换 Texture、pin、UV、transform、sampler，
 嵌套对象/列表深度最多4、语义值节点总数最多128、数值分量最多32。数字要求有限；
 字符串及 LocalId 保持现有类型解析上限，资产/版本只接受其类型化编码。
 解析外部字节前先限字节，转换 SemanticValue 后仍校验深度与节点数；typed输入也不能跳过预算。
-Material 正文继续1 MiB描述预算、当前总 textures≤6且 usage 唯一；Pbr在现有五个用途下最多5绑定。
+Material 正文继续1 MiB描述预算、当前总 textures≤7且 usage 唯一；PBR 最多七绑定。Unlit/MatCap 允许用途不变。
 
 `SemanticValueSchema` 当前仅能表示基础 kind、required、数值范围、allowed 与 item；
 `validate_domain_request`负责公开信封/未知顶层参数，**不能代替嵌套对象、列表长度或跨字段校验**。
@@ -285,3 +287,13 @@ Undo/Redo/保存重开、只读/权限降级、发布失败/未知结果/迟到A
 
 编译、自动化测试、实际Native/Web输入、GPU画面与保存重开分别记录。DTO或源码接线不等于产品验收。
 文档变更运行`check_docs`和`diff --check`；实现阶段按validation-matrix冻结工具链和--locked依赖后运行受影响包及共享wasm检查。
+
+
+### 中性 PBR 扩展的保存边界
+
+`PbrExtensions` 的 IOR/Specular 数值随完整作者描述、Snapshot/Diff 和保存重开保留。
+`material.pbr_parameters_set` 与 Draft/Submitted Overlay 只携带六字段 `PbrBaseParameters`，
+执行时按字段应用，不能用重新构造的 MaterialModel 擦除扩展。扩展 Snapshot 属性只读，
+相同基础参数仍是 no-op；新贴图同样走既有 Texture Command、身份、精确引用与历史路径。
+当前渲染 CPU 入口对非中性扩展和任意 Specular map 明确 Unsupported；作者范围和
+中性省略规则见[Material 格式](../../three_d/docs/asset-format-v1.md#material-与-texture)。

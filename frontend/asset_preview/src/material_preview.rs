@@ -452,6 +452,7 @@ impl StudioGeometry {
                     emissive: [0.; 3],
                     normal_scale: 1.,
                     occlusion_strength: 1.,
+                    extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                 },
                 alpha: AlphaMode::Opaque,
                 double_sided: true,
@@ -604,7 +605,13 @@ impl StudioCache {
             self.fixed_metadata = Some(fixed.clone());
         }
         let slot = self.material_slot.as_mut().unwrap();
-        slot.model = overlay.map_or_else(|| fixed.model.clone(), |v| v.parameters().clone());
+        if let Some(overlay) = overlay {
+            slot.model
+                .apply_base_parameters(*overlay.parameters())
+                .map_err(|e| e.to_string())?;
+        } else {
+            slot.model = fixed.model.clone();
+        }
         Ok(StudioSource {
             material,
             model_snapshot: model,

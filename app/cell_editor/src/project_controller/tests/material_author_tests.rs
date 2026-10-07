@@ -64,15 +64,8 @@ fn request(controller: &ProjectController, asset: AssetId, roughness: f64) -> Ma
     else {
         panic!()
     };
-    let mut parameters = material.model;
-    if let MaterialModel::Pbr {
-        roughness: value, ..
-    } = &mut parameters
-    {
-        *value = roughness;
-    } else {
-        panic!()
-    }
+    let mut parameters = material.model.base_parameters().unwrap();
+    parameters.roughness = roughness;
     MaterialApplyRequest {
         version: MaterialAuthorVersion {
             project: author.project,

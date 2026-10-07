@@ -1529,6 +1529,11 @@ impl CpuMaterial {
             return Ok(result);
         };
         document.validate()?;
+        if document.requires_pbr_extensions() {
+            return Err(StaticRenderError::Unsupported(
+                "PBR IOR/specular extensions require a supported rendering profile",
+            ));
+        }
         let matcap = matches!(document.model, MaterialModel::MatCap { .. });
         let color = match document.model {
             MaterialModel::Pbr {
@@ -1538,6 +1543,7 @@ impl CpuMaterial {
                 emissive,
                 normal_scale,
                 occlusion_strength,
+                ..
             } => {
                 result.uniform.factors = [
                     metallic as f32,
@@ -2325,5 +2331,119 @@ mod sampler_tests {
         assert_ne!(repeat.0, clamp.0);
         assert_ne!(repeat.0, mirrored.0);
         assert_ne!(clamp.0, mirrored.0);
+    }
+}
+
+#[cfg(test)]
+mod pbr_extension_tests {
+    use super::*;
+    struct Empty;
+    impl SceneRenderSource for Empty {
+        fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
+            panic!("extension rejection must precede texture resolution")
+        }
+        fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
+            None
+        }
+        fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
+            None
+        }
+        fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
+            panic!("extension rejection must precede texture decode")
+        }
+        fn block(&self, _: &DataBlock) -> Option<&[u8]> {
+            panic!("no payload reads")
+        }
+    }
+    #[test]
+    fn nonneutral_pbr_and_map_only_are_explicitly_unsupported_before_resource_reads() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(992131);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        };
+        for value in [
+            cell_3d::asset::PbrExtensions {
+                ior: 0.,
+                ..Default::default()
+            },
+            cell_3d::asset::PbrExtensions {
+                specular_weight: 0.,
+                ..Default::default()
+            },
+            cell_3d::asset::PbrExtensions {
+                specular_color: [2.; 3],
+                ..Default::default()
+            },
+        ] {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                panic!()
+            };
+            *extensions = value;
+            assert!(matches!(
+                CpuMaterial::new(Some(version), Some(&material), &Empty),
+                Err(StaticRenderError::Unsupported(_))
+            ));
+        }
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        for (usage, color_space, channels) in [
+            (
+                TextureUsage::SpecularWeight,
+                ColorSpace::Linear,
+                TextureChannels::Alpha,
+            ),
+            (
+                TextureUsage::SpecularColor,
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ] {
+            material.textures = vec![TextureBinding {
+                id: LocalId::new("specular").unwrap(),
+                texture: AssetRef {
+                    asset: ids.generate(),
+                    revision: None,
+                },
+                usage,
+                color_space,
+                channels,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }];
+            assert!(matches!(
+                CpuMaterial::new(Some(version), Some(&material), &Empty),
+                Err(StaticRenderError::Unsupported(_))
+            ));
+        }
     }
 }

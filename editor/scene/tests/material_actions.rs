@@ -29,6 +29,11 @@ fn doc() -> AssetDocument {
             emissive: [4., 0., 0.],
             normal_scale: 2.,
             occlusion_strength: 0.7,
+            extensions: PbrExtensions {
+                ior: 0.,
+                specular_weight: 0.4,
+                specular_color: [2., 0.3, 1.],
+            },
         },
         alpha: AlphaMode::Blend,
         double_sided: true,
@@ -462,7 +467,10 @@ fn binding(texture: AssetRef, usage: TextureUsage) -> TextureBinding {
         ),
         TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
         TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
+        TextureUsage::SpecularColor | TextureUsage::Emissive => {
+            (ColorSpace::Srgb, TextureChannels::Rgb)
+        }
         TextureUsage::MatCap => unreachable!(),
     };
     TextureBinding {
@@ -637,6 +645,8 @@ fn project_texture_actions_use_saved_sources_complete_diffs_and_persistent_serve
             TextureUsage::Normal,
             TextureUsage::Occlusion,
             TextureUsage::Emissive,
+            TextureUsage::SpecularWeight,
+            TextureUsage::SpecularColor,
         ] {
             let mut b = binding(texture, usage);
             if usage == TextureUsage::Normal {
@@ -648,9 +658,9 @@ fn project_texture_actions_use_saved_sources_complete_diffs_and_persistent_serve
                 ProjectCommandStatus::Applied
             );
         }
-        let five = author(&s, asset).await;
-        let original_bindings = bindings(&five);
-        assert_eq!(original_bindings.len(), 5);
+        let seven = author(&s, asset).await;
+        let original_bindings = bindings(&seven);
+        assert_eq!(original_bindings.len(), 7);
         let mut changed = original_bindings[2].clone();
         changed.texture = other;
         changed.uv_set = 3;
@@ -673,7 +683,7 @@ fn project_texture_actions_use_saved_sources_complete_diffs_and_persistent_serve
         );
         let set = author(&s, asset).await;
         for (command, expected) in [
-            (ProjectCommand::Undo, &five.document),
+            (ProjectCommand::Undo, &seven.document),
             (ProjectCommand::Redo, &set.document),
         ] {
             assert_eq!(
@@ -801,7 +811,7 @@ fn project_texture_actions_use_saved_sources_complete_diffs_and_persistent_serve
             author(&writer, asset).await.document.bytes,
             saved.document.bytes
         );
-        let plan = prepare_texture(&writer, asset, "remove", &bindings(&saved)[4])
+        let plan = prepare_texture(&writer, asset, "remove", bindings(&saved).last().unwrap())
             .await
             .unwrap();
         assert_eq!(

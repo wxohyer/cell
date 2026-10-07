@@ -469,6 +469,7 @@ pub(crate) fn prepare(
                         emissive: input.emissive.map(f64::from),
                         normal_scale: f64::from(input.normal_scale),
                         occlusion_strength: 1.,
+                        extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
                     },
                     alpha: if input.alpha_blend {
                         AlphaMode::Blend

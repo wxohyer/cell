@@ -1,0 +1,350 @@
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+use cell_3d::asset::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use db::BlobId;
+
+fn material(textured: bool) -> MaterialAsset {
+    let mut ids = SequenceIdGenerator::new(4_701_000);
+    let textures = if textured {
+        [
+            (
+                TextureUsage::BaseColor,
+                ColorSpace::Srgb,
+                TextureChannels::Rgba,
+            ),
+            (
+                TextureUsage::MetallicRoughness,
+                ColorSpace::Linear,
+                TextureChannels::RoughnessGreenMetallicBlue,
+            ),
+            (
+                TextureUsage::Normal,
+                ColorSpace::Linear,
+                TextureChannels::NormalRgbPositiveY,
+            ),
+            (
+                TextureUsage::Occlusion,
+                ColorSpace::Linear,
+                TextureChannels::Red,
+            ),
+            (
+                TextureUsage::Emissive,
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (usage, color_space, channels))| TextureBinding {
+            id: LocalId::new(format!("stable-slot-{index}")).unwrap(),
+            texture: AssetRef {
+                asset: ids.generate(),
+                revision: Some(ids.generate()),
+            },
+            usage,
+            color_space,
+            channels,
+            uv_set: 1,
+            transform: TextureTransform {
+                offset: [-0.25, 0.5],
+                scale: [2., 3.],
+                rotation: 0.125,
+            },
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::ClampToEdge,
+                min: FilterMode::Linear,
+                mag: FilterMode::Nearest,
+                mip: Some(FilterMode::Linear),
+            },
+        })
+        .collect()
+    } else {
+        vec![]
+    };
+    MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [0.11, 0.2, 0.3, 0.4],
+            metallic: 0.25,
+            roughness: 0.6,
+            emissive: [3., 0., -0.0],
+            normal_scale: 2.,
+            occlusion_strength: 0.75,
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+        },
+        alpha: AlphaMode::Mask { cutoff: 0.45 },
+        double_sided: true,
+        textures,
+    }
+}
+fn draft(material: &MaterialAsset) -> ResourceImportDraft {
+    ResourceImportDraft::new(ResourceDraftData::Material(MaterialDraft {
+        model: material.model.clone(),
+        alpha: material.alpha.clone(),
+        double_sided: material.double_sided,
+        textures: material
+            .textures
+            .iter()
+            .map(|b| TextureBindingDraft {
+                id: b.id.clone(),
+                usage: b.usage,
+                color_space: b.color_space,
+                channels: b.channels,
+                uv_set: b.uv_set,
+                transform: b.transform,
+                sampler: b.sampler,
+            })
+            .collect(),
+    }))
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn neutral_canonical_material_and_import_draft_bytes_are_stable() {
+    for textured in [false, true] {
+        let material = material(textured);
+        let draft = draft(&material).encode().unwrap();
+        let document = AssetDocument::new(AssetData::Material(material))
+            .encode()
+            .unwrap();
+        let expected = if textured {
+            (
+                "ccddc0da841831cc6b266d7797698e730ddc4d12f92c8c3d44cd47b85979afa7",
+                "817e5da92e4fcace0c8a3ddfdf7cd34d6eceee9c9e9459fd49ad7c3f4d7c49cc",
+            )
+        } else {
+            (
+                "6839e8d47ce305cb1bef7ca55ec0369fb19bd2d803316302da869fc5f87b1cdf",
+                "07f9955b23cf2f26c97c91b97e94019a42e8999448eecedfbe905680cb451ffc",
+            )
+        };
+        assert_eq!(BlobId::for_bytes(&document).hex(), expected.0);
+        assert_eq!(BlobId::for_bytes(&draft).hex(), expected.1);
+    }
+}
+
+fn extensions(m: &mut MaterialAsset) -> &mut PbrExtensions {
+    let MaterialModel::Pbr { extensions, .. } = &mut m.model else {
+        panic!()
+    };
+    extensions
+}
+#[test]
+fn strict_extension_wire_defaults_and_ranges() {
+    let original = material(false);
+    let neutral = serde_json::to_value(&original.model).unwrap();
+    assert!(neutral["value"].get("extensions").is_none());
+    for partial in [
+        serde_json::json!({}),
+        serde_json::json!({"ior": 1.5}),
+        serde_json::json!({"specular_weight": 1., "specular_color": [1.,1.,1.]}),
+    ] {
+        let mut value = neutral.clone();
+        value["value"]["extensions"] = partial;
+        let model: MaterialModel = serde_json::from_value(value).unwrap();
+        assert_eq!(model, original.model);
+        assert_eq!(serde_json::to_value(model).unwrap(), neutral);
+    }
+    for invalid in [
+        serde_json::json!(null),
+        serde_json::json!(3),
+        serde_json::json!({"typo":1}),
+        serde_json::json!({"ior":null}),
+        serde_json::json!({"specular_color":[1,1]}),
+    ] {
+        let mut value = neutral.clone();
+        value["value"]["extensions"] = invalid;
+        assert!(serde_json::from_value::<MaterialModel>(value).is_err());
+    }
+    let mut missing = neutral;
+    missing["value"].as_object_mut().unwrap().remove("metallic");
+    assert!(serde_json::from_value::<MaterialModel>(missing).is_err());
+    for ior in [0., 1., 1.5, f64::MAX] {
+        let mut m = original.clone();
+        extensions(&mut m).ior = ior;
+        m.validate().unwrap();
+    }
+    for ior in [-1., 0.5, f64::INFINITY, f64::NAN] {
+        let mut m = original.clone();
+        extensions(&mut m).ior = ior;
+        assert!(m.validate().is_err());
+    }
+    for weight in [-0.1, 1.1, f64::INFINITY, f64::NAN] {
+        let mut m = original.clone();
+        extensions(&mut m).specular_weight = weight;
+        assert!(m.validate().is_err());
+    }
+    for color in [[-0.1, 1., 1.], [f64::NAN, 1., 1.], [1., f64::INFINITY, 1.]] {
+        let mut m = original.clone();
+        extensions(&mut m).specular_color = color;
+        assert!(m.validate().is_err());
+    }
+    let mut m = original;
+    extensions(&mut m).specular_color = [2., 0., f64::MAX];
+    m.validate().unwrap();
+    assert!(m.requires_pbr_extensions());
+    let bytes = AssetDocument::new(AssetData::Material(m.clone()))
+        .encode()
+        .unwrap();
+    assert_eq!(
+        AssetDocument::decode(&bytes).unwrap().data,
+        AssetData::Material(m.clone())
+    );
+    assert_eq!(
+        ResourceImportDraft::decode(&draft(&m).encode().unwrap()).unwrap(),
+        draft(&m)
+    );
+}
+fn seven_maps() -> MaterialAsset {
+    let mut m = material(true);
+    for (n, usage, space, channels) in [
+        (
+            5,
+            TextureUsage::SpecularWeight,
+            ColorSpace::Linear,
+            TextureChannels::Alpha,
+        ),
+        (
+            6,
+            TextureUsage::SpecularColor,
+            ColorSpace::Srgb,
+            TextureChannels::Rgb,
+        ),
+    ] {
+        let mut binding = m.textures[0].clone();
+        binding.id = LocalId::new(format!("stable-slot-{n}")).unwrap();
+        binding.texture = AssetRef {
+            asset: SequenceIdGenerator::new(4_702_000 + n).generate(),
+            revision: None,
+        };
+        binding.usage = usage;
+        binding.color_space = space;
+        binding.channels = channels;
+        m.textures.push(binding);
+    }
+    m
+}
+#[test]
+fn seven_maps_preserve_references_copy_and_demand_without_truncation() {
+    let m = seven_maps();
+    m.validate().unwrap();
+    assert!(m.requires_pbr_extensions());
+    let mut doc = AssetDocument::new(AssetData::Material(m.clone()));
+    assert_eq!(doc.references().len(), 7);
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+    for b in &m.textures[5..] {
+        assert!(cell_3d::display::ResourceDemand::FULL.needs_texture(&m, b.usage));
+        assert!(!cell_3d::display::ResourceDemand::GEOMETRY_ONLY.needs_texture(&m, b.usage));
+    }
+    let AssetData::Material(copy) = &mut doc.data else {
+        panic!()
+    };
+    for b in &mut copy.textures {
+        b.texture.revision = None;
+    }
+    let mapping = doc
+        .references()
+        .iter()
+        .enumerate()
+        .map(|(n, (r, _))| {
+            (
+                r.asset,
+                SequenceIdGenerator::new(4_703_000 + n as u128).generate(),
+            )
+        })
+        .collect();
+    doc.remap_assets(&mapping).unwrap();
+    assert_eq!(doc.references().len(), 7);
+    assert!(
+        doc.references()
+            .iter()
+            .all(|(r, _)| mapping.values().any(|a| *a == r.asset))
+    );
+    for i in [5, 6] {
+        let mut bad = m.clone();
+        bad.textures[i].channels = TextureChannels::Red;
+        assert!(bad.validate().is_err());
+        let mut bad = m.clone();
+        bad.textures[i].color_space = if i == 5 {
+            ColorSpace::Srgb
+        } else {
+            ColorSpace::Linear
+        };
+        assert!(bad.validate().is_err());
+    }
+    let mut duplicate = m.clone();
+    duplicate.textures.push(m.textures[6].clone());
+    assert!(duplicate.validate().is_err());
+}
+#[test]
+fn base_edit_preserves_extensions_and_neutrality_uses_exact_equality() {
+    let mut m = seven_maps();
+    *extensions(&mut m) = PbrExtensions {
+        ior: 0.,
+        specular_weight: 0.25,
+        specular_color: [2., 3., 4.],
+    };
+    let before = m.clone();
+    let mut base = m.model.base_parameters().unwrap();
+    assert!(!m.model.apply_base_parameters(base).unwrap());
+    base.roughness = 0.9;
+    assert!(m.model.apply_base_parameters(base).unwrap());
+    assert_eq!(extensions(&mut m), extensions(&mut before.clone()));
+    assert_eq!(m.textures, before.textures);
+    assert!(
+        !PbrExtensions {
+            ior: f64::from_bits(1.5f64.to_bits() + 1),
+            ..Default::default()
+        }
+        .is_neutral()
+    );
+}
+
+#[test]
+fn pinned_seventh_binding_copy_fails_atomically() {
+    let mut m = seven_maps();
+    for b in &mut m.textures {
+        b.texture.revision = None;
+    }
+    m.textures[6].texture.revision = Some(SequenceIdGenerator::new(4_704_000).generate());
+    let mut doc = AssetDocument::new(AssetData::Material(m));
+    let before = doc.clone();
+    let mapping = doc
+        .references()
+        .iter()
+        .enumerate()
+        .map(|(n, (r, _))| {
+            (
+                r.asset,
+                SequenceIdGenerator::new(4_705_000 + n as u128).generate(),
+            )
+        })
+        .collect();
+    assert!(doc.remap_assets(&mapping).is_err());
+    assert_eq!(doc, before);
+}
+
+#[test]
+fn specular_maps_remain_incompatible_with_unlit_and_matcap() {
+    let m = seven_maps();
+    for model in [
+        MaterialModel::Unlit { color: [1.; 4] },
+        MaterialModel::MatCap { tint: [1.; 4] },
+    ] {
+        for binding in &m.textures[5..] {
+            let incompatible = MaterialAsset {
+                model: model.clone(),
+                alpha: AlphaMode::Opaque,
+                double_sided: false,
+                textures: vec![binding.clone()],
+            };
+            assert!(
+                incompatible
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("texture usage incompatible")
+            );
+        }
+    }
+}

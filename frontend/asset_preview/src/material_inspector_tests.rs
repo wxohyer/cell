@@ -1,4 +1,5 @@
 use super::*;
+use cell_3d::asset::{AlphaMode, MaterialAsset};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectWorkingCopy};
 
@@ -18,6 +19,7 @@ impl Fixture {
                 emissive: [20., 0.123456789012345, 0.],
                 normal_scale: 2.,
                 occlusion_strength: 0.6,
+                extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
             },
             alpha: AlphaMode::Blend,
             double_sided: true,
@@ -487,7 +489,7 @@ fn preview_candidate_distinguishes_author_draft_submitted_cancel_and_new_author(
     let AssetData::Material(mat) = &mut doc.data else {
         panic!()
     };
-    mat.model = request.parameters.clone();
+    mat.model.apply_base_parameters(request.parameters).unwrap();
     f.author.document.bytes = Arc::new(doc.encode().unwrap());
     f.author.document.revision += 1;
     f.author.project_revision = ProjectRevision::new(8);

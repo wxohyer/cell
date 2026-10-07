@@ -301,6 +301,14 @@ impl AssetDocument {
                 }
             }
             AssetData::Material(v) => {
+                // Reject unsupported pinned copies before changing any binding,
+                // including the complete seven-role PBR reference closure.
+                if v.textures.iter().any(|binding| {
+                    binding.texture.revision.is_some()
+                        && assets.contains_key(&binding.texture.asset)
+                }) {
+                    return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                }
                 for binding in &mut v.textures {
                     remap(&mut binding.texture)?;
                 }

@@ -1,5 +1,7 @@
 //! Pure material reducer and its existing ProjectSession preparation bridge.
-use cell_3d::asset::{AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES, MaterialModel};
+use cell_3d::asset::{
+    AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES, MaterialModel, PbrBaseParameters,
+};
 use cell_project::{
     ProjectCommand, ProjectCommandError, ProjectDomainApplyResult, ProjectDomainSchema,
     ProjectErrorCode, ProjectSessionErrorCode, ProjectSessionPortError,
@@ -220,7 +222,7 @@ fn vector<const N: usize>(value: &SemanticValue) -> Result<[f64; N], ProjectComm
     }
     Ok(result)
 }
-fn parameters(request: &SemanticActionRequest) -> Result<MaterialModel, ProjectCommandError> {
+fn parameters(request: &SemanticActionRequest) -> Result<PbrBaseParameters, ProjectCommandError> {
     if request.operation.as_str() != OPERATION {
         return Err(error(
             ProjectErrorCode::Unsupported,
@@ -252,7 +254,7 @@ fn parameters(request: &SemanticActionRequest) -> Result<MaterialModel, ProjectC
             "material.parameters requires exactly the six base PBR fields",
         ));
     }
-    Ok(MaterialModel::Pbr {
+    Ok(PbrBaseParameters {
         base_color: vector(&values[&name("base_color")])?,
         metallic: number(&values[&name("metallic")])?,
         roughness: number(&values[&name("roughness")])?,
@@ -331,7 +333,11 @@ pub(super) fn snapshot(
     let kind = model["kind"].as_str().expect("typed material model");
     put("material.model", serde_json::json!(kind), false)?;
     for (key, value) in model["value"].as_object().expect("typed model fields") {
-        put(&format!("material.{kind}.{key}"), value.clone(), pbr)?;
+        put(
+            &format!("material.{kind}.{key}"),
+            value.clone(),
+            pbr && key != "extensions",
+        )?;
     }
     put(
         "material.alpha",
@@ -350,7 +356,7 @@ pub(super) fn snapshot(
     Ok(out)
 }
 enum Edit {
-    Parameters(MaterialModel),
+    Parameters(PbrBaseParameters),
     Texture(textures::Edit),
 }
 fn parsed(
@@ -521,11 +527,10 @@ fn reduce(
         unreachable!()
     };
     let changed = match edit {
-        Edit::Parameters(model) => {
-            let changed = material.model != model;
-            material.model = model;
-            changed
-        }
+        Edit::Parameters(model) => material
+            .model
+            .apply_base_parameters(model)
+            .map_err(super::asset_error)?,
         Edit::Texture(edit) => edit.apply(material, asset, context)?,
     };
     material.validate().map_err(super::asset_error)?;

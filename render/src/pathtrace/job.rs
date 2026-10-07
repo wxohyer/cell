@@ -26,8 +26,15 @@ pub struct EncodedJobBatch {
     ready: Arc<AtomicBool>,
     outcome: Arc<AtomicU8>,
     wake: Option<Wake>,
+    sampling_tile: Option<TraceTile>,
 }
 impl EncodedJobBatch {
+    /// The actual frozen tile, only when this encoder contains a sample dispatch.
+    /// None may still contain uploads, readback, publication or other work; Some
+    /// does not imply GPU completion and a sampling batch can also publish a frame.
+    pub fn sampling_tile(&self) -> Option<TraceTile> {
+        self.sampling_tile
+    }
     pub fn into_completion(self) -> impl FnOnce() + Send + 'static {
         self.outcome.store(SUBMITTED, Ordering::Release);
         move || {
@@ -362,6 +369,7 @@ impl RenderJob {
             return Ok(None);
         }
         let mut commit = None;
+        let mut sampling_tile = None;
         if can_publish_raw {
             if self.tracer.encode_publish(encoder, pins)? {
                 self.raw_publish_requested = false;
@@ -377,17 +385,15 @@ impl RenderJob {
                 .tile_pixels
                 .clamp(1, 1_048_576)
                 .min(self.width * self.height - self.tile_start);
-            if self.tracer.encode_batch(
-                encoder,
-                pins,
-                budget,
-                self.camera,
-                self.settings,
-                TraceTile {
-                    start: self.tile_start,
-                    count,
-                },
-            )? {
+            let tile = TraceTile {
+                start: self.tile_start,
+                count,
+            };
+            if self
+                .tracer
+                .encode_batch(encoder, pins, budget, self.camera, self.settings, tile)?
+            {
+                sampling_tile = Some(tile);
                 let next = self.tile_start + count;
                 let complete = next == self.width * self.height;
                 if complete {
@@ -419,6 +425,7 @@ impl RenderJob {
             ready: self.ready.clone(),
             outcome,
             wake: self.wake.clone(),
+            sampling_tile,
         }))
     }
 

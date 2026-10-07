@@ -20,6 +20,10 @@ Core Job 接受宿主 encoder、FramePins 与预算；编码返回的 EncodedJob
 tracked submission 成功后交给 Queue completion，丢弃时报告 abandoned，不能默默卡在 pending。Arena 的模块名
 暂时 re-export 正式实现，没有另一份算法。无窗口运行不表示 render 依赖树已脱离 EUI。
 
+`EncodedJobBatch::sampling_tile()`冻结实际编码的TraceTile。只有真实sample dispatch返回Some；
+None仍可能包含上传、读回、发布、patch、降噪或无采样工作。采样批次也可能同时发布画面。
+它是只读工作元数据，不是完成SPP或硬件timestamp；时钟与诊断收集由Host持有。
+
 `shader_sources()` 返回实际生产 shader 文本供后端验证。基础数据、共享实例、取消、非法
 几何与变换回归位于 [pathtrace_preparation](../tests/pathtrace_preparation.rs)，GPU shader
 验证位于 [shader_validation](../tests/shader_validation.rs)。

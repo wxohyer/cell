@@ -16,6 +16,8 @@ use std::{
 pub struct RenderJob {
     core: job::RenderJob,
     admission: GpuWorkClient,
+    #[cfg(not(target_arch = "wasm32"))]
+    diagnostics: Option<crate::batch_diagnostics::BatchDiagnostics>,
 }
 impl Deref for RenderJob {
     type Target = job::RenderJob;
@@ -78,8 +80,29 @@ impl RenderJob {
         abi: TraceAbi,
     ) -> Result<Self, String> {
         let admission = domain.shared(GpuWorkScheduler::default).register(priority);
-        job::RenderJob::new_with_abi(domain, scene, camera, width, height, target_spp, abi)
-            .map(|core| Self { core, admission })
+        job::RenderJob::new_with_abi(domain, scene, camera, width, height, target_spp, abi).map(
+            |core| Self {
+                core,
+                admission,
+                #[cfg(not(target_arch = "wasm32"))]
+                diagnostics: None,
+            },
+        )
+    }
+    /// Optional fixed-layout Host observations. Never enables GPU timestamp features.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn enable_batch_diagnostics(&mut self) -> Result<(), String> {
+        if self.diagnostics.is_none() {
+            self.diagnostics = Some(crate::batch_diagnostics::BatchDiagnostics::new()?);
+        }
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn batch_diagnostics(&self) -> Option<crate::batch_diagnostics::BatchDiagnosticsSnapshot> {
+        self.diagnostics.as_ref().map(|diagnostics| {
+            diagnostics.observe_now();
+            diagnostics.snapshot()
+        })
     }
     pub fn set_waker(&mut self, wake: Option<job::Wake>) {
         self.admission.set_waker(wake.clone());
@@ -92,6 +115,11 @@ impl RenderJob {
             .device()
             .poll(wgpu::PollType::Poll)
             .map_err(|e| e.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(diagnostics) = &self.diagnostics {
+            // Observe before potentially allocating/decoding the completed CPU image.
+            diagnostics.observe_now();
+        }
         let changed = self.core.retire_completed_with_image_admission(
             |bytes| {
                 crate::cpu_budget::host_cpu_budget()
@@ -115,6 +143,10 @@ impl RenderJob {
         };
         let requested_tile = self.core.tile_pixels;
         self.core.tile_pixels = requested_tile.min(self.admission.priority().pixel_quantum());
+        #[cfg(not(target_arch = "wasm32"))]
+        let diagnostics = self.diagnostics.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let encode_started = diagnostics.as_ref().map(|_| std::time::Instant::now());
         let mut encoder =
             self.core
                 .domain
@@ -138,10 +170,30 @@ impl RenderJob {
         let Some(batch) = encoded? else {
             return Ok(changed);
         };
-        if let Err(e) = self.core.domain.submit_tracked(encoder.finish(), pins) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let sampling_tile = batch.sampling_tile();
+        let command = encoder.finish();
+        #[cfg(not(target_arch = "wasm32"))]
+        let encode_duration = encode_started.map(|started| started.elapsed());
+        #[cfg(not(target_arch = "wasm32"))]
+        let submit_started = diagnostics.as_ref().map(|_| std::time::Instant::now());
+        let submitted = self.core.domain.submit_tracked(command, pins);
+        #[cfg(not(target_arch = "wasm32"))]
+        let submit_duration = submit_started.map(|started| started.elapsed());
+        if let Err(e) = submitted {
             self.core.submission_failed();
             return Err(e.to_string());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let diagnostic_sequence = diagnostics.as_ref().map(|diagnostics| {
+            diagnostics.on_submitted_at(
+                sampling_tile,
+                encode_duration.expect("enabled encode clock"),
+                submit_duration.expect("enabled submit clock"),
+                submit_started.expect("enabled submit clock"),
+                std::time::Instant::now(),
+            )
+        });
         for signal in budget.take_readback_signals() {
             let wake = self.core.waker();
             signal.on_complete(move || {
@@ -152,6 +204,15 @@ impl RenderJob {
         }
         let complete = batch.into_completion();
         self.core.domain.queue().on_submitted_work_done(move || {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(diagnostics) = diagnostics {
+                // Stamp before Core ready/wake, so reentrant Host observations can
+                // never see ready without the matching diagnostic completion.
+                diagnostics.on_completed(
+                    diagnostic_sequence.expect("enabled diagnostic sequence"),
+                    std::time::Instant::now(),
+                );
+            }
             complete();
             drop(permit);
         });

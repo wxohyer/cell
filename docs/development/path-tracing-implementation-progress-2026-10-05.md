@@ -808,3 +808,20 @@ Aristea；Raw／768²64SPP，完成4→8 Trace和8→4→8 Split，实际等待�
 补齐M41锁屏缺口；窗口计时和工具操作耗时不充当GPU时间或输入p95。
 RT4驱动批次计量开始：CLI请求tile仍受Background quantum131072限制，当前报告需区分实际值。
 RT3剩余、RT4其余与RT5–RT9继续。
+
+## RT4j 第四十三段：实际tile元数据与有界Host批次诊断
+
+基线`1e733e54`。Core guard仅加sampling_tile只读元数据，真实dispatch才Some；其它Some不冒充
+采样。Arena沿原advance／完成回调记录五项Host墙钟，默认不开；先stamp再ready，锁内观察，
+最终drain与valid／像素总量检查阻止发布不完整成功报告。两类五直方图与单mailbox固定CPU owner
+本机21520B，预算先准入，callback clone保活；pXX为inclusive桶上界，不是GPUtimestamp／GUIp95。
+报告明确请求tile、后台131072 quantum、有效上限与实际max tile；初始化scope纠正为不含上传。
+
+[CPU／GPU／运行与矩阵证据](evidence/pathtrace-rt4j-2026-10-07/README.md)：Arena121、headless5、
+Core Job17/shader1、actualMetal GPU3通过；新7项CPU合成clock测试与Metadata尾tile33、budget0、
+abandoned、生产Host开关逐bit等价分别记录。Core／Arena wasm编译通过，浏览器未运行。
+48新进程，Cornell／Rover、4/8 ABI、512²16SPP、seed81，4请求tile×3重复，PNG／四NPY全bit相同。
+小tile缩短单批callback等待但Rover总墙钟代价明显；请求262144仍cap131072，计时差不能当
+更大批次收益。默认调度保持；矩阵不是纯GPU或Native输入延迟基准。
+最终报告scope补齐后严格重放M42 GUI八槽Rover768²64SPP，PNG／配方仍逐字节一致。
+RT3剩余、RT4几何压缩／refit／交互计量与RT5–RT9继续。

@@ -5,6 +5,8 @@ pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asset_prep;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod batch_diagnostics;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog;

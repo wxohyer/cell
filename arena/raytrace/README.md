@@ -122,6 +122,13 @@ CLI默认不降噪；`--denoise true`显式请求OIDN。
 新报告不改变 Raw／PNG／配方结果；口径、33 次真实重复及限制见
 [RT4a 基线](../../docs/development/evidence/pathtrace-rt4a-2026-10-07/README.md)。
 
+M43报告增加`batch_policy`和`host_batches`：请求tile受Background quantum131072与剩余像素
+限制，实际采样tile从Core编码回执捕获。仅在请求报告时启用固定Host计量owner（本机21,520B，
+按实际sizeof准入），
+区分采样与其它批次，统计编码／提交调用／提交至Queue回调／回调至Host观察／提交至观察。
+p50／p95／p99为固定直方图的分位上界，含CPU、队列和poll派发等待，不是GPU执行时间或GUI
+输入p95。诊断未排清、计数失配或实际像素工作量不符时拒绝发布成功报告。
+
 ## 核心能力与资源适配
 
 导入同时保留不可变规范资源、Model owner、一次生成的 ModelProjection 和已验证的
@@ -136,7 +143,7 @@ Host已分别登记规范输出、原始TraceScene深副本、来源元数据与
 - Opaque、Mask及随机Alpha Blend覆盖；Blend不是玻璃折射。
 - 点光、方向光、聚光、矩形光、自发光网格、HDR；NEE/MIS与Russian roulette。全黑HDR不占有效灯光采样概率。
 - 解析灯对相机不可见，反射/间接路径与阴影仍考虑灯；作者自发光网格仍可见。
-- 4个storage buffer，兼容当前EUI设备限制，无硬件ray-query、bindless或浮点原子前提。
+- 默认4个storage buffer，可显式请求同算法8槽；无硬件ray-query、bindless或浮点原子前提。
 - OIDN辅助albedo/normal来自实际primary样本的float累积；含receiver的Pixel为80字节，分配按实际stride；无效样本计数为每像素8位饱和计数。
 
 来源转换在独立Node进程执行：解压Draco/meshopt，解码量化属性，WebP转PNG，为法线贴图生成

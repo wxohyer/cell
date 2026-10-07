@@ -1,0 +1,13 @@
+   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+    Finished `test` profile [optimized] target(s) in 2.91s
+     Running unittests src/bin/headless.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/headless-cc0a09cc866fc3b9)
+
+running 5 tests
+test performance_report_tests::performance_argv_limits_count_and_total_utf8_bytes_before_rendering ... ok
+test performance_report_tests::strict_recipe_cli_allowlist_rejects_buffer_abi_overrides ... ok
+test performance_report_tests::invalid_report_destinations_return_errors_without_a_success_artifact ... ok
+test performance_report_tests::bounded_report_writer_rejects_surplus_and_does_not_publish_partial_json ... ok
+test performance_report_tests::performance_report_is_valid_json_and_existing_output_is_never_overwritten ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

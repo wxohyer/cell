@@ -1,0 +1,6 @@
+check_environment.py: PASS
+cargo fmt --all -- --check: PASS
+cargo fmt --manifest-path arena/raytrace/Cargo.toml -- --check: PASS
+check_docs.py: PASS
+Documentation checks passed (478 Markdown files).
+git diff --check: PASS

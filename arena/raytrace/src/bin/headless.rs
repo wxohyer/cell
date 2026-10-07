@@ -571,6 +571,9 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             .map_err(anyhow::Error::msg)?;
     }
     job.tile_pixels = tile;
+    if performance_path.is_some() {
+        job.enable_batch_diagnostics().map_err(anyhow::Error::msg)?;
+    }
     eprintln!(
         "{} / {:?} · {} · {}×{} · {} SPP",
         info.name, info.backend, scene.name, job.width, job.height, spp
@@ -600,6 +603,30 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
     // sampling, submission retirement and readback; these cannot be timed apart
     // here without changing the existing pump or adding lower-level timestamps.
     let sampling_and_final_readback_wall_seconds = sampling_started.elapsed().as_secs_f64();
+    let host_batch_diagnostics = if performance_path.is_some() {
+        let diagnostics = job
+            .batch_diagnostics()
+            .context("missing enabled batch diagnostics")?;
+        anyhow::ensure!(
+            diagnostics.valid,
+            "Incomplete/invalid Host batch observations: pending={}, inconsistent={}, submitted/completed/observed={}/{}/{}",
+            diagnostics.pending_count,
+            diagnostics.inconsistent_events,
+            diagnostics.submitted,
+            diagnostics.completed,
+            diagnostics.observed,
+        );
+        let expected_pixels = job.width as u64 * job.height as u64 * spp as u64;
+        anyhow::ensure!(
+            diagnostics.sample_pixels == expected_pixels,
+            "Host sampling tile work {} differs from expected {} pixels",
+            diagnostics.sample_pixels,
+            expected_pixels
+        );
+        Some(diagnostics)
+    } else {
+        None
+    };
     let completion_validation_started = Instant::now();
     if let Some(error) = scope.pop().await {
         bail!("GPU validation: {error}");
@@ -737,6 +764,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "report_limits": {
                 "argv_count": MAX_REPORT_ARGS, "argv_utf8_bytes": MAX_REPORT_ARG_BYTES,
                 "output_bytes": MAX_REPORT_BYTES, "cpu_phase_bytes": REPORT_CPU_PHASE_BYTES,
+                "host_batch_collector_managed_bytes": raytrace::batch_diagnostics::BatchDiagnostics::managed_bytes(),
             },
             "argv": args,
             "identity": {
@@ -769,6 +797,25 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 }).collect::<Vec<_>>(),
                 "storage_buffer_count": job.tracer.storage_buffer_count(),
             },
+            "batch_policy": {
+                "priority": "background",
+                "requested_tile_pixels": tile,
+                "priority_pixel_quantum": render::core::gpu_work::GpuWorkPriority::Background.pixel_quantum(),
+                "effective_tile_pixel_limit": tile.clamp(1, 1_048_576).min(render::core::gpu_work::GpuWorkPriority::Background.pixel_quantum()),
+                "tail_tiles": "Also limited to the remaining pixels of the current complete-image sweep",
+            },
+            "host_batches": host_batch_diagnostics,
+            "host_batch_scope": {
+                "encode_and_finish": "Host Instant before encoder/pins/budget setup through encode_next and encoder.finish; recorded only for successfully submitted Some guards",
+                "submit_call": "Host Instant around DeviceResources::submit_tracked; CPU call wall time, not GPU execution",
+                "submit_to_callback": "submit-call start to entry of the existing Queue completion callback; includes submit CPU work, queue work and software callback dispatch/poll delay; queue watermark can include other producer work",
+                "callback_to_observed": "callback entry to Host collector observation, normally immediately after poll; getter/fallback can also drain completion; not image decode/presentation completion or GUI input latency",
+                "submit_to_observed": "submit-call start to Host observation of that callback stamp; includes existing pending sleeps/poll cadence",
+                "sampling": "Core sampling_tile Some proves a real sample dispatch and freezes its actual pixel interval; a sampling batch can also publish a frame",
+                "non_sampling": "Some guards with no sample dispatch: may contain scene uploads, patch/readback/publication/denoise or no sampling work; not classified as upload-only",
+                "percentiles": "Inclusive upper ceilings from fixed 256-bin log2 nanoseconds / four subdivisions per exponent; final bucket capped by Duration::MAX; not exact sorted percentiles",
+                "storage": "Two fixed classes, five histograms per class and one pending scalar mailbox; CPU owner remains alive with callback clones; no per-batch growing Vec",
+            },
             "geometry": performance_geometry,
             "actual_output": {
                 "width": image.width, "height": image.height,
@@ -795,7 +842,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             },
             "stage_scope": {
                 "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time",
-                "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation, pipeline construction and queued buffer uploads; not GPU-completed upload time",
+                "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation and device pipeline cache acquire/creation; initial scene copy encoding/submission occurs later in advance, not here",
                 "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
                 "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
                 "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
@@ -805,6 +852,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
                 "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
                 "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+                "Optional batch diagnostics add fixed CPU collectors and Host clock/lock observations; submit-to-callback includes CPU submission, prior queue work and callback dispatch/poll delay, not pure GPU execution or GUI input p95",
                 "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
                 "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file",
             ],

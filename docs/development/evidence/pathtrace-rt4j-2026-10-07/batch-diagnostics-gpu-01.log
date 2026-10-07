@@ -1,0 +1,4 @@
+error: failed to create directory `/Volumes/App/codex/Cell-raytrace-target/debug`
+
+Caused by:
+  File exists (os error 17)

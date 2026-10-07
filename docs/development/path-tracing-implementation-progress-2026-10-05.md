@@ -845,3 +845,17 @@ preview5/5发布与注册、4/5 timely回调，full4/5。报告valid/complete、
 条件达到端点小样本preview注册p95约147ms，full UI-command callback p95约583ms，不是显示器／
 全输入保证。真实导航后PNG／配方CLI严格回放逐字节一致。Pan未做窗口轨迹、自然负载跨窗
 原因仍未证实；默认策略不变。RT3剩余／RT4压缩、refit与完整交互矩阵／RT5–RT9继续。
+
+## RT4l 第四十五段：重复语义轨迹与跨窗退役回归
+
+基线`27a6249f`，仅新增Native controller测试；生产代码保持。Cornell256²16SPP／seed81／
+六反弹固定六意图，四／八槽各三重复，共36请求三端点全部到达，16SPP检查点Raw／guides／
+samples及camera／settings哈希逐位相同。无窗口、暖设备与阻塞poll驱动，只说明本轨迹；
+条件p95不代表屏幕或全部GUI输入。跨窗用显式251ms Host age验证真实旧batch退役跳过低清，
+以及已完成低清copy先发布再恢复正式配置两分支；不是自然负载耗时或已证实卡顿根因。
+
+[证据](evidence/pathtrace-rt4l-2026-10-07/README.md)：CPU133通过／12默认忽略，新增实际Metal
+两项通过。解锁后真实Rover512²16SPP四／八槽各6导航均完成且preview无缺失，对应相机与
+渲染配置一致；preview UI回调条件p95约250／176ms，full约761／583ms。n6仅局部观测，
+窗口Pan未覆盖，未新增PNG严格回放；M44旧证据分列。自然预览没有缺失，保留250ms与默认4槽。
+当前边界完成；其余RT3／RT4压缩、refit与RT5–RT9未因此完成。

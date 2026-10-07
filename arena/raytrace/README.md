@@ -16,6 +16,9 @@ Native 目录发现与下载环境缓存检查在独立后台执行，取消／�
 报告包含被取代、取消、abandoned、pending、容量丢弃和阶段缺失率；条件成功pXX不能代替
 全部输入或屏幕显示时延。所有权／CPU与实际Metal／窗口证据见
 [RT4k导航诊断](../../docs/development/evidence/pathtrace-rt4k-2026-10-07/README.md)。
+四／八槽固定语义轨迹重复、真实窗口及跨250ms退役两分支回归见
+[RT4l导航回归](../../docs/development/evidence/pathtrace-rt4l-2026-10-07/README.md)。
+显式回拨Host导航时钟仅验证机制；当前自然轨迹预览均到达，默认策略保持。
 
 输出页可选“独立随机”与“低差异 · Sobol”；档案改变重置采样，增加目标SPP继续同一前缀。
 CLI用`--sampling counter-hash-v1|sobol4-shuffled-scrambled-v1`，严格配方保存明确版本且不允许覆盖。

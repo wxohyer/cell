@@ -1,0 +1,113 @@
+{
+  "baseline_commit": "27a6249f",
+  "compiled_controller_test_source_sha256": "99f311dacda7b13c05c31113dfad3487161184316657a8a911bf0bff9d06f635",
+  "driver": "serial blocking Device::poll Wait after acquired-frame producer submission; shared device/pipeline cache, fresh job and UI per run; not a natural window event-loop cadence",
+  "edge": 256,
+  "gpu": {
+    "adapter_name": "Apple M4",
+    "backend": "Metal",
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "enabled_storage_buffers_per_shader_stage": 8,
+    "has_window_or_surface": false
+  },
+  "initial_camera_bits": [
+    0,
+    0,
+    1079613850,
+    0,
+    0,
+    0,
+    0,
+    1065353216,
+    0,
+    1109393408,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "max_diffuse_glossy_bounces": 6,
+  "ordering": "repeat outer, compact4 then extended8",
+  "policy": "unmodified 250ms navigation window; no artificial clock changes in this trajectory",
+  "qualification": "loaded_app 16px orthographic baseline is replaced by Cornell perspective, 256px, 16SPP and six bounces; reset, completed and baseline viewport registered/GPU-resolved before recording",
+  "repeats_per_abi": 3,
+  "requested_tile": 262144,
+  "scope": "no Window, no surface, no compositor or screen timestamps; actual App pump/encode_gpu_frame registry and resolve command-buffer callbacks",
+  "seed": 81,
+  "source": {
+    "bounds": [
+      [
+        -1.0,
+        -1.0,
+        -1.0
+      ],
+      [
+        1.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "compiled_source_sha256": "e0493f684a35a51faff53baf7f6756807b6b0554b633184472a1599654eb4f3f",
+    "instances": 8,
+    "kind": "compiled procedural Cornell fixture",
+    "name": "Cornell Box",
+    "origin": [
+      0.0,
+      1.0,
+      0.0
+    ],
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+    "prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8",
+    "triangles": 2220
+  },
+  "spp": 16,
+  "trajectory": [
+    {
+      "kind": "orbit",
+      "semantic_delta": [
+        12.0,
+        -5.0
+      ]
+    },
+    {
+      "kind": "pan",
+      "semantic_delta": [
+        7.0,
+        -3.0
+      ]
+    },
+    {
+      "kind": "zoom",
+      "semantic_delta": [
+        0.0,
+        20.0
+      ]
+    },
+    {
+      "kind": "orbit",
+      "semantic_delta": [
+        -8.0,
+        4.0
+      ]
+    },
+    {
+      "kind": "pan",
+      "semantic_delta": [
+        -5.0,
+        2.0
+      ]
+    },
+    {
+      "kind": "zoom",
+      "semantic_delta": [
+        0.0,
+        -12.0
+      ]
+    }
+  ]
+}

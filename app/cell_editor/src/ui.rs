@@ -47,6 +47,9 @@ mod graph_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/graph_navigation_tests.rs"]
 mod graph_navigation_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/hdr_import_tests.rs"]
+mod hdr_import_tests;
 #[path = "ui/hierarchy.rs"]
 mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -252,6 +255,7 @@ pub struct CellEditor {
     effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
+    hdr_texture_picker: crate::image_file_picker::ImagePicker,
     audio_picker: crate::image_file_picker::ImagePicker,
     audio_device: crate::audio_device::SharedAudioDevice,
     audio_preview: crate::audio_preview::AudioPreview,
@@ -565,6 +569,7 @@ impl CellEditor {
             effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
+            hdr_texture_picker: crate::image_file_picker::SourcePicker::hdr_texture(),
             audio_picker: crate::image_file_picker::ImagePicker::audio(),
             audio_device: crate::audio_device::AudioDevice::shared(),
             audio_preview: Default::default(),
@@ -2402,6 +2407,7 @@ impl CellEditor {
         if matches!(
             execution,
             CellEditorCommandExecution::NeedsImageSelection
+                | CellEditorCommandExecution::NeedsHdrTextureSelection
                 | CellEditorCommandExecution::NeedsAudioSelection
                 | CellEditorCommandExecution::NeedsGaussianSelection
                 | CellEditorCommandExecution::NeedsGlbSelection
@@ -2424,6 +2430,11 @@ impl CellEditor {
                         CellEditorCommandExecution::NeedsGaussianSelection
                     ) {
                         self.gaussian_picker.pick(project, destination);
+                    } else if matches!(
+                        execution,
+                        CellEditorCommandExecution::NeedsHdrTextureSelection
+                    ) {
+                        self.hdr_texture_picker.pick(project, destination);
                     } else if matches!(execution, CellEditorCommandExecution::NeedsAudioSelection) {
                         self.audio_picker.pick(project, destination);
                     } else {
@@ -2441,7 +2452,11 @@ impl CellEditor {
                 return true;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            match self.project_picker.pick(purpose) {
+            match if command == CellEditorCommand::ReopenHdrReadOnly {
+                self.project_picker.pick_hdr_recovery_readonly()
+            } else {
+                self.project_picker.pick(purpose)
+            } {
                 ProjectSelectionResult::Selected(selection) => {
                     context = self.command_context();
                     match purpose {
@@ -2586,6 +2601,8 @@ impl CellEditor {
         self.commands
             .is_enabled(command, context, &self.project_controller)
             && !(command == CellEditorCommand::ImportImages && self.image_picker.is_pending())
+            && !(command == CellEditorCommand::ImportHdrTexture
+                && self.hdr_texture_picker.is_pending())
             && !(command == CellEditorCommand::ImportAudio && self.audio_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
             && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
@@ -3168,6 +3185,7 @@ impl EuiApplication for CellEditor {
             || self.scene_gltf_picker.is_pending()
             || self.effect_picker.is_pending()
             || self.image_picker.is_pending()
+            || self.hdr_texture_picker.is_pending()
             || self.audio_picker.is_pending()
             || self.gaussian_picker.is_pending()
     }
@@ -3394,6 +3412,9 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
+            if input.cancel_requested() {
+                self.project_controller.cancel_hdr_texture_import();
+            }
             self.cancel_scene_create();
             self.material_inspector.cancel_draft(&mut self.declarative);
             self.sync_material_overlay();
@@ -3464,6 +3485,16 @@ impl EuiApplication for CellEditor {
                 .take()
                 .expect("pending demo request");
             let outcome = self.project_controller.create_scene_demo(request);
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.hdr_texture_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self
+                    .project_controller
+                    .import_selected_hdr_texture(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入HDR纹理"),
+                Err(error) => crate::scene_ui::status(error),
+            };
             self.apply_project_outcome(outcome);
         }
         if let Some(result) = self.image_picker.poll() {

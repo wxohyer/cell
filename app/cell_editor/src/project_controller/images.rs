@@ -624,16 +624,27 @@ async fn read_preview_with_context(
     document
         .validate_blob_manifest(&auxiliary)
         .map_err(|e| image_error(format!("Cell 贴图块清单无效：{e}")))?;
+    drop(auxiliary);
     let cell_3d::asset::AssetData::Texture(texture) = &document.data else {
         return Err(image_error("资源不是 Cell 贴图"));
     };
-    // Capability admission precedes pixel budgets and I/O. A valid HDR resource
-    // must not become a misleading RGBA8 budget error after reading its blocks.
-    admit_texture_preview_format(texture.format, resource.asset, resource.revision)?;
     let mip = texture
         .mips
         .first()
         .ok_or_else(|| image_error("Cell 贴图没有 base mip"))?;
+    let hdr_admission = if texture.format == cell_3d::asset::PixelFormat::Rgba16Float {
+        Some(admit_hdr_texture_display(
+            texture,
+            resource,
+            (bytes.capacity() as u64)
+                .checked_add(std::mem::size_of_val(&document) as u64)
+                .and_then(|value| value.checked_add(document.format_generation.capacity() as u64))
+                .and_then(|value| value.checked_add(document.schema_id.capacity() as u64))
+                .ok_or_else(|| image_error("HDR描述容量溢出"))?,
+        )?)
+    } else {
+        None
+    };
     if u64::from(mip.width) * u64::from(mip.height) * 4 > MAX_DECODED_BYTES {
         return Err(image_error("Cell 贴图超过解码预算"));
     }
@@ -656,33 +667,71 @@ async fn read_preview_with_context(
             .ok_or_else(|| image_error("Cell 贴图超过读取预算"))?;
         blocks.insert(block.role.clone(), bytes);
     }
+    let source_capacity = blocks.values().try_fold(0u64, |sum, value| {
+        sum.checked_add(value.capacity() as u64)
+            .ok_or_else(|| image_error("HDR来源容量溢出"))
+    })?;
+    if let Some((residency, _, metadata)) = hdr_admission {
+        if source_capacity
+            .checked_add(metadata)
+            .is_none_or(|actual| actual > residency.source_blocks_bytes)
+        {
+            return Err(image_error("HDR来源实际容量超过读取前准入"));
+        }
+    }
     let decoded = texture
         .decode_mip(0, MAX_DECODED_BYTES, |block| {
             blocks.get(&block.role).map(Vec::as_slice)
         })
         .map_err(|e| image_error(format!("Cell 贴图像素无效：{e}")))?;
     drop(blocks);
-    let rgba8 = match decoded.pixels {
-        cell_3d::asset::TexturePixels::Rgba8Unorm(bytes) => bytes,
-        cell_3d::asset::TexturePixels::Rgba16Float(_) => {
-            return Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::Unsupported,
-                "preview Cell Texture",
-                format!(
-                    "HDR 贴图图像查看器尚未支持 RGBA16Float：Asset {} · Revision {}",
-                    resource.asset, resource.revision
-                ),
-            ));
+    let mut preview = if let Some((residency, admitted_peak, metadata)) = hdr_admission {
+        let actual = crate::image_decode::HdrPreviewResidency {
+            source_blocks_bytes: source_capacity
+                .checked_add(metadata)
+                .ok_or_else(|| image_error("HDR来源容量溢出"))?,
+            decoded_capacity_bytes: decoded
+                .capacity_bytes()
+                .checked_add(std::mem::size_of_val(&decoded) as u64)
+                .ok_or_else(|| image_error("HDR解码容量溢出"))?,
+        };
+        let estimate = crate::image_decode::estimate_rgba16f_preview(
+            decoded.width,
+            decoded.height,
+            actual,
+            Default::default(),
+        )
+        .map_err(image_error)?;
+        if estimate.total_peak_bytes > admitted_peak
+            || actual.decoded_capacity_bytes > residency.decoded_capacity_bytes
+        {
+            return Err(image_error("HDR实际显示峰值超过读取前准入"));
         }
+        crate::image_decode::preview_from_texture_mip(
+            &decoded,
+            Default::default(),
+            actual,
+            admitted_peak,
+            Some(crate::image_decode::TexturePreviewSourceInfo {
+                asset: resource.asset,
+                revision: resource.revision,
+            }),
+            &|| context.cancellation.is_cancelled(),
+        )
+        .map_err(image_error)?
+    } else {
+        let cell_3d::asset::TexturePixels::Rgba8Unorm(rgba8) = decoded.pixels else {
+            return Err(image_error("纹理显示格式与准入不一致"));
+        };
+        preview_from_owned_rgba(
+            rgba8,
+            decoded.width,
+            decoded.height,
+            "Cell Texture",
+            "RGBA8",
+        )
+        .map_err(image_error)?
     };
-    let mut preview = preview_from_owned_rgba(
-        rgba8,
-        decoded.width,
-        decoded.height,
-        "Cell Texture",
-        "RGBA8",
-    )
-    .map_err(image_error)?;
     if texture.mips.len() > 1 {
         if !preview.note.is_empty() {
             preview.note.push_str(" · ");
@@ -695,17 +744,84 @@ async fn read_preview_with_context(
     Ok(preview)
 }
 
-fn admit_texture_preview_format(
-    format: cell_3d::asset::PixelFormat,
-    asset: AssetId,
-    revision: AssetRevisionId,
-) -> Result<(), ProjectSessionPortError> {
-    if format == cell_3d::asset::PixelFormat::Rgba8Unorm {
-        return Ok(());
+/// Managed Host capacities + conservative map/set node overhead. Checked before pixel I/O.
+fn admit_hdr_texture_display(
+    texture: &cell_3d::asset::TextureAsset,
+    resource: &ImageResource,
+    descriptor_capacity: u64,
+) -> Result<(crate::image_decode::HdrPreviewResidency, u64, u64), ProjectSessionPortError> {
+    let mip = texture
+        .mips
+        .first()
+        .ok_or_else(|| image_error("HDR纹理没有base mip"))?;
+    let add = |a: u64, b: u64| {
+        a.checked_add(b)
+            .ok_or_else(|| image_error("HDR显示容量溢出"))
+    };
+    let mut metadata = add(descriptor_capacity, std::mem::size_of_val(texture) as u64)?;
+    metadata = add(
+        metadata,
+        texture.blocks.capacity() as u64 * std::mem::size_of::<cell_3d::asset::DataBlock>() as u64,
+    )?;
+    metadata = add(
+        metadata,
+        texture.mips.capacity() as u64 * std::mem::size_of::<cell_3d::asset::TextureMip>() as u64,
+    )?;
+    for block in &texture.blocks {
+        metadata = add(metadata, block.role.capacity() as u64)?;
     }
-    Err(ProjectSessionPortError::new(
-        ProjectSessionErrorCode::Unsupported,
-        "preview Cell Texture",
-        format!("HDR 贴图图像查看器尚未支持 RGBA16Float：Asset {asset} · Revision {revision}"),
-    ))
+    for level in &texture.mips {
+        metadata = add(
+            metadata,
+            level.chunks.capacity() as u64 * std::mem::size_of::<cell_3d::asset::BlobSpan>() as u64,
+        )?;
+        for chunk in &level.chunks {
+            metadata = add(metadata, chunk.role.capacity() as u64)?;
+        }
+    }
+    metadata = add(
+        metadata,
+        std::mem::size_of_val(resource) as u64 + resource.name.capacity() as u64,
+    )?;
+    metadata = add(
+        metadata,
+        resource.blobs.capacity() as u64 * std::mem::size_of::<db::BlobReference>() as u64,
+    )?;
+    for blob in &resource.blobs {
+        metadata = add(metadata, blob.role.capacity() as u64)?;
+    }
+    // Both role set and source map nodes/keys; this is intentionally conservative,
+    // and the helper's separate 64KiB does not substitute for these Host containers.
+    metadata = add(metadata, texture.blocks.len() as u64 * 1024)?;
+    let mut source = 0u64;
+    for block in &texture.blocks {
+        if mip.chunks.iter().any(|chunk| chunk.role == block.role) {
+            source = add(
+                source,
+                block
+                    .len
+                    .checked_mul(2)
+                    .ok_or_else(|| image_error("HDR读取容量溢出"))?,
+            )?;
+        }
+    }
+    let decoded = u64::from(mip.width)
+        .checked_mul(u64::from(mip.height))
+        .and_then(|v| v.checked_mul(8))
+        .and_then(|v| {
+            v.checked_add(std::mem::size_of::<cell_3d::asset::DecodedTextureMip>() as u64)
+        })
+        .ok_or_else(|| image_error("HDR解码容量溢出"))?;
+    let residency = crate::image_decode::HdrPreviewResidency {
+        source_blocks_bytes: add(source, metadata)?,
+        decoded_capacity_bytes: decoded,
+    };
+    let estimate = crate::image_decode::estimate_rgba16f_preview(
+        mip.width,
+        mip.height,
+        residency,
+        Default::default(),
+    )
+    .map_err(image_error)?;
+    Ok((residency, estimate.total_peak_bytes, metadata))
 }

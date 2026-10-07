@@ -81,6 +81,7 @@ const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
 mod audio;
 mod effects;
+mod hdr_imports;
 mod images;
 mod material_author;
 mod material_previews;
@@ -112,6 +113,7 @@ pub struct ProjectController {
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
     material_author: material_author::MaterialAuthorState,
+    hdr_imports: hdr_imports::HdrImportState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
@@ -299,6 +301,8 @@ enum ProjectTaskEvent {
         scene_tool_state: Option<FloatingToolPanelState>,
         scene_tool_warning: Option<String>,
     },
+    HdrImportCompleted(Box<hdr_imports::HdrTaskReply>),
+    HdrImportVerified(Box<hdr_imports::HdrVerificationReply>),
     MaterialAuthorRead {
         key: material_author::MaterialReadKey,
         result: Result<cell_project::ProjectAuthorDocument, ProjectSessionPortError>,
@@ -414,6 +418,7 @@ impl ProjectController {
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
                 material_author: Default::default(),
+                hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
@@ -460,6 +465,7 @@ impl ProjectController {
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
                 material_author: Default::default(),
+                hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
@@ -3154,6 +3160,8 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::HdrImportCompleted(reply) => self.finish_hdr_import(*reply),
+            ProjectTaskEvent::HdrImportVerified(reply) => self.finish_hdr_verification(*reply),
             ProjectTaskEvent::MaterialAuthorRead { key, result } => {
                 self.finish_material_author_read(key, result)
             }

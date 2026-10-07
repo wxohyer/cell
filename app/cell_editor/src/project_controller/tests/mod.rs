@@ -3,6 +3,7 @@ use super::*;
 use cell_id::IdGeneratorExt;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
+mod hdr_import_tests;
 pub(crate) mod material_author_tests;
 mod render_recipe_registration_tests;
 mod save_all_tests;
@@ -173,7 +174,7 @@ fn complete_task(
     }
 }
 
-pub(super) fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
+pub(crate) fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectController) {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join(format!("{name}.cell"));
     let mut controller = ProjectController::new();
@@ -381,6 +382,7 @@ fn browser_state_controller(
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
         material_author: Default::default(),
+        hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
         browser_state_warnings: VecDeque::new(),
@@ -923,6 +925,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
         material_author: Default::default(),
+        hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
         browser_state_warnings: VecDeque::new(),

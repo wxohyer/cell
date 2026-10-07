@@ -41,6 +41,10 @@ pub enum CellEditorCommand {
     NewScene,
     NewPrefab,
     ImportImages,
+    ImportHdrTexture,
+    VerifyHdrImport,
+    ReopenHdrReadOnly,
+    RecoverHdrPublicationResetHistory,
     ImportAudio,
     ImportGaussian,
     Undo,
@@ -86,6 +90,10 @@ impl CellEditorCommand {
             Self::NewScene => "file.new-scene",
             Self::NewPrefab => "file.new-prefab",
             Self::ImportImages => "file.import-images",
+            Self::ImportHdrTexture => "file.import-hdr-texture",
+            Self::VerifyHdrImport => "file.verify-hdr-import",
+            Self::ReopenHdrReadOnly => "file.reopen-hdr-readonly",
+            Self::RecoverHdrPublicationResetHistory => "file.recover-hdr-publication-reset-history",
             Self::ImportAudio => "file.import-audio",
             Self::ImportGaussian => "file.import-gaussian",
             Self::Undo => "edit.undo",
@@ -131,6 +139,10 @@ impl CellEditorCommand {
             Self::NewScene => "创建场景",
             Self::NewPrefab => "创建预构建",
             Self::ImportImages => "导入图片",
+            Self::ImportHdrTexture => "导入 HDR 纹理…",
+            Self::VerifyHdrImport => "核实 HDR 导入结果",
+            Self::ReopenHdrReadOnly => "只读重开 HDR 导入项目…",
+            Self::RecoverHdrPublicationResetHistory => "恢复 HDR 发布（重置撤销历史）",
             Self::ImportAudio => "导入声音…",
             Self::ImportGaussian => "导入高斯模型",
             Self::Undo => "撤销",
@@ -185,6 +197,10 @@ impl CellEditorCommand {
             | Self::ImportGlb
             | Self::Rename
             | Self::ImportImages
+            | Self::ImportHdrTexture
+            | Self::VerifyHdrImport
+            | Self::ReopenHdrReadOnly
+            | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
             | Self::ImportGaussian
             | Self::NewPrefab
@@ -225,6 +241,10 @@ impl CellEditorCommand {
             | Self::ResumeProject
             | Self::StopProject
             | Self::ImportImages
+            | Self::ImportHdrTexture
+            | Self::VerifyHdrImport
+            | Self::ReopenHdrReadOnly
+            | Self::RecoverHdrPublicationResetHistory
             | Self::ImportAudio
             | Self::NewPrefab
             | Self::CreateCheckpoint
@@ -259,6 +279,10 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewScene,
     CellEditorCommand::NewPrefab,
     CellEditorCommand::ImportImages,
+    CellEditorCommand::ImportHdrTexture,
+    CellEditorCommand::VerifyHdrImport,
+    CellEditorCommand::ReopenHdrReadOnly,
+    CellEditorCommand::RecoverHdrPublicationResetHistory,
     CellEditorCommand::ImportAudio,
     CellEditorCommand::ImportGaussian,
 ];
@@ -343,6 +367,7 @@ pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
     NeedsProjectSelection(ProjectSelectionPurpose),
     NeedsImageSelection,
+    NeedsHdrTextureSelection,
     NeedsAudioSelection,
     NeedsGaussianSelection,
     NeedsProjectImport,
@@ -444,6 +469,20 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::ImportProject => {
                 project.project_service_ready() && project.can_select_project()
             }
+            CellEditorCommand::ReopenHdrReadOnly => {
+                cfg!(not(target_arch = "wasm32"))
+                    && !project.has_pending_operation()
+                    && project.has_hdr_import_recovery()
+            }
+            CellEditorCommand::RecoverHdrPublicationResetHistory => {
+                !project.has_pending_operation() && project.has_hdr_import_recovery()
+            }
+            CellEditorCommand::VerifyHdrImport => {
+                !project.has_pending_operation() && project.has_hdr_import_recovery()
+            }
+            CellEditorCommand::ImportHdrTexture => {
+                project.can_modify_project() && !project.has_hdr_import_recovery()
+            }
             CellEditorCommand::ImportGlb => {
                 project.can_modify_project() && !project.has_pending_operation()
             }
@@ -529,6 +568,21 @@ impl CellEditorCommandRegistry {
                 return CellEditorCommandExecution::NeedsProjectImport;
             }
             CellEditorCommand::ImportGlb => return CellEditorCommandExecution::NeedsGlbSelection,
+            CellEditorCommand::VerifyHdrImport => project.verify_hdr_import_result(),
+            CellEditorCommand::RecoverHdrPublicationResetHistory => {
+                project.recover_hdr_publication_and_reset_history()
+            }
+            CellEditorCommand::ReopenHdrReadOnly => {
+                let Some(selection) = context.open_project else {
+                    return CellEditorCommandExecution::NeedsProjectSelection(
+                        ProjectSelectionPurpose::Open,
+                    );
+                };
+                project.reopen_hdr_import_read_only(selection)
+            }
+            CellEditorCommand::ImportHdrTexture => {
+                return CellEditorCommandExecution::NeedsHdrTextureSelection;
+            }
             CellEditorCommand::ImportImages => {
                 return CellEditorCommandExecution::NeedsImageSelection;
             }

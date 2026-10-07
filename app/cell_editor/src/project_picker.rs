@@ -10,12 +10,25 @@ pub enum ProjectSelectionResult {
 
 pub trait ProjectPicker {
     fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult;
+    fn pick_hdr_recovery_readonly(&mut self) -> ProjectSelectionResult {
+        self.pick(ProjectSelectionPurpose::Open)
+    }
 }
 
 #[derive(Default)]
 pub struct PlatformProjectPicker;
 
 impl ProjectPicker for PlatformProjectPicker {
+    fn pick_hdr_recovery_readonly(&mut self) -> ProjectSelectionResult {
+        rfd::FileDialog::new()
+            .set_title("只读恢复查看 HDR 原项目 · 新会话不保留原撤销历史")
+            .pick_folder()
+            .map_or(ProjectSelectionResult::Cancelled, |path| {
+                ProjectSelectionResult::Selected(ProjectSelection::NativePath(
+                    path.to_string_lossy().into_owned(),
+                ))
+            })
+    }
     fn pick(&mut self, purpose: ProjectSelectionPurpose) -> ProjectSelectionResult {
         let selected = match purpose {
             ProjectSelectionPurpose::Create => rfd::FileDialog::new()

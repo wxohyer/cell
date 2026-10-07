@@ -232,6 +232,39 @@ EditorRegistry 按 AssetKind 路由：
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。Blueprint、UI 和 Scene 的
 正式工作流都通过此应用组合；领域模型分别由 `blueprint_editor`、`ui_editor` 和 `scene_editor` 提供。
 
+文件菜单“导入 HDR 纹理…”只接受一个 HDR/EXR 来源，按原64 MiB单来源／128 MiB选择批预算读取。
+公开 Controller 计划与 picker 共用稳定来源身份和一次命名政策，冻结目录、两输出路径与项目版本，
+再由 `ProjectHdrTextureImport` 准备并发布 Texture+真实来源记录。同一命令可无窗口调用；
+取消信号仍消费原任务，迟到成功不丢弃，未知发布或清理失败保留原会话/暂存/命令证据，拒绝HDR盲重试。
+文件菜单“核实 HDR 导入结果”及公开 `verify_hdr_import_result` 核对 prepare 时冻结的两个
+Asset/Revision、当前授权 Catalog/Explorer 中的 kind/path、Texture/来源记录闭包和来源 SHA。
+旧历史 blob 存在不作为发布证明；缺输出、权限失败、版本变化和未保存作者修改继续保留 owner。
+缺输出时只能沿原 opaque ImportRun 请求 Project 核实：意图均 settled、完整当前 Head 等于
+该 run 的原 Head，且再次复核成立，才能退休暂存、释放未知 owner。false/错误继续保留；
+已发布后 Undo 或其它命令推进 Head 不能据此猜成“从未发布”，也不重放原导入。
+原会话内核实成功刷新当前视图并释放 owner，不重放命令、不自动 reload，也不清除 Undo 历史。
+非 Applied 回执带 RecoveryRequired/FaultedSession 时仍归未知结果，不能按 Rejected 自动取消。
+Desktop 原会话故障时，可显式使用“只读重开 HDR 导入项目…”选择原项目，再核实；
+该入口调用既有 provider ReadOnly 打开，检查 ProjectId，原会话未保存数据或查询失败时拒绝切换。
+核实重新检查新会话的绑定权限；原 job 仅保留为证据，确证已发布后不取消已消费 seal。
+若 Applying 意图尚未 settled，只读查看会被正式 Project preflight 拒绝，必须显式选择
+“恢复 HDR 发布（重置撤销历史）”。公开 `recover_hdr_publication_and_reset_history` 使用原
+writer、原 lease 与冻结 PR；Project 拒绝 dirty、健康会话或无 writer 权限。
+恢复成功后重新读授权 exact 见证；核实失败仍保留 owner，并说明已保存 Undo/Redo 已重置。
+不会自动触发恢复，也不会重放导入。原 writer 恢复回执到达后退役旧作者/预览投影并刷新真实状态。
+只读查看不恢复写入权限；该显式重开产生新会话，不继承原 Undo 历史，文件选择器明确显示此影响。
+完成核实释放原 owner 后，旧会话及其历史随生命周期退役；可使用既有“打开项目”重新取得可写会话。
+核实读取共享取消信号，累计 128 MiB、来源容量 64 MiB、单块容量 4 MiB；来源 span 和输出块数量
+以原请求冻结的 `max_output_blocks` 为上限（原工具最高4096），兼容合法的16字节小分块来源。
+取消仍消费任务并保留 owner。Web 当前 provider 未提供此本机只读重开入口。
+原 writer 恢复执行由正式端口完成；取消信号对其前后核实读取生效，已经完成的恢复回执仍须消费。
+这一步尚未建立正式环境引用或 RenderRecipe 资产。
+
+规范 RGBA16Float Texture 根显示从当前权限／Revision校验的原始半浮点块派生屏幕RGBA8，
+固定0 EV、Reinhard→sRGB并显示来源Asset/Revision。原16F字节、保存版本与源SHA保持；
+像素读取前按格式准入来源块、metadata容量、8B/像素解码及显示／缩放重叠峰值，实际容量再复核，
+不提高原256 MiB／64M像素限制。RGBA8原显示字节路径保持。此CPU资格及构建不等于Native窗口/GPU验收。
+
 文件菜单“保存项目”与 Cmd/Ctrl+S 通过正式 `SaveAll` 一次发布本会话全部已确认的 dirty 作者文档，
 包括非活动及已关闭页签的 WorkingCopy。单个编辑器的保存按钮仍保存该文档。
 “创建检查点”为独立命令，不代替作者文档保存；未确认的输入 Draft 不会被项目保存隐式确认。

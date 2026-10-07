@@ -1009,7 +1009,11 @@ e8917205建立严格Recipe作者envelope、五组共享参数、真实Model/HDR�
 17纯Recipe、6 reducer、3真实Project（含Copy/Portable/readonly）通过，Root格式59/69。
 32ed9c18正式App注册／导入／公开prepare／保存重开回归1通过。
 f859eb02补完整Definition单一Apply，7 unit/3 Project/wasm通过；三组同时修改仍一次事务。
-frontend配方表单、Host作者确认与Model/HDR实际预览继续接线，不称GUI或最终作业已完成。
+7c055592完成完整前端表单、候选generation及显式retry，13 Recipe与独立facade回归通过。
+00da8bb4/4c874b00固定相机与极值系数准入，4数学CPU与wasm通过。
+Host检查点实际创建、曝光Draft/Cancel/Apply、保存退出重开与Model来源精确pin通过；
+[分层证据](evidence/render-recipe-author/README.md)。侧栏与下拉提示修复待最终包复验，
+HDR来源、未知发布核实与Model/HDR实际预览继续接线，不称最终作业已完成。
 
 96100ac6加入中性IOR/specular三字段作者格式，68项通过／2既有GPU项忽略，旧4 SHA保持；
 09f74bb9正式扩展命令与glTF映射，120通过／1既有外部Gaussian fixture忽略。

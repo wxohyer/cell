@@ -748,3 +748,15 @@ prepared35、GPU3、Job17／prepare9／vertexcolor1／shader1、Arena109、wasm�
 但Cornell／实例采样与读回p50退化14.3%／15.1%，Rover无可靠收益，未通过性能采用门槛。
 候选源码与patch保留生成目录／必要证据，生产已恢复fed3f34f，不添加无收益默认或双算法。
 SAH／28B引用工作项继续；紧凑属性／8槽／refit及其余阶段未完成。
+
+## RT4g 第三十九段：显式8槽与共同canonical输入
+
+基线`428c2484`。新增Core／CLI显式Extended8，actualDevice不足8拒绝；默认4与旧构造入口保留。
+同AoS／typed records／texture+HDR和固定LUT分成7scene+Pixel，payload不加、CPU无永久copy、
+budget不升、patch／pins／resize保持。严格renderer profile锁ABI与shader；回放flag不得覆盖。
+
+[实际证据](evidence/pathtrace-rt4g-2026-10-07/README.md)：CPU1、EXACT4/8 GPU3、Job17／shader1、
+Arena112／headless5及Native／wasm／feature-off通过。三场景30次PNG／4NPY逐bit一致，
+采样／读回p50本机约-44.5%／-26.5%／-15.4%；资源多4，不称纯GPU或内存压缩。
+初shader Visibility packed访问错误已修，并加强初始化scope，不将harness超时误判为生产上传bug。
+Rover8严格回放与实际空light80B验证通过。Native选项与GUI回放另段，RT3／RT4其余／RT5–RT9继续。

@@ -110,7 +110,8 @@ cargo run --locked --manifest-path arena/raytrace/Cargo.toml --bin headless -- \
   --size 768 --spp 16 --denoise true --out arena/raytrace/captures/rover.png
 ```
 
-`--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认不降噪；`--denoise true`显式请求OIDN。
+`--help` 列出 seed、tile、超时、曝光、诊断等参数。CLI默认`--buffer-abi compact4`；`extended8`要求实际8槽，不足明确拒绝。严格配方冻结ABI，不允许flag覆盖。
+CLI默认不降噪；`--denoise true`显式请求OIDN。
 `--denoise-prefilter true`额外预滤波辅助图，要求开启降噪；GUI的“预滤波辅助图”默认关闭。
 `--capture-npy`导出降噪前HDR，`--capture-filtered-npy`导出实际降噪后HDR；两者guides仍为原始样本均值。
 输出PNG为显示映射后的sRGB，`TraceImage.pixels`保留线性HDR及独立coverage。

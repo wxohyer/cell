@@ -1,5 +1,5 @@
 //! Window-independent, bounded GPU path tracing. Hosts own encoders, submission and polling.
-use super::{input::TraceCamera, prepare::PreparedScene};
+use super::{TraceAbi, input::TraceCamera, prepare::PreparedScene};
 use crate::core::{
     device_resources::DeviceResources,
     frame_resources::{FrameResourceBudget, GpuReadbackSignal},
@@ -616,11 +616,12 @@ impl Drop for UploadGuard {
     }
 }
 
-/// Four storage bindings, no float atomics, texture arrays, ray queries or optional features.
+/// Explicit four/eight storage ABI, no float atomics, texture arrays or ray queries.
 pub struct PathTracer {
     domain: Arc<DeviceResources>,
     consumer: ConsumerLease,
     scene: Arc<PreparedScene>,
+    actual_abi: TraceAbi,
     scene_buffers: Vec<ManagedBuffer>,
     accumulation: ManagedBuffer,
     presentation_front: ManagedBuffer,
@@ -653,9 +654,26 @@ impl PathTracer {
         width: u32,
         height: u32,
     ) -> Result<Self, String> {
+        Self::new_with_abi(domain, scene, width, height, TraceAbi::Compact4)
+    }
+    /// Extended8 is an explicit request. It never silently falls back when the
+    /// created device exposes fewer than eight compute storage bindings.
+    pub fn new_with_abi(
+        domain: Arc<DeviceResources>,
+        scene: Arc<PreparedScene>,
+        width: u32,
+        height: u32,
+        abi: TraceAbi,
+    ) -> Result<Self, String> {
         let limits = domain.device().limits();
         if width == 0 || height == 0 || width > 8192 || height > 8192 {
             return Err("Tracing dimensions must be 1–8192".into());
+        }
+        if abi == TraceAbi::Extended8 && limits.max_storage_buffers_per_shader_stage < 8 {
+            return Err(format!(
+                "Extended8 requires eight compute storage buffers; the actual device exposes {}",
+                limits.max_storage_buffers_per_shader_stage
+            ));
         }
         let capabilities = super::TraceCapabilities::from_device(domain.device());
         if !capabilities.supported {
@@ -680,15 +698,23 @@ impl PathTracer {
                 },
             )
             .map_err(|e| e.to_string())?;
-        let mut scene_buffers = Vec::new();
-        let mut upload_total = 0;
-        for i in 0..3 {
-            let bytes = scene_bytes(&scene, i);
-            let size = bytes.len().max([288, 16, 16][i]) as u64;
+        let minimum_bytes: &[usize] = match abi {
+            TraceAbi::Compact4 => &[288, 16, 16],
+            // Triangle, nodes, instances, materials, lights, texture/HDR, BSDF.
+            // Runtime arrays still require one full element when lights are empty.
+            TraceAbi::Extended8 => &[288, 48, 160, 320, 80, 16, 16],
+        };
+        let mut scene_buffers = Vec::with_capacity(minimum_bytes.len());
+        let mut upload_total = 0u64;
+        for (i, &minimum) in minimum_bytes.iter().enumerate() {
+            let bytes = scene.gpu_scene_bytes(abi, i);
+            let size = bytes.len().max(minimum) as u64;
             if size > limits.max_storage_buffer_binding_size || size > limits.max_buffer_size {
                 return Err(format!("Scene buffer {i} exceeds device limits"));
             }
-            upload_total += bytes.len() as u64;
+            upload_total = upload_total
+                .checked_add(bytes.len() as u64)
+                .ok_or("Scene upload byte count overflow")?;
             scene_buffers.push(allocate_buffer(
                 &domain,
                 &consumer,
@@ -730,11 +756,14 @@ impl PathTracer {
             wgpu::ShaderStages::COMPUTE,
             wgpu::BufferBindingType::Uniform,
         )];
-        for i in 1..=4 {
+        let pixel_binding = scene_buffers.len() as u32 + 1;
+        for i in 1..=pixel_binding {
             bindings.push(buffer_layout(
                 i,
                 wgpu::ShaderStages::COMPUTE,
-                wgpu::BufferBindingType::Storage { read_only: i != 4 },
+                wgpu::BufferBindingType::Storage {
+                    read_only: i != pixel_binding,
+                },
             ));
         }
         let trace_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -746,9 +775,10 @@ impl PathTracer {
             bind_group_layouts: &[Some(&trace_layout)],
             immediate_size: 0,
         });
+        let [(_, trace_source), (_, resolve_source)] = super::shader_sources_for_abi(abi);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace integrator"),
-            source: wgpu::ShaderSource::Wgsl(super::INTEGRATOR_SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(trace_source.into()),
         });
         let trace_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("raytrace trace"),
@@ -760,7 +790,7 @@ impl PathTracer {
         });
         let resolve_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("raytrace display"),
-            source: wgpu::ShaderSource::Wgsl(super::RESOLVE_SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(resolve_source.into()),
         });
         let resolve_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("raytrace display layout"),
@@ -781,6 +811,7 @@ impl PathTracer {
             domain,
             consumer,
             scene,
+            actual_abi: abi,
             scene_buffers,
             accumulation,
             presentation_front,
@@ -809,6 +840,26 @@ impl PathTracer {
     }
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+    pub fn actual_abi(&self) -> TraceAbi {
+        self.actual_abi
+    }
+    /// Immutable scene storage allocations, excluding Pixel and presentation buffers.
+    pub fn scene_buffer_count(&self) -> usize {
+        self.scene_buffers.len()
+    }
+    /// Logical payload and requested GPU buffer bytes; excludes driver overhead.
+    pub fn scene_buffer_sizes(&self, index: usize) -> Option<(u64, u64)> {
+        self.scene_buffers.get(index).map(|buffer| {
+            (
+                self.scene.gpu_scene_bytes(self.actual_abi, index).len() as u64,
+                buffer.buffer.size(),
+            )
+        })
+    }
+    /// Compute storage bindings: three/seven read-only scene buffers plus Pixel.
+    pub fn storage_buffer_count(&self) -> usize {
+        self.scene_buffers.len() + 1
     }
     pub fn epoch(&self) -> u32 {
         self.epoch
@@ -1355,11 +1406,17 @@ impl PathTracer {
         pins.retain_resource(&allocation)
             .map_err(|e| e.to_string())?;
         for (source, (index, _)) in patches.iter().enumerate() {
-            let destination = 16 * (self.scene.record_offsets[2] as u64 + *index as u64 * 20 + 2);
+            let (buffer_index, destination) = match self.actual_abi {
+                TraceAbi::Compact4 => (
+                    1,
+                    16 * (self.scene.record_offsets[2] as u64 + *index as u64 * 20 + 2),
+                ),
+                TraceAbi::Extended8 => (3, *index as u64 * 320 + 32),
+            };
             encoder.copy_buffer_to_buffer(
                 &staging,
                 source as u64 * 16,
-                &self.scene_buffers[1].buffer,
+                &self.scene_buffers[buffer_index].buffer,
                 destination,
                 16,
             );
@@ -1413,8 +1470,8 @@ impl PathTracer {
         }
         let mut offset = self.uploaded;
         let mut base = 0;
-        for i in 0..3 {
-            let source = scene_bytes(&self.scene, i);
+        for i in 0..self.scene_buffers.len() {
+            let source = self.scene.gpu_scene_bytes(self.actual_abi, i);
             let size = source.len() as u64;
             if offset < base + size && allowed > 0 {
                 let local = offset.saturating_sub(base);
@@ -1569,7 +1626,7 @@ impl PathTracer {
                 self.scene.env_offset,
                 self.scene.env_width,
                 self.scene.env_height,
-                self.scene.env_offset + self.scene.env_width * self.scene.env_height,
+                self.scene.bsdf_table_offset(self.actual_abi),
             ],
             environment: [
                 rot.cos(),
@@ -1635,7 +1692,7 @@ impl PathTracer {
             });
         }
         entries.push(wgpu::BindGroupEntry {
-            binding: 4,
+            binding: self.scene_buffers.len() as u32 + 1,
             resource: self.accumulation.buffer.as_entire_binding(),
         });
         let group = self
@@ -1870,13 +1927,6 @@ impl PathTracer {
                 .configuration
                 .is_some_and(|(_, s)| s.shadow_catcher.is_some()),
         })
-    }
-}
-fn scene_bytes(scene: &PreparedScene, index: usize) -> &[u8] {
-    match index {
-        0 => bytemuck::cast_slice(&scene.triangles),
-        1 => bytemuck::cast_slice(&scene.records),
-        _ => bytemuck::cast_slice(&scene.texels),
     }
 }
 fn allocate_buffer(

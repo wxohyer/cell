@@ -13,6 +13,18 @@ pub mod tracer;
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),
     include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/types.wgsl"),
+    include_str!("shaders/bindings_compact4.wgsl"),
+    include_str!("shaders/trace.wgsl"),
+    include_str!("shaders/sampling.wgsl"),
+    include_str!("shaders/bsdf.wgsl")
+);
+
+pub(super) const EXTENDED_INTEGRATOR_SOURCE: &str = concat!(
+    include_str!("../three_d/grounded_background.wgsl"),
+    include_str!("shaders/normal_filter.wgsl"),
+    include_str!("shaders/types.wgsl"),
+    include_str!("shaders/bindings_extended8.wgsl"),
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl")
@@ -25,13 +37,20 @@ pub(super) const RESOLVE_SOURCE: &str = concat!(
 
 /// Production shader text, also used by backend validation.
 pub fn shader_sources() -> [(&'static str, &'static str); 2] {
+    shader_sources_for_abi(TraceAbi::Compact4)
+}
+pub fn shader_sources_for_abi(abi: TraceAbi) -> [(&'static str, &'static str); 2] {
+    let integrator = match abi {
+        TraceAbi::Compact4 => INTEGRATOR_SOURCE,
+        TraceAbi::Extended8 => EXTENDED_INTEGRATOR_SOURCE,
+    };
     [
-        ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
+        ("render.pathtrace.integrator", integrator),
         ("render.pathtrace.resolve", RESOLVE_SOURCE),
     ]
 }
 
-/// Baseline ABI is implemented today; eight slots are reserved for later guide/accel layouts.
+/// The default remains Compact4; Extended8 is an explicit device-qualified request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraceAbi {
     Compact4,

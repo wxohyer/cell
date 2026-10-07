@@ -6,7 +6,7 @@ use render::{
         frame_resources::FrameResourceBudget,
         gpu_work::{GpuWorkClient, GpuWorkPriority, GpuWorkScheduler},
     },
-    pathtrace::job,
+    pathtrace::{TraceAbi, job},
 };
 use std::{
     ops::{Deref, DerefMut},
@@ -56,8 +56,29 @@ impl RenderJob {
         target_spp: u32,
         priority: GpuWorkPriority,
     ) -> Result<Self, String> {
+        Self::new_with_priority_and_abi(
+            domain,
+            scene,
+            camera,
+            width,
+            height,
+            target_spp,
+            priority,
+            TraceAbi::Compact4,
+        )
+    }
+    pub fn new_with_priority_and_abi(
+        domain: Arc<DeviceResources>,
+        scene: Arc<PreparedScene>,
+        camera: TraceCamera,
+        width: u32,
+        height: u32,
+        target_spp: u32,
+        priority: GpuWorkPriority,
+        abi: TraceAbi,
+    ) -> Result<Self, String> {
         let admission = domain.shared(GpuWorkScheduler::default).register(priority);
-        job::RenderJob::new(domain, scene, camera, width, height, target_spp)
+        job::RenderJob::new_with_abi(domain, scene, camera, width, height, target_spp, abi)
             .map(|core| Self { core, admission })
     }
     pub fn set_waker(&mut self, wake: Option<job::Wake>) {

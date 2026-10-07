@@ -1,0 +1,1 @@
+Error: A snapshot replay cannot mix current rendering flags with frozen parameters (including --buffer-abi)

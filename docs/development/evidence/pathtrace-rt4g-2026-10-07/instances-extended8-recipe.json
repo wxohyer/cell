@@ -1,0 +1,106 @@
+{
+  "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483",
+  "camera_selection": {
+    "key": "8cea8b2bf0705f844e1d3aef178c65fc26ed4f2cdc2d0bba1bc156cf0b1470f7:scene/0/node/100",
+    "kind": "source",
+    "node": 100
+  },
+  "environment": {
+    "decode_profile": "cell-hdr-exr-rgb32f-equirect-image-0.25.10-v1",
+    "kind": "file",
+    "locator": "/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr",
+    "source_bytes": 1453254,
+    "source_sha256": "a784f67dd3980c758da5478fcd6b63894de1e5a99ab0e0d144734106c892b16c"
+  },
+  "format_generation": "cell-baseline-1",
+  "model": {
+    "import_snapshot_sha256": "4bf12ec1becb9a8023d83dac2e0d98aeae7890e0d61abb4d14fe9c3f6fbf07ce",
+    "kind": "glb",
+    "locator": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/inputs/shared-icosphere-100.glb",
+    "preparation_profile": "gltf-prep-v2;usage-box=linear-color-data;maxtri=200000;full-mip-texels=6291456;decoded=134217728",
+    "prepared_glb_sha256": "8cea8b2bf0705f844e1d3aef178c65fc26ed4f2cdc2d0bba1bc156cf0b1470f7",
+    "selected_scene": 0,
+    "source_bytes": 32920,
+    "source_dependencies": [],
+    "source_sha256": "cf36223bebf5d3594db0fc7fb500da073c4a259cd4293d1f4acef2682c173345",
+    "texture_edge": 512,
+    "tool_sha256": [
+      "ae7ee142742222830e657f6807c739bf0470db94e511fd54b4f08d53d5d65bcd",
+      "03fa332b5fc9b14998ce18f9ce2fb06320a1681f6cb311b82d1d356f83e34e58",
+      "c05737abaca1dfea4cb7a87c75b0dbf2a8e657ea3124a6ca1fc08b247ae7ac63"
+    ]
+  },
+  "parameters": {
+    "camera": {
+      "aspect_ratio": 1.0,
+      "far": 1000.0,
+      "fov_y_degrees": 40.0,
+      "near": 0.009999999776482582,
+      "origin_f64_bits": [
+        "0000000000000000",
+        "0000000000000000",
+        "0000000000000000"
+      ],
+      "position": [
+        21.0,
+        24.0,
+        33.0
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        20.542396545410156,
+        23.47702407836914,
+        32.280906677246094
+      ],
+      "up": [
+        -0.28077319264411926,
+        0.852347195148468,
+        -0.44121500849723816
+      ]
+    },
+    "lighting": {
+      "kind": "light_box"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 64,
+      "size": [
+        256,
+        256
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 6,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 6,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 81,
+      "shadow_catcher": null
+    }
+  },
+  "renderer": {
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+    "profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "a600a6a64ebe6ebc7b03824a725ea49bfb700443212f209b5ae17a3bb3e5a2c5"
+  },
+  "schema_id": "cell.render_job_snapshot",
+  "schema_version": 1
+}

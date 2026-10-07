@@ -1,0 +1,16 @@
+Scene: Experimental normal-mip filter supports 0/0 material normal bindings: generated near-unit positive-Z base, normalScale=1; primary mip minification only. Other bindings retain renormalization.
+Scene: Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.
+Snapshot written /Volumes/App/codex/Cell-raytrace-qa/rt4g/extended-pilot.json
+Error: GPU pipeline validation: Validation Error
+
+Caused by:
+  In Device::create_shader_module, label = 'raytrace integrator'
+    
+Shader 'raytrace integrator' parsing error: no definition in scope for identifier: `records`
+    ┌─ wgsl:244:50
+    │
+244 │     return VisibilityMaterial(bitcast<vec4<f32>>(records[offset+2u]).w,records[offset+3u].x);
+    │                                                  ^^^^^^^ unknown identifier
+
+
+

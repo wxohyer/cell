@@ -1,57 +1,3 @@
-// CPU/GPU ABI is declared in prepare.rs. No floating atomics or storage textures.
-struct Triangle {
-    positions: array<vec4<f32>,3>, normals: array<vec4<f32>,3>, tangents: array<vec4<f32>,3>,
-    uv01: array<vec4<f32>,3>, uv23: array<vec4<f32>,3>, colors: array<vec4<f32>,3>,
-}
-struct BvhNode { minimum:vec4<f32>, maximum:vec4<f32>, links:vec4<u32> }
-struct Instance { world:array<vec4<f32>,3>, inverse:array<vec4<f32>,3>, normal:array<vec4<f32>,3>, header:vec4<u32> }
-struct TextureBinding { image:vec4<u32>, transform:vec4<f32>, rotation:vec4<f32>, sampling:vec4<u32> }
-struct Material { base_color:vec4<f32>, emission:vec4<f32>, factors:vec4<f32>, flags:vec4<u32>, maps:array<TextureBinding,4> }
-struct Light { header:vec4<u32>, p0:vec4<f32>, p1:vec4<f32>, p2:vec4<f32>, emission:vec4<f32> }
-struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
-struct Parameters {
-    origin:vec4<f32>, right:vec4<f32>, up:vec4<f32>, forward:vec4<f32>,
-    image:vec4<u32>, settings:vec4<u32>, misc:vec4<u32>, env:vec4<u32>,
-    environment:vec4<f32>, state:vec4<u32>, record_offsets:vec4<u32>,
-    grounded_dome:vec4<f32>, grounded_center:vec4<f32>, catcher:vec4<f32>, light_power:vec4<f32>,
-    sampling:vec4<u32>,
-}
-@group(0) @binding(0) var<uniform> p:Parameters;
-@group(0) @binding(1) var<storage,read> triangles:array<Triangle>;
-@group(0) @binding(2) var<storage,read> records:array<vec4<u32>>;
-@group(0) @binding(3) var<storage,read> texels:array<vec4<f32>>;
-@group(0) @binding(4) var<storage,read_write> pixels:array<Pixel>;
-// Four-storage-buffer ABI for the formal Host's downlevel device. CPU prepare packs
-// exact 16-byte records; field offsets remain explicit and audited against prepare.rs.
-fn load_node(index:u32)->BvhNode {
-    let offset=p.record_offsets.x+index*3u;
-    return BvhNode(bitcast<vec4<f32>>(records[offset]),bitcast<vec4<f32>>(records[offset+1u]),records[offset+2u]);
-}
-fn load_instance(index:u32)->Instance {
-    let offset=p.record_offsets.y+index*10u;var value:Instance;
-    for(var i=0u;i<3u;i++) {
-        value.world[i]=bitcast<vec4<f32>>(records[offset+i]);
-        value.inverse[i]=bitcast<vec4<f32>>(records[offset+3u+i]);
-        value.normal[i]=bitcast<vec4<f32>>(records[offset+6u+i]);
-    }
-    value.header=records[offset+9u];return value;
-}
-fn load_material(index:u32)->Material {
-    let offset=p.record_offsets.z+index*20u;var value:Material;
-    value.base_color=bitcast<vec4<f32>>(records[offset]);
-    value.emission=bitcast<vec4<f32>>(records[offset+1u]);
-    value.factors=bitcast<vec4<f32>>(records[offset+2u]);
-    value.flags=records[offset+3u];
-    for(var i=0u;i<4u;i++) {
-        let entry=offset+4u+i*4u;
-        value.maps[i]=TextureBinding(records[entry],bitcast<vec4<f32>>(records[entry+1u]),bitcast<vec4<f32>>(records[entry+2u]),records[entry+3u]);
-    }
-    return value;
-}
-fn load_light(index:u32)->Light {
-    let offset=p.record_offsets.w+index*5u;
-    return Light(records[offset],bitcast<vec4<f32>>(records[offset+1u]),bitcast<vec4<f32>>(records[offset+2u]),bitcast<vec4<f32>>(records[offset+3u]),bitcast<vec4<f32>>(records[offset+4u]));
-}
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
@@ -223,12 +169,8 @@ fn push_children(ray:Ray,node:BvhNode,maximum:f32,stack:ptr<function,array<Trave
     if second.near>=0.0 {(*stack)[*count]=second;*count+=1u;}
     if first.near>=0.0 {(*stack)[*count]=first;*count+=1u;}
 }
-struct VisibilityMaterial { alpha_mode:f32, double_sided:u32 }
-fn load_visibility_material(index:u32)->VisibilityMaterial {
-    // Only the factors/flags records are needed until an alpha-tested hit is found.
-    let offset=p.record_offsets.z+index*20u;
-    return VisibilityMaterial(bitcast<vec4<f32>>(records[offset+2u]).w,records[offset+3u].x);
-}
+
+
 fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f32> {
     // Opaque traversal never loads normals, tangents, UVs or vertex colors.
     let p0=triangles[triangle_index].positions[0].xyz;

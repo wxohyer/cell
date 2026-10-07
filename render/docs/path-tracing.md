@@ -139,9 +139,17 @@ Native 可选 `pathtrace-denoise-oidn` 开启 OidnBackend／线程内 OidnWorker
 负责线程、取消与发布 epoch；缺失 OIDN 不妨碍不降噪路径。Wasm 不编译 FFI。
 
 `gpu_requirements(required)` 在启动前请求 4 槽最低能力／8 槽偏好。能力来自实际 Device limits，
-Compact4 是当前实现，Extended8 尚未编码。App 可选注册使用 required=false，WebGL2 保持光栅。
+Compact4为默认实现，Extended8可显式请求并按实际Device8槽资格验证。App 可选注册使用 required=false，WebGL2 保持光栅。
 共享有限工作使用 [设备工作准入](device-resources.md#合作式离屏工作准入)，不在核心 Job 内提交。
 实际阶段与平台证据见[实施记录](../../docs/development/path-tracing-implementation-progress-2026-10-05.md)。
+
+## 显式八槽 ABI
+
+`PathTracer::new_with_abi`／`RenderJob::new_with_abi`接受TraceAbi，旧new默认Compact4。
+Extended8将相同canonical AoS／typedrecords／texels尾部BSDF表借片分为7scene buffer＋Pixel，
+有效payload与4槽相同，不复制CPU全量、不扩CPU／binding预算。
+不足8槽明确拒绝；shader只替换ABI bindings／取数，共享物理算法。
+资格、逐bit测试和本机性能见[RT4g](../../docs/development/evidence/pathtrace-rt4g-2026-10-07/README.md)。
 
 ## 相机投影与裁剪
 

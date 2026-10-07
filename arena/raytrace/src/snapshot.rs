@@ -13,6 +13,7 @@ use crate::{
     tracer::TraceSettings,
 };
 use cell_3d::render_recipe::*;
+use render::pathtrace::TraceAbi;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -28,7 +29,28 @@ use std::{
 
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
-pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1";
+pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v2";
+pub const EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2";
+
+pub fn renderer_profile(abi: TraceAbi) -> &'static str {
+    match abi {
+        TraceAbi::Compact4 => RENDERER_PROFILE,
+        TraceAbi::Extended8 => EXTENDED_RENDERER_PROFILE,
+    }
+}
+pub fn buffer_abi_key(abi: TraceAbi) -> &'static str {
+    match abi {
+        TraceAbi::Compact4 => "compact4",
+        TraceAbi::Extended8 => "extended8",
+    }
+}
+pub fn buffer_abi_from_key(key: &str) -> Result<TraceAbi, String> {
+    match key {
+        "compact4" => Ok(TraceAbi::Compact4),
+        "extended8" => Ok(TraceAbi::Extended8),
+        _ => Err("Unknown buffer ABI; expected compact4 or extended8".into()),
+    }
+}
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
 /// Typed metadata + bounded writer Value/Vec overlap. Reader Value and scene
 /// payloads have independent owners; neither is charged to this phase.
@@ -121,8 +143,15 @@ impl SnapshotCapture {
         phase.own(value, retained).map_err(|e| e.to_string())
     }
     pub fn freeze(&self, budget: &CpuBudget) -> Result<CpuOwned<RenderJobSnapshot>, String> {
+        self.freeze_with_abi(budget, TraceAbi::Compact4)
+    }
+    pub fn freeze_with_abi(
+        &self,
+        budget: &CpuBudget,
+        abi: TraceAbi,
+    ) -> Result<CpuOwned<RenderJobSnapshot>, String> {
         let mut phase = budget.reserve(METADATA_PHASE).map_err(|e| e.to_string())?;
-        let (trace_shader_sha256, resolve_shader_sha256) = shader_digests();
+        let (trace_shader_sha256, resolve_shader_sha256) = shader_digests(abi);
         let value = RenderJobSnapshot {
             format_generation: cell_3d::FORMAT_GENERATION.into(),
             schema_id: SNAPSHOT_SCHEMA_ID.into(),
@@ -134,7 +163,7 @@ impl SnapshotCapture {
             base_prepared_input_sha256: hex(&self.prepared.render_input_digest()),
             trace_shader_sha256,
             resolve_shader_sha256,
-            renderer_profile: RENDERER_PROFILE.into(),
+            renderer_profile: renderer_profile(abi).into(),
             prepared_profile: prepare::PREPARED_INPUT_PROFILE.into(),
         };
         value.validate()?;
@@ -151,8 +180,8 @@ fn hex(bytes: &[u8; 32]) -> String {
     }
     text
 }
-fn shader_digests() -> (String, String) {
-    let [(_, trace), (_, resolve)] = render::pathtrace::shader_sources();
+fn shader_digests(abi: TraceAbi) -> (String, String) {
+    let [(_, trace), (_, resolve)] = render::pathtrace::shader_sources_for_abi(abi);
     (
         db::BlobId::for_bytes(trace.as_bytes()).hex(),
         db::BlobId::for_bytes(resolve.as_bytes()).hex(),
@@ -298,6 +327,14 @@ fn metadata_heap(
     Ok(bytes)
 }
 impl RenderJobSnapshot {
+    /// Only exact known renderer profiles select a layout; device capabilities never rewrite it.
+    pub fn buffer_abi(&self) -> Result<TraceAbi, String> {
+        match self.renderer_profile.as_str() {
+            RENDERER_PROFILE => Ok(TraceAbi::Compact4),
+            EXTENDED_RENDERER_PROFILE => Ok(TraceAbi::Extended8),
+            _ => Err("render snapshot requires a different renderer/shader/input profile".into()),
+        }
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.format_generation != cell_3d::FORMAT_GENERATION
             || self.schema_id != SNAPSHOT_SCHEMA_ID
@@ -307,9 +344,9 @@ impl RenderJobSnapshot {
         }
         self.parameters.validate().map_err(str::to_owned)?;
         validate_sources(&self.model, &self.environment, &self.camera_selection)?;
-        let (trace, resolve) = shader_digests();
-        if self.renderer_profile != RENDERER_PROFILE
-            || self.prepared_profile != prepare::PREPARED_INPUT_PROFILE
+        let abi = self.buffer_abi()?;
+        let (trace, resolve) = shader_digests(abi);
+        if self.prepared_profile != prepare::PREPARED_INPUT_PROFILE
             || self.trace_shader_sha256 != trace
             || self.resolve_shader_sha256 != resolve
         {
@@ -1237,6 +1274,89 @@ mod tests {
         assert_eq!(budget.stats().unwrap().used, 0);
     }
     #[test]
+    fn buffer_abi_keys_are_exact_and_do_not_accept_automatic_selection() {
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            assert_eq!(buffer_abi_from_key(buffer_abi_key(abi)).unwrap(), abi);
+        }
+        for key in ["", "auto", "compact", "extended", "Compact4", "extended8 "] {
+            assert!(buffer_abi_from_key(key).is_err(), "{key:?}");
+        }
+    }
+    #[test]
+    fn both_buffer_abis_roundtrip_with_the_same_canonical_input_and_parameters() {
+        let loaded = loaded();
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let capture = capture(&loaded, &budget);
+        let compact = capture.freeze(&budget).unwrap();
+        let extended = capture
+            .freeze_with_abi(&budget, TraceAbi::Extended8)
+            .unwrap();
+        assert_eq!(compact.buffer_abi().unwrap(), TraceAbi::Compact4);
+        assert_eq!(extended.buffer_abi().unwrap(), TraceAbi::Extended8);
+        assert_eq!(compact.parameters, extended.parameters);
+        assert_eq!(compact.model, extended.model);
+        assert_eq!(compact.environment, extended.environment);
+        assert_eq!(compact.camera_selection, extended.camera_selection);
+        assert_eq!(compact.prepared_profile, extended.prepared_profile);
+        assert_eq!(
+            compact.base_prepared_input_sha256,
+            extended.base_prepared_input_sha256
+        );
+        assert_ne!(compact.renderer_profile, extended.renderer_profile);
+        assert_ne!(compact.trace_shader_sha256, extended.trace_shader_sha256);
+        assert_eq!(
+            compact.resolve_shader_sha256,
+            extended.resolve_shader_sha256
+        );
+        for snapshot in [&compact, &extended] {
+            let bytes = snapshot.encode(&budget).unwrap();
+            let decoded = RenderJobSnapshot::decode(&bytes, &budget, &|| false).unwrap();
+            assert_eq!(*decoded, **snapshot);
+            decoded.verify_loaded(&loaded).unwrap();
+        }
+        drop(extended);
+        drop(compact);
+        drop(capture);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
+    fn mixed_or_unknown_buffer_abi_qualification_is_rejected_and_refunded() {
+        let loaded = loaded();
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let capture = capture(&loaded, &budget);
+        let compact = capture.freeze(&budget).unwrap();
+        let extended = capture
+            .freeze_with_abi(&budget, TraceAbi::Extended8)
+            .unwrap();
+        let before = budget.stats().unwrap().used;
+        for (snapshot, other) in [(&compact, &extended), (&extended, &compact)] {
+            for (key, value) in [
+                ("profile", json!(other.renderer_profile)),
+                ("trace_shader_sha256", json!(other.trace_shader_sha256)),
+                ("profile", json!("unknown-extended8-v2")),
+                (
+                    "profile",
+                    json!(format!("{}-suffix", snapshot.renderer_profile)),
+                ),
+            ] {
+                let mut bad = snapshot.to_value().unwrap();
+                bad["renderer"][key] = value;
+                assert!(
+                    RenderJobSnapshot::decode(&serde_json::to_vec(&bad).unwrap(), &budget, &|| {
+                        false
+                    })
+                    .is_err(),
+                    "{key} must not silently select another ABI"
+                );
+                assert_eq!(budget.stats().unwrap().used, before);
+            }
+        }
+        drop(extended);
+        drop(compact);
+        drop(capture);
+        assert_eq!(budget.stats().unwrap().used, 0);
+    }
+    #[test]
     fn foreign_missing_duplicate_and_unbounded_snapshot_inputs_refund_without_replacement() {
         let loaded = loaded();
         let budget = CpuBudget::new(16 * 1024 * 1024);
@@ -1268,6 +1388,10 @@ mod tests {
         }
         let bytes = serde_json::to_string(&valid).unwrap();
         for (key, old_profile) in [
+            (
+                "profile",
+                "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+            ),
             (
                 "profile",
                 "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",

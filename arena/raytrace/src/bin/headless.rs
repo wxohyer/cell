@@ -52,6 +52,7 @@ async fn run() -> anyhow::Result<()> {
   --grounded height,radius,ground_y,center_x,center_z  Camera-visible dome only; relative world coordinates
   --texture-edge 512|1024|2048|0  Derived GLB texture quality; 0 preserves original
   --denoise-prefilter true|false  Optional auxiliary prefilter; requires --denoise true
+  --buffer-abi compact4|extended8  Explicit storage layout; unavailable requests are rejected
   --sampling counter-hash-v1|sobol4-shuffled-scrambled-v1  Progressive fixed-address profile
   --display-profile narkowicz-fit-srgb-v1|linear-clamp-srgb-v1  Output-only display curve
   --normal-filter renormalize-v1|unit-mean-vmf-ggx-code-v1  Experimental primary generated normal-mip profile
@@ -80,6 +81,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "--tile",
                 "--seed",
                 "--sampling",
+                "--buffer-abi",
                 "--normal-filter",
                 "--mask-filter",
                 "--display-profile",
@@ -109,21 +111,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             bail!("Duplicate option: {}", pair[0]);
         }
     }
-    if options.contains_key("--recipe")
-        && options.keys().any(|key| {
-            ![
-                "--recipe",
-                "--write-recipe",
-                "--out",
-                "--timeout",
-                "--capture-npy",
-                "--capture-filtered-npy",
-                "--performance-report",
-            ]
-            .contains(key)
-        })
+    if options.contains_key("--recipe") && options.keys().any(|key| !recipe_cli_option_allowed(key))
     {
-        bail!("A snapshot replay cannot mix current rendering flags with frozen parameters");
+        bail!(
+            "A snapshot replay cannot mix current rendering flags with frozen parameters (including --buffer-abi)"
+        );
     }
     let performance_path = options.get("--performance-report").map(PathBuf::from);
     if let Some(path) = &performance_path {
@@ -137,6 +129,12 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         })
         .transpose()
         .map_err(anyhow::Error::msg)?;
+    let requested_abi = if let Some(recipe) = &recipe {
+        recipe.buffer_abi().map_err(anyhow::Error::msg)?
+    } else {
+        snapshot::buffer_abi_from_key(options.get("--buffer-abi").copied().unwrap_or("compact4"))
+            .map_err(anyhow::Error::msg)?
+    };
     let get = |key, default| *options.get(key).unwrap_or(&default);
     let size: u32 = get("--size", "512").parse()?;
     let spp: u32 = get("--spp", "64").parse()?;
@@ -475,7 +473,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         })
         .map_err(anyhow::Error::msg)?;
         let fresh = capture
-            .freeze(raytrace::cpu_budget::host_cpu_budget())
+            .freeze_with_abi(raytrace::cpu_budget::host_cpu_budget(), requested_abi)
             .map_err(anyhow::Error::msg)?;
         if let Some(path) = options.get("--write-recipe") {
             let path = PathBuf::from(path);
@@ -510,11 +508,13 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         })
         .await?;
     let info = adapter.get_info();
-    let profile = render::core::device_profile::for_adapter(
-        &adapter,
-        render::pathtrace::gpu_requirements(true),
-    )
-    .map_err(anyhow::Error::msg)?;
+    let mut requirements = render::pathtrace::gpu_requirements(true);
+    if requested_abi == render::pathtrace::TraceAbi::Extended8 {
+        requirements.required_compute_storage_buffers = 8;
+    }
+    let required_storage_buffers = requirements.required_compute_storage_buffers;
+    let profile = render::core::device_profile::for_adapter(&adapter, requirements)
+        .map_err(anyhow::Error::msg)?;
     if let Some(reason) = &profile.fallback_reason {
         eprintln!("GPU: {reason}");
     }
@@ -525,13 +525,21 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             ..Default::default()
         })
         .await?;
+    let actual_device_max_storage_buffers = device.limits().max_storage_buffers_per_shader_stage;
+    anyhow::ensure!(
+        actual_device_max_storage_buffers >= required_storage_buffers,
+        "Requested {} layout needs {} storage buffers, but the created device provides {}",
+        snapshot::buffer_abi_key(requested_abi),
+        required_storage_buffers,
+        actual_device_max_storage_buffers
+    );
     let domain = DeviceResources::new(instance, device, queue, Default::default());
     let device_setup_wall_seconds = device_setup_started.elapsed().as_secs_f64();
     let scope = domain
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
     let job_new_started = Instant::now();
-    let mut job = RenderJob::new_with_priority(
+    let mut job = RenderJob::new_with_priority_and_abi(
         domain.clone(),
         prepared,
         camera,
@@ -539,9 +547,15 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         output_size.1,
         spp,
         render::core::gpu_work::GpuWorkPriority::Background,
+        requested_abi,
     )
     .map_err(anyhow::Error::msg)?;
     let job_new_wall_seconds = job_new_started.elapsed().as_secs_f64();
+    let resolved_abi = job.tracer.actual_abi();
+    anyhow::ensure!(
+        resolved_abi == requested_abi,
+        "Requested buffer ABI was not preserved"
+    );
     let pipeline_validation_started = Instant::now();
     if let Some(error) = scope.pop().await {
         bail!("GPU pipeline validation: {error}");
@@ -689,7 +703,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             .encode(raytrace::cpu_budget::host_cpu_budget())
             .map_err(anyhow::Error::msg)?;
         let frozen_recipe_sha256 = db::BlobId::for_bytes(&encoded).hex();
-        let shaders = render::pathtrace::shader_sources();
+        let shaders = render::pathtrace::shader_sources_for_abi(resolved_abi);
         let prepared = performance_prepared
             .as_ref()
             .expect("performance geometry context");
@@ -727,7 +741,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "argv": args,
             "identity": {
                 "executable_path": std::env::current_exe().ok().map(|value| value.to_string_lossy().into_owned()),
-                "renderer_profile": snapshot::RENDERER_PROFILE,
+                "renderer_profile": snapshot::renderer_profile(resolved_abi),
                 "prepared_input_profile": raytrace::prepare::PREPARED_INPUT_PROFILE,
                 "trace_shader_sha256": db::BlobId::for_bytes(shaders[0].1.as_bytes()).hex(),
                 "resolve_shader_sha256": db::BlobId::for_bytes(shaders[1].1.as_bytes()).hex(),
@@ -742,6 +756,18 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "backend": format!("{:?}", info.backend),
                 "device_type": format!("{:?}", info.device_type),
                 "driver": info.driver, "driver_info": info.driver_info,
+            },
+            "buffer_layout": {
+                "requested": snapshot::buffer_abi_key(requested_abi),
+                "resolved": snapshot::buffer_abi_key(resolved_abi),
+                "request_source": if recipe.is_some() { "strict-recipe" } else if options.contains_key("--buffer-abi") { "cli" } else { "default" },
+                "device_max_storage_buffers_per_shader_stage": actual_device_max_storage_buffers,
+                "scene_buffer_count": job.tracer.scene_buffer_count(),
+                "scene_buffers": (0..job.tracer.scene_buffer_count()).map(|index| {
+                    let (payload, allocated) = job.tracer.scene_buffer_sizes(index).expect("actual scene binding");
+                    serde_json::json!({"binding":index+1,"payload_bytes":payload,"buffer_descriptor_bytes":allocated})
+                }).collect::<Vec<_>>(),
+                "storage_buffer_count": job.tracer.storage_buffer_count(),
             },
             "geometry": performance_geometry,
             "actual_output": {
@@ -769,7 +795,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             },
             "stage_scope": {
                 "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time",
-                "render_job_new_host_call": "Whole RenderJob::new_with_priority call: GPU allocation, pipeline construction and queued buffer uploads; not GPU-completed upload time",
+                "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation, pipeline construction and queued buffer uploads; not GPU-completed upload time",
                 "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
                 "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
                 "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
@@ -787,6 +813,20 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         println!("Performance report written {}", path.display());
     }
     Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn recipe_cli_option_allowed(key: &str) -> bool {
+    matches!(
+        key,
+        "--recipe"
+            | "--write-recipe"
+            | "--out"
+            | "--timeout"
+            | "--capture-npy"
+            | "--capture-filtered-npy"
+            | "--performance-report"
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -911,6 +951,26 @@ mod performance_report_tests {
     impl Drop for TemporaryDirectory {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn strict_recipe_cli_allowlist_rejects_buffer_abi_overrides() {
+        for key in [
+            "--recipe",
+            "--write-recipe",
+            "--out",
+            "--timeout",
+            "--capture-npy",
+            "--capture-filtered-npy",
+            "--performance-report",
+        ] {
+            assert!(recipe_cli_option_allowed(key), "{key}");
+        }
+        // The option is rejected before its value is considered, including an
+        // attempted override with the same layout as the frozen recipe.
+        for key in ["--buffer-abi", "--sampling", "--spp", "--unknown"] {
+            assert!(!recipe_cli_option_allowed(key), "{key}");
         }
     }
 

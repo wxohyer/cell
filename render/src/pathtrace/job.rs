@@ -1,5 +1,6 @@
 //! Window-independent bounded job pump. Presentation only advances at whole-image boundaries.
 use super::{
+    TraceAbi,
     input::TraceCamera,
     prepare::PreparedScene,
     tracer::{PathTracer, ReadbackTicket, TraceImage, TraceSettings, TraceTile},
@@ -91,10 +92,29 @@ impl RenderJob {
         height: u32,
         target_spp: u32,
     ) -> Result<Self, String> {
+        Self::new_with_abi(
+            domain,
+            scene,
+            camera,
+            width,
+            height,
+            target_spp,
+            TraceAbi::Compact4,
+        )
+    }
+    pub fn new_with_abi(
+        domain: Arc<DeviceResources>,
+        scene: Arc<PreparedScene>,
+        camera: TraceCamera,
+        width: u32,
+        height: u32,
+        target_spp: u32,
+        abi: TraceAbi,
+    ) -> Result<Self, String> {
         if !(1..=65536).contains(&target_spp) {
             return Err("目标 SPP 必须在 1–65536 之间".into());
         }
-        let tracer = PathTracer::new(domain.clone(), scene, width, height)?;
+        let tracer = PathTracer::new_with_abi(domain.clone(), scene, width, height, abi)?;
         Ok(Self {
             tracer,
             domain,
@@ -122,6 +142,9 @@ impl RenderJob {
             snapshot_requested: false,
             snapshot_serial: 0,
         })
+    }
+    pub fn actual_abi(&self) -> TraceAbi {
+        self.tracer.actual_abi()
     }
     pub fn set_waker(&mut self, wake: Option<Wake>) {
         self.wake = wake;

@@ -8,6 +8,8 @@ pub const PREPARED_INPUT_PROFILE: &str =
     "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+#[cfg(test)]
+mod abi_bytes_tests;
 mod bvh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
@@ -124,6 +126,35 @@ pub struct PreparedScene {
 }
 
 impl PreparedScene {
+    pub(super) fn bsdf_table_offset(&self, abi: super::TraceAbi) -> u32 {
+        match abi {
+            super::TraceAbi::Compact4 => (self.texels.len() - BSDF_ENERGY_TEXELS) as u32,
+            super::TraceAbi::Extended8 => 0,
+        }
+    }
+    /// Borrow existing canonical owners; ABI grouping introduces no CPU payload copy.
+    pub(super) fn gpu_scene_bytes(&self, abi: super::TraceAbi, index: usize) -> &[u8] {
+        let energy_start = self.texels.len() - BSDF_ENERGY_TEXELS;
+        match abi {
+            super::TraceAbi::Compact4 => match index {
+                0 => bytemuck::cast_slice(&self.triangles),
+                1 => bytemuck::cast_slice(&self.records),
+                2 => bytemuck::cast_slice(&self.texels),
+                _ => panic!("invalid Compact4 scene buffer"),
+            },
+            super::TraceAbi::Extended8 => match index {
+                0 => bytemuck::cast_slice(&self.triangles),
+                1 => bytemuck::cast_slice(&self.nodes),
+                2 => bytemuck::cast_slice(&self.instances),
+                3 => bytemuck::cast_slice(&self.materials),
+                4 => bytemuck::cast_slice(&self.lights),
+                5 => bytemuck::cast_slice(&self.texels[..energy_start]),
+                6 => bytemuck::cast_slice(&self.texels[energy_start..]),
+                _ => panic!("invalid Extended8 scene buffer"),
+            },
+        }
+    }
+
     /// Managed CPU layout bytes, including spare Vec/String capacity and both GPU record copies.
     /// Excludes allocator bookkeeping, stacks, source data and GPU residency.
     pub fn retained_cpu_bytes(&self) -> TraceResult<usize> {

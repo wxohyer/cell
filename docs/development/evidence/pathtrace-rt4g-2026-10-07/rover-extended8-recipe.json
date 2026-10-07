@@ -1,0 +1,104 @@
+{
+  "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4",
+  "camera_selection": {
+    "kind": "fit"
+  },
+  "environment": {
+    "decode_profile": "cell-hdr-exr-rgb32f-equirect-image-0.25.10-v1",
+    "kind": "file",
+    "locator": "/Volumes/App/Github/3d-demo-data/hdri/aristea_wreck_puresky_1k.hdr",
+    "source_bytes": 1453254,
+    "source_sha256": "a784f67dd3980c758da5478fcd6b63894de1e5a99ab0e0d144734106c892b16c"
+  },
+  "format_generation": "cell-baseline-1",
+  "model": {
+    "import_snapshot_sha256": "73fe835dd74c6268d0a7c398e901dec0c4a41871820a78f4e6b3df1054808116",
+    "kind": "glb",
+    "locator": "/Volumes/App/codex/Cell-raytrace-qa/rt4a/runs/baseline-m33-clean/inputs/rover.glb",
+    "preparation_profile": "gltf-prep-v2;usage-box=linear-color-data;maxtri=200000;full-mip-texels=6291456;decoded=134217728",
+    "prepared_glb_sha256": "8511aee982c302470d3d3afc6498d308656ca40ed65df36874949562b866e1b1",
+    "selected_scene": 0,
+    "source_bytes": 1811960,
+    "source_dependencies": [],
+    "source_sha256": "02b6a22c840e2aec8b8dac3518b52eb607f79ca577b15d5c954eea8366332df7",
+    "texture_edge": 512,
+    "tool_sha256": [
+      "ae7ee142742222830e657f6807c739bf0470db94e511fd54b4f08d53d5d65bcd",
+      "03fa332b5fc9b14998ce18f9ce2fb06320a1681f6cb311b82d1d356f83e34e58",
+      "c05737abaca1dfea4cb7a87c75b0dbf2a8e657ea3124a6ca1fc08b247ae7ac63"
+    ]
+  },
+  "parameters": {
+    "camera": {
+      "aspect_ratio": null,
+      "far": null,
+      "fov_y_degrees": 40.0,
+      "near": 0.0,
+      "origin_f64_bits": [
+        "bed6000000000000",
+        "3ff1decd98000000",
+        "3fd46456a1317586"
+      ],
+      "position": [
+        3.6944785118103027,
+        2.0935378074645996,
+        6.896359920501709
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        0.0,
+        2.9802322387695312e-8,
+        -1.111253644658916e-9
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "light_box"
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 64,
+      "size": [
+        256,
+        256
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "transparent",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 6,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 6,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 81,
+      "shadow_catcher": null
+    }
+  },
+  "renderer": {
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+    "profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "a600a6a64ebe6ebc7b03824a725ea49bfb700443212f209b5ae17a3bb3e5a2c5"
+  },
+  "schema_id": "cell.render_job_snapshot",
+  "schema_version": 1
+}

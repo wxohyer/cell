@@ -15,7 +15,10 @@ f64 rebase origin 和相对 f32 eye/target，不在窗口 resize 时重新适应
 显式 aspect 优先于视口比例，有限 perspective／orthographic 与无穷 perspective
 使用 WebGPU 0–1 深度。近裁面为 0、无穷 orthographic far 仍是合法作者参数，
 但当前光栅深度矩阵返回明确 Unsupported，不夹取或改写配方。
-三个数学回归覆盖 origin 位值、显式 aspect、深度和非法帧；编译不是实际相机画面验收。
+投影系数先以 f64 计算，再校验窄化到 f32 后有限且非零；无法表示时返回 Unsupported。
+这避免极端正交边界相乘下溢、宽高差溢出，以及有限透视 far×near 提前下溢。
+四个数学回归覆盖 origin 位值、显式 aspect、深度、非法帧和极端合法参数；
+编译不是实际相机画面验收。
 
 视图通过 `ShadingSettings` 选择 `BaseColor`、`Scene` 或 `MaterialPreview`。
 默认 BaseColor 将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘，

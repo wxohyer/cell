@@ -56,33 +56,54 @@ pub fn fixed_camera_from_recipe(
         Vec4::new(right[2] as f32, up[2] as f32, back[2] as f32, 0.),
         Vec4::new(-dot(right, eye), -dot(up, eye), -dot(back, eye), 1.),
     );
-    let aspect = camera.aspect_ratio.unwrap_or(viewport.x / viewport.y);
+    // Compute coefficients in f64 before narrowing. Finite f32 author values can
+    // overflow/underflow intermediate frustum bounds or far*near in f32.
+    let narrow = |value: f64| -> Result<f32, StaticRenderError> {
+        let result = value as f32;
+        if !result.is_finite() || result == 0. {
+            Err(StaticRenderError::Unsupported(
+                "raster recipe projection coefficient is not representable",
+            ))
+        } else {
+            Ok(result)
+        }
+    };
+    let aspect = camera
+        .aspect_ratio
+        .map(f64::from)
+        .unwrap_or(f64::from(viewport.x) / f64::from(viewport.y));
+    let near = f64::from(camera.near);
     let projection = match camera.projection {
-        RecipeProjection::Perspective => match camera.far {
-            Some(far) => {
-                Mat4::perspective_rh(camera.fov_y_degrees.to_radians(), aspect, camera.near, far)
-            }
-            None => {
-                let sy = (camera.fov_y_degrees.to_radians() * 0.5).tan().recip();
-                Mat4::from_cols(
-                    Vec4::new(sy / aspect, 0., 0., 0.),
-                    Vec4::new(0., sy, 0., 0.),
-                    Vec4::new(0., 0., -1., -1.),
-                    Vec4::new(0., 0., -camera.near, 0.),
-                )
-            }
-        },
+        RecipeProjection::Perspective => {
+            let sy = (f64::from(camera.fov_y_degrees).to_radians() * 0.5)
+                .tan()
+                .recip();
+            let (a, b) = match camera.far {
+                Some(far) => {
+                    let far = f64::from(far);
+                    let a = far / (near - far);
+                    (narrow(a)?, narrow(a * near)?)
+                }
+                None => (-1., -camera.near),
+            };
+            Mat4::from_cols(
+                Vec4::new(narrow(sy / aspect)?, 0., 0., 0.),
+                Vec4::new(0., narrow(sy)?, 0., 0.),
+                Vec4::new(0., 0., a, -1.),
+                Vec4::new(0., 0., b, 0.),
+            )
+        }
         RecipeProjection::Orthographic { half_height } => {
-            let far = camera.far.ok_or(StaticRenderError::Unsupported(
+            let far = f64::from(camera.far.ok_or(StaticRenderError::Unsupported(
                 "raster orthographic recipe camera requires a finite far plane",
-            ))?;
-            Mat4::orthographic_rh(
-                -half_height * aspect,
-                half_height * aspect,
-                -half_height,
-                half_height,
-                camera.near,
-                far,
+            ))?);
+            let half_height = f64::from(half_height);
+            let depth = near - far;
+            Mat4::from_cols(
+                Vec4::new(narrow((half_height * aspect).recip())?, 0., 0., 0.),
+                Vec4::new(0., narrow(half_height.recip())?, 0., 0.),
+                Vec4::new(0., 0., narrow(depth.recip())?, 0.),
+                Vec4::new(0., 0., narrow(near / depth)?, 1.),
             )
         }
     };
@@ -165,5 +186,30 @@ mod tests {
         assert!(
             fixed_camera_from_recipe(&ProjectRecipeSettings::default().camera, Vec2::ZERO).is_err()
         );
+    }
+    #[test]
+    fn extreme_valid_frusta_are_stable_or_explicitly_unavailable() {
+        let mut a = ProjectRecipeSettings::default().camera;
+        a.position = [0.; 3];
+        a.target = [0., 0., -1.];
+        a.near = 1e-30;
+        a.far = Some(1e-20);
+        let c = fixed_camera_from_recipe(&a, Vec2::new(512., 512.)).unwrap();
+        assert!(depth(&c, [0., 0., -a.near]).abs() < 1e-6);
+        assert!((depth(&c, [0., 0., -a.far.unwrap()]) - 1.).abs() < 1e-6);
+        a.near = 0.01;
+        a.far = Some(10.);
+        a.projection = RecipeProjection::Orthographic { half_height: 1e-30 };
+        a.aspect_ratio = Some(1e-30);
+        let before = a.clone();
+        assert!(fixed_camera_from_recipe(&a, Vec2::new(512., 512.)).is_err());
+        assert_eq!(a, before);
+        a.projection = RecipeProjection::Orthographic { half_height: 2e38 };
+        a.aspect_ratio = Some(1.);
+        let c = fixed_camera_from_recipe(&a, Vec2::new(512., 512.)).unwrap();
+        assert!(c.view_projection[0][0].is_finite());
+        assert!(c.view_projection[0][0] > 0.);
+        assert!(c.view_projection[1][1] > 0.);
+        assert!((depth(&c, [0., 0., -10.]) - 1.).abs() < 1e-6);
     }
 }

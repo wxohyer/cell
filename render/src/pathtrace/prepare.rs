@@ -232,11 +232,11 @@ impl PreparedScene {
 
 const MAX_TRIANGLES: usize = 200_000;
 const MAX_INSTANCES: usize = 65_536;
-const MAX_TEXELS: usize = 8_388_608;
+pub(super) const MAX_TEXELS: usize = 8_388_608;
 const MAX_LIGHTS: usize = 200_000;
 const MAX_ANALYTIC_LIGHTS: usize = 256;
 const MAX_STORAGE_BYTES: usize = 128 * 1024 * 1024;
-const MAX_CPU_BYTES: usize = 512 * 1024 * 1024;
+pub(super) const MAX_CPU_BYTES: usize = 512 * 1024 * 1024;
 
 pub fn prepare(scene: &TraceScene) -> TraceResult<PreparedScene> {
     prepare_with_cancel(scene, &|| false)

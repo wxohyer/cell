@@ -4,6 +4,7 @@ mod camera;
 pub use camera::{CameraClipAdjustment, CameraSnapshot};
 #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
 pub mod denoise_oidn;
+pub mod environment_texture;
 pub mod input;
 pub mod job;
 pub mod normal_filter;

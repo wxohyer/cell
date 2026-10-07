@@ -14,6 +14,9 @@ render = { path = "../render", features = ["pathtrace"] }
 纹理接入完整来源mip及primary footprint；secondary／shadow／emitter仍LOD0。
 玻璃、生产烘焙与浏览器宿主尚未接入。
 
+规范 HDR Texture 可通过[有界 CPU 环境桥](environment-texture.md)投影到现有线性
+TraceEnvironment；正式环境资源引用、授权 Loader 与 GUI 绑定另行接入。
+
 `PathTracer` 使用现有 DeviceResources、consumer lease、FramePins 和预算。
 GUI/CLI 的任务 pump、库位置发现、CPU 来源转换和样例仍属于上层调用方。
 Core Job 接受宿主 encoder、FramePins 与预算；编码返回的 EncodedJobBatch guard 必须在实际

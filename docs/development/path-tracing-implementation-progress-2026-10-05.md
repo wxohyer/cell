@@ -13,7 +13,7 @@
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
 | RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
-| RT4 性能 | M36有界SAH／容量收尾、同kernel重复性能与实际Native；仍BVH2/Compact4 | 几何布局、8槽、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
+| RT4 性能 | M36有界SAH、M37有界来源工作项；M38拒绝退化冷热候选；M39显式8槽同输入收益、M40原生切换与严格回放；默认Compact4/BVH2 | 属性压缩、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
 | RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
 
 ## RT0／RT1 已完成的实现
@@ -25,7 +25,7 @@
 - Core Job 提供 `retire_completed` 和 `encode_next`。Host 提供 encoder、FramePins、资源额度、
   tracked submission、poll 和完成回执。未提交批次的 guard Drop 标记 abandoned，任务报错并停止。
 - 启动前合并 `GpuRequirements`，优先预留 8 个 storage binding；不可用时明确报告实际 4 槽档案。
-  当前算法仍为 Compact4，Extended8 只登记接口／额度，尚无另一份算法。普通应用可在 WebGL 回退光栅。
+  当前默认 Compact4；M39已接入共享算法的显式Extended8，M40增加原生选择。普通应用可在 WebGL 回退光栅。
 - CellEditor／Scene frontend／SceneView／AssetPreview 转发 feature；开关不隐式请求新 GPU 设备。
 - 每个 DeviceResources 的合作式 GPU 准入按交互／缩略图／后台 4:1:1 轮转；有限批次直到真实回执
   才释放 permit。它不抢占已提交 GPU 工作，也不是 GPU 耗时上限。
@@ -760,3 +760,19 @@ Arena112／headless5及Native／wasm／feature-off通过。三场景30次PNG／4
 采样／读回p50本机约-44.5%／-26.5%／-15.4%；资源多4，不称纯GPU或内存压缩。
 初shader Visibility packed访问错误已修，并加强初始化scope，不将harness超时误判为生产上传bug。
 Rover8严格回放与实际空light80B验证通过。Native选项与GUI回放另段，RT3／RT4其余／RT5–RT9继续。
+
+## RT4h 第四十段：原生ABI事务切换与实际GUI回放
+
+基线`c4a09af2`。输出页增加实际设备资格限定的Compact4／Extended8选择；默认4。
+同DeviceResources与PreparedScene创建候选，全部Result配置成功后才替换旧作业；预算或材质
+错误保留原作业、图像、计时和选择。成功后重置采样；旧外部图像继续保活，真正注册新完整图
+才更新显示ABI，Split也等待同镜头的光栅／光追对。异步GPU验证／device loss不属于Result回滚。
+导出在UI线程冻结实际作业ABI，worker不读取后续选择；不改变Project作者状态。
+
+[实际证据](evidence/pathtrace-rt4h-2026-10-07/README.md)：CPU工作台114通过／7忽略，新增
+实际设备controller2通过；原生构建、wasm编译和格式／文档检查分列。Apple M4／Metal实际
+四→八→四→八，Trace与同镜头Split完成；768²64SPP原生八槽PNG与配方严格CLI回放逐字节一致。
+首帧等待标签由controller覆盖，未捕获真实窗口瞬态；GUI计时不能替代性能基准或输入p95。
+导出曾短暂等待macOS SavePanel／动态库／文件系统，恢复后保存成功，未据此修改可疑源码。
+生成物统一`/Volumes/App/codex/Cell-raytrace-qa/rt4h/`。RT3剩余／RT4属性压缩、refit、调度
+与RT5–RT9继续；未接时域历史或ReSTIR。

@@ -379,3 +379,14 @@ scene/node、pose和projection重新限定，否则保持pose并标记Custom。
 [实际四档Metal配方重放与Rover结果](../../docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md)
 包含Node／controller回归；复杂Rover仅512通过预算，1K／2K／原始尺寸明确拒绝。
 Native窗口仍待解锁验收；不是全面纹理画质或Mask coverage验收。
+
+### RT4h 显式存储布局与原生回放
+
+“输出”页可选择 Compact4（默认）或 Extended8；后者要求当前设备已经启用至少8个
+compute storage binding，不足时禁用并明确说明。切换共享已准备来源，不重新导入或建立BVH。
+候选作业的资源准入、创建和材质配置失败时保留原作业；成功后重置采样，首张完整预览注册前
+保留旧图，并分别显示作业和画面的实际布局。导出配方冻结当前作业ABI，CLI严格按该ABI回放。
+
+[实现与实际Native证据](../../docs/development/evidence/pathtrace-rt4h-2026-10-07/README.md)
+包括四／八槽往返与同镜头分屏、768²64SPP GUI→CLI PNG／配方逐字节一致，以及设备不足、
+预算不足和材质配置错误的回滚。异步GPU验证／device loss仍沿用作业失败路径；没有运行浏览器GPU。

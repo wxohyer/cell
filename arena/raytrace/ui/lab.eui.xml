@@ -329,6 +329,14 @@
                       </Select>
                     </HBox>
                     <HBox class="parameter-row">
+                      <Label class="field-label" text="存储布局" />
+                      <Select id="buffer-abi" class="field-select" value="compact4">
+                        <Option value="compact4" label="Compact4 · 默认" />
+                        <Option value="extended8" label="Extended8 · 需要 8 个绑定" />
+                      </Select>
+                    </HBox>
+                    <Label class="muted" bind="lab.buffer-abi-state" />
+                    <HBox class="parameter-row">
                       <Label class="field-label" text="输出曲线" />
                       <Select id="display-profile" class="field-select" value="narkowicz-fit-srgb-v1">
                         <Option value="narkowicz-fit-srgb-v1" label="高光压缩" />

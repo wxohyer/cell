@@ -1,0 +1,207 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling unicode-ident v1.0.24
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+    Checking cfg-if v1.0.4
+   Compiling wasm-bindgen-shared v0.2.128
+   Compiling rustversion v1.0.23
+   Compiling bumpalo v3.20.3
+    Checking once_cell v1.21.4
+   Compiling serde_core v1.0.229
+   Compiling version_check v0.9.5
+    Checking pin-project-lite v0.2.17
+   Compiling libm v0.2.16
+   Compiling autocfg v1.5.1
+    Checking futures-task v0.3.34
+    Checking futures-core v0.3.34
+    Checking slab v0.4.12
+   Compiling thiserror v2.0.20
+   Compiling serde v1.0.229
+    Checking arrayvec v0.7.8
+   Compiling num-traits v0.2.19
+   Compiling cfg_aliases v0.2.2
+    Checking futures-util v0.3.34
+   Compiling zerocopy v0.8.56
+    Checking log v0.4.34
+    Checking simd-adler32 v0.3.10
+    Checking memchr v2.8.3
+    Checking smallvec v1.16.0
+    Checking adler2 v2.0.1
+   Compiling crc32fast v1.5.1
+    Checking miniz_oxide v0.9.1
+   Compiling generic-array v0.14.7
+   Compiling wasm-bindgen v0.2.128
+   Compiling zmij v1.0.23
+    Checking miniz_oxide v0.8.9
+    Checking typenum v1.20.1
+    Checking sha1_smol v1.0.1
+   Compiling serde_json v1.0.151
+    Checking fdeflate v0.3.7
+   Compiling syn v3.0.5
+   Compiling syn v2.0.119
+    Checking flate2 v1.1.10
+    Checking itoa v1.0.18
+    Checking foldhash v0.2.0
+    Checking raw-window-handle v0.6.2
+    Checking float-cmp v0.9.0
+    Checking hashbrown v0.17.1
+    Checking equivalent v1.0.2
+   Compiling paste v1.0.15
+   Compiling color-hex v0.2.0
+    Checking strict-num v0.1.1
+   Compiling pulp v0.22.3
+    Checking math v0.1.0 (/Volumes/App/worktrees/ca75/Cell/math)
+    Checking arrayref v0.3.9
+    Checking scopeguard v1.2.0
+    Checking rustc-hash v1.1.0
+    Checking lock_api v0.4.14
+    Checking kurbo v0.11.3
+    Checking indexmap v2.14.2
+   Compiling naga v30.0.1
+    Checking euclid v0.22.14
+   Compiling slotmap v1.1.1
+    Checking data-url v0.3.2
+    Checking reborrow v0.5.5
+    Checking crypto-common v0.1.7
+    Checking block-buffer v0.10.4
+    Checking siphasher v1.0.3
+    Checking pulp-wasm-simd-flag v0.1.1
+    Checking bitflags v1.3.2
+    Checking digest v0.10.7
+   Compiling getrandom v0.3.4
+    Checking unicode-width v0.2.2
+    Checking bit-vec v0.9.1
+   Compiling parking_lot_core v0.9.12
+    Checking lyon_geom v1.0.17
+    Checking png v0.17.16
+    Checking bitflags v2.13.1
+    Checking sha2 v0.10.9
+    Checking bit-set v0.10.0
+    Checking svgtypes v0.15.3
+    Checking codespan-reporting v0.13.1
+    Checking simplecss v0.2.2
+    Checking zune-inflate v0.2.54
+   Compiling ahash v0.8.12
+    Checking pxfm v0.1.30
+    Checking lebe v0.5.3
+    Checking xmlwriter v0.1.0
+    Checking base64 v0.22.1
+    Checking pico-args v0.5.0
+    Checking zune-core v0.5.3
+    Checking static_assertions v1.1.0
+    Checking bit_field v0.10.3
+    Checking roxmltree v0.20.0
+    Checking imagesize v0.13.0
+    Checking zune-jpeg v0.5.15
+    Checking lyon_path v1.0.16
+    Checking png v0.18.1
+    Checking kurbo v0.9.5
+   Compiling winit v0.30.13
+   Compiling wgpu-hal v30.0.1
+    Checking tracing-core v0.1.36
+    Checking siphasher v0.3.11
+    Checking float_next_after v1.0.0
+    Checking byteorder-lite v0.1.0
+    Checking lyon_tessellation v1.0.16
+    Checking tracing v0.1.44
+    Checking parking_lot v0.12.5
+    Checking quick-xml v0.41.0
+    Checking svgtypes v0.13.0
+    Checking base64 v0.21.7
+    Checking fastrand v2.5.0
+    Checking allocator-api2 v0.2.21
+    Checking profiling v1.0.18
+    Checking aho-corasick v1.1.5
+    Checking tempfile v3.27.0
+   Compiling wgpu-core v30.0.1
+    Checking hex v0.4.3
+    Checking ttf-parser v0.20.0
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui)
+   Compiling litrs v1.0.0
+    Checking regex-syntax v0.8.11
+   Compiling wgpu v30.0.1
+    Checking unicode-segmentation v1.13.3
+    Checking lru v0.18.4
+   Compiling inflections v1.1.1
+   Compiling zerocopy-derive v0.8.56
+   Compiling pin-project-internal v1.1.13
+   Compiling document-features v0.2.12
+   Compiling anyhow v1.0.104
+   Compiling wasm-bindgen-macro-support v0.2.128
+    Checking utf8parse v0.2.2
+    Checking anstyle-parse v1.0.0
+   Compiling gltf-derive v1.4.1
+    Checking spin v0.9.9
+    Checking colorchoice v1.0.5
+    Checking anstyle v1.0.14
+    Checking anstyle-query v1.1.5
+    Checking is_terminal_polyfill v1.70.2
+    Checking regex-automata v0.4.18
+    Checking futures-sink v0.3.34
+    Checking jiff-core v0.1.0
+    Checking anstream v1.0.0
+    Checking moxcms v0.8.1
+    Checking lazy_static v1.5.0
+    Checking byteorder v1.5.0
+    Checking pollster v0.4.0
+    Checking pin-project v1.1.13
+   Compiling thiserror-impl v2.0.20
+   Compiling bytemuck_derive v1.12.0
+   Compiling serde_derive v1.0.229
+    Checking jiff v0.2.35
+    Checking bytemuck v1.25.2
+    Checking naga-types v30.0.1
+    Checking num-complex v0.4.6
+    Checking tiny-skia-path v0.11.4
+    Checking rgb v0.8.53
+    Checking regex v1.13.1
+    Checking tiny-skia v0.11.4
+    Checking usvg v0.45.1
+    Checking env_filter v2.0.0
+    Checking env_logger v0.11.11
+    Checking smol_str v0.2.2
+    Checking dpi v0.1.2
+    Checking cursor-icon v1.2.0
+    Checking ron v0.8.1
+    Checking resvg v0.45.1
+    Checking animation v0.1.0 (/Volumes/App/worktrees/ca75/Cell/animation)
+    Checking gltf-json v1.4.1
+   Compiling wasm-bindgen-macro v0.2.128
+    Checking cell_graphics v0.1.0 (/Volumes/App/worktrees/ca75/Cell/graphics)
+    Checking half v2.7.1
+    Checking exr v1.74.2
+    Checking js-sys v0.3.105
+    Checking uuid v1.26.0
+    Checking hashbrown v0.14.5
+    Checking gltf v1.4.1
+    Checking cell_id v0.1.0 (/Volumes/App/worktrees/ca75/Cell/id)
+    Checking cell_permission v0.1.0 (/Volumes/App/worktrees/ca75/Cell/permission)
+    Checking blueprint_definition v0.1.0 (/Volumes/App/worktrees/ca75/Cell/blueprint_definition)
+    Checking fontdue v0.8.0
+    Checking image v0.25.10
+    Checking cell_icons v0.1.0 (/Volumes/App/worktrees/ca75/Cell/icons)
+    Checking web-sys v0.3.105
+    Checking wasm-bindgen-futures v0.4.78
+    Checking chrono v0.4.45
+    Checking web-time v1.1.0
+    Checking getrandom v0.2.17
+    Checking cell_core v0.1.0 (/Volumes/App/worktrees/ca75/Cell/core)
+    Checking nanorand v0.7.0
+    Checking flume v0.11.1
+    Checking wgpu-types v30.0.1
+    Checking glow v0.17.0
+    Checking cell_storage v0.1.0 (/Volumes/App/worktrees/ca75/Cell/storage)
+    Checking console_log v1.1.0
+    Checking db v0.1.0 (/Volumes/App/worktrees/ca75/Cell/db)
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
+    Checking wgpu-naga-bridge v30.0.1
+    Checking input v0.1.0 (/Volumes/App/worktrees/ca75/Cell/input)
+    Checking wgpu-core-deps-wasm v30.0.1
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d_tools)
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_components)
+    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/ca75/Cell/eui_winit)
+    Checking raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
+    Finished `dev` profile [optimized] target(s) in 2m 03s

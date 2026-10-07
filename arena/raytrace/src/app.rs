@@ -1,4 +1,5 @@
 //! Native EUI experiment shell. All controls change temporary preview state.
+mod buffer_abi_controls;
 mod catalog_controls;
 mod catcher_controls;
 mod grounded_controls;
@@ -150,6 +151,10 @@ pub struct RaytraceApp {
     domain: Option<Arc<render::core::device_resources::DeviceResources>>,
     camera: TraceCamera,
     settings: TraceSettings,
+    // Last accepted GPU layout; candidate creation never overwrites rollback metadata.
+    applied_buffer_abi: render::pathtrace::TraceAbi,
+    buffer_abi_waiting_for_presentation: bool,
+    displayed_buffer_abi: Option<render::pathtrace::TraceAbi>,
     resolution: u32,
     texture_edge: u32,
     target_spp: u32,
@@ -333,6 +338,7 @@ impl RaytraceApp {
         );
     }
     fn sync_view_controls(&mut self) {
+        self.sync_buffer_abi_controls();
         self.select(
             "display-profile",
             Some(
@@ -899,13 +905,15 @@ impl RaytraceApp {
         }
         if self.job.is_none() && !self.fatal {
             if let (Some(prepared), Some(domain)) = (&self.prepared, &self.domain) {
-                match RenderJob::new(
+                match RenderJob::new_with_priority_and_abi(
                     domain.clone(),
                     prepared.clone(),
                     self.camera,
                     self.camera.output_extent(render_size).0,
                     self.camera.output_extent(render_size).1,
                     self.target_spp,
+                    render::core::gpu_work::GpuWorkPriority::Interactive,
+                    self.applied_buffer_abi,
                 ) {
                     Ok(mut j) => {
                         j.settings = settings;
@@ -922,6 +930,8 @@ impl RaytraceApp {
                             }
                         }
                         self.job = Some(j);
+                        self.buffer_abi_waiting_for_presentation = true;
+                        self.sync_buffer_abi_controls();
                     }
                     Err(e) => {
                         self.fatal = true;
@@ -1243,6 +1253,7 @@ impl RaytraceApp {
             "background",
             "samples",
             "sampling",
+            "buffer-abi",
             "normal-filter",
             "mask-filter",
             "display-profile",
@@ -1418,6 +1429,7 @@ impl RaytraceApp {
                     }
                     self.sync_sampling_clock(Instant::now());
                 }
+                Some("buffer-abi") => self.select_buffer_abi(&v),
                 Some("sampling") => {
                     if let Some(sampling) = cell_3d::render_recipe::RecipeSampling::from_key(&v) {
                         if sampling != self.settings.sampling {
@@ -1726,6 +1738,9 @@ impl RaytraceApp {
                 background_mode: 1,
                 ..Default::default()
             },
+            applied_buffer_abi: render::pathtrace::TraceAbi::Compact4,
+            buffer_abi_waiting_for_presentation: false,
+            displayed_buffer_abi: None,
             resolution: 768,
             texture_edge: 512,
             target_spp: if denoise_enabled { 16 } else { 64 },
@@ -1860,7 +1875,14 @@ impl EuiApplication for RaytraceApp {
             self.raster_back = None;
             self.trace_back = None;
         }
+        let device_changed = self
+            .domain
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, frame.context.device_resources()));
         self.domain = Some(frame.context.device_resources().clone());
+        if device_changed {
+            self.sync_buffer_abi_controls();
+        }
         if self
             .raster_host
             .as_ref()
@@ -1872,7 +1894,17 @@ impl EuiApplication for RaytraceApp {
         if self.fatal {
             return;
         }
+        // A tracer publication may still fail to reach the viewport (for
+        // example while Split is waiting for its raster candidate). Advance
+        // display identity only when the registered external image really changes.
+        let trace_image = self.trace_preview_image_id();
+        let before = trace_image.and_then(|image| frame.images.get(image).cloned());
         self.encode_previews(frame);
+        if let Some(after) = trace_image.and_then(|image| frame.images.get(image)) {
+            if before.as_ref().is_none_or(|old| !Arc::ptr_eq(old, after)) {
+                self.accept_buffer_abi_presentation();
+            }
+        }
     }
 }
 impl RaytraceApp {

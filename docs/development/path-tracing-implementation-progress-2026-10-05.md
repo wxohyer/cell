@@ -13,7 +13,7 @@
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
 | RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
-| RT4 性能 | M33有界性能报告、三场景33次Metal基线；当前仍中位数BVH2/Compact4 | SAH、布局、8槽、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
+| RT4 性能 | M36有界SAH／容量收尾、同kernel重复性能与实际Native；仍BVH2/Compact4 | 几何布局、8槽、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
 | RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
 
 ## RT0／RT1 已完成的实现
@@ -714,3 +714,16 @@ triangle ordinal；复用normal.w和既有meta[3]，288B／160B ABI与容量不�
 Arena108回归通过，Native bins及Core／Arena wasm通过。Cornell新严格回放与M33 PNG／4NPY
 逐字节一致，旧profile实际exit1无PNG。尚未新增Native视觉或Cell Web验收。
 按用户本轮指令，本段提交后停止；SAH草稿保留生成目录、未接线，RT3剩余／RT4及RT5–RT9未完成。
+
+## RT4d 第三十六段：有界SAH与同kernel性能
+
+开始基线`d37c991a`，已有清理合并到`064dc18b`期间shader变化，初轮对照已排除单项归因。
+重建同kernel/source median后30次交替对照：Rover采样／读回p50下降29.3%、run至PNG下降18.0%，
+加载／准备增加14.1%；小场景无可靠收益。SAH三轴16bins、leaf≤4／depth≤47、可取消heap median，
+checked2n-1预算与先compact nodes后packed的峰值证明保留原512／128MiB限额。
+
+[证据](evidence/pathtrace-rt4d-2026-10-07/README.md)：prepare24（23CPU＋1GPU）、遍历GPU3、
+Job17／preparation9／shader1、Arena109通过；Native、feature-off及wasm编译通过。Native Rover
+768²64SPP完成，图像与状态实际可见。四seed24次coverage／samples一致，Rover有限平均亮度差
+3.71e-7／SEM1.72e-7，不作无偏／一般bit等价声明。历史引用生命周期约束已登记，未实现ReSTIR；
+RT3剩余及RT4冷热／索引／8槽／refit、RT5–RT9继续。

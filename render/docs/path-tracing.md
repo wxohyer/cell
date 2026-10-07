@@ -38,6 +38,16 @@ closest／BLAS／shadow与同Prepared布局全primitive扫描；平局验证合�
 真实 GPU、GUI、浏览器、性能和场景接入分别验收。后续任务与所有权见
 [实施计划](../../docs/development/path-tracing-implementation-plan-2026-10-05.md)。
 
+## 几何准备与 BVH
+
+BLAS／TLAS使用同一有界16-bin object SAH，退化／不优cost回到可取消median；leaf≤4、depth≤47，
+生产64-entry stack保留。估算按checked 2n-1节点上界，512 MiB CPU／128 MiB binding不提高。
+未发布阶段先压缩typed nodes再分配packed records；实际容量、上界准入和短暂双typed复制均计账。
+`bvh_statistics()`只读报告全部forest的实际nodes／leaves／depth和fallback工作量，
+与只计已引用BLAS的`blas_count()`范围不同；不进入render digest。
+同kernel30次性能、四seed24次图像、实际Native与限制见
+[RT4d](../../docs/development/evidence/pathtrace-rt4d-2026-10-07/README.md)。
+
 ## BSDF、概率与能量
 
 [生产 BSDF](../src/pathtrace/shaders/bsdf.wgsl) 返回普通 `f` 和完整立体角混合 PDF；

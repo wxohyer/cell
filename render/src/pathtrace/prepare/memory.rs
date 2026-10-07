@@ -75,12 +75,14 @@ pub(super) fn reserved<T>(count: usize) -> TraceResult<Vec<T>> {
     Ok(result)
 }
 
-fn bvh_nodes(count: usize) -> usize {
-    if count <= 4 {
-        1
-    } else {
-        1 + bvh_nodes(count / 2) + bvh_nodes(count - count / 2)
-    }
+/// Any binary object split has at most n leaves and n-1 internal nodes.
+/// Reserve this checked upper bound for SAH, including spare typed capacity and
+/// the conservative packed-record forecast; the global limits do not increase.
+fn bvh_nodes(count: usize) -> TraceResult<usize> {
+    count
+        .checked_mul(2)
+        .and_then(|n| n.checked_sub(1))
+        .ok_or("BVH node count overflow or empty input".into())
 }
 
 pub fn estimate_preparation(scene: &TraceScene) -> TraceResult<PreparationEstimate> {
@@ -117,7 +119,7 @@ pub fn estimate_preparation_with_cancel(
     ])?;
     let mut counts = reserved(scene.meshes.len())?;
     let mut triangles = 0usize;
-    let mut nodes = bvh_nodes(instances);
+    let mut nodes = bvh_nodes(instances)?;
     let mut max_raw = 0usize;
     for mesh in &scene.meshes {
         check()?;
@@ -159,7 +161,7 @@ pub fn estimate_preparation_with_cancel(
         }
         counts.push(count);
         triangles = add(triangles, count)?;
-        nodes = add(nodes, bvh_nodes(count))?;
+        nodes = add(nodes, bvh_nodes(count)?)?;
         max_raw = max_raw.max(raw);
     }
     let mut lights = scene.lights.len();
@@ -296,6 +298,18 @@ pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bvh_capacity_bound_is_checked_and_independent_of_split_balance() {
+        assert!(bvh_nodes(0).is_err());
+        assert!(bvh_nodes(usize::MAX).is_err());
+        for count in 1..=9 {
+            assert_eq!(bvh_nodes(count).unwrap(), 2 * count - 1);
+        }
+        assert_eq!(bvh_nodes(MAX_TRIANGLES).unwrap(), 399_999);
+        assert_eq!(MAX_CPU_BYTES, 512 * 1024 * 1024);
+        assert_eq!(MAX_STORAGE_BYTES, 128 * 1024 * 1024);
+    }
 
     #[test]
     fn texture_cache_bound_includes_the_typed_certificate_without_changing_limits() {

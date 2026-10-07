@@ -1,0 +1,3415 @@
+{
+  "schema": "cell-rt4d-builder-comparison-analysis-v1",
+  "mode": "quality",
+  "plan_sha256": "083cde2b6d2c828a6a4ad99ab318bb109cfb5c190a563103a42fe2ab74c2335a",
+  "repo_at_analysis": {
+    "path": "/Volumes/App/worktrees/ca75/Cell",
+    "head": "3da49e6cff96b386d738f72a24be1e3eb047b2e8",
+    "status": " M arena/raytrace/src/bin/headless.rs\n M arena/raytrace/src/cpu_prepare.rs\n M arena/raytrace/src/snapshot.rs\n M render/src/pathtrace/prepare.rs\n M render/src/pathtrace/prepare/memory.rs\n M render/src/pathtrace/prepare/source_identity_tests.rs\n M render/tests/pathtrace_preparation.rs\n?? render/src/pathtrace/prepare/bvh.rs\n",
+    "tracked_diff_sha256": "de37000bd0eae71d01cda7e1ccf9906514426b3bd7d87d7331cab7c3842fdc68"
+  },
+  "binaries": {
+    "median": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4d/current/headless-median",
+      "sha256": "191e7a409cafcb4f7c16cd3fc5f14a14a9f1b90c6a43af445f4e9566c1769816",
+      "ready": true
+    },
+    "sah": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt4d/current/headless-sah",
+      "sha256": "15dc88f2a80930b02bf1d68167ac13b1f2e0e61f8bff5ab84b386db4c09ae735",
+      "ready": true
+    }
+  },
+  "numpy_version": "2.3.5",
+  "within_binary_stability": [
+    {
+      "scene": "cornell",
+      "variant": "median",
+      "seed": 82,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "c7c43bf84322ef041770cc4d3ac128306698fb753944ff7a6b36c432a45de85a",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "475b92b6d27ca2f37944599d61a6930e4937dfbf26896da130a674a34b75ed85",
+          "normal-rgb.npy": "e2819aa7ca3681479dfe2f223e647e0be6986257f15be02bca80576eac9e4071",
+          "render-job-snapshot.json": "0452f1936ef36046ab8fda9ac59e030b916c24f2c7ee6610f36a5b87232a7f7c"
+        },
+        "recipe_sha256": "0452f1936ef36046ab8fda9ac59e030b916c24f2c7ee6610f36a5b87232a7f7c",
+        "png_sha256": "ceeca18bf28af7b346280048d9359a80d613ef9fe57fe098727ccd0634b8603b",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "f5301ffcd751de2443e762e892b47865584d1028a6f16341c2b7854edd91bcee"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "sah",
+      "seed": 82,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "c7c43bf84322ef041770cc4d3ac128306698fb753944ff7a6b36c432a45de85a",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "475b92b6d27ca2f37944599d61a6930e4937dfbf26896da130a674a34b75ed85",
+          "normal-rgb.npy": "fc87207f331601b287631d0b84ef654097e4a03044de84de2646b0dab277d781",
+          "render-job-snapshot.json": "b2491c2cb789dd30b884016e5c7af3ffd99a93ed63729a457f01e6f381473ae7"
+        },
+        "recipe_sha256": "b2491c2cb789dd30b884016e5c7af3ffd99a93ed63729a457f01e6f381473ae7",
+        "png_sha256": "ceeca18bf28af7b346280048d9359a80d613ef9fe57fe098727ccd0634b8603b",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7,
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          }
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "median",
+      "seed": 83,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "96db7b5734422a378c88737d8131562b878f51df0bfff2433271061af67049c9",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "c0892e014296510c0567a74c34965bc939d0f8be49a031dc5b13b08e53f7baf3",
+          "normal-rgb.npy": "20eec724462c5fd88ba341d25a10004a5e659a8e422c1fe4433f60bd0730bd4c",
+          "render-job-snapshot.json": "eaa7777fc642fb115fc353599f9328dd85fd4a25cf07881ffb4ff12dbd3c22b0"
+        },
+        "recipe_sha256": "eaa7777fc642fb115fc353599f9328dd85fd4a25cf07881ffb4ff12dbd3c22b0",
+        "png_sha256": "12195480a8689a9ea247e76beb6ce3a618bad7ccaabac74715c043c16b6fe4b5",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "f5301ffcd751de2443e762e892b47865584d1028a6f16341c2b7854edd91bcee"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "sah",
+      "seed": 83,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "96db7b5734422a378c88737d8131562b878f51df0bfff2433271061af67049c9",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "c0892e014296510c0567a74c34965bc939d0f8be49a031dc5b13b08e53f7baf3",
+          "normal-rgb.npy": "20eec724462c5fd88ba341d25a10004a5e659a8e422c1fe4433f60bd0730bd4c",
+          "render-job-snapshot.json": "7f20daef52d5497f94fa1c9c219c90b9cf6d662d9220b09e677ba8b88537290d"
+        },
+        "recipe_sha256": "7f20daef52d5497f94fa1c9c219c90b9cf6d662d9220b09e677ba8b88537290d",
+        "png_sha256": "12195480a8689a9ea247e76beb6ce3a618bad7ccaabac74715c043c16b6fe4b5",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7,
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          }
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "median",
+      "seed": 84,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "ce9b271f472e402fedec11c9ca8515fa8d77f281218f097257bd54c5cb5a153f",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "9ccab9dd57ccef89491381822b138d2cf16735a2a6c84333b984613c40254a80",
+          "normal-rgb.npy": "33aa586c927802bfbdddd3e74a36f27d1961db5b9578b7d6023ecc99d8a33b35",
+          "render-job-snapshot.json": "782fb2d9642778ec07204759b690da02c6308672c56892bb045c734d2dcaa61b"
+        },
+        "recipe_sha256": "782fb2d9642778ec07204759b690da02c6308672c56892bb045c734d2dcaa61b",
+        "png_sha256": "d5bca050426d5dca4ba57861a7ee2a426f935f888ea9807b4b412ea06c3ab50c",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "f5301ffcd751de2443e762e892b47865584d1028a6f16341c2b7854edd91bcee"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "sah",
+      "seed": 84,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "ce9b271f472e402fedec11c9ca8515fa8d77f281218f097257bd54c5cb5a153f",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "9ccab9dd57ccef89491381822b138d2cf16735a2a6c84333b984613c40254a80",
+          "normal-rgb.npy": "33aa586c927802bfbdddd3e74a36f27d1961db5b9578b7d6023ecc99d8a33b35",
+          "render-job-snapshot.json": "2baa438f54efc59390a3ddf6e70072e13efbd4a0600d3ae8f20a9ecf462233c9"
+        },
+        "recipe_sha256": "2baa438f54efc59390a3ddf6e70072e13efbd4a0600d3ae8f20a9ecf462233c9",
+        "png_sha256": "d5bca050426d5dca4ba57861a7ee2a426f935f888ea9807b4b412ea06c3ab50c",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7,
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          }
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "median",
+      "seed": 85,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "aff14a27e4b93293058e0878f6fd587f3e477904c03f8624683594d0edba9c51",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "63568b148ec972dd88a7831193ce29d70842b5bfccd45b32f70865c7855fc1b2",
+          "normal-rgb.npy": "fad0fbab9778c68f4d29001064c1eecc969bd0292efcb73582e4546e3bef6204",
+          "render-job-snapshot.json": "b7fec48208bbf3603f6d7cfc5207f7a6ccd8f4eec013afabf7c0d3d000b38685"
+        },
+        "recipe_sha256": "b7fec48208bbf3603f6d7cfc5207f7a6ccd8f4eec013afabf7c0d3d000b38685",
+        "png_sha256": "f50e96aa4f26556c498dcf3ff9a1c377e089060e97c30b474b22dc88adfbebd5",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "f5301ffcd751de2443e762e892b47865584d1028a6f16341c2b7854edd91bcee"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7
+        }
+      }
+    },
+    {
+      "scene": "cornell",
+      "variant": "sah",
+      "seed": 85,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "aff14a27e4b93293058e0878f6fd587f3e477904c03f8624683594d0edba9c51",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "63568b148ec972dd88a7831193ce29d70842b5bfccd45b32f70865c7855fc1b2",
+          "normal-rgb.npy": "fad0fbab9778c68f4d29001064c1eecc969bd0292efcb73582e4546e3bef6204",
+          "render-job-snapshot.json": "1c0e4910a231f15a8d8163a02815ea118d9b9c2051b6ac41dda32a78a846eefb"
+        },
+        "recipe_sha256": "1c0e4910a231f15a8d8163a02815ea118d9b9c2051b6ac41dda32a78a846eefb",
+        "png_sha256": "f50e96aa4f26556c498dcf3ff9a1c377e089060e97c30b474b22dc88adfbebd5",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 2220,
+          "instances": 8,
+          "referenced_blas": 7,
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          }
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "median",
+      "seed": 82,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "37600ff6b85d47dda317db5427c893ea3353d6f2730a9a1733f933d40aa79924",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "8b3d825c31307e889904a2b38acaa7571284d1ccb3565c6273262d7d58e2351b",
+          "normal-rgb.npy": "5e9d124069a9293eb74d3cd5f6213ada9feb46898fe73bb41422cec968d2e68e",
+          "render-job-snapshot.json": "910b4683cd771c4f044278472c255bd1cc85a071688db0a3cd1f97291f7d4dfc"
+        },
+        "recipe_sha256": "910b4683cd771c4f044278472c255bd1cc85a071688db0a3cd1f97291f7d4dfc",
+        "png_sha256": "ea2e8fd51112501fc5b687ab8754d209aae579a658c7f35e56b346448249d9eb",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3b10c3e2e63abae5687dcb1fec152799c68eed306ea06c5b13f65c9042f85a98"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "sah",
+      "seed": 82,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "d309c16a322beee972581a0cf04c7fd6519be74f7b359e6936728f9ebcc44e40",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "8b3d825c31307e889904a2b38acaa7571284d1ccb3565c6273262d7d58e2351b",
+          "normal-rgb.npy": "52559caebe3c13fe150ea60a0c01318c26ddcf1dfac267f666212b295693c6a9",
+          "render-job-snapshot.json": "a1cff343c629e960b264e4e514d96100518b00d603a5de244c59973f178b07d3"
+        },
+        "recipe_sha256": "a1cff343c629e960b264e4e514d96100518b00d603a5de244c59973f178b07d3",
+        "png_sha256": "0854efbe9e8d1cfb8d956e1d519333208f599cf33d597b4dc82c4dea3e51084f",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249,
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          }
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "median",
+      "seed": 83,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "e2e2a0944a2d0fbb4e4aad4b3fb47036793d53b27d349cff8ac49e17b30eccb0",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "e02bed62dde39f5ea89e21ffd4a05a68133220c8b1a8f7d4858118ac4303e1c9",
+          "normal-rgb.npy": "19beb7a0d83655d232033d13b44cc1336f586cf93794f20524535884fe5570d5",
+          "render-job-snapshot.json": "fe324485354c92f0c853696e8d1932ab7d4509dbdb8267baea12aec9fc6261f8"
+        },
+        "recipe_sha256": "fe324485354c92f0c853696e8d1932ab7d4509dbdb8267baea12aec9fc6261f8",
+        "png_sha256": "46df07e6dad16249e9391e14c1d854f216ce4b03a43156d9b6e4124909951f68",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3b10c3e2e63abae5687dcb1fec152799c68eed306ea06c5b13f65c9042f85a98"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "sah",
+      "seed": 83,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "55d180282dde19aae00111d27d887434332cc98ecab4c7e1ff6ec0ff28e8b954",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "e02bed62dde39f5ea89e21ffd4a05a68133220c8b1a8f7d4858118ac4303e1c9",
+          "normal-rgb.npy": "19beb7a0d83655d232033d13b44cc1336f586cf93794f20524535884fe5570d5",
+          "render-job-snapshot.json": "c36bc8b366b4f19cc09eb8747ae022b72b33771af54b8298f9c7ff17b15dc429"
+        },
+        "recipe_sha256": "c36bc8b366b4f19cc09eb8747ae022b72b33771af54b8298f9c7ff17b15dc429",
+        "png_sha256": "e25a17f229e962a012f4ae3ce38ddb20d395cf6a1765b08f31b57f02c10aea92",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249,
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          }
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "median",
+      "seed": 84,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "cef1670e563d6e41f895d5ec26a551cb785d1622d0b3a5cc6fb6cfa9fd2b38d7",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "28b7176382eb90dbe5c2cbdcc6950f518a5c07e1bbf04b3334aa0809f2eb8298",
+          "normal-rgb.npy": "e2843d92d2f6ce4f80b4538c2d0fd06d8c7afa808fd36945371f05ea3a216d84",
+          "render-job-snapshot.json": "1dda31131d22e8d8088aaea07cfe439ecc993a76b821c558564b4e818c4f617b"
+        },
+        "recipe_sha256": "1dda31131d22e8d8088aaea07cfe439ecc993a76b821c558564b4e818c4f617b",
+        "png_sha256": "15f07df2ade619fcfaf895bf147f06ef727e78261652aac0b49f7a019e672606",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3b10c3e2e63abae5687dcb1fec152799c68eed306ea06c5b13f65c9042f85a98"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "sah",
+      "seed": 84,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "d5f434bd4a019f60dca2efc3b72ce2f73558270f80e7747b1558cc8cab178fd4",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "ab9a50a889abb0fb9b17954cf5a4d799fbd2482c23ed70fd776d4aa23e99b2f2",
+          "normal-rgb.npy": "722460b30488d6b4f2f870f0d607eeb99a59f174b291e5cd51290a3253c0aad6",
+          "render-job-snapshot.json": "d7da5000af4698a9bca8b996048c72363d057b5a616314e4bb857c573a3a3884"
+        },
+        "recipe_sha256": "d7da5000af4698a9bca8b996048c72363d057b5a616314e4bb857c573a3a3884",
+        "png_sha256": "c556717dc8a2262cf253fcc40ca018c0c08e9395770ebd35bc5b95c1289866f5",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249,
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          }
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "median",
+      "seed": 85,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "b727d2f999949e4b6a51957a92214aa89c89d1b7082fdd31243e96678d541573",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "9a7ab0026c763236e79778cda430def7c5a34891705fe9914d10c01d9a681759",
+          "normal-rgb.npy": "62dfa4b55ad3e5c12ade4496f9e98850f38c5a00dd621eeb4d43aa321f706141",
+          "render-job-snapshot.json": "4a9014a147b05b363ec9c01ace5c4daa3fd386da04d3aaaacec2e81af62ea755"
+        },
+        "recipe_sha256": "4a9014a147b05b363ec9c01ace5c4daa3fd386da04d3aaaacec2e81af62ea755",
+        "png_sha256": "d9f66f5c631aec47f4440ad2e8bc35d56cdee3f98ef099dd240f05ab0e3c5d00",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3b10c3e2e63abae5687dcb1fec152799c68eed306ea06c5b13f65c9042f85a98"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249
+        }
+      }
+    },
+    {
+      "scene": "rover",
+      "variant": "sah",
+      "seed": 85,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "636816edaab2e1c243059f46372c8bb7f80a96d7fa74018d5dd1b830e915a22a",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "9a7ab0026c763236e79778cda430def7c5a34891705fe9914d10c01d9a681759",
+          "normal-rgb.npy": "62dfa4b55ad3e5c12ade4496f9e98850f38c5a00dd621eeb4d43aa321f706141",
+          "render-job-snapshot.json": "6fba249a95fb15c015067b9cd49d20796b44d6c69b1e4002e9dce39e154fb225"
+        },
+        "recipe_sha256": "6fba249a95fb15c015067b9cd49d20796b44d6c69b1e4002e9dce39e154fb225",
+        "png_sha256": "2152291b5f135cd8a134ef8f8d5ff2b49c7c065a594322c36d3c70f4aeae3f8d",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 199245,
+          "instances": 249,
+          "referenced_blas": 249,
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          }
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "median",
+      "seed": 82,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "78d2f741f2da513e95d2655a075c45c1a18158c574019844996edc178abaed89",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "0c0559d8a9b91e714bae7362867da93735979579108c3523436fa1d68198750c",
+          "normal-rgb.npy": "a6f77606c746428e7d9cc2860591064187f9cbdbf0c908719ff5ec13f12d004b",
+          "render-job-snapshot.json": "a692d539a1c42229ff9339ae52e4285852910803b2f586a9e62bfc99a4f023ff"
+        },
+        "recipe_sha256": "a692d539a1c42229ff9339ae52e4285852910803b2f586a9e62bfc99a4f023ff",
+        "png_sha256": "ff315b5d1659cea2a9602956363952bc6933edc0ef220f9757af37074b9b0765",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "19d5b1fa873bd6db597d543b1050c3a2e5798bc302aa76f887b7b4f94202d9f3"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "sah",
+      "seed": 82,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "e412d0b3480bc4ce0997bcd951e6d381e8f43ecd89d17a44ccd001da583cd045",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "0c0559d8a9b91e714bae7362867da93735979579108c3523436fa1d68198750c",
+          "normal-rgb.npy": "8c4d3b0bd5634796ababe45d9be4cd8c5c8ec67517aa9dba6f89205c153ee379",
+          "render-job-snapshot.json": "5d83bd7938df873d01aaff26cb5922300e7949045449afbe6fb7913ad83d7af9"
+        },
+        "recipe_sha256": "5d83bd7938df873d01aaff26cb5922300e7949045449afbe6fb7913ad83d7af9",
+        "png_sha256": "ff315b5d1659cea2a9602956363952bc6933edc0ef220f9757af37074b9b0765",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1,
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          }
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "median",
+      "seed": 83,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "21b0b2e2fb509557fd11a85aca691d8b00174622fd776b0314e4c521cea11891",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "0e505981d41d58740601aee0a26399506c6dfb50409dcc50019fcf30b4cda41c",
+          "normal-rgb.npy": "7cb055ba4c632ee7943a55e174559d71d0bf3433943d4413932968c9627c8a78",
+          "render-job-snapshot.json": "e834d5b76b7f4d0d6813bdeadc78092798eb94b9665b8c46dcd0cffaaa6ad695"
+        },
+        "recipe_sha256": "e834d5b76b7f4d0d6813bdeadc78092798eb94b9665b8c46dcd0cffaaa6ad695",
+        "png_sha256": "f994ab09cee4c239b6ce0324b8dec8996f9f257839e6590c8ff0467061f5add6",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "19d5b1fa873bd6db597d543b1050c3a2e5798bc302aa76f887b7b4f94202d9f3"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "sah",
+      "seed": 83,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "44e94b1f0a7b7f18168451004f923ca7bbdf604543c73a839a288fa443c271f5",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "0e505981d41d58740601aee0a26399506c6dfb50409dcc50019fcf30b4cda41c",
+          "normal-rgb.npy": "c15568d47eaf071518add4ca967168776112a7995925226e75d4a5362847c829",
+          "render-job-snapshot.json": "9440c34d49b0cb6ddab3eceb16132fe6399025f970b8ba9d915a238e4e2fdae2"
+        },
+        "recipe_sha256": "9440c34d49b0cb6ddab3eceb16132fe6399025f970b8ba9d915a238e4e2fdae2",
+        "png_sha256": "f994ab09cee4c239b6ce0324b8dec8996f9f257839e6590c8ff0467061f5add6",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1,
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          }
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "median",
+      "seed": 84,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "0bc37d8602d75a36a4138cc11706c7e9a1ee8c1cb6843f82c9c4fb2d93e684d8",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "317e31cb275cb44960010cdbcf0e86054585586d4d1abff9cab0880452290453",
+          "normal-rgb.npy": "72891a2ebcb0f84b7e3f9e6d882cbef7d52f08ce748753c7a56f9110cbc346a5",
+          "render-job-snapshot.json": "ce1dc4e2c7b0d3b4487982d2c4c55fcf0bfbffeaad41227d7d076bf6bf60dbb3"
+        },
+        "recipe_sha256": "ce1dc4e2c7b0d3b4487982d2c4c55fcf0bfbffeaad41227d7d076bf6bf60dbb3",
+        "png_sha256": "83a493ef7f5d844c9c21d36e26f869ffd378b3c69005445cd056152f8692c0ad",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "19d5b1fa873bd6db597d543b1050c3a2e5798bc302aa76f887b7b4f94202d9f3"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "sah",
+      "seed": 84,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "0bc37d8602d75a36a4138cc11706c7e9a1ee8c1cb6843f82c9c4fb2d93e684d8",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "317e31cb275cb44960010cdbcf0e86054585586d4d1abff9cab0880452290453",
+          "normal-rgb.npy": "72891a2ebcb0f84b7e3f9e6d882cbef7d52f08ce748753c7a56f9110cbc346a5",
+          "render-job-snapshot.json": "fbcca1df3a27b20119690d7c86572c7a761ed0f9c4e1cb52b6b4f2ae01c7e3d1"
+        },
+        "recipe_sha256": "fbcca1df3a27b20119690d7c86572c7a761ed0f9c4e1cb52b6b4f2ae01c7e3d1",
+        "png_sha256": "83a493ef7f5d844c9c21d36e26f869ffd378b3c69005445cd056152f8692c0ad",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1,
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          }
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "median",
+      "seed": 85,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "b02691598a76d2c8ce5e1c7957ab476b5bca2ed64ab2c2c014e87537bf851457",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "465863ef40cb23b0f3a52034dc8caf68bacb51ba1a8636c9677fbbbca9ad5b61",
+          "normal-rgb.npy": "17c251dbca566641d2e17bbc7fc4648319153fcfc15e307462302217b5062be1",
+          "render-job-snapshot.json": "781cbd9c9accc2e1b3ef770194d730e104c040073a0b4271a44a7351d3d343d8"
+        },
+        "recipe_sha256": "781cbd9c9accc2e1b3ef770194d730e104c040073a0b4271a44a7351d3d343d8",
+        "png_sha256": "0f9a8668050ff4995b8e3c1e144dcd46ab6636e5f74c0baac88a72dc23b76081",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "19d5b1fa873bd6db597d543b1050c3a2e5798bc302aa76f887b7b4f94202d9f3"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1
+        }
+      }
+    },
+    {
+      "scene": "instances",
+      "variant": "sah",
+      "seed": 85,
+      "repetitions": 1,
+      "exact_repeat_verified": false,
+      "signature": {
+        "payload_sha256": {
+          "beauty-rgba.npy": "3d7df673003c48db5fd04dcd4063c479dd8203317f8a0264a502bfd44586351f",
+          "samples.npy": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+          "albedo-rgb.npy": "465863ef40cb23b0f3a52034dc8caf68bacb51ba1a8636c9677fbbbca9ad5b61",
+          "normal-rgb.npy": "3f4efc440e1623d0d18af17ed5dc24d9ebfa43c5a0aab7fbf29576f6d032d953",
+          "render-job-snapshot.json": "60a066bbac2b68cf0f3e48a190da11553d6e251a88d99082e754185c3e0b6dbd"
+        },
+        "recipe_sha256": "60a066bbac2b68cf0f3e48a190da11553d6e251a88d99082e754185c3e0b6dbd",
+        "png_sha256": "0f9a8668050ff4995b8e3c1e144dcd46ab6636e5f74c0baac88a72dc23b76081",
+        "identity": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483"
+        },
+        "adapter": {
+          "backend": "Metal",
+          "device": 0,
+          "device_type": "IntegratedGpu",
+          "driver": "",
+          "driver_info": "",
+          "name": "Apple M4",
+          "vendor": 0
+        },
+        "geometry_structure": {
+          "triangles": 1280,
+          "instances": 100,
+          "referenced_blas": 1,
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          }
+        }
+      }
+    }
+  ],
+  "scenes": {
+    "cornell": {
+      "timings": {
+        "median": {
+          "adapter_device_setup": {
+            "n": 4,
+            "values": [
+              0.014764625,
+              0.009153042,
+              0.009293292,
+              0.009361167
+            ],
+            "min": 0.009153042,
+            "median": 0.009327229499999999,
+            "max": 0.014764625,
+            "mean": 0.0106430315,
+            "stdev": 0.0027490953059490317
+          },
+          "completion_validation_wait": {
+            "n": 4,
+            "values": [
+              4.417e-06,
+              4.125e-06,
+              3.542e-06,
+              4.959e-06
+            ],
+            "min": 3.542e-06,
+            "median": 4.271e-06,
+            "max": 4.959e-06,
+            "mean": 4.26075e-06,
+            "stdev": 5.907613026144034e-07
+          },
+          "display_transform_and_rgba8": {
+            "n": 4,
+            "values": [
+              0.004554625,
+              0.00540625,
+              0.004785041,
+              0.005605333
+            ],
+            "min": 0.004554625,
+            "median": 0.0050956455,
+            "max": 0.005605333,
+            "mean": 0.00508781225,
+            "stdev": 0.0004983938873002455
+          },
+          "other_setup_and_bookkeeping": {
+            "n": 4,
+            "values": [
+              0.0005559179999998776,
+              0.00033799900000008876,
+              0.0003242490000001652,
+              0.00034016700000005784
+            ],
+            "min": 0.0003242490000001652,
+            "median": 0.0003390830000000733,
+            "max": 0.0005559179999998776,
+            "mean": 0.00038958325000004734,
+            "stdev": 0.00011111362636609548
+          },
+          "pipeline_validation_wait": {
+            "n": 4,
+            "values": [
+              7.08e-07,
+              7.92e-07,
+              6.25e-07,
+              7.08e-07
+            ],
+            "min": 6.25e-07,
+            "median": 7.08e-07,
+            "max": 7.92e-07,
+            "mean": 7.082500000000001e-07,
+            "stdev": 6.817807565486134e-08
+          },
+          "png_encode_and_publish": {
+            "n": 4,
+            "values": [
+              0.011821417,
+              0.011889709,
+              0.013527875,
+              0.013005958
+            ],
+            "min": 0.011821417,
+            "median": 0.0124478335,
+            "max": 0.013527875,
+            "mean": 0.01256123975,
+            "stdev": 0.0008427038384546789
+          },
+          "raw_npy_capture": {
+            "n": 4,
+            "values": [
+              0.051188958,
+              0.054296125,
+              0.052442709,
+              0.051292041
+            ],
+            "min": 0.051188958,
+            "median": 0.05186737499999999,
+            "max": 0.054296125,
+            "mean": 0.05230495825,
+            "stdev": 0.0014439734772239597
+          },
+          "render_job_new_host_call": {
+            "n": 4,
+            "values": [
+              0.008242583,
+              0.005831541,
+              0.005932541,
+              0.005744458
+            ],
+            "min": 0.005744458,
+            "median": 0.005882041,
+            "max": 0.008242583,
+            "mean": 0.00643778075,
+            "stdev": 0.0012056535484586423
+          },
+          "run_entry_to_png_publication": {
+            "n": 4,
+            "values": [
+              3.493898125,
+              3.45064525,
+              3.487431833,
+              3.582100375
+            ],
+            "min": 3.45064525,
+            "median": 3.490664979,
+            "max": 3.582100375,
+            "mean": 3.50351889575,
+            "stdev": 0.05574353210242174
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 4,
+            "values": [
+              3.378638708,
+              3.341194958,
+              3.377422042,
+              3.473590042
+            ],
+            "min": 3.341194958,
+            "median": 3.378030375,
+            "max": 3.473590042,
+            "mean": 3.3927114375,
+            "stdev": 0.05664834112392273
+          },
+          "snapshot_freeze_and_optional_recipe_write": {
+            "n": 4,
+            "values": [
+              0.0084635,
+              0.007786292,
+              0.008884958,
+              0.008236292
+            ],
+            "min": 0.007786292,
+            "median": 0.008349895999999999,
+            "max": 0.008884958,
+            "mean": 0.008342760500000001,
+            "stdev": 0.0004580934725762855
+          },
+          "source_load_and_prepare": {
+            "n": 4,
+            "values": [
+              0.015662666,
+              0.014744417,
+              0.014814959,
+              0.01491925
+            ],
+            "min": 0.014744417,
+            "median": 0.0148671045,
+            "max": 0.015662666,
+            "mean": 0.015035323,
+            "stdev": 0.0004243500026746783
+          },
+          "process_wall_seconds": {
+            "n": 4,
+            "values": [
+              3.5732822090003538,
+              3.5075915409997833,
+              3.550084791999325,
+              3.6336029579997557
+            ],
+            "min": 3.5075915409997833,
+            "median": 3.5616835004998393,
+            "max": 3.6336029579997557,
+            "mean": 3.5661403749998044,
+            "stdev": 0.052560928474054566
+          }
+        },
+        "sah": {
+          "adapter_device_setup": {
+            "n": 4,
+            "values": [
+              0.010636167,
+              0.009655208,
+              0.009997917,
+              0.009626833
+            ],
+            "min": 0.009626833,
+            "median": 0.0098265625,
+            "max": 0.010636167,
+            "mean": 0.00997903125,
+            "stdev": 0.00046942843615924764
+          },
+          "completion_validation_wait": {
+            "n": 4,
+            "values": [
+              5.375e-06,
+              4.667e-06,
+              3.042e-06,
+              3.583e-06
+            ],
+            "min": 3.042e-06,
+            "median": 4.125e-06,
+            "max": 5.375e-06,
+            "mean": 4.16675e-06,
+            "stdev": 1.0513395819936902e-06
+          },
+          "display_transform_and_rgba8": {
+            "n": 4,
+            "values": [
+              0.005253,
+              0.005598167,
+              0.004548709,
+              0.003903041
+            ],
+            "min": 0.003903041,
+            "median": 0.004900854499999999,
+            "max": 0.005598167,
+            "mean": 0.00482572925,
+            "stdev": 0.0007543903050430306
+          },
+          "other_setup_and_bookkeeping": {
+            "n": 4,
+            "values": [
+              0.0004615829999998766,
+              0.00036470899999985207,
+              0.00029291500000017123,
+              0.00026191800000008314
+            ],
+            "min": 0.00026191800000008314,
+            "median": 0.00032881200000001165,
+            "max": 0.0004615829999998766,
+            "mean": 0.00034528124999999577,
+            "stdev": 8.868519251202303e-05
+          },
+          "pipeline_validation_wait": {
+            "n": 4,
+            "values": [
+              8.34e-07,
+              9.58e-07,
+              7.92e-07,
+              9.58e-07
+            ],
+            "min": 7.92e-07,
+            "median": 8.96e-07,
+            "max": 9.58e-07,
+            "mean": 8.855e-07,
+            "stdev": 8.545369116271884e-08
+          },
+          "png_encode_and_publish": {
+            "n": 4,
+            "values": [
+              0.01212075,
+              0.012753666,
+              0.012120041,
+              0.012733334
+            ],
+            "min": 0.012120041,
+            "median": 0.012427042,
+            "max": 0.012753666,
+            "mean": 0.01243194775,
+            "stdev": 0.0003598454132785128
+          },
+          "raw_npy_capture": {
+            "n": 4,
+            "values": [
+              0.053521916,
+              0.058122625,
+              0.051712792,
+              0.051681542
+            ],
+            "min": 0.051681542,
+            "median": 0.052617354000000005,
+            "max": 0.058122625,
+            "mean": 0.05375971875,
+            "stdev": 0.003033162750787959
+          },
+          "render_job_new_host_call": {
+            "n": 4,
+            "values": [
+              0.006147542,
+              0.005847583,
+              0.0058545,
+              0.005971333
+            ],
+            "min": 0.005847583,
+            "median": 0.0059129165000000004,
+            "max": 0.006147542,
+            "mean": 0.0059552395,
+            "stdev": 0.0001402112942443176
+          },
+          "run_entry_to_png_publication": {
+            "n": 4,
+            "values": [
+              3.5060824999999998,
+              3.466277542,
+              3.602919584,
+              3.5110989999999997
+            ],
+            "min": 3.466277542,
+            "median": 3.5085907499999998,
+            "max": 3.602919584,
+            "mean": 3.5215946564999996,
+            "stdev": 0.057805745948918914
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 4,
+            "values": [
+              3.393785667,
+              3.350387084,
+              3.495155042,
+              3.403424625
+            ],
+            "min": 3.350387084,
+            "median": 3.398605146,
+            "max": 3.495155042,
+            "mean": 3.4106881045,
+            "stdev": 0.06085317612050243
+          },
+          "snapshot_freeze_and_optional_recipe_write": {
+            "n": 4,
+            "values": [
+              0.0079895,
+              0.00814975,
+              0.007788417,
+              0.007958
+            ],
+            "min": 0.007788417,
+            "median": 0.00797375,
+            "max": 0.00814975,
+            "mean": 0.00797141675,
+            "stdev": 0.00014809756881501056
+          },
+          "source_load_and_prepare": {
+            "n": 4,
+            "values": [
+              0.016160166,
+              0.015393125,
+              0.015445417,
+              0.015533833
+            ],
+            "min": 0.015393125,
+            "median": 0.015489625,
+            "max": 0.016160166,
+            "mean": 0.01563313525,
+            "stdev": 0.0003561204898105649
+          },
+          "process_wall_seconds": {
+            "n": 4,
+            "values": [
+              3.5788003330007996,
+              3.5429682089998096,
+              3.6454427500002566,
+              3.5570543329995417
+            ],
+            "min": 3.5429682089998096,
+            "median": 3.5679273330001706,
+            "max": 3.6454427500002566,
+            "mean": 3.581066406250102,
+            "stdev": 0.04537804541890914
+          }
+        }
+      },
+      "median_over_sah_median_wall_ratio": {
+        "adapter_device_setup": 0.949185384003816,
+        "completion_validation_wait": 1.0353939393939393,
+        "display_transform_and_rgba8": 1.039746334032157,
+        "other_setup_and_bookkeeping": 1.0312366945247171,
+        "pipeline_validation_wait": 0.7901785714285715,
+        "png_encode_and_publish": 1.0016730851959783,
+        "raw_npy_capture": 0.9857465466621523,
+        "render_job_new_host_call": 0.9947782959559804,
+        "run_entry_to_png_publication": 0.9948908914497937,
+        "sampling_to_target_and_final_readback": 0.9939461131505036,
+        "snapshot_freeze_and_optional_recipe_write": 1.0471730365261012,
+        "source_load_and_prepare": 0.9598104860511472,
+        "process_wall_seconds": 0.9982500113041594
+      },
+      "paired_numeric": [
+        {
+          "seed": 82,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "c7c43bf84322ef041770cc4d3ac128306698fb753944ff7a6b36c432a45de85a",
+              "sah_sha256": "c7c43bf84322ef041770cc4d3ac128306698fb753944ff7a6b36c432a45de85a",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "475b92b6d27ca2f37944599d61a6930e4937dfbf26896da130a674a34b75ed85",
+              "sah_sha256": "475b92b6d27ca2f37944599d61a6930e4937dfbf26896da130a674a34b75ed85",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "e2819aa7ca3681479dfe2f223e647e0be6986257f15be02bca80576eac9e4071",
+              "sah_sha256": "fc87207f331601b287631d0b84ef654097e4a03044de84de2646b0dab277d781",
+              "byte_equal": false,
+              "mse": 2.8234431575143343e-22,
+              "mae": 3.789561257387201e-14,
+              "max_abs": 7.450580596923828e-09,
+              "changed_values": 1,
+              "mean_signed_channels": [
+                -1.1368683772161603e-13,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 0.0,
+            "rgb_rmse": 0.0,
+            "mean_rgb_median": [
+              0.6200370669568676,
+              0.4856068625915678,
+              0.34950332853186544
+            ],
+            "mean_rgb_sah": [
+              0.6200370669568676,
+              0.4856068625915678,
+              0.34950332853186544
+            ],
+            "mean_luminance_median": 0.50436004888052,
+            "mean_luminance_sah": 0.50436004888052,
+            "mean_luminance_sah_minus_median": 0.0,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 1.0,
+            "mean_coverage_sah": 1.0
+          }
+        },
+        {
+          "seed": 83,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "96db7b5734422a378c88737d8131562b878f51df0bfff2433271061af67049c9",
+              "sah_sha256": "96db7b5734422a378c88737d8131562b878f51df0bfff2433271061af67049c9",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "c0892e014296510c0567a74c34965bc939d0f8be49a031dc5b13b08e53f7baf3",
+              "sah_sha256": "c0892e014296510c0567a74c34965bc939d0f8be49a031dc5b13b08e53f7baf3",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "20eec724462c5fd88ba341d25a10004a5e659a8e422c1fe4433f60bd0730bd4c",
+              "sah_sha256": "20eec724462c5fd88ba341d25a10004a5e659a8e422c1fe4433f60bd0730bd4c",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 0.0,
+            "rgb_rmse": 0.0,
+            "mean_rgb_median": [
+              0.6192083734857032,
+              0.4853084951863973,
+              0.3493986775953509
+            ],
+            "mean_rgb_sah": [
+              0.6192083734857032,
+              0.4853084951863973,
+              0.3493986775953509
+            ],
+            "mean_luminance_median": 0.5039629204827561,
+            "mean_luminance_sah": 0.5039629204827561,
+            "mean_luminance_sah_minus_median": 0.0,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 1.0,
+            "mean_coverage_sah": 1.0
+          }
+        },
+        {
+          "seed": 84,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "ce9b271f472e402fedec11c9ca8515fa8d77f281218f097257bd54c5cb5a153f",
+              "sah_sha256": "ce9b271f472e402fedec11c9ca8515fa8d77f281218f097257bd54c5cb5a153f",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "9ccab9dd57ccef89491381822b138d2cf16735a2a6c84333b984613c40254a80",
+              "sah_sha256": "9ccab9dd57ccef89491381822b138d2cf16735a2a6c84333b984613c40254a80",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "33aa586c927802bfbdddd3e74a36f27d1961db5b9578b7d6023ecc99d8a33b35",
+              "sah_sha256": "33aa586c927802bfbdddd3e74a36f27d1961db5b9578b7d6023ecc99d8a33b35",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 0.0,
+            "rgb_rmse": 0.0,
+            "mean_rgb_median": [
+              0.619319433038824,
+              0.4854281948580496,
+              0.3494534314266815
+            ],
+            "mean_rgb_sah": [
+              0.619319433038824,
+              0.4854281948580496,
+              0.3494534314266815
+            ],
+            "mean_luminance_median": 0.5040760941755374,
+            "mean_luminance_sah": 0.5040760941755374,
+            "mean_luminance_sah_minus_median": 0.0,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 1.0,
+            "mean_coverage_sah": 1.0
+          }
+        },
+        {
+          "seed": 85,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "aff14a27e4b93293058e0878f6fd587f3e477904c03f8624683594d0edba9c51",
+              "sah_sha256": "aff14a27e4b93293058e0878f6fd587f3e477904c03f8624683594d0edba9c51",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "63568b148ec972dd88a7831193ce29d70842b5bfccd45b32f70865c7855fc1b2",
+              "sah_sha256": "63568b148ec972dd88a7831193ce29d70842b5bfccd45b32f70865c7855fc1b2",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "fad0fbab9778c68f4d29001064c1eecc969bd0292efcb73582e4546e3bef6204",
+              "sah_sha256": "fad0fbab9778c68f4d29001064c1eecc969bd0292efcb73582e4546e3bef6204",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 0.0,
+            "rgb_rmse": 0.0,
+            "mean_rgb_median": [
+              0.619362627033773,
+              0.48548105590555607,
+              0.34945379948235633
+            ],
+            "mean_rgb_sah": [
+              0.619362627033773,
+              0.48548105590555607,
+              0.34945379948235633
+            ],
+            "mean_luminance_median": 0.50412311001366,
+            "mean_luminance_sah": 0.50412311001366,
+            "mean_luminance_sah_minus_median": 0.0,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 1.0,
+            "mean_coverage_sah": 1.0
+          }
+        }
+      ],
+      "paired_luminance_delta_mean": 0.0,
+      "paired_luminance_delta_seed_sem": 0.0,
+      "geometry_by_variant": {
+        "median": {
+          "instances": 8,
+          "referenced_blas": 7,
+          "retained_cpu_layout_bytes": 1043090,
+          "triangles": 2220
+        },
+        "sah": {
+          "bvh": {
+            "leaves": 697,
+            "maximum_depth": 11,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 1386,
+            "sah_splits": 689
+          },
+          "instances": 8,
+          "referenced_blas": 7,
+          "retained_cpu_layout_bytes": 1046410,
+          "triangles": 2220
+        }
+      },
+      "identity_by_variant": {
+        "median": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "f5301ffcd751de2443e762e892b47865584d1028a6f16341c2b7854edd91bcee"
+        },
+        "sah": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "536c03b843f2e586215c2bd85c11497dd2537a6d584baa16316618d01b6eb8b8"
+        }
+      }
+    },
+    "rover": {
+      "timings": {
+        "median": {
+          "adapter_device_setup": {
+            "n": 4,
+            "values": [
+              0.009568459,
+              0.010154333,
+              0.009435667,
+              0.009514833
+            ],
+            "min": 0.009435667,
+            "median": 0.009541646,
+            "max": 0.010154333,
+            "mean": 0.009668323,
+            "stdev": 0.0003285658396891962
+          },
+          "completion_validation_wait": {
+            "n": 4,
+            "values": [
+              3.375e-06,
+              2.333e-06,
+              3.917e-06,
+              5.292e-06
+            ],
+            "min": 2.333e-06,
+            "median": 3.646e-06,
+            "max": 5.292e-06,
+            "mean": 3.72925e-06,
+            "stdev": 1.231861024358403e-06
+          },
+          "display_transform_and_rgba8": {
+            "n": 4,
+            "values": [
+              0.001867041,
+              0.001943709,
+              0.001763584,
+              0.001848375
+            ],
+            "min": 0.001763584,
+            "median": 0.001857708,
+            "max": 0.001943709,
+            "mean": 0.0018556772499999999,
+            "stdev": 7.396668928815194e-05
+          },
+          "other_setup_and_bookkeeping": {
+            "n": 4,
+            "values": [
+              0.0007024569999996011,
+              0.0005377500000003366,
+              0.0005747089999998956,
+              0.0005370410000002934
+            ],
+            "min": 0.0005370410000002934,
+            "median": 0.0005562295000001161,
+            "max": 0.0007024569999996011,
+            "mean": 0.0005879892500000317,
+            "stdev": 7.831333911196681e-05
+          },
+          "pipeline_validation_wait": {
+            "n": 4,
+            "values": [
+              6.67e-07,
+              9.17e-07,
+              7.92e-07,
+              8.34e-07
+            ],
+            "min": 6.67e-07,
+            "median": 8.13e-07,
+            "max": 9.17e-07,
+            "mean": 8.024999999999999e-07,
+            "stdev": 1.0420012795897451e-07
+          },
+          "png_encode_and_publish": {
+            "n": 4,
+            "values": [
+              0.010513125,
+              0.009450125,
+              0.009668041,
+              0.009774875
+            ],
+            "min": 0.009450125,
+            "median": 0.009721458,
+            "max": 0.010513125,
+            "mean": 0.0098515415,
+            "stdev": 0.00046129459844622775
+          },
+          "raw_npy_capture": {
+            "n": 4,
+            "values": [
+              0.052682083,
+              0.050959292,
+              0.052393792,
+              0.054750792
+            ],
+            "min": 0.050959292,
+            "median": 0.0525379375,
+            "max": 0.054750792,
+            "mean": 0.05269648975,
+            "stdev": 0.0015631002568891454
+          },
+          "render_job_new_host_call": {
+            "n": 4,
+            "values": [
+              0.005697917,
+              0.005789167,
+              0.005719291,
+              0.005768208
+            ],
+            "min": 0.005697917,
+            "median": 0.0057437495,
+            "max": 0.005789167,
+            "mean": 0.00574364575,
+            "stdev": 4.226803658696082e-05
+          },
+          "run_entry_to_png_publication": {
+            "n": 4,
+            "values": [
+              2.365267875,
+              2.400885667,
+              2.317636458,
+              2.31587025
+            ],
+            "min": 2.31587025,
+            "median": 2.3414521665,
+            "max": 2.400885667,
+            "mean": 2.3499150625,
+            "stdev": 0.040966119909762524
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 4,
+            "values": [
+              1.65608125,
+              1.6760009999999999,
+              1.649369708,
+              1.647772958
+            ],
+            "min": 1.647772958,
+            "median": 1.6527254789999999,
+            "max": 1.6760009999999999,
+            "mean": 1.657306229,
+            "stdev": 0.012972620627508251
+          },
+          "snapshot_freeze_and_optional_recipe_write": {
+            "n": 4,
+            "values": [
+              0.069299167,
+              0.071025708,
+              0.064523916,
+              0.064573084
+            ],
+            "min": 0.064523916,
+            "median": 0.0669361255,
+            "max": 0.071025708,
+            "mean": 0.06735546875000001,
+            "stdev": 0.003317025520571041
+          },
+          "source_load_and_prepare": {
+            "n": 4,
+            "values": [
+              0.558852334,
+              0.575021333,
+              0.524183041,
+              0.521323958
+            ],
+            "min": 0.521323958,
+            "median": 0.5415176875000001,
+            "max": 0.575021333,
+            "mean": 0.5448451665,
+            "stdev": 0.026375319558803473
+          },
+          "process_wall_seconds": {
+            "n": 4,
+            "values": [
+              2.4223382919999494,
+              2.4717188750000787,
+              2.4168055000000095,
+              2.3740837499999543
+            ],
+            "min": 2.3740837499999543,
+            "median": 2.4195718959999795,
+            "max": 2.4717188750000787,
+            "mean": 2.421236604249998,
+            "stdev": 0.039969570612250246
+          }
+        },
+        "sah": {
+          "adapter_device_setup": {
+            "n": 4,
+            "values": [
+              0.009192959,
+              0.0101815,
+              0.009324375,
+              0.009367667
+            ],
+            "min": 0.009192959,
+            "median": 0.009346021,
+            "max": 0.0101815,
+            "mean": 0.00951662525,
+            "stdev": 0.00044943186114795695
+          },
+          "completion_validation_wait": {
+            "n": 4,
+            "values": [
+              2.125e-06,
+              1.125e-06,
+              2.541e-06,
+              3.542e-06
+            ],
+            "min": 1.125e-06,
+            "median": 2.333e-06,
+            "max": 3.542e-06,
+            "mean": 2.33325e-06,
+            "stdev": 1.0012446837145587e-06
+          },
+          "display_transform_and_rgba8": {
+            "n": 4,
+            "values": [
+              0.00211875,
+              0.000842666,
+              0.001816666,
+              0.001865541
+            ],
+            "min": 0.000842666,
+            "median": 0.0018411035,
+            "max": 0.00211875,
+            "mean": 0.00166090575,
+            "stdev": 0.0005613301128452995
+          },
+          "other_setup_and_bookkeeping": {
+            "n": 4,
+            "values": [
+              0.0005655820000001199,
+              0.0006793759999996762,
+              0.0005791269999999571,
+              0.0005272090000001395
+            ],
+            "min": 0.0005272090000001395,
+            "median": 0.0005723545000000385,
+            "max": 0.0006793759999996762,
+            "mean": 0.0005878234999999732,
+            "stdev": 6.487498567994503e-05
+          },
+          "pipeline_validation_wait": {
+            "n": 4,
+            "values": [
+              6.67e-07,
+              1.125e-06,
+              1.125e-06,
+              7.08e-07
+            ],
+            "min": 6.67e-07,
+            "median": 9.165e-07,
+            "max": 1.125e-06,
+            "mean": 9.0625e-07,
+            "stdev": 2.531447214539541e-07
+          },
+          "png_encode_and_publish": {
+            "n": 4,
+            "values": [
+              0.009420583,
+              0.009064125,
+              0.009578917,
+              0.009698
+            ],
+            "min": 0.009064125,
+            "median": 0.00949975,
+            "max": 0.009698,
+            "mean": 0.00944040625,
+            "stdev": 0.0002753908182000932
+          },
+          "raw_npy_capture": {
+            "n": 4,
+            "values": [
+              0.049768333,
+              0.046070291,
+              0.0496865,
+              0.05984875
+            ],
+            "min": 0.046070291,
+            "median": 0.049727416499999996,
+            "max": 0.05984875,
+            "mean": 0.0513434685,
+            "stdev": 0.005926573231193582
+          },
+          "render_job_new_host_call": {
+            "n": 4,
+            "values": [
+              0.005657833,
+              0.006847792,
+              0.005761625,
+              0.005645584
+            ],
+            "min": 0.005645584,
+            "median": 0.005709729,
+            "max": 0.006847792,
+            "mean": 0.0059782085,
+            "stdev": 0.0005820548069683816
+          },
+          "run_entry_to_png_publication": {
+            "n": 4,
+            "values": [
+              1.8704972500000001,
+              1.9587272919999998,
+              1.964069917,
+              1.9206555
+            ],
+            "min": 1.8704972500000001,
+            "median": 1.939691396,
+            "max": 1.964069917,
+            "mean": 1.92848748975,
+            "stdev": 0.043223306748509376
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 4,
+            "values": [
+              1.140188625,
+              1.200674209,
+              1.221160083,
+              1.184122375
+            ],
+            "min": 1.140188625,
+            "median": 1.192398292,
+            "max": 1.221160083,
+            "mean": 1.186536323,
+            "stdev": 0.03441230803037632
+          },
+          "snapshot_freeze_and_optional_recipe_write": {
+            "n": 4,
+            "values": [
+              0.064995084,
+              0.075522292,
+              0.063419791,
+              0.066368166
+            ],
+            "min": 0.063419791,
+            "median": 0.065681625,
+            "max": 0.075522292,
+            "mean": 0.06757633325000001,
+            "stdev": 0.0054325445151523245
+          },
+          "source_load_and_prepare": {
+            "n": 4,
+            "values": [
+              0.588586709,
+              0.608842791,
+              0.602739167,
+              0.583207958
+            ],
+            "min": 0.583207958,
+            "median": 0.595662938,
+            "max": 0.608842791,
+            "mean": 0.59584415625,
+            "stdev": 0.011956166127517064
+          },
+          "process_wall_seconds": {
+            "n": 4,
+            "values": [
+              1.9539365410000755,
+              1.9955842910003412,
+              2.037176249999902,
+              2.005105917000037
+            ],
+            "min": 1.9539365410000755,
+            "median": 2.000345104000189,
+            "max": 2.037176249999902,
+            "mean": 1.997950749750089,
+            "stdev": 0.03431562805839757
+          }
+        }
+      },
+      "median_over_sah_median_wall_ratio": {
+        "adapter_device_setup": 1.020931367477133,
+        "completion_validation_wait": 1.5627946849549936,
+        "display_transform_and_rgba8": 1.0090187759677824,
+        "other_setup_and_bookkeeping": 0.9718269009854533,
+        "pipeline_validation_wait": 0.8870703764320785,
+        "png_encode_and_publish": 1.023338298376273,
+        "raw_npy_capture": 1.0565185404313133,
+        "render_job_new_host_call": 1.0059583388283402,
+        "run_entry_to_png_publication": 1.2071261290989403,
+        "sampling_to_target_and_final_readback": 1.3860515316806574,
+        "snapshot_freeze_and_optional_recipe_write": 1.019099717767336,
+        "source_load_and_prepare": 0.9091008571360873,
+        "process_wall_seconds": 1.2095772330291616
+      },
+      "paired_numeric": [
+        {
+          "seed": 82,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "37600ff6b85d47dda317db5427c893ea3353d6f2730a9a1733f933d40aa79924",
+              "sah_sha256": "d309c16a322beee972581a0cf04c7fd6519be74f7b359e6936728f9ebcc44e40",
+              "byte_equal": false,
+              "mse": 7.993010864214608e-10,
+              "mae": 1.311924506808282e-07,
+              "max_abs": 0.008066177368164062,
+              "changed_values": 12,
+              "mean_signed_channels": [
+                1.0327039490221068e-07,
+                1.0757628388091689e-07,
+                1.2121120107622119e-07,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "8b3d825c31307e889904a2b38acaa7571284d1ccb3565c6273262d7d58e2351b",
+              "sah_sha256": "8b3d825c31307e889904a2b38acaa7571284d1ccb3565c6273262d7d58e2351b",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "5e9d124069a9293eb74d3cd5f6213ada9feb46898fe73bb41422cec968d2e68e",
+              "sah_sha256": "52559caebe3c13fe150ea60a0c01318c26ddcf1dfac267f666212b295693c6a9",
+              "byte_equal": false,
+              "mse": 3.1052245896177124e-09,
+              "mae": 2.275716042277054e-07,
+              "max_abs": 0.01621556282043457,
+              "changed_values": 6,
+              "mean_signed_channels": [
+                6.823142939538229e-09,
+                5.912397682550363e-08,
+                -2.689539542188868e-07
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 1.065734781895281e-09,
+            "rgb_rmse": 3.264559360610986e-05,
+            "mean_rgb_median": [
+              0.05778660948542416,
+              0.05664455924674905,
+              0.05718762254919113
+            ],
+            "mean_rgb_sah": [
+              0.057786712755819064,
+              0.05664466682303293,
+              0.05718774376039221
+            ],
+            "mean_luminance_median": 0.05692656829792769,
+            "mean_luminance_sah": 0.056926675943220595,
+            "mean_luminance_sah_minus_median": 1.0764529290163694e-07,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.12032198905944824,
+            "mean_coverage_sah": 0.12032198905944824
+          }
+        },
+        {
+          "seed": 83,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "e2e2a0944a2d0fbb4e4aad4b3fb47036793d53b27d349cff8ac49e17b30eccb0",
+              "sah_sha256": "55d180282dde19aae00111d27d887434332cc98ecab4c7e1ff6ec0ff28e8b954",
+              "byte_equal": false,
+              "mse": 4.2596809472898484e-11,
+              "mae": 2.937798626589938e-08,
+              "max_abs": 0.0017457306385040283,
+              "changed_values": 6,
+              "mean_signed_channels": [
+                3.917057256330736e-08,
+                3.9171027310658246e-08,
+                3.9170345189631917e-08,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "e02bed62dde39f5ea89e21ffd4a05a68133220c8b1a8f7d4858118ac4303e1c9",
+              "sah_sha256": "e02bed62dde39f5ea89e21ffd4a05a68133220c8b1a8f7d4858118ac4303e1c9",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "19beb7a0d83655d232033d13b44cc1336f586cf93794f20524535884fe5570d5",
+              "sah_sha256": "19beb7a0d83655d232033d13b44cc1336f586cf93794f20524535884fe5570d5",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 5.679574596386465e-11,
+            "rgb_rmse": 7.536295241288298e-06,
+            "mean_rgb_median": [
+              0.05770896104363116,
+              0.05655928035203539,
+              0.05709881801968364
+            ],
+            "mean_rgb_sah": [
+              0.05770900021420372,
+              0.0565593195230627,
+              0.05709885719002883
+            ],
+            "mean_luminance_median": 0.056842657086672854,
+            "mean_luminance_sah": 0.05684269625755423,
+            "mean_luminance_sah_minus_median": 3.917088137878055e-08,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.12031173706054688,
+            "mean_coverage_sah": 0.12031173706054688
+          }
+        },
+        {
+          "seed": 84,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "cef1670e563d6e41f895d5ec26a551cb785d1622d0b3a5cc6fb6cfa9fd2b38d7",
+              "sah_sha256": "d5f434bd4a019f60dca2efc3b72ce2f73558270f80e7747b1558cc8cab178fd4",
+              "byte_equal": false,
+              "mse": 2.1874932088170062e-08,
+              "mae": 5.003387286706129e-07,
+              "max_abs": 0.043766915798187256,
+              "changed_values": 6,
+              "mean_signed_channels": [
+                6.656946425209753e-07,
+                6.678310455754399e-07,
+                6.678292265860364e-07,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "28b7176382eb90dbe5c2cbdcc6950f518a5c07e1bbf04b3334aa0809f2eb8298",
+              "sah_sha256": "ab9a50a889abb0fb9b17954cf5a4d799fbd2482c23ed70fd776d4aa23e99b2f2",
+              "byte_equal": false,
+              "mse": 8.673617379884035e-19,
+              "mae": 3.637978807091713e-12,
+              "max_abs": 2.384185791015625e-07,
+              "changed_values": 3,
+              "mean_signed_channels": [
+                -3.637978807091713e-12,
+                -3.637978807091713e-12,
+                -3.637978807091713e-12
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "e2843d92d2f6ce4f80b4538c2d0fd06d8c7afa808fd36945371f05ea3a216d84",
+              "sah_sha256": "722460b30488d6b4f2f870f0d607eeb99a59f174b291e5cd51290a3253c0aad6",
+              "byte_equal": false,
+              "mse": 2.4837542787252095e-09,
+              "mae": 1.3938385260795863e-07,
+              "max_abs": 0.021340951323509216,
+              "changed_values": 6,
+              "mean_signed_channels": [
+                5.093397703603841e-09,
+                3.2565662877459545e-07,
+                -8.738516044104472e-08
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 2.9166576117560083e-08,
+            "rgb_rmse": 0.0001707822476651484,
+            "mean_rgb_median": [
+              0.057651113264743176,
+              0.05650506808808891,
+              0.05703937847969425
+            ],
+            "mean_rgb_sah": [
+              0.0576517789593857,
+              0.056505735919134485,
+              0.05704004630892084
+            ],
+            "mean_luminance_median": 0.05678729450291951,
+            "mean_luminance_sah": 0.05678796187963446,
+            "mean_luminance_sah_minus_median": 6.673767149537047e-07,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.12033438682556152,
+            "mean_coverage_sah": 0.12033438682556152
+          }
+        },
+        {
+          "seed": 85,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "b727d2f999949e4b6a51957a92214aa89c89d1b7082fdd31243e96678d541573",
+              "sah_sha256": "636816edaab2e1c243059f46372c8bb7f80a96d7fa74018d5dd1b830e915a22a",
+              "byte_equal": false,
+              "mse": 2.3464921365712388e-08,
+              "mae": 5.186653311284317e-07,
+              "max_abs": 0.0465739369392395,
+              "changed_values": 6,
+              "mean_signed_channels": [
+                7.118715075193904e-07,
+                6.5091012402263e-07,
+                7.118796929717064e-07,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "9a7ab0026c763236e79778cda430def7c5a34891705fe9914d10c01d9a681759",
+              "sah_sha256": "9a7ab0026c763236e79778cda430def7c5a34891705fe9914d10c01d9a681759",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "62dfa4b55ad3e5c12ade4496f9e98850f38c5a00dd621eeb4d43aa321f706141",
+              "sah_sha256": "62dfa4b55ad3e5c12ade4496f9e98850f38c5a00dd621eeb4d43aa321f706141",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 3.128656182094985e-08,
+            "rgb_rmse": 0.00017688007751284442,
+            "mean_rgb_median": [
+              0.057612105410931425,
+              0.056473050727177496,
+              0.05702394949830748
+            ],
+            "mean_rgb_sah": [
+              0.057612817282438944,
+              0.05647370163730152,
+              0.057024661378000455
+            ],
+            "mean_luminance_median": 0.05675498864421916,
+            "mean_luminance_sah": 0.056755656916736195,
+            "mean_luminance_sah_minus_median": 6.682725170320536e-07,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.12028646469116211,
+            "mean_coverage_sah": 0.12028646469116211
+          }
+        }
+      ],
+      "paired_luminance_delta_mean": 3.7061635156654393e-07,
+      "paired_luminance_delta_seed_sem": 1.721616932616545e-07,
+      "geometry_by_variant": {
+        "median": {
+          "instances": 249,
+          "referenced_blas": 249,
+          "retained_cpu_layout_bytes": 153522234,
+          "triangles": 199245
+        },
+        "sah": {
+          "bvh": {
+            "leaves": 64973,
+            "maximum_depth": 18,
+            "median_fallback_items": 6292,
+            "median_fallbacks": 1071,
+            "median_sorted_items": 6292,
+            "nodes": 129696,
+            "sah_splits": 63652
+          },
+          "instances": 249,
+          "referenced_blas": 249,
+          "retained_cpu_layout_bytes": 153050546,
+          "triangles": 199245
+        }
+      },
+      "identity_by_variant": {
+        "median": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3b10c3e2e63abae5687dcb1fec152799c68eed306ea06c5b13f65c9042f85a98"
+        },
+        "sah": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "3c34b919a1af25a545244346055087f2fab118f3538fe0f11bcfb115f2f80fa4"
+        }
+      }
+    },
+    "instances": {
+      "timings": {
+        "median": {
+          "adapter_device_setup": {
+            "n": 4,
+            "values": [
+              0.00959475,
+              0.009346875,
+              0.009150958,
+              0.010187083
+            ],
+            "min": 0.009150958,
+            "median": 0.0094708125,
+            "max": 0.010187083,
+            "mean": 0.009569916500000001,
+            "stdev": 0.00044973508012643743
+          },
+          "completion_validation_wait": {
+            "n": 4,
+            "values": [
+              5.584e-06,
+              4.667e-06,
+              3.583e-06,
+              3.834e-06
+            ],
+            "min": 3.583e-06,
+            "median": 4.2505e-06,
+            "max": 5.584e-06,
+            "mean": 4.417e-06,
+            "stdev": 9.055079605760885e-07
+          },
+          "display_transform_and_rgba8": {
+            "n": 4,
+            "values": [
+              0.001747417,
+              0.001937417,
+              0.002007917,
+              0.001810875
+            ],
+            "min": 0.001747417,
+            "median": 0.0018741460000000001,
+            "max": 0.002007917,
+            "mean": 0.0018759065,
+            "stdev": 0.0001182496812159199
+          },
+          "other_setup_and_bookkeeping": {
+            "n": 4,
+            "values": [
+              0.00040716500000015365,
+              0.0004014169999999595,
+              0.0004144549999998137,
+              0.00039874899999992053
+            ],
+            "min": 0.00039874899999992053,
+            "median": 0.0004042910000000566,
+            "max": 0.0004144549999998137,
+            "mean": 0.00040544649999996185,
+            "stdev": 6.957003449727544e-06
+          },
+          "pipeline_validation_wait": {
+            "n": 4,
+            "values": [
+              7.5e-07,
+              7.5e-07,
+              7.09e-07,
+              1.125e-06
+            ],
+            "min": 7.09e-07,
+            "median": 7.5e-07,
+            "max": 1.125e-06,
+            "mean": 8.335e-07,
+            "stdev": 1.9529208893347422e-07
+          },
+          "png_encode_and_publish": {
+            "n": 4,
+            "values": [
+              0.010797875,
+              0.010551833,
+              0.010499334,
+              0.008602917
+            ],
+            "min": 0.008602917,
+            "median": 0.010525583500000001,
+            "max": 0.010797875,
+            "mean": 0.01011298975,
+            "stdev": 0.0010150915875819205
+          },
+          "raw_npy_capture": {
+            "n": 4,
+            "values": [
+              0.054269375,
+              0.05692025,
+              0.054574709,
+              0.053164542
+            ],
+            "min": 0.053164542,
+            "median": 0.054422042000000004,
+            "max": 0.05692025,
+            "mean": 0.054732219,
+            "stdev": 0.0015794645508025798
+          },
+          "render_job_new_host_call": {
+            "n": 4,
+            "values": [
+              0.005716542,
+              0.005762875,
+              0.005814084,
+              0.006145875
+            ],
+            "min": 0.005716542,
+            "median": 0.0057884795,
+            "max": 0.006145875,
+            "mean": 0.0058598439999999995,
+            "stdev": 0.00019480431268840045
+          },
+          "run_entry_to_png_publication": {
+            "n": 4,
+            "values": [
+              0.8009785,
+              0.786473042,
+              0.903866333,
+              0.76226875
+            ],
+            "min": 0.76226875,
+            "median": 0.7937257710000001,
+            "max": 0.903866333,
+            "mean": 0.81339665625,
+            "stdev": 0.062391016494605704
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 4,
+            "values": [
+              0.671283042,
+              0.655987792,
+              0.776483625,
+              0.634282042
+            ],
+            "min": 0.634282042,
+            "median": 0.6636354170000001,
+            "max": 0.776483625,
+            "mean": 0.68450912525,
+            "stdev": 0.06316767164871248
+          },
+          "snapshot_freeze_and_optional_recipe_write": {
+            "n": 4,
+            "values": [
+              0.011118041,
+              0.01094375,
+              0.010089459,
+              0.010276333
+            ],
+            "min": 0.010089459,
+            "median": 0.0106100415,
+            "max": 0.011118041,
+            "mean": 0.010606895750000001,
+            "stdev": 0.0005005839171336976
+          },
+          "source_load_and_prepare": {
+            "n": 4,
+            "values": [
+              0.036037959,
+              0.034615416,
+              0.0348275,
+              0.037395375
+            ],
+            "min": 0.034615416,
+            "median": 0.035432729499999996,
+            "max": 0.037395375,
+            "mean": 0.0357190625,
+            "stdev": 0.0012812282991641268
+          },
+          "process_wall_seconds": {
+            "n": 4,
+            "values": [
+              0.8316478329998063,
+              0.8657906669996009,
+              0.9835126660000242,
+              0.8284478329997
+            ],
+            "min": 0.8284478329997,
+            "median": 0.8487192499997036,
+            "max": 0.9835126660000242,
+            "mean": 0.8773497497497829,
+            "stdev": 0.07276500953350937
+          }
+        },
+        "sah": {
+          "adapter_device_setup": {
+            "n": 4,
+            "values": [
+              0.009816834,
+              0.009838167,
+              0.00937725,
+              0.011333667
+            ],
+            "min": 0.00937725,
+            "median": 0.0098275005,
+            "max": 0.011333667,
+            "mean": 0.0100914795,
+            "stdev": 0.0008549368275206071
+          },
+          "completion_validation_wait": {
+            "n": 4,
+            "values": [
+              7.208e-06,
+              3.417e-06,
+              3.917e-06,
+              3.541e-06
+            ],
+            "min": 3.417e-06,
+            "median": 3.729e-06,
+            "max": 7.208e-06,
+            "mean": 4.52075e-06,
+            "stdev": 1.8040695431902472e-06
+          },
+          "display_transform_and_rgba8": {
+            "n": 4,
+            "values": [
+              0.00174575,
+              0.001961625,
+              0.0019395,
+              0.001970459
+            ],
+            "min": 0.00174575,
+            "median": 0.0019505625,
+            "max": 0.001970459,
+            "mean": 0.0019043335,
+            "stdev": 0.00010652121371977196
+          },
+          "other_setup_and_bookkeeping": {
+            "n": 4,
+            "values": [
+              0.00039495699999991807,
+              0.00045558200000006543,
+              0.0006991240000000509,
+              0.0005400419999999073
+            ],
+            "min": 0.00039495699999991807,
+            "median": 0.0004978119999999864,
+            "max": 0.0006991240000000509,
+            "mean": 0.0005224262499999854,
+            "stdev": 0.00013197092224776497
+          },
+          "pipeline_validation_wait": {
+            "n": 4,
+            "values": [
+              8.75e-07,
+              1.458e-06,
+              7.08e-07,
+              4.833e-06
+            ],
+            "min": 7.08e-07,
+            "median": 1.1665e-06,
+            "max": 4.833e-06,
+            "mean": 1.9685e-06,
+            "stdev": 1.9365409884637095e-06
+          },
+          "png_encode_and_publish": {
+            "n": 4,
+            "values": [
+              0.010747792,
+              0.008535459,
+              0.011035667,
+              0.0095635
+            ],
+            "min": 0.008535459,
+            "median": 0.010155646,
+            "max": 0.011035667,
+            "mean": 0.0099706045,
+            "stdev": 0.0011494571500137215
+          },
+          "raw_npy_capture": {
+            "n": 4,
+            "values": [
+              0.054659459,
+              0.0521325,
+              0.05561175,
+              0.058856458
+            ],
+            "min": 0.0521325,
+            "median": 0.055135604500000004,
+            "max": 0.058856458,
+            "mean": 0.05531504175,
+            "stdev": 0.002780169393758395
+          },
+          "render_job_new_host_call": {
+            "n": 4,
+            "values": [
+              0.005776875,
+              0.006244167,
+              0.005855083,
+              0.006878708
+            ],
+            "min": 0.005776875,
+            "median": 0.0060496249999999994,
+            "max": 0.006878708,
+            "mean": 0.00618870825,
+            "stdev": 0.0005033513554813543
+          },
+          "run_entry_to_png_publication": {
+            "n": 4,
+            "values": [
+              0.756531,
+              1.015252292,
+              0.707026041,
+              0.790471209
+            ],
+            "min": 0.707026041,
+            "median": 0.7735011045,
+            "max": 1.015252292,
+            "mean": 0.8173201354999999,
+            "stdev": 0.1363306149370654
+          },
+          "sampling_to_target_and_final_readback": {
+            "n": 4,
+            "values": [
+              0.625751083,
+              0.887626834,
+              0.576986958,
+              0.655876667
+            ],
+            "min": 0.576986958,
+            "median": 0.6408138750000001,
+            "max": 0.887626834,
+            "mean": 0.6865603855,
+            "stdev": 0.13792910567633968
+          },
+          "snapshot_freeze_and_optional_recipe_write": {
+            "n": 4,
+            "values": [
+              0.012093792,
+              0.011013458,
+              0.01044775,
+              0.009689584
+            ],
+            "min": 0.009689584,
+            "median": 0.010730604000000001,
+            "max": 0.012093792,
+            "mean": 0.010811146,
+            "stdev": 0.0010125987819006438
+          },
+          "source_load_and_prepare": {
+            "n": 4,
+            "values": [
+              0.035536375,
+              0.037439625,
+              0.035068334,
+              0.03575375
+            ],
+            "min": 0.035068334,
+            "median": 0.035645062500000005,
+            "max": 0.037439625,
+            "mean": 0.035949521,
+            "stdev": 0.0010337498668346534
+          },
+          "process_wall_seconds": {
+            "n": 4,
+            "values": [
+              0.8175948749994859,
+              1.0881516669996927,
+              0.7756072499996662,
+              0.8291722089998075
+            ],
+            "min": 0.7756072499996662,
+            "median": 0.8233835419996467,
+            "max": 1.0881516669996927,
+            "mean": 0.8776315002496631,
+            "stdev": 0.1422209402390084
+          }
+        }
+      },
+      "median_over_sah_median_wall_ratio": {
+        "adapter_device_setup": 0.9637051150493455,
+        "completion_validation_wait": 1.1398498256905336,
+        "display_transform_and_rgba8": 0.9608233522381365,
+        "other_setup_and_bookkeeping": 0.8121359067279769,
+        "pipeline_validation_wait": 0.6429489927132448,
+        "png_encode_and_publish": 1.0364267817133446,
+        "raw_npy_capture": 0.9870580452237537,
+        "render_job_new_host_call": 0.9568327788912536,
+        "run_entry_to_png_publication": 1.0261469135368249,
+        "sampling_to_target_and_final_readback": 1.0356133705750363,
+        "snapshot_freeze_and_optional_recipe_write": 0.9887646119454225,
+        "source_load_and_prepare": 0.99404313009691,
+        "process_wall_seconds": 1.030770238543422
+      },
+      "paired_numeric": [
+        {
+          "seed": 82,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "78d2f741f2da513e95d2655a075c45c1a18158c574019844996edc178abaed89",
+              "sah_sha256": "e412d0b3480bc4ce0997bcd951e6d381e8f43ecd89d17a44ccd001da583cd045",
+              "byte_equal": false,
+              "mse": 8.131516293641283e-19,
+              "mae": 4.092726157978177e-12,
+              "max_abs": 2.384185791015625e-07,
+              "changed_values": 6,
+              "mean_signed_channels": [
+                -1.8189894035458565e-12,
+                -1.8189894035458565e-12,
+                -1.8189894035458565e-12,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "0c0559d8a9b91e714bae7362867da93735979579108c3523436fa1d68198750c",
+              "sah_sha256": "0c0559d8a9b91e714bae7362867da93735979579108c3523436fa1d68198750c",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "a6f77606c746428e7d9cc2860591064187f9cbdbf0c908719ff5ec13f12d004b",
+              "sah_sha256": "8c4d3b0bd5634796ababe45d9be4cd8c5c8ec67517aa9dba6f89205c153ee379",
+              "byte_equal": false,
+              "mse": 2.3265171617918118e-19,
+              "mae": 3.031649005909761e-12,
+              "max_abs": 1.1920928955078125e-07,
+              "changed_values": 9,
+              "mean_signed_channels": [
+                -9.094947017729282e-13,
+                1.8189894035458565e-12,
+                2.2737367544323206e-12
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 1.0842021724855044e-18,
+            "rgb_rmse": 1.041250292910165e-09,
+            "mean_rgb_median": [
+              0.1752410429739948,
+              0.17598660425721224,
+              0.17894789082343365
+            ],
+            "mean_rgb_sah": [
+              0.1752410429721758,
+              0.17598660425539325,
+              0.17894789082161466
+            ],
+            "mean_luminance_median": 0.17604190281848137,
+            "mean_luminance_sah": 0.1760419028166624,
+            "mean_luminance_sah_minus_median": -1.8189616479702408e-12,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.14569306373596191,
+            "mean_coverage_sah": 0.14569306373596191
+          }
+        },
+        {
+          "seed": 83,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "21b0b2e2fb509557fd11a85aca691d8b00174622fd776b0314e4c521cea11891",
+              "sah_sha256": "44e94b1f0a7b7f18168451004f923ca7bbdf604543c73a839a288fa443c271f5",
+              "byte_equal": false,
+              "mse": 3.2526065174565133e-19,
+              "mae": 1.8189894035458565e-12,
+              "max_abs": 2.384185791015625e-07,
+              "changed_values": 3,
+              "mean_signed_channels": [
+                -1.8189894035458565e-12,
+                -1.8189894035458565e-12,
+                -3.637978807091713e-12,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "0e505981d41d58740601aee0a26399506c6dfb50409dcc50019fcf30b4cda41c",
+              "sah_sha256": "0e505981d41d58740601aee0a26399506c6dfb50409dcc50019fcf30b4cda41c",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "7cb055ba4c632ee7943a55e174559d71d0bf3433943d4413932968c9627c8a78",
+              "sah_sha256": "c15568d47eaf071518add4ca967168776112a7995925226e75d4a5362847c829",
+              "byte_equal": false,
+              "mse": 1.3672523490263164e-19,
+              "mae": 2.2547889481453845e-12,
+              "max_abs": 8.568167686462402e-08,
+              "changed_values": 8,
+              "mean_signed_channels": [
+                3.126388037344441e-12,
+                -4.547473508864641e-13,
+                2.2737367544323206e-12
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 4.336808689942018e-19,
+            "rgb_rmse": 6.585445079827193e-10,
+            "mean_rgb_median": [
+              0.17548228377544683,
+              0.17622613173901902,
+              0.17918524877259712
+            ],
+            "mean_rgb_sah": [
+              0.17548228377362785,
+              0.17622613173720003,
+              0.17918524876895914
+            ],
+            "mean_luminance_median": 0.17628163791178791,
+            "mean_luminance_sah": 0.17628163790983759,
+            "mean_luminance_sah_minus_median": -1.9503287873590125e-12,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.14575695991516113,
+            "mean_coverage_sah": 0.14575695991516113
+          }
+        },
+        {
+          "seed": 84,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "0bc37d8602d75a36a4138cc11706c7e9a1ee8c1cb6843f82c9c4fb2d93e684d8",
+              "sah_sha256": "0bc37d8602d75a36a4138cc11706c7e9a1ee8c1cb6843f82c9c4fb2d93e684d8",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "317e31cb275cb44960010cdbcf0e86054585586d4d1abff9cab0880452290453",
+              "sah_sha256": "317e31cb275cb44960010cdbcf0e86054585586d4d1abff9cab0880452290453",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "72891a2ebcb0f84b7e3f9e6d882cbef7d52f08ce748753c7a56f9110cbc346a5",
+              "sah_sha256": "72891a2ebcb0f84b7e3f9e6d882cbef7d52f08ce748753c7a56f9110cbc346a5",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 0.0,
+            "rgb_rmse": 0.0,
+            "mean_rgb_median": [
+              0.17520483080375637,
+              0.17594304364069924,
+              0.17888370757205152
+            ],
+            "mean_rgb_sah": [
+              0.17520483080375637,
+              0.17594304364069924,
+              0.17888370757205152
+            ],
+            "mean_luminance_median": 0.17599841552740883,
+            "mean_luminance_sah": 0.17599841552740883,
+            "mean_luminance_sah_minus_median": 0.0,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.14566707611083984,
+            "mean_coverage_sah": 0.14566707611083984
+          }
+        },
+        {
+          "seed": 85,
+          "reference_note": "Median finite-SPP counterpart, not a physical ground truth.",
+          "renderer_identity_equal": false,
+          "prepared_digest_equal": false,
+          "recipe_hash_equal": false,
+          "arrays": {
+            "beauty-rgba.npy": {
+              "median_sha256": "b02691598a76d2c8ce5e1c7957ab476b5bca2ed64ab2c2c014e87537bf851457",
+              "sah_sha256": "3d7df673003c48db5fd04dcd4063c479dd8203317f8a0264a502bfd44586351f",
+              "byte_equal": false,
+              "mse": 2.168404344971009e-19,
+              "mae": 1.8189894035458565e-12,
+              "max_abs": 1.1920928955078125e-07,
+              "changed_values": 4,
+              "mean_signed_channels": [
+                -1.8189894035458565e-12,
+                -3.637978807091713e-12,
+                -1.8189894035458565e-12,
+                0.0
+              ]
+            },
+            "albedo-rgb.npy": {
+              "median_sha256": "465863ef40cb23b0f3a52034dc8caf68bacb51ba1a8636c9677fbbbca9ad5b61",
+              "sah_sha256": "465863ef40cb23b0f3a52034dc8caf68bacb51ba1a8636c9677fbbbca9ad5b61",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "normal-rgb.npy": {
+              "median_sha256": "17c251dbca566641d2e17bbc7fc4648319153fcfc15e307462302217b5062be1",
+              "sah_sha256": "3f4efc440e1623d0d18af17ed5dc24d9ebfa43c5a0aab7fbf29576f6d032d953",
+              "byte_equal": false,
+              "mse": 1.9425288923698622e-19,
+              "mae": 2.576901655023297e-12,
+              "max_abs": 8.940696716308594e-08,
+              "changed_values": 7,
+              "mean_signed_channels": [
+                0.0,
+                -4.547473508864641e-13,
+                9.094947017729282e-13
+              ]
+            },
+            "samples.npy": {
+              "median_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "sah_sha256": "6095c4af0184ff1e6e4c27e35b772ca50d1196614daaf087d3fc69f037a519ea",
+              "byte_equal": true,
+              "mse": 0.0,
+              "mae": 0.0,
+              "max_abs": 0.0,
+              "changed_values": 0,
+              "mean_signed_channels": [
+                0.0
+              ]
+            }
+          },
+          "beauty": {
+            "rgb_mse": 2.8912057932946783e-19,
+            "rgb_rmse": 5.376993391566218e-10,
+            "mean_rgb_median": [
+              0.17513476045686094,
+              0.17587725029178625,
+              0.17883542012219156
+            ],
+            "mean_rgb_sah": [
+              0.17513476045504195,
+              0.17587725028814827,
+              0.17883542012037257
+            ],
+            "mean_luminance_median": 0.1759329768146364,
+            "mean_luminance_sah": 0.17593297681151646,
+            "mean_luminance_sah_minus_median": -3.119948743801615e-12,
+            "coverage_mse": 0.0,
+            "coverage_mae": 0.0,
+            "coverage_max_abs": 0.0,
+            "coverage_changed_pixels": 0,
+            "mean_coverage_median": 0.14562082290649414,
+            "mean_coverage_sah": 0.14562082290649414
+          }
+        }
+      ],
+      "paired_luminance_delta_mean": -1.722309794782717e-12,
+      "paired_luminance_delta_seed_sem": 6.442747798053784e-13,
+      "geometry_by_variant": {
+        "median": {
+          "instances": 100,
+          "referenced_blas": 1,
+          "retained_cpu_layout_bytes": 9164538,
+          "triangles": 1280
+        },
+        "sah": {
+          "bvh": {
+            "leaves": 457,
+            "maximum_depth": 10,
+            "median_fallback_items": 0,
+            "median_fallbacks": 0,
+            "median_sorted_items": 0,
+            "nodes": 912,
+            "sah_splits": 455
+          },
+          "instances": 100,
+          "referenced_blas": 1,
+          "retained_cpu_layout_bytes": 9147890,
+          "triangles": 1280
+        }
+      },
+      "identity_by_variant": {
+        "median": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "19d5b1fa873bd6db597d543b1050c3a2e5798bc302aa76f887b7b4f94202d9f3"
+        },
+        "sah": {
+          "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",
+          "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+          "trace_shader_sha256": "d6ff3dc2852b7933f3a6fad813382afaf6707ad82ed7fd09e950768f28fdb8e4",
+          "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+          "base_prepared_input_sha256": "b1d828c759e23241e409a9f70540e4e3de93c666d5e055c31a91b8c7be241483"
+        }
+      }
+    }
+  },
+  "limitations": [
+    "Cross-builder NPY differences describe finite-SPP output differences. Neither builder is a physical reference; this does not establish absence of bias.",
+    "Tree reordering may change emissive CDF ordering and equal-distance hit selection. Cross-builder recipe/beauty bit equality is not required.",
+    "Raw beauty is premultiplied linear HDR; coverage is measured separately. Albedo/normal are raw sample means; no renormalization or alpha division is applied.",
+    "Five seed-81 repeats measure process timing and determinism, not five independent radiometric estimates. Optional four-seed SEM is descriptive only.",
+    "Exact order is median then SAH. Cache/thermal/driver effects remain possible; no cold-cache or GPU-timestamp claim.",
+    "Timing stages retain host-report scope and are not summed as though independent GPU durations. New geometry.bvh statistics are optional; old reports may omit them.",
+    "Repository changes are recorded but not a failure gate; frozen executable bytes, source bytes and produced renderer/profile identities qualify this run."
+  ]
+}

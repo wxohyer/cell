@@ -66,6 +66,26 @@ fn source_triangle_ordinals_keep_filtered_gaps_and_payload_through_bvh_ordering(
         assert_eq!(instance.world[0][3], expected_x);
     }
     assert_eq!(prepared.blas_count(), 1);
+    assert_eq!(prepared.nodes.capacity(), prepared.nodes.len());
+    assert_eq!(prepared.records.capacity(), prepared.records.len());
+    let digest = prepared.render_input_digest();
+    let forecast = estimate_preparation(&source).unwrap();
+    let mut spare = prepared.clone();
+    spare
+        .nodes
+        .try_reserve_exact(forecast.bvh_nodes - spare.nodes.len())
+        .unwrap();
+    spare
+        .records
+        .try_reserve_exact(forecast.record_bytes / 16 - spare.records.len())
+        .unwrap();
+    assert!(spare.nodes.capacity() > spare.nodes.len());
+    assert_eq!(spare.render_input_digest(), digest);
+    assert_eq!(
+        bytemuck::cast_slice::<GpuBvhNode, u8>(&spare.nodes),
+        bytemuck::cast_slice::<GpuBvhNode, u8>(&prepared.nodes)
+    );
+    assert_eq!(spare.record_offsets, prepared.record_offsets);
     assert_eq!(std::mem::size_of::<GpuTriangle>(), 288);
     assert_eq!(std::mem::size_of::<GpuInstance>(), 160);
     assert!(MAX_TRIANGLES < (1 << 24)); // Every admitted raw ordinal is exact as f32.

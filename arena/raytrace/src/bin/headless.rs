@@ -693,7 +693,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         let prepared = performance_prepared
             .as_ref()
             .expect("performance geometry context");
+        let bvh = prepared.bvh_statistics();
         let performance_geometry = serde_json::json!({
+            "bvh": { "nodes": bvh.nodes, "leaves": bvh.leaves, "maximum_depth": bvh.maximum_depth,
+                "sah_splits": bvh.sah_splits, "median_fallbacks": bvh.median_fallbacks,
+                "median_fallback_items": bvh.median_fallback_items, "median_sorted_items": bvh.median_sorted_items },
             "triangles": prepared.triangle_count(),
             "instances": prepared.instance_count(),
             "referenced_blas": prepared.blas_count(),

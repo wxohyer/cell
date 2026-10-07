@@ -5,12 +5,15 @@ use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
 pub const PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-energy-power-input-v1";
+    "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+mod bvh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
 mod lights;
+pub use bvh::BvhBuildStatistics;
+use bvh::build_bvh_with_stats;
 mod memory;
 #[cfg(test)]
 mod source_identity_tests;
@@ -87,6 +90,7 @@ pub(super) struct GpuLight {
 #[derive(Clone, Debug)]
 pub struct PreparedScene {
     pub(super) name: String,
+    pub(super) bvh_statistics: BvhBuildStatistics,
     pub(super) triangles: Vec<GpuTriangle>,
     pub(super) nodes: Vec<GpuBvhNode>,
     pub(super) instances: Vec<GpuInstance>,
@@ -201,6 +205,9 @@ impl PreparedScene {
     pub fn bounds(&self) -> [[f32; 3]; 2] {
         [self.bounds_min, self.bounds_max]
     }
+    pub fn bvh_statistics(&self) -> BvhBuildStatistics {
+        self.bvh_statistics
+    }
     pub fn triangle_count(&self) -> usize {
         self.triangles.len()
     }
@@ -276,12 +283,15 @@ pub fn prepare_with_cancel(
     }
     let mut out = PreparedScene {
         name: scene.name.clone(),
+        bvh_statistics: BvhBuildStatistics::default(),
         triangles: memory::reserved(estimate.triangles)?,
         nodes: memory::reserved(estimate.bvh_nodes)?,
         instances: memory::reserved(estimate.instances)?,
         materials: memory::reserved(estimate.materials)?,
         lights: memory::reserved(estimate.lights)?,
-        records: memory::reserved(estimate.record_bytes / 16)?,
+        // Defer the packed copy until the forest's actual node count is known.
+        // Its forecast space also covers old+compact typed nodes during copying.
+        records: Vec::new(),
         record_offsets: [0; 4],
         texels: memory::reserved(estimate.texels)?,
         tlas_root: 0,
@@ -530,7 +540,14 @@ pub fn prepare_with_cancel(
             ));
         }
         degenerate_triangles += skipped_degenerate;
-        let root = build_bvh(&mut out.nodes, &mut items, start as u32, 0, &check)?;
+        let root = build_bvh_with_stats(
+            &mut out.nodes,
+            &mut items,
+            start as u32,
+            0,
+            &check,
+            &mut out.bvh_statistics,
+        )?;
         let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
         out.triangles.extend(items.into_iter().map(|(_, t)| t));
         mesh_ranges.push((root, start, out.triangles.len(), bounds));
@@ -625,7 +642,14 @@ pub fn prepare_with_cancel(
         }
         instances.push((bounds, gpu));
     }
-    out.tlas_root = build_bvh(&mut out.nodes, &mut instances, 0, 0, &check)?;
+    out.tlas_root = build_bvh_with_stats(
+        &mut out.nodes,
+        &mut instances,
+        0,
+        0,
+        &check,
+        &mut out.bvh_statistics,
+    )?;
     // Keep the declared 160-byte element allocation, rather than collect reusing
     // the 184-byte TLAS scratch allocation and hiding its original layout.
     out.instances.extend(instances.into_iter().map(|(_, v)| v));
@@ -679,6 +703,19 @@ pub fn prepare_with_cancel(
     check()?;
     out.texels
         .extend_from_slice(&super::bsdf_energy_data::ENERGY_TABLE);
+    // The SAH forecast reserves a worst-case forest. Do not retain that spare
+    // capacity in both wire copies. Packed records are still unallocated here:
+    // old typed capacity + compact typed length <= two forecast node copies.
+    // No caller observes this unpublished output, and cancellation drops both.
+    debug_assert_eq!(out.records.capacity(), 0);
+    if out.nodes.capacity() != out.nodes.len() {
+        let mut compact = memory::reserved(out.nodes.len())?;
+        for block in out.nodes.chunks(16_384) {
+            check()?;
+            compact.extend_from_slice(block);
+        }
+        out.nodes = compact;
+    }
     let records_bytes = out.nodes.len() * std::mem::size_of::<GpuBvhNode>()
         + out.instances.len() * std::mem::size_of::<GpuInstance>()
         + out.materials.len() * std::mem::size_of::<GpuMaterial>()
@@ -692,9 +729,7 @@ pub fn prepare_with_cancel(
     {
         return Err("prepared scene exceeds CPU or 128 MiB storage binding budget".into());
     }
-    out.records
-        .try_reserve_exact(records_bytes / 16)
-        .map_err(|_| "cannot allocate packed GPU scene records")?;
+    out.records = memory::reserved(records_bytes / 16)?;
     for (kind, source) in [
         bytemuck::cast_slice::<GpuBvhNode, [u32; 4]>(&out.nodes),
         bytemuck::cast_slice::<GpuInstance, [u32; 4]>(&out.instances),
@@ -738,13 +773,11 @@ impl Bounds {
             self.max[i] = self.max[i].max(value);
         }
     }
-    fn union(mut self, other: Self) -> Self {
-        self.add(other.min);
-        self.add(other.max);
-        self
-    }
-    fn center(&self, axis: usize) -> f32 {
-        (self.min[axis] + self.max[axis]) * 0.5
+    fn union(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
+            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
+        }
     }
     fn corners(self) -> impl Iterator<Item = [f32; 3]> {
         (0..8).map(move |i| {
@@ -757,53 +790,6 @@ impl Bounds {
             })
         })
     }
-}
-fn build_bvh<T>(
-    nodes: &mut Vec<GpuBvhNode>,
-    items: &mut [(Bounds, T)],
-    base: u32,
-    depth: u32,
-    check: &dyn Fn() -> TraceResult<()>,
-) -> TraceResult<u32> {
-    check()?;
-    if items.is_empty() || depth >= 48 {
-        return Err("empty or over-depth BVH".into());
-    }
-    let bounds = items.iter().fold(Bounds::empty(), |a, (b, _)| a.union(*b));
-    let index = nodes.len() as u32;
-    let epsilon = (0..3)
-        .map(|i| bounds.min[i].abs().max(bounds.max[i].abs()))
-        .fold(1.0f32, f32::max)
-        * 2e-6;
-    nodes.push(GpuBvhNode {
-        min: [
-            bounds.min[0] - epsilon,
-            bounds.min[1] - epsilon,
-            bounds.min[2] - epsilon,
-            0.,
-        ],
-        max: [
-            bounds.max[0] + epsilon,
-            bounds.max[1] + epsilon,
-            bounds.max[2] + epsilon,
-            0.,
-        ],
-        links: [0, 0, base, items.len() as u32],
-    });
-    if items.len() > 4 {
-        let axis = (0..3)
-            .max_by(|a, b| {
-                (bounds.max[*a] - bounds.min[*a]).total_cmp(&(bounds.max[*b] - bounds.min[*b]))
-            })
-            .unwrap();
-        let mid = items.len() / 2;
-        items.select_nth_unstable_by(mid, |a, b| a.0.center(axis).total_cmp(&b.0.center(axis)));
-        let (left, right) = items.split_at_mut(mid);
-        let a = build_bvh(nodes, left, base, depth + 1, check)?;
-        let b = build_bvh(nodes, right, base + mid as u32, depth + 1, check)?;
-        nodes[index as usize].links = [a, b, 0, 0];
-    }
-    Ok(index)
 }
 fn pack_environment(
     env: &TraceEnvironment,

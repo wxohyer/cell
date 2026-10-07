@@ -237,7 +237,13 @@ pub fn estimate_preparation_with_cancel(
         3 * 512,
         source_diagnostic_bytes,
     ])?;
-    let retained_bytes = sum(&[triangle_bytes, mul(record_bytes, 2)?, texel_bytes, metadata])?;
+    let retained_bytes = sum(&[
+        triangle_bytes,
+        mul(record_bytes, 2)?,
+        texel_bytes,
+        metadata,
+        mul(instances, size_of::<Bounds>())?,
+    ])?;
     if retained_bytes > MAX_CPU_BYTES
         || triangle_bytes > MAX_STORAGE_BYTES
         || record_bytes > MAX_STORAGE_BYTES
@@ -284,6 +290,7 @@ pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
         mul(out.triangles.capacity(), size_of::<GpuTriangle>())?,
         mul(out.nodes.capacity(), size_of::<GpuBvhNode>())?,
         mul(out.instances.capacity(), size_of::<GpuInstance>())?,
+        mul(out.instance_local_bounds.capacity(), size_of::<Bounds>())?,
         mul(out.materials.capacity(), size_of::<GpuMaterial>())?,
         mul(out.lights.capacity(), size_of::<GpuLight>())?,
         mul(out.records.capacity(), size_of::<[u32; 4]>())?,

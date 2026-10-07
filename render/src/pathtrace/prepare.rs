@@ -17,6 +17,8 @@ mod lights;
 pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
 mod memory;
+mod refit;
+pub use refit::{InstanceRefitEstimate, InstanceRefitStatistics};
 #[cfg(test)]
 mod source_identity_tests;
 mod textures;
@@ -98,6 +100,8 @@ pub struct PreparedScene {
     pub(super) triangles: Vec<GpuTriangle>,
     pub(super) nodes: Vec<GpuBvhNode>,
     pub(super) instances: Vec<GpuInstance>,
+    /// Unexpanded local geometry bounds, in prepared instance order; CPU refit only.
+    instance_local_bounds: Vec<Bounds>,
     pub(super) materials: Vec<GpuMaterial>,
     pub(super) lights: Vec<GpuLight>,
     /// Packed nodes, instances, materials and lights: one read-only storage binding.
@@ -118,6 +122,8 @@ pub struct PreparedScene {
     pub(super) env_radiance_max: f32,
     /// Jointly normalized environment and light proposal power, not absolute f32 power.
     pub(super) light_power: [f32; 2],
+    /// Unnormalized HDR solid-angle integral; CPU proposal recomputation only.
+    environment_integral: f64,
     pub(super) origin: [f64; 3],
     pub(super) default_camera: TraceCamera,
     pub(super) bounds_min: [f32; 3],
@@ -320,6 +326,7 @@ pub fn prepare_with_cancel(
         triangles: memory::reserved(estimate.triangles)?,
         nodes: memory::reserved(estimate.bvh_nodes)?,
         instances: memory::reserved(estimate.instances)?,
+        instance_local_bounds: memory::reserved(estimate.instances)?,
         materials: memory::reserved(estimate.materials)?,
         lights: memory::reserved(estimate.lights)?,
         // Defer the packed copy until the forest's actual node count is known.
@@ -335,6 +342,7 @@ pub fn prepare_with_cancel(
         env_rotation: scene.environment.rotation,
         env_radiance_max: 0.,
         light_power: [0.; 2],
+        environment_integral: 0.,
         origin: [0.; 3],
         default_camera: camera,
         bounds_min: [0.; 3],
@@ -658,35 +666,11 @@ pub fn prepare_with_cancel(
                 }
             }
         }
-        let mut world = instance.world;
-        for (coordinate, origin) in world[3][..3].iter_mut().zip(out.origin) {
-            *coordinate -= origin;
-        }
-        let (inverse, det) = inverse_affine(world)?;
-        let normal = std::array::from_fn(|r| {
-            [
-                inverse[r][0] as f32,
-                inverse[r][1] as f32,
-                inverse[r][2] as f32,
-                0.,
-            ]
-        });
-        let gpu = GpuInstance {
-            world: rows(world),
-            inverse: rows(inverse),
-            normal,
-            meta: [root, instance.material as u32, (det < 0.) as u32, id as u32],
-        };
-        if gpu
-            .world
-            .iter()
-            .chain(gpu.inverse.iter())
-            .chain(gpu.normal.iter())
-            .flatten()
-            .any(|v| !v.is_finite())
-        {
-            return Err("instance f32 transform overflow".into());
-        }
+        let (world, gpu) = pack_instance_transform(
+            instance.world,
+            out.origin,
+            [root, instance.material as u32, 0, id as u32],
+        )?;
         let mut bounds = Bounds::empty();
         for p in b.corners() {
             bounds.add(point(world, p));
@@ -704,6 +688,11 @@ pub fn prepare_with_cancel(
     // Keep the declared 160-byte element allocation, rather than collect reusing
     // the 184-byte TLAS scratch allocation and hiding its original layout.
     out.instances.extend(instances.into_iter().map(|(_, v)| v));
+    for instance in &out.instances {
+        check()?;
+        out.instance_local_bounds
+            .push(mesh_ranges[scene.instances[instance.meta[3] as usize].mesh].3);
+    }
     for light in &scene.lights {
         check()?;
         out.lights.push(pack_light(light, out.origin)?);
@@ -750,6 +739,7 @@ pub fn prepare_with_cancel(
         return Err("light budget exceeded".into());
     }
     let env_power = pack_environment(&scene.environment, &mut out, &check)?;
+    out.environment_integral = env_power;
     lights::assign(&mut out, env_power, &check)?;
     check()?;
     out.texels
@@ -806,7 +796,7 @@ pub fn prepare_with_cancel(
     Ok(out)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Bounds {
     min: [f32; 3],
     max: [f32; 3],
@@ -1035,6 +1025,43 @@ pub(crate) fn point(m: Matrix4, p: [f32; 3]) -> [f32; 3] {
 }
 fn point_rows(m: [[f32; 4]; 3], p: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
+}
+fn pack_instance_transform(
+    absolute: Matrix4,
+    origin: [f64; 3],
+    meta: [u32; 4],
+) -> TraceResult<(Matrix4, GpuInstance)> {
+    validate_matrix(absolute)?;
+    let mut world = absolute;
+    for (coordinate, origin) in world[3][..3].iter_mut().zip(origin) {
+        *coordinate -= origin;
+    }
+    let (inverse, det) = inverse_affine(world)?;
+    let normal = std::array::from_fn(|r| {
+        [
+            inverse[r][0] as f32,
+            inverse[r][1] as f32,
+            inverse[r][2] as f32,
+            0.,
+        ]
+    });
+    let gpu = GpuInstance {
+        world: rows(world),
+        inverse: rows(inverse),
+        normal,
+        meta: [meta[0], meta[1], (det < 0.) as u32, meta[3]],
+    };
+    if gpu
+        .world
+        .iter()
+        .chain(gpu.inverse.iter())
+        .chain(gpu.normal.iter())
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
+        return Err("instance f32 transform overflow".into());
+    }
+    Ok((world, gpu))
 }
 fn rows(m: Matrix4) -> [[f32; 4]; 3] {
     std::array::from_fn(|r| std::array::from_fn(|c| m[c][r] as f32))

@@ -56,6 +56,26 @@ BLAS／TLAS使用同一有界16-bin object SAH，退化／不优cost回到可取
 CPU/GPU输出等价、取消与scratch上界见
 [RT4e](../../docs/development/evidence/pathtrace-rt4e-2026-10-07/README.md)。
 
+### 实例变换的 CPU refit
+
+`PreparedScene::estimate_instance_refit()`给出现有驻留、候选scratch及总峰值；
+`refit_instances_with_cancel()`接受完整原始source ordinal顺序的世界矩阵和已准入的峰值上限。
+它只更新独占CPU派生快照：保留三角形、BLAS、TLAS拓扑／leaf范围、实例顺序和source身份，
+重新计算世界／逆／normal矩阵、TLAS边界、emitter位置／面积、全光源CDF及HDR联合proposal。
+origin与默认相机固定；超出固定origin精度范围要求rebuild。形变、拓扑、membership、材质或
+解析灯改变使用完整prepare；不是时域历史、ReSTIR或持久ID回收实现。
+
+所有候选、验证和取消均在发布之前完成，失败保留原typed／packed输入和digest；
+成功写入现有分配，无变化保持digest。scratch含TLAS node72B（GPU候选48＋未扩张边界24）、
+实例184B、light88B（候选80＋权重8），上限仍512MiB。首次prepare额外保留每实例24B局部
+未扩张边界及HDR积分；均由原CPU forecast／retained计账，不增加GPU字节或ABI字段。
+
+该API不更新已上传的PathTracer buffers。Host持有的共享`Arc<PreparedScene>`及CpuBudget keeper
+不能直接取得可变引用；候选复制须另准入旧＋新驻留／峰值。正式Project TRS输入、GPU增量上传、
+在途隔离及refit/rebuild质量策略仍是后续接入边界，不能把CPU基础视作编辑器已自动启用refit。
+CPU／Metal／静态回放及未接范围见
+[RT4m证据](../../docs/development/evidence/pathtrace-rt4m-2026-10-07/README.md)。
+
 ## BSDF、概率与能量
 
 [生产 BSDF](../src/pathtrace/shaders/bsdf.wgsl) 返回普通 `f` 和完整立体角混合 PDF；

@@ -859,3 +859,19 @@ samples及camera／settings哈希逐位相同。无窗口、暖设备与阻塞po
 渲染配置一致；preview UI回调条件p95约250／176ms，full约761／583ms。n6仅局部观测，
 窗口Pan未覆盖，未新增PNG严格回放；M44旧证据分列。自然预览没有缺失，保留250ms与默认4槽。
 当前边界完成；其余RT3／RT4压缩、refit与RT5–RT9未因此完成。
+
+## RT4m 第四十六段：独占CPU快照实例TLAS refit
+
+基线`b9411cb1`。Core新增完整source-order world矩阵refit及精确peak估计，首次准备额外保留
+local bounds／HDR积分并纳入CPU forecast。复用几何、BLAS、TLAS拓扑与索引；固定origin/camera，
+更新实例inverse/normal、顶层边界、emitter面积与全proposal，先候选验证／cancel再无失败提交。
+失败保留旧typed/packed/digest；no-op零工作，CPU上限不增，GPU ABI/shader/profile不改。
+
+[证据](evidence/pathtrace-rt4m-2026-10-07/README.md)：Core189通过／19忽略（含既有GPU light），
+新增8项CPU覆盖矩阵、身份、emitter/CDF、padding、peak边界及逐检查点取消；新Metal1通过，
+refit后3110射线对照生产closest/shadow/BLAS与全扫描。准备9／Job17／shader1和Arena133通过，
+Core wasm及feature-off编译分列。初CPU三项夹具／oracle误判日志保留，修正后不放宽生产条件。
+新headless严格回放M44 Rover八槽PNG／配方逐字节相同，新增metadata驻留6008B；不称refit性能。
+
+这是CPU基础边界，Host共享Arc／lease、Project TRS、GPU原地增量上传与退役保活、refit/rebuild
+质量门禁未接通；本轮没有新GUI或浏览器运行。RT4完整refit与剩余RT3／RT5–RT9继续。

@@ -1,0 +1,34 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
+    Finished `test` profile [unoptimized] target(s) in 5.44s
+     Running unittests src/lib.rs (/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/deps/render-1d656b6f683dd3b2)
+
+running 7 tests
+test pathtrace::prepare::refit::tests::refit_noop_preserves_every_gpu_input_and_reports_zero_work ... ok
+test pathtrace::prepare::refit::tests::refit_fixed_large_origin_accepts_small_motion_and_rejects_rebase_requirement ... ok
+
+thread 'pathtrace::prepare::refit::tests::refit_multiple_rounds_do_not_accumulate_tlas_padding_or_change_input_ids' (1189084) panicked at render/src/pathtrace/prepare/refit_tests.rs:151:5:
+23.8125 != 23.625
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'pathtrace::prepare::refit::tests::refit_source_order_shared_blas_reflections_and_packed_records_stay_coherent' (1189087) panicked at render/src/pathtrace/prepare/refit_tests.rs:151:5:
+23.8125 != 23.625
+test pathtrace::prepare::refit::tests::refit_emitter_geometry_and_source_keyed_cdf_match_fresh_prepare ... ok
+test pathtrace::prepare::refit::tests::refit_source_order_shared_blas_reflections_and_packed_records_stay_coherent ... FAILED
+test pathtrace::prepare::refit::tests::refit_multiple_rounds_do_not_accumulate_tlas_padding_or_change_input_ids ... FAILED
+
+thread 'pathtrace::prepare::refit::tests::refit_peak_one_byte_short_and_invalid_inputs_leave_snapshot_atomic' (1189086) panicked at render/src/pathtrace/prepare/refit_tests.rs:719:9:
+invalid case 10 accepted
+test pathtrace::prepare::refit::tests::refit_peak_one_byte_short_and_invalid_inputs_leave_snapshot_atomic ... FAILED
+REFIT_CANCEL_CHECKPOINTS 253; every cancellation preserved typed/packed inputs and CPU metadata
+test pathtrace::prepare::refit::tests::refit_cancel_at_every_observed_checkpoint_leaves_original_graph_intact ... ok
+
+failures:
+
+failures:
+    pathtrace::prepare::refit::tests::refit_multiple_rounds_do_not_accumulate_tlas_padding_or_change_input_ids
+    pathtrace::prepare::refit::tests::refit_peak_one_byte_short_and_invalid_inputs_leave_snapshot_atomic
+    pathtrace::prepare::refit::tests::refit_source_order_shared_blas_reflections_and_packed_records_stay_coherent
+
+test result: FAILED. 4 passed; 3 failed; 0 ignored; 0 measured; 199 filtered out; finished in 0.10s
+
+error: test failed, to rerun pass `-p render --lib`

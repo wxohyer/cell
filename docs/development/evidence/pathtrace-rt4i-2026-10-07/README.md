@@ -69,7 +69,28 @@ bytes0，仅2／3个warm辅助条目留存。首次构造仍需创建，不对�
 
 本段新应用包身份见[native identity](native-identity.json)，实际路径
 `/Volumes/App/codex/Cell-raytrace-qa/rt4i/Cell-Raytrace-Cache.app`。
-Computer Use报告Mac锁屏且不能自动解锁，新候选窗口启动／切换未验收，已经请求用户解锁。
-M40现场截图只证明此前版本，不当作缓存版本的窗口证据。
+M41提交时Computer Use报告Mac锁屏且不能自动解锁；M42已恢复并补齐下列实际窗口验收。
+此前M40截图仍只证明此前版本，不当作缓存版本的窗口证据。
 driver峰值内存、真实device loss、并发factory、Cell WebGPU与输入p95未验。
 本段没有接时域历史／ReSTIR；RT3剩余、RT4压缩／refit／调度与RT5–RT9继续。
+
+## M42：缓存版实际Native补验收
+
+基线`b74271cb`，实际运行上述冻结Cache.app，同SHA身份，Apple M4／Metal。没有修改生产源码。
+原生自动发现并加载NASA Rover与Aristea环境；768²／64SPP／Counter／6反弹／512纹理／高光压缩。
+关闭自动探测启用的OIDN，以Raw复核，源资产只读。
+
+- 初始4→8后[实际Trace](native-rover-extended.png)与[完整AX状态](native-rover-extended.txt)
+  确认extended8、设备8槽、64/64、Raw。窗口计时14.3s仅为工作台采样墙钟。
+- 原生SavePanel成功导出[PNG](rover-cache-extended8.png)与[当前实际ABI配方](rover-cache-extended8-recipe.json)。
+  新缓存headless严格回放[日志](rover-cache-replay.log)，[配方](rover-cache-cli-extended8-recipe.json)、
+  [报告](rover-cache-cli-performance.json)及[逐字节证明](rover-native-replay-proof.json)确认768²64SPP PNG与配方相同。
+- 同镜头Split中8→4→8；[四槽分屏](native-rover-compact-split.png)及[八槽分屏](native-rover-extended-split.png)
+  都完成64SPP，左右保持同来源／同镜头；对应[四槽AX](native-rover-compact-split.txt)／
+  [八槽AX](native-rover-extended-split.txt)记录actual ABI和Raw。左光栅存在材质／光照近似，不要求RGB一致。
+- 实际0SPP切换瞬态也捕获到[返回四槽](native-rover-compact-transition.txt)与
+  [返回八槽](native-rover-extended-transition.txt)：作业ABI与仍显示的旧ABI分别标明，Split保留旧完整比较图。
+  工具返回为AX diff，不能据此推导严格输入p95；完整帧截图证明完成状态。
+
+本段补齐缓存版的真实启动、ABI往返、Split、旧图标签与SavePanel／严格回放。Raw仍有有限SPP噪声，
+不是全画质／运动／driver峰值内存验收。没有Cell Web运行、物理device loss或跨平台性能保证。

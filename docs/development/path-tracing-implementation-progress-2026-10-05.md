@@ -13,7 +13,7 @@
 | RT1 正式核心 | 输入／准备／tracer／shader 提升、OIDN 可选边界、Job 编码与宿主拆分、设备档案与公平准入已实现 | 真实最小化的新作业已在 RT2b 补验；物理 device loss、浏览器 GPU 运行仍未验收 |
 | RT2 工作台与配方 | RT2a–f已实现；M24/M26/M31补Native启动、三模式、控件和严格GUI→CLI像素回放 | 复杂室内、物理device loss及独立平台验收；接收层反射／间接光未覆盖 |
 | RT3 质量 | 实际guides、OIDN/aux、质量档、primary mip、BSDF/PMF、固定/Sobol采样、共享显示及数值校准；M31已有Native/轨迹证据 | secondary/shadow/emitter footprint、有贴图真实模型运动与细节、输入到完整图时延、Cell Web实际运行 |
-| RT4 性能 | M36有界SAH、M37有界来源工作项；M38拒绝退化冷热候选；M39显式8槽同输入收益、M40原生切换与严格回放、M41设备流水线复用；默认Compact4/BVH2 | 属性压缩、refit、大室内、纯BVH/遍历、缓存版Native、GUI p95及峰值内存 |
+| RT4 性能 | M36有界SAH、M37有界来源工作项；M38拒绝退化冷热候选；M39显式8槽同输入收益、M40原生切换、M41设备流水线复用、M42缓存版Native严格回放；默认Compact4/BVH2 | 属性压缩、refit、大室内、纯BVH/遍历、GUI p95及峰值内存 |
 | RT5–RT9 | 保留已批准范围与验收 | 作者扩展、玻璃、高级材质、正式预览/批量与烘焙仍待实施 |
 
 ## RT0／RT1 已完成的实现
@@ -798,3 +798,13 @@ Arena114与原生controller2、Native／feature-off／core wasm／Arena wasm。�
 已请求解锁；M40窗口证据不冒充M41验收。新材质候选失败允许已创建immutable warm entry留存，
 候选consumer／私有payload返还；异步GPU错误与实物device loss仍单列。RT3剩余／RT4压缩、
 refit、调度与RT5–RT9继续，未接时域复用。
+
+## RT4i 第四十二段：缓存版实际Rover窗口补验收
+
+基线`b74271cb`，未改生产源码。Computer Use已恢复访问实际Cache.app，自动加载Rover与
+Aristea；Raw／768²64SPP，完成4→8 Trace和8→4→8 Split，实际等待首帧时标明旧ABI画面，
+新完整图后标签更新。原生SavePanel导出当前八槽PNG／配方，新缓存CLI严格回放逐字节相同。
+[同目录新增真实图片与AX／回放证明](evidence/pathtrace-rt4i-2026-10-07/README.md#m42缓存版实际native补验收)
+补齐M41锁屏缺口；窗口计时和工具操作耗时不充当GPU时间或输入p95。
+RT4驱动批次计量开始：CLI请求tile仍受Background quantum131072限制，当前报告需区分实际值。
+RT3剩余、RT4其余与RT5–RT9继续。

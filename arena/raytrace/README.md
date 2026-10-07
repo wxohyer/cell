@@ -393,4 +393,5 @@ compute storage binding，不足时禁用并明确说明。切换共享已准备
 
 同设备重建作业已复用正式资源池中的不可变trace与display支持资源，来源上传仍逐作业完成；
 [RT4i实测与边界](../../docs/development/evidence/pathtrace-rt4i-2026-10-07/README.md)说明小场景
-初始化收益、租约和缓存留存。缓存版原生现场验收被Mac锁屏阻止，不能据M40截图认定已验。
+初始化收益、租约和缓存留存。M42已补齐缓存版Rover真实启动、四／八槽往返、Split及GUI→CLI
+逐字节回放；输入p95、Cell Web与物理device loss未验。

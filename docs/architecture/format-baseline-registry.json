@@ -3768,7 +3768,7 @@
       "owner": "editor/scene/src/render_recipe_actions.rs",
       "function": "candidate",
       "serde_call": "serde_json::from_value",
-      "count": 4,
+      "count": 5,
       "review": "nested_dto_or_third_party",
       "families": []
     },

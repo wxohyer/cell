@@ -21,6 +21,11 @@ Builtin 唯一 profile `cell.neutral-studio-v1` 是线性 Rec.709/D65、1×1 的
 
 ## 共享动作
 
+`render_recipe.definition_set` 以 `render_recipe.definition` 接受完整
+`AuthorRecipeDefinition { source, environment, settings }`；一次表单确认同时改变三个组，
+仍只形成一次 Command／Transaction 和完整正反 Diff。Update／Cancel 只留在前端 Draft，
+不以连发三个局部命令代替一次确认。下列原局部操作继续可用。
+
 - `render_recipe.source_set` / `render_recipe.source`：完整 Source 对象。
 - `render_recipe.environment_set` / `render_recipe.environment`：完整 Environment 对象。
 - `render_recipe.camera_set` / `render_recipe.camera`：完整固定 RecipeCamera。

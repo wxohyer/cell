@@ -27,6 +27,7 @@ pub(super) fn schema() -> ProjectDomainSchema {
         ("environment", "Set None, a fixed builtin profile, or a pinned HDR Texture mapping"),
         ("camera", "Set the complete fixed camera frame and optics"),
         ("settings", "Set all five shared parameter groups without prepared material indices"),
+        ("definition", "Confirm source, environment and all settings in one atomic interaction"),
     ].into_iter().map(|(field, description)| domain_operation(&format!("render_recipe.{field}_set"), &["render_recipe.document"], description, vec![domain_parameter(&format!("render_recipe.{field}"), Some(SemanticValueKind::Object), true, "Complete typed object; every nested key has render_recipe. prefix; nullable fields are explicit")])).collect() }
 }
 fn budget_error() -> ProjectCommandError {
@@ -185,6 +186,14 @@ pub(super) fn candidate(
     let (key, value) = request.arguments.iter().next().unwrap();
     let value = json(value)?;
     match (request.operation.as_str(), key.as_str()) {
+        ("render_recipe.definition_set", "render_recipe.definition") => {
+            let definition: AuthorRecipeDefinition =
+                serde_json::from_value(value).map_err(invalid)?;
+            definition.validate().map_err(recipe_error)?;
+            document.source = definition.source;
+            document.environment = definition.environment;
+            document.settings = definition.settings;
+        }
         ("render_recipe.source_set", "render_recipe.source") => {
             document.source = serde_json::from_value(value).map_err(invalid)?
         }

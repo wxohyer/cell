@@ -16,6 +16,65 @@ fn request(field: &str, value: serde_json::Value) -> SemanticActionRequest {
         )]),
     }
 }
+
+#[test]
+fn complete_definition_confirm_updates_all_groups_in_one_full_diff_and_noop() {
+    let before = RenderRecipeAsset::new();
+    let bytes = before.encode().unwrap();
+    let mut definition = before.definition();
+    definition.source = RecipeSource::Model {
+        model: cell_3d::asset::AssetRef {
+            asset: id(),
+            revision: None,
+        },
+    };
+    definition.environment = RecipeEnvironment::Builtin {
+        profile: RecipeBuiltinEnvironment::NeutralStudio,
+    };
+    definition.settings.trace.environment_intensity = 3.;
+    definition.settings.output.exposure_ev = 2.;
+    let action = request("definition", serde_json::to_value(&definition).unwrap());
+    let result = apply(id(), &bytes, 4, &action).unwrap();
+    let after = RenderRecipeAsset::decode(&result.bytes).unwrap();
+    assert_eq!(after.definition(), definition);
+    assert_eq!(
+        result.diff,
+        diff_complete_snapshots(
+            &snapshot(id(), &bytes, 4).unwrap(),
+            &snapshot(id(), &result.bytes, 5).unwrap()
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        result.reverse_diff,
+        diff_complete_snapshots(
+            &snapshot(id(), &result.bytes, 5).unwrap(),
+            &snapshot(id(), &bytes, 4).unwrap()
+        )
+        .unwrap()
+    );
+    let mut same = action;
+    same.expected_revision = Some(5);
+    assert_eq!(
+        apply(id(), &result.bytes, 5, &same).unwrap_err().message,
+        NO_CHANGE
+    );
+    let mut value = serde_json::to_value(&definition).unwrap();
+    value.as_object_mut().unwrap().remove("environment");
+    assert!(apply(id(), &bytes, 4, &request("definition", value)).is_err());
+    let mut invalid = definition;
+    invalid.settings.output.size[0] = 0;
+    assert!(
+        apply(
+            id(),
+            &bytes,
+            4,
+            &request("definition", serde_json::to_value(invalid).unwrap())
+        )
+        .is_err()
+    );
+    assert_eq!(RenderRecipeAsset::decode(&bytes).unwrap(), before);
+}
 #[test]
 fn complete_settings_source_environment_and_camera_preserve_all_other_fields() {
     let a = RenderRecipeAsset::new();

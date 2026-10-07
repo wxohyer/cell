@@ -539,6 +539,105 @@ fn recipe_project_exact_pins_wrong_kind_hdr_role_and_dependency_protection() {
             asset: model_record.id,
             revision: model_record.current_revision,
         };
+        // One complete form confirmation may change references and parameters
+        // together. It must never become three independent writes/history entries.
+        let original = author(&s, a).await;
+        let initial_recipe = RenderRecipeAsset::decode(&original.document.bytes).unwrap();
+        let mut definition = initial_recipe.definition();
+        definition.source = RecipeSource::Model { model: model_ref };
+        definition.environment = RecipeEnvironment::Texture {
+            texture: hdr,
+            mapping: RecipeEnvironmentMapping::EquirectangularLinearRec709Radiance,
+        };
+        definition.settings.trace.environment_intensity = 3.;
+        let source_arg = ref_request(
+            a,
+            original.document.revision,
+            "source",
+            serde_json::to_value(&definition.source).unwrap(),
+        );
+        let env_arg = ref_request(
+            a,
+            original.document.revision,
+            "environment",
+            serde_json::to_value(&definition.environment).unwrap(),
+        );
+        let settings_arg = request(a, original.document.revision, 3.);
+        let whole = SemanticActionRequest {
+            operation: name("render_recipe.definition_set"),
+            arguments: BTreeMap::from([(
+                name("render_recipe.definition"),
+                SemanticValue::Object(BTreeMap::from([
+                    (
+                        name("render_recipe.source"),
+                        source_arg.arguments[&name("render_recipe.source")].clone(),
+                    ),
+                    (
+                        name("render_recipe.environment"),
+                        env_arg.arguments[&name("render_recipe.environment")].clone(),
+                    ),
+                    (
+                        name("render_recipe.settings"),
+                        settings_arg.arguments[&name("render_recipe.settings")].clone(),
+                    ),
+                ])),
+            )]),
+            ..settings_arg
+        };
+        let history_before = s.history_state();
+        let plan = RenderRecipeProjectAdapter::prepare_render_recipe_action(
+            &s,
+            project,
+            a,
+            s.revision(),
+            whole,
+            "Apply entire recipe".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(author(&s, a).await, original);
+        assert_eq!(s.history_state(), history_before);
+        assert_eq!(
+            s.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(s.history_state().undo_len, history_before.undo_len + 1);
+        assert_eq!(
+            RenderRecipeAsset::decode(&author(&s, a).await.document.bytes)
+                .unwrap()
+                .definition(),
+            definition
+        );
+        assert_eq!(
+            s.execute_command(ProjectCommand::Undo, "Undo complete recipe")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(author(&s, a).await.document.bytes, original.document.bytes);
+        assert_eq!(
+            s.execute_command(ProjectCommand::Redo, "Redo complete recipe")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(
+            RenderRecipeAsset::decode(&author(&s, a).await.document.bytes)
+                .unwrap()
+                .definition(),
+            definition
+        );
+        assert_eq!(
+            s.execute_command(
+                ProjectCommand::Undo,
+                "Restore for independent operation checks"
+            )
+            .unwrap()
+            .status,
+            ProjectCommandStatus::Applied
+        );
         for (field, value) in [
             (
                 "source",

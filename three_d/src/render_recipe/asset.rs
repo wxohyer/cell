@@ -140,6 +140,19 @@ impl Default for ProjectRecipeSettings {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AuthorRecipeDefinition {
+    pub source: RecipeSource,
+    pub environment: RecipeEnvironment,
+    pub settings: ProjectRecipeSettings,
+}
+impl AuthorRecipeDefinition {
+    pub fn validate(&self) -> AssetResult<()> {
+        self.settings.validate()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RenderRecipeAsset {
     pub format_generation: String,
     pub schema_id: String,
@@ -154,6 +167,16 @@ impl Default for RenderRecipeAsset {
     }
 }
 impl RenderRecipeAsset {
+    /// A complete, typed interaction candidate. Capture once when author state
+    /// changes; this is not another document, identity or persistent envelope.
+    pub fn definition(&self) -> AuthorRecipeDefinition {
+        AuthorRecipeDefinition {
+            source: self.source.clone(),
+            environment: self.environment.clone(),
+            settings: self.settings.clone(),
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             format_generation: crate::FORMAT_GENERATION.into(),

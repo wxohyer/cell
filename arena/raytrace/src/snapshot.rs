@@ -107,8 +107,34 @@ pub struct SnapshotCapture {
     camera_selection: CameraSelection,
     parameters: RenderRecipeParameters,
     prepared: Arc<PreparedScene>,
+    captured_abi: Option<TraceAbi>,
 }
 impl SnapshotCapture {
+    /// Capture a current GPU job only when the existing static recipe can replay
+    /// its base input. This check stays on the caller thread; expensive hashing
+    /// is still deferred to freeze on a worker.
+    pub fn new_for_tracer(
+        budget: &CpuBudget,
+        tracer: &render::pathtrace::tracer::PathTracer,
+        make: impl FnOnce() -> Result<
+            (
+                SnapshotModel,
+                SnapshotEnvironment,
+                CameraSelection,
+                RenderRecipeParameters,
+                Arc<PreparedScene>,
+            ),
+            String,
+        >,
+    ) -> Result<CpuOwned<Self>, String> {
+        let mut capture = Self::new(budget, || {
+            let parts = make()?;
+            tracer.qualify_static_recipe_base(&parts.4)?;
+            Ok(parts)
+        })?;
+        capture.captured_abi = Some(tracer.actual_abi());
+        Ok(capture)
+    }
     pub fn new(
         budget: &CpuBudget,
         make: impl FnOnce() -> Result<
@@ -132,6 +158,7 @@ impl SnapshotCapture {
             camera_selection,
             parameters,
             prepared,
+            captured_abi: None,
         };
         let retained = size_of::<Self>()
             + metadata_heap(
@@ -143,13 +170,16 @@ impl SnapshotCapture {
         phase.own(value, retained).map_err(|e| e.to_string())
     }
     pub fn freeze(&self, budget: &CpuBudget) -> Result<CpuOwned<RenderJobSnapshot>, String> {
-        self.freeze_with_abi(budget, TraceAbi::Compact4)
+        self.freeze_with_abi(budget, self.captured_abi.unwrap_or(TraceAbi::Compact4))
     }
     pub fn freeze_with_abi(
         &self,
         budget: &CpuBudget,
         abi: TraceAbi,
     ) -> Result<CpuOwned<RenderJobSnapshot>, String> {
+        if self.captured_abi.is_some_and(|captured| captured != abi) {
+            return Err("Snapshot ABI differs from the captured GPU job".into());
+        }
         let mut phase = budget.reserve(METADATA_PHASE).map_err(|e| e.to_string())?;
         let (trace_shader_sha256, resolve_shader_sha256) = shader_digests(abi);
         let value = RenderJobSnapshot {
@@ -1179,6 +1209,135 @@ impl<'de> serde::Deserialize<'de> for UniqueValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "M48 actual GPU static recipe qualification must reject derived instance pose"]
+    fn static_recipe_capture_rejects_pending_and_applied_refit_then_accepts_base_restore() {
+        use render::core::device_resources::DeviceResources;
+        let domain = pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            eprintln!("M48 snapshot qualification: {:?}", adapter.get_info());
+            let profile = render::core::device_profile::for_adapter(
+                &adapter,
+                render::pathtrace::gpu_requirements(true),
+            )
+            .unwrap();
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: profile.limits,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            DeviceResources::new(instance, device, queue, Default::default())
+        });
+        let errors = domain
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
+        let loaded = loaded();
+        let budget = CpuBudget::new(64 * 1024 * 1024);
+        let capture = capture(&loaded, &budget);
+        let parts = || {
+            Ok((
+                capture.model.clone(),
+                capture.environment.clone(),
+                capture.camera_selection.clone(),
+                capture.parameters.clone(),
+                loaded.prepared.clone(),
+            ))
+        };
+        let mut job = crate::job::RenderJob::new(
+            domain.clone(),
+            loaded.prepared.clone(),
+            loaded.prepared.default_camera(),
+            32,
+            32,
+            4,
+        )
+        .unwrap();
+        let before = SnapshotCapture::new_for_tracer(&budget, &job.tracer, parts).unwrap();
+        let before = before.freeze(&budget).unwrap();
+        let encoded = before.encode(&budget).unwrap();
+        let other_job = render::pathtrace::job::RenderJob::new_with_abi(
+            domain.clone(),
+            loaded.prepared.clone(),
+            loaded.prepared.default_camera(),
+            32,
+            32,
+            4,
+            TraceAbi::Extended8,
+        )
+        .unwrap();
+        let other_capture =
+            SnapshotCapture::new_for_tracer(&budget, &other_job.tracer, parts).unwrap();
+        assert_eq!(
+            other_capture.freeze(&budget).unwrap().buffer_abi().unwrap(),
+            TraceAbi::Extended8
+        );
+        assert!(
+            other_capture
+                .freeze_with_abi(&budget, TraceAbi::Compact4)
+                .is_err()
+        );
+        let original: Vec<_> = loaded.scene.instances.iter().map(|v| v.world).collect();
+        let mut worlds = original.clone();
+        worlds[0][3][0] += 0.5;
+        let changed = crate::cpu_prepare::prepare_instance_refit_with_budget(
+            &loaded.prepared,
+            &worlds,
+            crate::cpu_budget::host_cpu_budget(),
+            &|| false,
+        )
+        .unwrap();
+        assert!(job.set_instance_refit(changed.clone()).unwrap());
+        let used = budget.stats().unwrap().used;
+        assert!(SnapshotCapture::new_for_tracer(&budget, &job.tracer, parts).is_err());
+        assert_eq!(budget.stats().unwrap().used, used);
+        assert!(job.tracer.applied_prepared_input_digest().is_err());
+        let finish = |job: &mut crate::job::RenderJob| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !job.is_complete() {
+                assert!(std::time::Instant::now() < deadline, "M48 job watchdog");
+                job.advance().unwrap();
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+        };
+        finish(&mut job);
+        assert_eq!(
+            job.tracer.applied_prepared_input_digest().unwrap(),
+            changed.render_input_digest()
+        );
+        assert!(SnapshotCapture::new_for_tracer(&budget, &job.tracer, parts).is_err());
+        assert_eq!(budget.stats().unwrap().used, used);
+        // A capture already frozen before the pose remains that earlier request.
+        assert_eq!(&*before.encode(&budget).unwrap(), &*encoded);
+        let restored = crate::cpu_prepare::prepare_instance_refit_with_budget(
+            &loaded.prepared,
+            &original,
+            crate::cpu_budget::host_cpu_budget(),
+            &|| false,
+        )
+        .unwrap();
+        assert!(job.set_instance_refit(restored).unwrap());
+        finish(&mut job);
+        let after = SnapshotCapture::new_for_tracer(&budget, &job.tracer, parts).unwrap();
+        let after = after.freeze(&budget).unwrap();
+        assert_eq!(&*after.encode(&budget).unwrap(), &*encoded);
+        assert_eq!(
+            job.tracer.applied_prepared_input_digest().unwrap(),
+            loaded.prepared.render_input_digest()
+        );
+        assert!(pollster::block_on(errors.pop()).is_none());
+    }
     fn loaded() -> LoadedScene {
         loader::load(
             LoadRequest {

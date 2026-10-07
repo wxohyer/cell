@@ -14,6 +14,9 @@ impl RaytraceApp {
             return Err("来源或参数尚未应用，请完成加载后导出配方".into());
         }
         let prepared = self.prepared.as_ref().ok_or("来源尚未准备，不能导出配方")?;
+        if let Some(job) = &self.job {
+            job.tracer.qualify_static_recipe_base(prepared)?;
+        }
         let applied = self.applied_choices.as_ref().ok_or("来源状态尚未确认")?;
         SnapshotCapture::new(crate::cpu_budget::host_cpu_budget(), || {
             let model =

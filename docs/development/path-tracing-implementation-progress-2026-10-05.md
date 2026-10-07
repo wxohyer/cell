@@ -894,3 +894,18 @@ Job17／准备9／shader1、Core/Arena wasm与feature-off分列。初始upload�
 GPU/Core与Host预算桥已完成；没有GUI TRS／async worker／Project Command、候选配方资格、
 refit/rebuild质量策略或性能采用门禁。callback有新增Host成本，未称输入p95／屏幕时间／总体
 加速；250ms、默认ABI与shader不改。RT4余项、RT3剩余及RT5–RT9继续。
+
+## RT4o 第四十八段：有效输入摘要与静态配方资格
+
+基线`1411c161`。静态/candidate共用canonical streamer，不复制全量records/几何；候选替三动态
+段和bounds/power，与同base exclusive完全同域，owner检查拒绝相同内容的不同Arc。显式tracer
+getter只在初始upload／refit完成后给有效摘要，不放入frame/prepare热路径。Native导出cheap
+guard拒绝尚不能被当前静态格式回放的pose，完成base恢复后通过；new_for_tracer冻结actualABI。
+不修改既有schema/profile或旧静态文件解释，材料patch与Camera/settings仍由Host分别资格。
+
+[证据](evidence/pathtrace-rt4o-2026-10-07/README.md)：新CPU7含独立旧hash oracle、静态14／动态8
+字段敏感性、owner/metadata排除及存储只读；Core202／19忽略、准备9、Arena136／14忽略通过。
+实际Metal：两ABI first回归、Host pending/applied拒绝/base恢复及ABI冻结、旧controller capture
+回放各1通过；无Window。Core/Arena wasm、feature-off与新headless构建分列。测试夹具默认构造
+API误用及Host constructor误用编译日志保留并修正，不放宽生产预算／断言。
+GUI TRS、pose格式/配方、完整rebuild质量策略及性能采用仍未完成；不把本段当作整体RT4完成。

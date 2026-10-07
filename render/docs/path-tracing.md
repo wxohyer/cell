@@ -111,6 +111,26 @@ guard新增Host原子计数／completion callback开销，未测其通用性能�
 GUI TRS、正式Project Command、refit质量退化后的rebuild策略、候选渲染的完整配方资格以及
 真实交互／冷热性能仍未完成；静态配方不得用旧base digest冒充候选图像资格。
 
+### refit 输入摘要与导出资格
+
+`InstanceRefitCandidate::render_input_digest()`显式流式读取base静态数据，替换canonical records
+中的TLAS、实例和灯三段及bounds／power；与同base exclusive refit使用完全相同的摘要域和
+词序。`PreparedScene::render_input_digest_with_refit()`另校验exact base owner。
+既有静态digest也复用此实现，算法档案与旧静态摘要不变；dynamic_digest仍只供同base合并请求，
+不能代替完整输入摘要。Camera／settings／SPP及后续MR patch由Host参数另行资格。
+
+`PathTracer::applied_prepared_input_digest()`拒绝未退役的初始upload和pending refit；完成后报告
+实际接受的canonical输入。该getter扫描全部静态字节，应在显式导出worker调用，未接入采样、
+导航或候选准备热路径。slice分块与固定stack处理不复制全量records／几何；没有分配器实测。
+摘要描述输入字节，不表示GPU已成功出图或物理正确。
+
+现有静态配方无实例pose字段。`qualify_static_recipe_base()`只做cheap owner／状态检查，拒绝
+pending／已应用非base pose；完成base恢复后可通过。它不替代Host来源、参数、shader及ABI校验。
+Native当前作业导出先执行该检查；`SnapshotCapture::new_for_tracer()`提供相同守卫，并冻结
+实际ABI，默认freeze使用该ABI，显式错ABI拒绝。纯静态request capture原语义保留。
+本段没有schema/profile迁移、pose配方或GUI TRS入口；验证见
+[RT4o证据](../../docs/development/evidence/pathtrace-rt4o-2026-10-07/README.md)。
+
 ## BSDF、概率与能量
 
 [生产 BSDF](../src/pathtrace/shaders/bsdf.wgsl) 返回普通 `f` 和完整立体角混合 PDF；

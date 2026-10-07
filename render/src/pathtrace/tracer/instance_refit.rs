@@ -83,6 +83,41 @@ impl PathTracer {
     pub fn applied_instance_refit(&self) -> Option<&Arc<InstanceRefitCandidate>> {
         self.instance_refit.active.as_ref()
     }
+    /// Explicit, potentially expensive export qualification. Never hashes from
+    /// encode_batch. Partial GPU data cannot be labelled with either endpoint.
+    pub fn applied_prepared_input_digest(&self) -> Result<[u8; 32], String> {
+        if self.uploaded != self.upload_total || self.pending_upload.is_some() {
+            return Err(
+                "Base scene upload is pending; canonical input qualification is unavailable".into(),
+            );
+        }
+        if self.instance_refit_pending() {
+            return Err(
+                "Instance refit is pending; canonical input qualification is unavailable".into(),
+            );
+        }
+        Ok(self.applied_instance_refit().map_or_else(
+            || self.scene.render_input_digest(),
+            |v| v.render_input_digest(),
+        ))
+    }
+    /// Existing static recipes contain no instance-pose override. Qualification
+    /// is cheap and deliberately avoids scanning source bytes on the UI thread.
+    pub fn qualify_static_recipe_base(&self, base: &Arc<PreparedScene>) -> Result<(), String> {
+        if !Arc::ptr_eq(&self.scene, base) {
+            return Err("Recipe base belongs to another prepared scene owner".into());
+        }
+        if self.instance_refit_pending()
+            || self
+                .applied_instance_refit()
+                .is_some_and(|v| v.statistics().changed_instances != 0)
+        {
+            return Err(
+                "Current recipe format cannot replay this pending or applied instance pose".into(),
+            );
+        }
+        Ok(())
+    }
     pub(in crate::pathtrace) fn encode_instance_refit_preparation(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,

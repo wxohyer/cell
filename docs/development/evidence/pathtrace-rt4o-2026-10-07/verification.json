@@ -1,0 +1,29 @@
+{
+  "baseline": "1411c161",
+  "source_sha256": {
+    "render/src/pathtrace/prepare.rs": "cf69f416538a9822f2448997a407cb5acaf671da546de91418865e8e26f82982",
+    "render/src/pathtrace/prepare/input_digest.rs": "f8e39b37ddb8c270a1794ce191291fa3e8c01f77acaf5c5eccf555825ff6ba37",
+    "render/src/pathtrace/prepare/refit_digest_tests.rs": "fa32c430e5d7789bef70b06f4ab8551c03da8b2fd98c78a1c9c620cfb28d1f35",
+    "render/src/pathtrace/tracer/instance_refit.rs": "d794b06ef63994431b793c3881b85c9f654e79b15517a5b13445c44d392d7597",
+    "render/tests/pathtrace_refit.rs": "0e9bdb98d5a835ae1b7210e6f5cd7f8ef3a113a9d2d176f75590e57fe247af0a",
+    "arena/raytrace/src/snapshot.rs": "4bd6c073251200326c298122d1f48a4992f6aca54a7a6b887ebe18dfdce0b8af",
+    "arena/raytrace/src/app/snapshot_controls.rs": "828bbc8dce7c00198ea685002aac180f25095123d7a3ac16d65fc288d7d6b49d"
+  },
+  "new_cpu_tests_passed": 7,
+  "core_lib": {
+    "passed": 202,
+    "ignored": 19,
+    "contains_existing_gpu_light_test": true
+  },
+  "preparation": 9,
+  "arena_lib": {
+    "passed": 136,
+    "ignored": 14
+  },
+  "actual_metal_tests": {
+    "core_digest_abi_four_eight": 1,
+    "snapshot_guard_and_captured_abi": 1,
+    "previous_controller_replay": 1
+  },
+  "qualification": "Explicit streaming input digest. No frame hashing, pose schema, GUI TRS, browser runtime, refit performance or allocation-meter claim."
+}

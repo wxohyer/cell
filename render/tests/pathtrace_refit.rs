@@ -760,11 +760,39 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
         assert_eq!(restore.statistics().changed_instances, 0);
         let wrong_base = Arc::new((*base).clone());
         let wrong = candidate(&wrong_base, &worlds(&source, 1));
+        let base_digest = base.render_input_digest();
+        let a_digest = a.render_input_digest();
+        assert_eq!(
+            a_digest,
+            exclusive(&base, &worlds(&source, 1)).render_input_digest()
+        );
+        assert_eq!(base.render_input_digest_with_refit(&a).unwrap(), a_digest);
+        assert_eq!(restore.render_input_digest(), base_digest);
+        assert_eq!(
+            wrong_base.render_input_digest(),
+            base_digest,
+            "wrong owner has identical static bytes"
+        );
+        assert!(wrong_base.render_input_digest_with_refit(&a).is_err());
+        assert!(base.render_input_digest_with_refit(&wrong).is_err());
         request_tickets(&domain, &base, abi, &a, &restore, &wrong);
         for size in [32, 64] {
             let mut job = new_job(&domain, &base, abi, size);
+            assert!(
+                job.tracer.applied_prepared_input_digest().is_err(),
+                "unconfirmed base upload cannot qualify applied GPU input"
+            );
             job.tracer.set_host_view_tag(17);
             let original = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                base_digest
+            );
+            job.tracer.qualify_static_recipe_base(&base).unwrap();
+            assert!(
+                job.tracer.qualify_static_recipe_base(&wrong_base).is_err(),
+                "equal bytes do not qualify another Arc owner"
+            );
             let previous_epoch = job.tracer.epoch();
             let serial = job.snapshot_serial;
             let old_front = front_bytes(&mut job);
@@ -777,10 +805,28 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 17);
             assert_eq!(front_bytes(&mut job), old_front);
             assert!(job.set_instance_refit_tagged(a.clone(), 23).unwrap());
+            assert!(job.tracer.applied_prepared_input_digest().is_err());
+            assert!(job.tracer.qualify_static_recipe_base(&base).is_err());
             assert!(!job.set_instance_refit_tagged(a.clone(), 999).unwrap());
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 17);
             assert_eq!(front_bytes(&mut job), old_front);
+            poll(&mut job);
+            assert_eq!(patch_step(&mut job, true, CHUNK), CHUNK);
+            assert!(job.tracer.instance_refit_pending());
+            assert!(
+                job.tracer.applied_prepared_input_digest().is_err(),
+                "partly copied GPU input cannot qualify either endpoint"
+            );
+            assert!(job.tracer.qualify_static_recipe_base(&base).is_err());
             let actual = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                a_digest
+            );
+            assert!(
+                job.tracer.qualify_static_recipe_base(&base).is_err(),
+                "static recipe has no instance pose override"
+            );
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 23);
             assert_eq!(
                 job.tracer
@@ -792,6 +838,10 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             assert!(!job.set_instance_refit_tagged(a.clone(), 999).unwrap());
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 23);
             let fresh = exclusive(&base, &worlds(&source, 1));
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                fresh.render_input_digest()
+            );
             let mut reference = new_job(&domain, &fresh, abi, size);
             same_image(&actual, &finish(&mut reference));
             assert!(
@@ -807,6 +857,11 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             );
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 23);
             same_image(&original, &finish(&mut job));
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                base_digest
+            );
+            job.tracer.qualify_static_recipe_base(&base).unwrap();
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 31);
 
             // Compact's three copies must not overwrite the intervening packed
@@ -814,6 +869,13 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             let before_mr = [(0, 0.75, 0.22), (1, 0.65, 0.31)];
             job.set_material_factors_tagged(&before_mr, 41).unwrap();
             let base_mr = finish(&mut job);
+            // Canonical PreparedScene excludes temporary MR patches. Their
+            // separately frozen recipe parameters still qualify final rendering.
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                base_digest
+            );
+            job.tracer.qualify_static_recipe_base(&base).unwrap();
             assert!(
                 base_mr
                     .pixels
@@ -827,6 +889,11 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             same_image(&base_mr, &finish(&mut base_reference));
             assert!(job.set_instance_refit_tagged(a.clone(), 43).unwrap());
             let refit_mr = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                a_digest
+            );
+            assert!(job.tracer.qualify_static_recipe_base(&base).is_err());
             let mut refit_reference = new_job(&domain, &fresh, abi, size);
             refit_reference.set_material_factors(&before_mr).unwrap();
             same_image(&refit_mr, &finish(&mut refit_reference));
@@ -835,11 +902,20 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             let after_mr = [(0, 0.35, 0.7), (1, 0.9, 0.2), (2, 0.6, 0.45)];
             job.set_material_factors_tagged(&after_mr, 45).unwrap();
             let updated_mr = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                a_digest
+            );
             let mut updated_reference = new_job(&domain, &fresh, abi, size);
             updated_reference.set_material_factors(&after_mr).unwrap();
             same_image(&updated_mr, &finish(&mut updated_reference));
             assert!(job.set_instance_refit_tagged(restore.clone(), 47).unwrap());
             let restored_mr = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                base_digest
+            );
+            job.tracer.qualify_static_recipe_base(&base).unwrap();
             let mut restored_reference = new_job(&domain, &base, abi, size);
             restored_reference.set_material_factors(&after_mr).unwrap();
             same_image(&restored_mr, &finish(&mut restored_reference));
@@ -865,6 +941,11 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             }
             job.tracer.set_host_view_tag(51);
             let original = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                unlit_base.render_input_digest()
+            );
+            job.tracer.qualify_static_recipe_base(&unlit_base).unwrap();
             let initial_upload = job.tracer.preparation_progress();
             assert!(job.set_instance_refit_tagged(unlit_a.clone(), 53).unwrap());
             poll(&mut job);
@@ -877,7 +958,13 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
             );
             assert_eq!(job.tracer.preparation_progress(), initial_upload);
             let actual = finish(&mut job);
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                unlit_a.render_input_digest()
+            );
+            assert!(job.tracer.qualify_static_recipe_base(&unlit_base).is_err());
             let fresh = exclusive(&unlit_base, &worlds(&unlit_source, 1));
+            assert_eq!(unlit_a.render_input_digest(), fresh.render_input_digest());
             let mut reference = new_job(&domain, &fresh, abi, size);
             same_image(&actual, &finish(&mut reference));
             assert!(
@@ -885,6 +972,11 @@ fn actual_refit_four_and_eight_match_exclusive_refit_and_restore_base() {
                     .unwrap()
             );
             same_image(&original, &finish(&mut job));
+            assert_eq!(
+                job.tracer.applied_prepared_input_digest().unwrap(),
+                unlit_base.render_input_digest()
+            );
+            job.tracer.qualify_static_recipe_base(&unlit_base).unwrap();
             assert_eq!(job.tracer.presented_view().unwrap().host_view_tag, 55);
             if abi == TraceAbi::Extended8 {
                 assert_eq!(job.tracer.scene_buffer_sizes(4), Some((0, 80)));

@@ -16,6 +16,7 @@ mod bvh_gpu_tests;
 mod lights;
 pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
+mod input_digest;
 mod memory;
 mod refit;
 pub use refit::{
@@ -173,48 +174,7 @@ impl PreparedScene {
     /// encoding. No heap allocation, names, capacity, pointer identity or diagnostics.
     /// Camera/settings/SPP and later material patches are qualified separately by Host.
     pub fn render_input_digest(&self) -> [u8; 32] {
-        fn words(hash: &mut Sha256, bytes: &[u8]) {
-            hash.update((bytes.len() as u64).to_le_bytes());
-            #[cfg(target_endian = "little")]
-            hash.update(bytes);
-            #[cfg(target_endian = "big")]
-            {
-                let mut scratch = [0u8; 4096];
-                for chunk in bytes.chunks(4096) {
-                    for (from, into) in chunk.chunks_exact(4).zip(scratch.chunks_exact_mut(4)) {
-                        into.copy_from_slice(
-                            &u32::from_ne_bytes(from.try_into().unwrap()).to_le_bytes(),
-                        );
-                    }
-                    hash.update(&scratch[..chunk.len()]);
-                }
-            }
-        }
-        let mut hash = Sha256::new();
-        hash.update(PREPARED_INPUT_PROFILE.as_bytes());
-        words(&mut hash, bytemuck::cast_slice(&self.triangles));
-        words(&mut hash, bytemuck::cast_slice(&self.records));
-        words(&mut hash, bytemuck::cast_slice(&self.texels));
-        for value in self.record_offsets.into_iter().chain([
-            self.tlas_root,
-            self.env_offset,
-            self.env_width,
-            self.env_height,
-        ]) {
-            hash.update(value.to_le_bytes());
-        }
-        for value in [self.env_intensity, self.env_rotation, self.env_radiance_max]
-            .into_iter()
-            .chain(self.light_power)
-            .chain(self.bounds_min)
-            .chain(self.bounds_max)
-        {
-            hash.update(value.to_bits().to_le_bytes());
-        }
-        for value in self.origin {
-            hash.update(value.to_bits().to_le_bytes());
-        }
-        hash.finalize().into()
+        input_digest::digest(self, None)
     }
     pub fn name(&self) -> &str {
         &self.name

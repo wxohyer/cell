@@ -13,13 +13,48 @@ use db::{AssetId, AssetKind};
 
 #[path = "resource_discovery.rs"]
 mod discovery;
+#[path = "material_actions.rs"]
+mod material_actions;
 
 #[derive(Default)]
 pub struct ThreeDResourceAdapter;
 
 impl ThreeDResourceAdapter {
+    /// Stable raw no-change diagnostic, mapped to no plan by the shared bridge.
+    pub const MATERIAL_NO_CHANGE_MESSAGE: &'static str = material_actions::NO_CHANGE;
+
     pub fn new() -> Self {
         Self
+    }
+
+    /// Stable author target; neither a preview index nor a saved revision identity.
+    pub fn material_root_ref(asset: AssetId) -> cell_semantics::SemanticRef {
+        material_actions::root_ref(asset)
+    }
+
+    /// Prepare against the caller's existing authorized session and frozen baseline.
+    /// A validated no-change request has no plan and cannot create author history.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn prepare_material_action(
+        port: &dyn cell_project::ProjectSessionPort,
+        project: db::ProjectId,
+        asset: AssetId,
+        expected_project_revision: cell_project::ProjectRevision,
+        request: SemanticActionRequest,
+        label: String,
+        context: cell_storage::OperationContext,
+    ) -> Result<Option<cell_project::ProjectPreparedCommand>, cell_project::ProjectSessionPortError>
+    {
+        material_actions::prepare(
+            port,
+            project,
+            asset,
+            expected_project_revision,
+            request,
+            label,
+            context,
+        )
+        .await
     }
 
     fn decode_kind(
@@ -43,11 +78,7 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
     }
 
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
-        Ok(cell_project::ProjectDomainSchema {
-            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
-            domain: self.domain(),
-            operations: Vec::new(),
-        })
+        Ok(material_actions::schema())
     }
     fn query_snapshot_with_project(
         &self,
@@ -56,7 +87,7 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
-        discovery::snapshot(asset, bytes, revision)
+        material_actions::snapshot(asset, bytes, revision)
     }
     fn supports(&self, kind: &AssetKind) -> bool {
         matches!(
@@ -155,14 +186,12 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
 
     fn apply_action(
         &self,
-        _: AssetId,
-        _: &[u8],
-        _: u64,
-        _: &SemanticActionRequest,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        Err(unsupported(
-            "3D resource author actions are not implemented",
-        ))
+        material_actions::apply(asset, bytes, revision, request)
     }
 
     fn duplicate_document_with_identities(

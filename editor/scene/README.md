@@ -47,6 +47,20 @@ Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioS
 不返回顶点或关键帧载荷，不建立作者工作副本。
 可移植资源包校验描述符和附属块清单，引用改为导入事务分配的新资源与精确 revision。
 
+## Material 基础参数作者入口
+
+`ThreeDResourceAdapter::prepare_material_action` 复用原 `ProjectSessionPort` 的授权读取、
+准备与版本检查；`material.pbr_parameters_set` 一次确认完整六字段 PBR 参数块。
+`material.parameters` 对象使用 `material.base_color/metallic/roughness/emissive/normal_scale/occlusion_strength`
+六个独立的带命名空间键；linear 数值保留 f64，HDR emissive 允许大于 1。
+完整 SemanticRef、作者 Revision 与 ProjectRevision 必须匹配，纹理顺序、精确 pin、alpha 和双面保持。
+无变化返回无计划；raw Action 返回明确 no-change 错误，不增加空事务。
+语义值受 16 KiB、128 节点、4 层和 32 数字预算约束；不能精确表示为 f64 的整数拒绝转换。
+
+正文、正反 Diff、Undo/Redo、保存和只读权限均由现有 Project 管理。
+[作者合同](../../docs/architecture/material-authoring-actions.md)区分已实现参数操作与待实施纹理操作；
+[无窗口项目证据](../../docs/development/evidence/material-pbr-author-actions/README.md)不代表 GUI 或画面验收。
+
 ## 静态读取与来源转换
 
 `SceneResourceSnapshot` 从授权端口读取作者正文与固定资源版本，展开实例并复用不可变 CPU 块。

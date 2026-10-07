@@ -16,6 +16,9 @@ pub(crate) use scene_loading::yield_scene_batch;
 mod scoped_invalidation;
 #[cfg(feature = "memory-authoring-test")]
 mod session_recovery_host;
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "project_controller/session_retirement_tests.rs"]
+mod session_retirement_tests;
 #[cfg(feature = "memory-authoring-test")]
 use cell_id::IdGeneratorExt;
 use read_tasks::ReadTaskControl;
@@ -1508,7 +1511,12 @@ impl ProjectController {
         }
         self.browser_state_writer.request_flush();
         self.reset_scene_state();
-        self.session = None;
+        if let Some(session) = self.session.take() {
+            #[cfg(feature = "memory-authoring-test")]
+            self.session_recovery.retire(&session);
+            #[cfg(not(feature = "memory-authoring-test"))]
+            let _ = session;
+        }
         self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
         self.model = ProjectExplorerModel::default();
         self.restored_browser_state = None;
@@ -3229,7 +3237,21 @@ impl ProjectController {
                     return self.apply_task_failure(ProjectTaskFailure::Internal(message));
                 }
                 self.reset_scene_state();
-                self.session = Some(session);
+                if let Some(previous) = self.session.replace(session) {
+                    #[cfg(feature = "memory-authoring-test")]
+                    if !self
+                        .session
+                        .as_ref()
+                        .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &previous))
+                    {
+                        self.session_recovery.retire(&previous);
+                    }
+                    #[cfg(not(feature = "memory-authoring-test"))]
+                    let _ = previous;
+                }
+                #[cfg(feature = "memory-authoring-test")]
+                self.session_recovery
+                    .activate(self.session.as_ref().expect("installed session"));
                 self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -3767,10 +3789,10 @@ impl ProjectController {
     fn record_session_published(
         &mut self,
         project: ProjectId,
-        _session: ProjectSessionHandle,
+        session: ProjectSessionHandle,
         through: cell_project::ProjectEditCursor,
     ) {
-        self.session_recovery.published(project, through);
+        self.session_recovery.published(project, &session, through);
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {

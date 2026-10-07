@@ -81,6 +81,38 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.saved_through_seq
     }
 
+    /// Memory-only proof that this exact author cursor has no unpublished state.
+    /// Recovery synchronization and a document-save prefix alone are not proof.
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn session_is_fully_published(
+        &self,
+        project: db::ProjectId,
+        expected: ProjectEditCursor,
+    ) -> Result<bool, crate::ProjectSessionPortError> {
+        use crate::ProjectSessionErrorCode as Code;
+        let error = |code, message| {
+            crate::ProjectSessionPortError::new(code, "session publication state", message)
+        };
+        if project != self.state.catalog.project_id {
+            return Err(error(
+                Code::InvalidTarget,
+                "publication query belongs to another project",
+            ));
+        }
+        if expected != self.edit_cursor() {
+            return Err(error(
+                Code::RevisionConflict,
+                "publication query author cursor changed",
+            ));
+        }
+        Ok(!self.recovery_required
+            && !self.has_unpublished_edits()
+            && !self.state.working_copies.values().any(|copy| copy.dirty)
+            && self.saved_through_seq == self.edit_seq
+            && !self.session_save_in_progress()
+            && !self.session_save_needs_reconciliation())
+    }
+
     /// Serve local preview/projection from the one ProjectSession author authority.
     /// Saved-only documents still use the complete author read to materialize a baseline.
     #[cfg(feature = "memory-first-authoring")]
@@ -969,3 +1001,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(self.recovery_synced_seq)
     }
 }
+
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "session_publication_state_tests.rs"]
+mod session_publication_state_tests;

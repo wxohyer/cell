@@ -1,0 +1,576 @@
+//! Formal-port stub tests, independent of Controller/editor/author-body fixtures.
+use super::*;
+use cell_id::IdGeneratorExt;
+use cell_project::{
+    ProjectCommandResult, ProjectHistoryState, ProjectSessionAdapterPort,
+    ProjectSessionCommandPort, ProjectSessionEditStatus, ProjectSessionExternalPort,
+    ProjectSessionFuture, ProjectSessionQueryPort,
+};
+use std::sync::{
+    Condvar, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::Duration;
+
+#[derive(Clone, Copy)]
+enum ProofReply {
+    Published(bool),
+    Error(ProjectSessionErrorCode),
+}
+
+fn unsupported(operation: &'static str) -> ProjectSessionPortError {
+    ProjectSessionPortError::new(
+        ProjectSessionErrorCode::Unsupported,
+        operation,
+        "retirement stub does not read or write author bodies",
+    )
+}
+
+struct RecoveryGate {
+    state: Mutex<(bool, bool)>,
+    changed: Condvar,
+}
+
+impl RecoveryGate {
+    fn ready() -> Self {
+        Self {
+            state: Mutex::new((false, true)),
+            changed: Condvar::new(),
+        }
+    }
+    fn hold(&self) {
+        *self.state.lock().unwrap() = (false, false);
+    }
+    fn enter(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = true;
+        self.changed.notify_all();
+        while !state.1 {
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+    fn wait_entered(&self) {
+        let state = self.state.lock().unwrap();
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(state, Duration::from_secs(5), |state| !state.0)
+            .unwrap();
+        assert!(state.0, "recovery worker did not enter the original source");
+    }
+    fn release(&self) {
+        self.state.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+}
+
+struct ReleaseGate(Arc<RecoveryGate>);
+impl Drop for ReleaseGate {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+struct ProofPort {
+    manifest: db::ProjectManifest,
+    cursor: Mutex<ProjectEditCursor>,
+    cursor_error: Mutex<Option<ProjectSessionErrorCode>>,
+    reply: Mutex<ProofReply>,
+    proofs: Mutex<Vec<(ProjectId, ProjectEditCursor)>>,
+    flushes: AtomicUsize,
+    gate: Arc<RecoveryGate>,
+}
+
+impl ProofPort {
+    fn new(manifest: db::ProjectManifest, cursor: ProjectEditCursor) -> Self {
+        Self {
+            manifest,
+            cursor: Mutex::new(cursor),
+            cursor_error: Mutex::new(None),
+            reply: Mutex::new(ProofReply::Published(false)),
+            proofs: Mutex::new(Vec::new()),
+            flushes: AtomicUsize::new(0),
+            gate: Arc::new(RecoveryGate::ready()),
+        }
+    }
+    fn proof_count(&self) -> usize {
+        self.proofs.lock().unwrap().len()
+    }
+}
+
+impl ProjectSessionQueryPort for ProofPort {
+    fn manifest(&self) -> &db::ProjectManifest {
+        &self.manifest
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+        Ok(ProjectHistoryState::default())
+    }
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        Err(unsupported("test catalog"))
+    }
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        Ok(ProjectExplorerSnapshot {
+            project_id: self.manifest.project_id,
+            generation: 0,
+            entries: Vec::new(),
+        })
+    }
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        Ok(Some(*self.cursor.lock().unwrap()))
+    }
+    fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError> {
+        if let Some(code) = *self.cursor_error.lock().unwrap() {
+            return Err(ProjectSessionPortError::new(
+                code,
+                "test observed cursor",
+                "original source cursor is unavailable",
+            ));
+        }
+        Ok(*self.cursor.lock().unwrap())
+    }
+    fn session_is_fully_published(
+        &self,
+        project: ProjectId,
+        expected: ProjectEditCursor,
+    ) -> Result<bool, ProjectSessionPortError> {
+        self.proofs.lock().unwrap().push((project, expected));
+        if project != self.manifest().project_id || expected != *self.cursor.lock().unwrap() {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::RevisionConflict,
+                "test publication proof",
+                "complete source cursor or project does not match",
+            ));
+        }
+        match *self.reply.lock().unwrap() {
+            ProofReply::Published(value) => Ok(value),
+            ProofReply::Error(code) => Err(ProjectSessionPortError::new(
+                code,
+                "test publication proof",
+                "original source proof is unavailable",
+            )),
+        }
+    }
+}
+
+impl ProjectSessionCommandPort for ProofPort {
+    fn execute_command<'a>(
+        &'a self,
+        _command: ProjectCommand,
+        _label: String,
+    ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+        Box::pin(async { Err(unsupported("test author write")) })
+    }
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        self.flushes.fetch_add(1, Ordering::SeqCst);
+        let gate = self.gate.clone();
+        let through = self.cursor.lock().unwrap().seq;
+        Box::pin(async move {
+            gate.enter();
+            Ok(through)
+        })
+    }
+}
+
+impl ProjectSessionAdapterPort for ProofPort {
+    fn register_domain_adapter(
+        &self,
+        _adapter: Arc<dyn cell_project::ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        Err(unsupported("test adapter registration"))
+    }
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        Ok(0)
+    }
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        Ok(Vec::new())
+    }
+}
+
+impl ProjectSessionExternalPort for ProofPort {
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async { Err(unsupported("test external write")) })
+    }
+}
+
+struct Fixture {
+    host: SessionRecoveryHost,
+    port: Arc<ProofPort>,
+    source: ProjectSessionHandle,
+    project: ProjectId,
+    cursor: ProjectEditCursor,
+}
+
+impl Fixture {
+    fn new(seq: u64) -> Self {
+        let project = cell_id::SystemIdGenerator.generate();
+        let cursor = ProjectEditCursor {
+            seq,
+            session: cell_id::SystemIdGenerator.generate(),
+        };
+        let port = Arc::new(ProofPort::new(
+            db::ProjectManifest::new(project, "Retirement proof source"),
+            cursor,
+        ));
+        let source: ProjectSessionHandle = port.clone();
+        let host = SessionRecoveryHost {
+            projects: vec![RecoveryProject {
+                project,
+                edit_session: cursor.session,
+                session: source.clone(),
+                scheduler: SessionAutosaveScheduler::from_clean_cursor(
+                    AutosavePolicy::default(),
+                    seq,
+                ),
+                tasks: ProjectTaskHost::new(),
+                pending_through: None,
+                started: Instant::now(),
+                last_error: None,
+                retired: false,
+                retirement_retry: false,
+            }],
+        };
+        Self {
+            host,
+            port,
+            source,
+            project,
+            cursor,
+        }
+    }
+    fn recovered_unsaved(&mut self) {
+        self.host.projects[0].scheduler = SessionAutosaveScheduler::from_restored(
+            AutosavePolicy::default(),
+            self.cursor.seq,
+            0,
+            self.cursor.seq,
+            0,
+        )
+        .unwrap();
+    }
+}
+
+fn accepted(from: ProjectEditCursor, to: ProjectEditCursor) -> ProjectSessionEditResult {
+    ProjectSessionEditResult {
+        command_id: cell_id::SystemIdGenerator.generate(),
+        status: ProjectSessionEditStatus::AcceptedInSession,
+        published_revision: cell_project::ProjectRevision::INITIAL,
+        from,
+        to,
+        changes: Vec::new(),
+        history: ProjectHistoryState::default(),
+        diagnostics: Vec::new(),
+    }
+}
+
+#[test]
+fn core_true_retires_exact_source_without_using_scheduler_save_prefix() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    let before = Arc::strong_count(&f.port);
+    f.host.retire(&f.source);
+    assert!(f.host.projects.is_empty());
+    assert_eq!(Arc::strong_count(&f.port) + 1, before);
+    assert_eq!(*f.port.proofs.lock().unwrap(), vec![(f.project, f.cursor)]);
+}
+
+#[test]
+fn synced_retired_unsaved_source_stays_retained_without_idle_poll_or_auto_save() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    f.host.projects[0].started = Instant::now() - Duration::from_secs(6);
+    f.host.retire(&f.source);
+    assert_eq!(f.host.projects.len(), 1);
+    assert!(f.host.projects[0].retired);
+    assert!(!f.host.has_work());
+    assert!(f.host.take_save_due(f.project, false).is_none());
+    for _ in 0..3 {
+        assert!(f.host.tick(None).is_none());
+    }
+    assert_eq!(f.port.proof_count(), 1);
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 0);
+    f.host.published(f.project, &f.source, f.cursor);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 2);
+    assert_eq!(f.port.proof_count(), 2);
+    assert_eq!(
+        f.host.projects.len(),
+        1,
+        "scheduler saved is not a Core proof"
+    );
+    assert!(!f.host.has_work());
+}
+
+#[test]
+fn unsupported_and_unknown_proofs_keep_original_source_until_explicit_retry() {
+    let mut f = Fixture::new(0);
+    for code in [
+        ProjectSessionErrorCode::Unsupported,
+        ProjectSessionErrorCode::RecoveryRequired,
+        ProjectSessionErrorCode::Internal,
+    ] {
+        *f.port.reply.lock().unwrap() = ProofReply::Error(code);
+        f.host.retire(&f.source);
+        let calls = f.port.proof_count();
+        assert!(f.host.tick(None).is_none());
+        assert_eq!(f.port.proof_count(), calls);
+        assert_eq!(f.host.projects.len(), 1);
+        assert!(ProjectSessionHandle::ptr_eq(
+            &f.host.projects[0].session,
+            &f.source
+        ));
+        assert!(!f.host.has_work());
+    }
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    f.host.retire(&f.source);
+    assert!(f.host.projects.is_empty());
+}
+
+#[test]
+fn same_project_and_edit_session_on_different_pointer_cannot_retire_original() {
+    let mut f = Fixture::new(0);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    let other: ProjectSessionHandle = Arc::new(ProofPort::new(f.port.manifest.clone(), f.cursor));
+    f.host.retire(&other);
+    assert_eq!(f.host.projects.len(), 1);
+    assert!(!f.host.projects[0].retired);
+    assert_eq!(f.port.proof_count(), 0);
+    f.host.retire(&f.source);
+    assert!(f.host.projects.is_empty());
+}
+
+#[test]
+fn observed_agent_cursor_is_used_instead_of_stale_scheduler_cursor() {
+    let mut f = Fixture::new(1);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    f.port.cursor.lock().unwrap().seq = 2;
+    f.host.retire(&f.source);
+    assert!(f.host.projects.is_empty());
+    assert_eq!(
+        f.port.proofs.lock().unwrap()[0],
+        (f.project, ProjectEditCursor { seq: 2, ..f.cursor })
+    );
+}
+
+#[test]
+fn changed_edit_session_is_retained_without_querying_proof_for_another_epoch() {
+    let mut f = Fixture::new(1);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    f.port.cursor.lock().unwrap().session = cell_id::SystemIdGenerator.generate();
+    f.host.retire(&f.source);
+    assert_eq!(f.host.projects.len(), 1);
+    assert_eq!(f.port.proof_count(), 0);
+    assert!(!f.host.has_work());
+}
+
+#[test]
+fn busy_proof_keeps_source_and_retries_on_normal_tick_without_a_save() {
+    let mut f = Fixture::new(0);
+    *f.port.reply.lock().unwrap() = ProofReply::Error(ProjectSessionErrorCode::Busy);
+    f.host.retire(&f.source);
+    assert_eq!(f.host.projects.len(), 1);
+    assert!(f.host.has_work());
+    assert_eq!(f.port.proof_count(), 1);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    assert!(f.host.tick(None).is_none());
+    assert!(f.host.projects.is_empty());
+    assert_eq!(f.port.proof_count(), 2);
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn busy_cursor_read_keeps_source_then_queries_current_cursor_on_normal_tick() {
+    let mut f = Fixture::new(0);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    *f.port.cursor_error.lock().unwrap() = Some(ProjectSessionErrorCode::Busy);
+    f.host.retire(&f.source);
+    assert_eq!(f.host.projects.len(), 1);
+    assert!(f.host.has_work());
+    assert_eq!(f.port.proof_count(), 0);
+    *f.port.cursor_error.lock().unwrap() = None;
+    assert!(f.host.tick(None).is_none());
+    assert!(f.host.projects.is_empty());
+    assert_eq!(f.port.proof_count(), 1);
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn pending_token_blocks_proof_even_when_task_host_reports_idle() {
+    let mut f = Fixture::new(0);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    f.host.projects[0].pending_through = Some(0);
+    f.host.retire(&f.source);
+    assert_eq!(f.host.projects.len(), 1);
+    assert_eq!(f.port.proof_count(), 0);
+}
+
+#[test]
+fn outstanding_worker_and_queued_receipt_are_consumed_before_core_proof_and_drop() {
+    let mut f = Fixture::new(1);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    f.host.projects[0].scheduler =
+        SessionAutosaveScheduler::from_clean_cursor(AutosavePolicy::default(), 0);
+    assert!(f.host.projects[0].scheduler.accepted(1, 0));
+    f.port.gate.hold();
+    let release = ReleaseGate(f.port.gate.clone());
+    let (sender, completion) = std::sync::mpsc::channel();
+    f.host.projects[0]
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            let _ = sender.send(());
+        })));
+    assert!(f.host.tick_after_for_test(300).is_none());
+    f.port.gate.wait_entered();
+    f.host.retire(&f.source);
+    assert_eq!(f.port.proof_count(), 0);
+    assert_eq!(f.host.projects[0].pending_through, Some(1));
+    assert!(f.host.has_work());
+    drop(release);
+    completion.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The worker is done, but its original receipt has not been consumed.
+    assert!(f.host.projects[0].tasks.is_pending());
+    f.host.retire(&f.source);
+    assert_eq!(f.port.proof_count(), 0);
+    assert!(f.host.tick(None).is_none());
+    assert!(f.host.projects.is_empty());
+    assert_eq!(f.port.proof_count(), 1);
+    assert_eq!(f.port.flushes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn late_accepted_and_publication_events_retry_retired_source_without_rebinding_it() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    f.host.retire(&f.source);
+    let later = ProjectEditCursor { seq: 3, ..f.cursor };
+    *f.port.cursor.lock().unwrap() = later;
+    f.host
+        .accepted(f.project, f.source.clone(), &accepted(f.cursor, later));
+    assert_eq!(f.port.proof_count(), 2);
+    assert_eq!(f.host.projects.len(), 1);
+    assert!(f.host.projects[0].retired);
+    assert!(f.host.has_work(), "new suffix still needs recovery");
+    assert!(f.host.take_save_due(f.project, false).is_none());
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    f.host.published(f.project, &f.source, later);
+    assert!(f.host.projects.is_empty());
+    assert_eq!(f.port.proof_count(), 3);
+}
+
+#[test]
+fn project_id_tick_does_not_retire_an_unretired_source_or_replace_false_proof() {
+    let mut f = Fixture::new(0);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    assert!(f.host.tick(None).is_none());
+    assert_eq!(f.host.projects.len(), 1);
+    assert_eq!(f.port.proof_count(), 0);
+    f.host.retire(&f.source);
+    assert!(f.host.projects.is_empty());
+}
+
+#[test]
+fn activate_exact_source_keeps_scheduler_and_pending_receipt_but_not_foreign_pointer() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    f.host.projects[0].started = Instant::now() - Duration::from_secs(6);
+    f.host.retire(&f.source);
+    assert!(f.host.projects[0].retired);
+    let other: ProjectSessionHandle = Arc::new(ProofPort::new(f.port.manifest.clone(), f.cursor));
+    f.host.activate(&other);
+    assert!(f.host.projects[0].retired);
+    assert!(f.host.take_save_due(f.project, false).is_none());
+    f.host.projects[0].pending_through = Some(2);
+    f.host.retire(&f.source);
+    assert!(f.host.projects[0].retirement_retry);
+    let calls = f.port.proof_count();
+    f.host.activate(&f.source);
+    assert!(!f.host.projects[0].retired);
+    assert!(!f.host.projects[0].retirement_retry);
+    assert_eq!(f.host.projects[0].pending_through, Some(2));
+    assert_eq!(f.host.projects[0].scheduler.latest_edit_seq(), 2);
+    assert_eq!(f.host.projects[0].scheduler.recovery_synced_seq(), 2);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.port.proof_count(), calls);
+    assert!(f.host.has_work());
+    // The token is deliberately retained above. Once it is consumed, the
+    // unchanged active scheduler can issue its normal due save again.
+    f.host.projects[0].pending_through = None;
+    let (source, through) = f.host.take_save_due(f.project, false).unwrap();
+    assert!(ProjectSessionHandle::ptr_eq(&source, &f.source));
+    assert_eq!(through, f.cursor);
+}
+
+#[test]
+fn publication_from_same_project_epoch_foreign_pointer_cannot_ack_retired_original() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    f.host.retire(&f.source);
+    *f.port.reply.lock().unwrap() = ProofReply::Published(true);
+    let other: ProjectSessionHandle = Arc::new(ProofPort::new(f.port.manifest.clone(), f.cursor));
+    f.host.published(f.project, &other, f.cursor);
+    assert_eq!(f.host.projects.len(), 1);
+    assert_eq!(f.host.projects[0].scheduler.saved_through_seq(), 0);
+    assert_eq!(f.port.proof_count(), 1);
+    f.host.published(f.project, &f.source, f.cursor);
+    assert!(f.host.projects.is_empty());
+    assert_eq!(f.port.proof_count(), 2);
+}
+
+#[test]
+fn accepted_foreign_pointer_cannot_merge_or_filter_quiet_retired_original() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    f.host.retire(&f.source);
+    assert!(!f.host.has_work());
+    let later = ProjectEditCursor { seq: 3, ..f.cursor };
+    let other: ProjectSessionHandle = Arc::new(ProofPort::new(f.port.manifest.clone(), later));
+    f.host
+        .accepted(f.project, other.clone(), &accepted(f.cursor, later));
+    assert_eq!(f.host.projects.len(), 2);
+    assert!(f.host.projects[0].retired);
+    assert!(ProjectSessionHandle::ptr_eq(
+        &f.host.projects[0].session,
+        &f.source
+    ));
+    assert_eq!(f.host.projects[0].scheduler.latest_edit_seq(), 2);
+    assert!(ProjectSessionHandle::ptr_eq(
+        &f.host.projects[1].session,
+        &other
+    ));
+    assert_eq!(f.host.projects[1].scheduler.latest_edit_seq(), 3);
+    assert_eq!(f.port.proof_count(), 1);
+}
+
+#[test]
+fn restore_reused_epoch_on_new_provider_keeps_original_and_exact_restore_keeps_token() {
+    let mut f = Fixture::new(2);
+    f.recovered_unsaved();
+    f.host.retire(&f.source);
+    let other: ProjectSessionHandle = Arc::new(ProofPort::new(f.port.manifest.clone(), f.cursor));
+    let report = cell_project::session_recovery::RecoveryRestoreReport {
+        restored_through_seq: 2,
+        saved_through_seq: 0,
+        recovery_synced_seq: 2,
+        frame_count: 2,
+        ignored_tail_bytes: 0,
+    };
+    f.host.restored(f.project, other.clone(), &report).unwrap();
+    assert_eq!(f.host.projects.len(), 2);
+    assert!(f.host.projects[0].retired);
+    assert!(ProjectSessionHandle::ptr_eq(
+        &f.host.projects[0].session,
+        &f.source
+    ));
+    assert!(ProjectSessionHandle::ptr_eq(
+        &f.host.projects[1].session,
+        &other
+    ));
+    f.host.projects[0].pending_through = Some(2);
+    f.host
+        .restored(f.project, f.source.clone(), &report)
+        .unwrap();
+    assert_eq!(f.host.projects.len(), 2);
+    assert!(f.host.projects[0].retired);
+    assert_eq!(f.host.projects[0].pending_through, Some(2));
+    assert_eq!(f.port.proof_count(), 1);
+}

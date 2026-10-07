@@ -39,6 +39,20 @@ durable `Applied` receipt; only an explicit or scheduled save publishes Head.
 
 ## Current accepted variants
 
+`session_is_fully_published(project, expected_edit)` is a memory-only trusted-host
+query. It checks complete Project and edit-session/cursor identity, no unpublished
+root or dirty working copy, exact saved-through sequence, and no active/unknown
+publication or recovery barrier. Recovery-synced sequence or a document-save prefix
+alone cannot prove this. It performs no body reads, codec, hashing, storage, history
+or cursor update. Busy/Unsupported and stale identities never imply release safety.
+
+An App may detach only the exact provider instance. It must consume outstanding
+recovery receipts before releasing that source, then ask Core at its current
+cursor. A false/unknown proof retains the original authority without forcing a
+save. Rebinding the same provider reactivates its scheduler rather than creating
+another author authority. Late publication receipts match the provider pointer
+as well as Project and edit-session identity.
+
 | Variants | Preparation and history |
 | --- | --- |
 | `ApplySemanticAction` | Existing domain reducer, typed local delta when supported, full candidate fallback otherwise; reversible history. |

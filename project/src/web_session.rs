@@ -110,6 +110,18 @@ impl ProjectSessionQueryPort for WebProjectSession {
             .edit_cursor())
     }
     #[cfg(feature = "memory-first-authoring")]
+    fn session_is_fully_published(
+        &self,
+        project: db::ProjectId,
+        expected: crate::ProjectEditCursor,
+    ) -> Result<bool, ProjectSessionPortError> {
+        self.resource
+            .try_borrow()
+            .map_err(|_| web_port_error("session publication state", WebProjectError::SessionBusy))?
+            .session_is_fully_published(project, expected)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
         project: db::ProjectId,

@@ -129,6 +129,37 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         Ok(resource.edit_cursor())
     }
     #[cfg(feature = "memory-first-authoring")]
+    fn session_is_fully_published(
+        &self,
+        project: db::ProjectId,
+        expected: crate::ProjectEditCursor,
+    ) -> Result<bool, ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "session publication state",
+                    "unmanaged project has no author session",
+                )
+            })?
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "session publication state",
+                    "resource session is busy",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "session publication state",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+        resource.session_is_fully_published(project, expected)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,
         project: db::ProjectId,

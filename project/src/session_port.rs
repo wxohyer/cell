@@ -128,6 +128,21 @@ pub trait ProjectSessionQueryPort {
             "provider has no memory-first author session",
         ))
     }
+    /// Trusted host query; no body reads, codecs, storage, history or cursor changes.
+    /// Unsupported/Busy is not permission to release an author authority.
+    #[cfg(feature = "memory-first-authoring")]
+    fn session_is_fully_published(
+        &self,
+        _project: db::ProjectId,
+        _expected: crate::ProjectEditCursor,
+    ) -> Result<bool, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "session publication state",
+            "provider has no authoritative publication-state query",
+        ))
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn session_author_image(
         &self,

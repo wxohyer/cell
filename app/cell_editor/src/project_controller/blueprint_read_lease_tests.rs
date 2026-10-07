@@ -1,0 +1,793 @@
+//! Real author sources with frozen read delivery and bounded query failures.
+//! Register under blueprint_author once Loaded carries its session and cursor.
+#![cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+
+use super::*;
+use cell_project::{
+    ProjectEditCursor, ProjectSessionAdapterPort, ProjectSessionCommandPort,
+    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort,
+};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+use std::time::{Duration, Instant};
+
+type ReadKey = (ProjectId, AssetId, u64, Option<GraphTarget>);
+
+/// This wrapper changes query delivery only. The underlying session still owns
+/// documents, permissions, identities, commands, history, and publication.
+struct ReadPort {
+    inner: ProjectSessionHandle,
+    image_error: Mutex<Option<ProjectSessionErrorCode>>,
+    deny_author_cursor: AtomicBool,
+    image_reads: AtomicUsize,
+    full_reads: AtomicUsize,
+}
+
+impl ReadPort {
+    fn new(inner: ProjectSessionHandle) -> Self {
+        Self {
+            inner,
+            image_error: Mutex::new(None),
+            deny_author_cursor: AtomicBool::new(false),
+            image_reads: AtomicUsize::new(0),
+            full_reads: AtomicUsize::new(0),
+        }
+    }
+
+    fn fail_images(&self, error: Option<ProjectSessionErrorCode>) {
+        *self.image_error.lock().unwrap() = error;
+        self.image_reads.store(0, Ordering::SeqCst);
+        self.full_reads.store(0, Ordering::SeqCst);
+    }
+}
+
+impl ProjectSessionQueryPort for ReadPort {
+    fn manifest(&self) -> &db::ProjectManifest {
+        self.inner.manifest()
+    }
+
+    fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
+        self.inner.access_mode()
+    }
+
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<cell_project::ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.inner.current_explorer_snapshot()
+    }
+
+    fn current_browser_snapshot(
+        &self,
+        location: Option<&cell_project::ProjectEntryRef>,
+    ) -> Result<cell_project::ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.inner.current_browser_snapshot(location)
+    }
+
+    fn history_state(&self) -> Result<cell_project::ProjectHistoryState, ProjectSessionPortError> {
+        self.inner.history_state()
+    }
+
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.inner.current_catalog()
+    }
+
+    fn authorize_asset_views(
+        &self,
+        project: ProjectId,
+        assets: &[AssetId],
+        revision: ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.authorize_asset_views(project, assets, revision)
+    }
+
+    fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
+        if self.deny_author_cursor.load(Ordering::SeqCst) {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::PermissionDenied,
+                "read lease cursor denied",
+            ));
+        }
+        self.inner.author_cursor()
+    }
+
+    fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError> {
+        self.inner.edit_cursor()
+    }
+
+    fn session_is_fully_published(
+        &self,
+        project: ProjectId,
+        expected: ProjectEditCursor,
+    ) -> Result<bool, ProjectSessionPortError> {
+        self.inner.session_is_fully_published(project, expected)
+    }
+
+    fn session_author_image(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: ProjectRevision,
+        cursor: ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<cell_project::ProjectSessionAuthorImage, ProjectSessionPortError> {
+        self.image_reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(code) = *self.image_error.lock().unwrap() {
+            return Err(blueprint_failure(code, "injected read lease query failure"));
+        }
+        self.inner
+            .session_author_image(project, asset, revision, cursor, max_bytes)
+    }
+
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectAuthorDocument> {
+        self.full_reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.read_author_document(request, context)
+    }
+
+    fn query_entrypoint(
+        &self,
+        query: cell_project::ProjectEntrypointQuery,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectEntrypointView> {
+        self.inner.query_entrypoint(query)
+    }
+}
+
+impl ProjectSessionAdapterPort for ReadPort {
+    fn configure_domain_adapter(
+        &self,
+        adapter: Arc<dyn cell_project::ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.configure_domain_adapter(adapter)
+    }
+
+    fn register_domain_adapter(
+        &self,
+        adapter: Arc<dyn cell_project::ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.register_domain_adapter(adapter)
+    }
+
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        self.inner.registered_domain_adapter_count()
+    }
+
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.inner.registered_domain_names()
+    }
+
+    fn register_entrypoint_policy(
+        &self,
+        policy: cell_project::ProjectEntrypointPolicy,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.register_entrypoint_policy(policy)
+    }
+}
+
+impl ProjectSessionCommandPort for ReadPort {
+    fn execute_command<'a>(
+        &'a self,
+        command: ProjectCommand,
+        label: String,
+    ) -> ProjectSessionFuture<'a, cell_project::ProjectCommandResult> {
+        self.inner.execute_command(command, label)
+    }
+
+    fn accept_session_edit(
+        &self,
+        command_id: cell_project::ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        published: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionEditResult> {
+        self.inner
+            .accept_session_edit(command_id, command, label, published, cursor)
+    }
+
+    fn save_all_session_edits(
+        &self,
+        command_id: cell_project::ProjectCommandId,
+        label: String,
+        published: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionSaveResult> {
+        self.inner
+            .save_all_session_edits(command_id, label, published, cursor)
+    }
+
+    fn save_document_session_edits(
+        &self,
+        command_id: cell_project::ProjectCommandId,
+        asset: AssetId,
+        label: String,
+        published: ProjectRevision,
+        cursor: ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionSaveResult> {
+        self.inner
+            .save_document_session_edits(command_id, asset, label, published, cursor)
+    }
+}
+
+impl ProjectSessionExternalPort for ReadPort {
+    fn poll_external_changes(
+        &self,
+    ) -> Result<cell_project::ProjectSessionExternalState, ProjectSessionPortError> {
+        self.inner.poll_external_changes()
+    }
+
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        self.inner.reload_external_changes()
+    }
+}
+
+struct Fixture {
+    _temporary: tempfile::TempDir,
+    controller: ProjectController,
+    port: Arc<ReadPort>,
+    session: ProjectSessionHandle,
+    asset: AssetId,
+    node: NodeId,
+}
+
+fn settle(controller: &mut ProjectController) {
+    settle_with_completions(controller, None);
+}
+
+fn settle_with_completions(
+    controller: &mut ProjectController,
+    completions: Option<(&AtomicUsize, usize)>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(outcome) = controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        if !controller.has_pending_operation()
+            && !controller.blueprint_refresh_needed()
+            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
+            && completions.is_none_or(|(count, expected)| count.load(Ordering::SeqCst) >= expected)
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{}",
+            controller.blueprint_status()
+        );
+        std::thread::yield_now();
+    }
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temporary = tempfile::Builder::new()
+            .prefix("blueprint-read-lease-")
+            .tempdir_in("/Volumes/App/codex/cell-blueprint-refactor/tmp")
+            .unwrap();
+        let mut controller = ProjectController::new();
+        controller.set_user_state_root_for_test(temporary.path().join("state"));
+        let outcome = controller.create_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("ReadLease.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        settle(&mut controller);
+        let outcome = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        settle(&mut controller);
+        let asset = controller
+            .document_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
+            .unwrap()
+            .0;
+        let port = Arc::new(ReadPort::new(controller.session.as_ref().unwrap().clone()));
+        let session: ProjectSessionHandle = port.clone();
+        controller.session = Some(session.clone());
+        // The isolated base predates automatic production author activation.
+        // Enable the existing session path, then acquire its real source lease.
+        controller.enable_blueprint_session_edits_for_test();
+        let outcome = controller.open_document(controller.current_project_id().unwrap(), asset);
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        settle(&mut controller);
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+        let mut fixture = Self {
+            _temporary: temporary,
+            controller,
+            port,
+            session,
+            asset,
+            node,
+        };
+        // A real confirmed edit establishes a materialized Core author body. No
+        // fake snapshot or direct mutation of author bytes/metadata is involved.
+        fixture.edit_via_controller("Baseline lease");
+        assert!(fixture.snapshot().edit_cursor.is_some());
+        fixture
+    }
+
+    fn snapshot(&self) -> Arc<BlueprintAuthorSnapshot> {
+        self.controller
+            .blueprint_author
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .clone()
+    }
+
+    fn cursor(&self) -> ProjectEditCursor {
+        self.session.author_cursor().unwrap().unwrap()
+    }
+
+    fn frozen_read(&self) -> (ReadKey, ProjectEditCursor, Arc<BlueprintAuthorSnapshot>) {
+        let key = self.controller.blueprint_key().unwrap();
+        let cursor = self.cursor();
+        let snapshot = pollster::block_on(read_blueprint_session_snapshot(
+            self.session.as_ref(),
+            key,
+            Some(cursor),
+            false,
+        ))
+        .unwrap();
+        assert_eq!(snapshot.edit_cursor, Some(cursor));
+        assert_eq!(snapshot.project_revision.value(), key.2);
+        (key, cursor, snapshot)
+    }
+
+    fn edit_via_controller(&mut self, title: &str) {
+        let context = self.controller.blueprint_edit_context().unwrap();
+        let outcome = self.controller.apply_blueprint_edit(BlueprintEditAction {
+            context,
+            kind: BlueprintEditKind::SetProperty {
+                node: self.node,
+                name: "blueprint.title".into(),
+                value: SemanticValue::Text(title.into()),
+            },
+        });
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        settle(&mut self.controller);
+        assert_eq!(
+            self.snapshot().document.node(self.node).unwrap().title,
+            title
+        );
+    }
+
+    fn edit_through_port(&mut self, title: &str) -> cell_project::ProjectSessionEditResult {
+        let before = self.snapshot();
+        let cursor = self.cursor();
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: self.asset,
+            request: SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: blueprint_ref(
+                    self.asset,
+                    "blueprint.node",
+                    before.graph.node_path(self.node),
+                ),
+                operation: "blueprint.property_set".parse().unwrap(),
+                arguments: [
+                    (
+                        "blueprint.property_name".parse().unwrap(),
+                        SemanticValue::Text("blueprint.title".into()),
+                    ),
+                    (
+                        "blueprint.property_value".parse().unwrap(),
+                        SemanticValue::Text(title.into()),
+                    ),
+                ]
+                .into(),
+                expected_revision: Some(before.document_revision),
+                dry_run: false,
+            },
+        };
+        let accepted = pollster::block_on(self.session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            "Headless source edit".into(),
+            before.project_revision,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(
+            accepted.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession,
+            "{:?}",
+            accepted.diagnostics
+        );
+        assert_eq!(accepted.from, cursor);
+        assert_eq!(accepted.to.seq, cursor.seq + 1);
+        assert_eq!(accepted.published_revision, before.project_revision);
+        self.controller
+            .record_session_accepted(before.project, self.session.clone(), &accepted);
+        accepted
+    }
+
+    fn fail_read_until_budget_stops(&mut self, code: ProjectSessionErrorCode) -> Arc<AtomicUsize> {
+        let baseline = self.snapshot();
+        let selected = self.controller.blueprint_select_node(Some(self.node));
+        assert!(selected.error_code.is_none());
+        self.port.fail_images(Some(code));
+        let completed_reads = Arc::new(AtomicUsize::new(0));
+        let counter = completed_reads.clone();
+        self.controller.tasks = ProjectTaskHost::new();
+        self.controller
+            .tasks
+            .set_completion_waker(Some(Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            })));
+        // One explicit reread demand. Never reset attempted/retry state in the
+        // pump: subsequent completed reads must come from the production retry lane.
+        self.controller.blueprint_author.attempted = None;
+        assert!(self.controller.start_blueprint_refresh().is_some());
+        let maximum = if code == ProjectSessionErrorCode::Busy {
+            4
+        } else {
+            1
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(outcome) = self.controller.poll_async() {
+                if code == ProjectSessionErrorCode::Busy {
+                    assert!(
+                        !outcome.discard_submitted_edit,
+                        "Busy must retain submitted Draft: {outcome:?}"
+                    );
+                }
+            }
+            assert!(
+                completed_reads.load(Ordering::SeqCst) <= maximum,
+                "read retry budget exceeded"
+            );
+            if code == ProjectSessionErrorCode::Busy {
+                assert!(
+                    Arc::ptr_eq(&self.snapshot(), &baseline),
+                    "Busy discarded the last valid body"
+                );
+                assert_eq!(self.controller.blueprint_selected_node(), Some(self.node));
+            }
+            if !self.controller.has_pending_operation()
+                && !self.controller.blueprint_refresh_needed()
+                && completed_reads.load(Ordering::SeqCst) == maximum
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "read completions did not settle: {}",
+                self.controller.blueprint_status()
+            );
+            std::thread::yield_now();
+        }
+        assert!(!self.controller.has_pending_operation());
+        assert!(!self.controller.blueprint_refresh_needed());
+        assert_eq!(completed_reads.load(Ordering::SeqCst), maximum);
+        assert_eq!(
+            self.port.full_reads.load(Ordering::SeqCst),
+            0,
+            "Busy/PermissionDenied cannot select the Unsupported body fallback"
+        );
+        for _ in 0..8 {
+            let _ = self.controller.poll_async();
+            assert!(
+                self.controller.start_blueprint_refresh().is_none(),
+                "same lease restarted blindly"
+            );
+            assert!(!self.controller.has_pending_operation());
+            assert!(!self.controller.blueprint_refresh_needed());
+            assert_eq!(completed_reads.load(Ordering::SeqCst), maximum);
+            std::thread::yield_now();
+        }
+        completed_reads
+    }
+}
+
+#[test]
+fn frozen_loaded_cannot_replace_a_real_same_published_author_edit() {
+    let mut f = Fixture::new();
+    let (key, cursor, frozen) = f.frozen_read();
+    let history_before = f.session.history_state().unwrap();
+    f.edit_via_controller("New author source");
+    let current = f.snapshot();
+    assert_eq!(current.project_revision.value(), key.2);
+    assert_eq!(current.document_revision, frozen.document_revision + 1);
+    assert_ne!(current.edit_cursor, Some(cursor));
+    let history = f.session.history_state().unwrap();
+    assert_eq!(history.undo_len, history_before.undo_len + 1);
+    let current_cursor = f.cursor();
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::Loaded {
+            session: Some(f.session.clone()),
+            cursor: Some(cursor),
+            key,
+            result: Ok(frozen),
+        });
+    assert!(!outcome.discard_submitted_edit);
+    assert!(
+        Arc::ptr_eq(&f.snapshot(), &current),
+        "stale Loaded replaced the new author source"
+    );
+    assert_eq!(f.session.history_state().unwrap(), history);
+    assert_eq!(f.cursor(), current_cursor);
+    assert_eq!(
+        f.snapshot().document.node(f.node).unwrap().title,
+        "New author source"
+    );
+}
+
+#[test]
+fn frozen_loaded_cannot_cross_a_session_pointer_with_the_same_project_and_cursor() {
+    let mut f = Fixture::new();
+    let (key, cursor, frozen) = f.frozen_read();
+    let current = f.snapshot();
+    let replacement = Arc::new(ReadPort::new(f.session.clone()));
+    let replacement_handle: ProjectSessionHandle = replacement.clone();
+    assert_eq!(replacement_handle.manifest().project_id, key.0);
+    assert_eq!(replacement_handle.author_cursor().unwrap(), Some(cursor));
+    assert!(!ProjectSessionHandle::ptr_eq(
+        &replacement_handle,
+        &f.session
+    ));
+    f.controller.session = Some(replacement_handle);
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::Loaded {
+            session: Some(f.session.clone()),
+            cursor: Some(cursor),
+            key,
+            result: Ok(frozen),
+        });
+    assert!(!outcome.discard_submitted_edit);
+    assert!(
+        Arc::ptr_eq(&f.snapshot(), &current),
+        "foreign binding installed a read"
+    );
+    assert_eq!(
+        replacement.image_reads.load(Ordering::SeqCst),
+        0,
+        "binding rejection must precede author-image lookup"
+    );
+}
+
+#[test]
+fn busy_has_three_automatic_retries_and_cursor_change_reopens_the_source() {
+    let mut f = Fixture::new();
+    let baseline = f.snapshot();
+    let completed_reads = f.fail_read_until_budget_stops(ProjectSessionErrorCode::Busy);
+    f.port.fail_images(None);
+    let accepted = f.edit_through_port("Cursor reopened source");
+    assert_eq!(
+        f.controller.blueprint_key().unwrap().2,
+        baseline.project_revision.value()
+    );
+    assert!(
+        f.controller.start_blueprint_refresh().is_some(),
+        "new cursor remained latched"
+    );
+    settle_with_completions(&mut f.controller, Some((completed_reads.as_ref(), 5)));
+    assert_eq!(completed_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(f.snapshot().edit_cursor, Some(accepted.to));
+    assert_eq!(
+        f.snapshot().document_revision,
+        baseline.document_revision + 1
+    );
+    assert_eq!(
+        f.snapshot().document.node(f.node).unwrap().title,
+        "Cursor reopened source"
+    );
+}
+
+#[test]
+fn loaded_without_a_binding_cannot_install_into_a_current_document() {
+    let mut f = Fixture::new();
+    let (key, cursor, frozen) = f.frozen_read();
+    let current = f.snapshot();
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::Loaded {
+            session: None,
+            cursor: Some(cursor),
+            key,
+            result: Ok(frozen),
+        });
+    assert!(!outcome.discard_submitted_edit);
+    assert!(
+        Arc::ptr_eq(&f.snapshot(), &current),
+        "unbound Loaded installed into a live view"
+    );
+    assert_eq!(f.cursor(), cursor);
+}
+
+#[test]
+fn busy_budget_resets_for_a_real_published_key_change() {
+    let mut f = Fixture::new();
+    let baseline = f.snapshot();
+    let completed_reads = f.fail_read_until_budget_stops(ProjectSessionErrorCode::Busy);
+    f.port.fail_images(None);
+    let cursor = f.cursor();
+    let saved = pollster::block_on(f.session.save_all_session_edits(
+        cell_id::SystemIdGenerator.generate(),
+        "Publish read source".into(),
+        baseline.project_revision,
+        cursor,
+    ))
+    .unwrap();
+    assert_eq!(
+        saved.command.status,
+        ProjectCommandStatus::Applied,
+        "{:?}",
+        saved.command.diagnostics
+    );
+    assert_ne!(saved.command.revision, baseline.project_revision);
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::SessionSaved {
+            key: (
+                baseline.project,
+                f.asset,
+                baseline.project_revision.value(),
+                Some(baseline.graph),
+            ),
+            session: f.session.clone(),
+            label: "Publish read source".into(),
+            result: Ok(saved),
+        });
+    assert!(outcome.error_code.is_none(), "{outcome:?}");
+    assert_ne!(
+        f.controller.blueprint_key().unwrap().2,
+        baseline.project_revision.value()
+    );
+    assert!(
+        f.controller.start_blueprint_refresh().is_some(),
+        "new Published key remained latched"
+    );
+    settle_with_completions(&mut f.controller, Some((completed_reads.as_ref(), 5)));
+    assert_eq!(completed_reads.load(Ordering::SeqCst), 5);
+    assert_eq!(f.snapshot().document_revision, baseline.document_revision);
+    assert_eq!(
+        f.snapshot().document.node(f.node).unwrap().title,
+        "Baseline lease"
+    );
+}
+
+#[test]
+fn permission_denied_does_not_retry_the_same_source_or_fall_back_to_bytes() {
+    let mut f = Fixture::new();
+    f.fail_read_until_budget_stops(ProjectSessionErrorCode::PermissionDenied);
+    assert!(f.controller.blueprint_author.error.is_some());
+}
+
+#[test]
+fn expected_cursor_checks_author_cursor_synchronously_before_reading_a_body() {
+    let mut f = Fixture::new();
+    let (key, cursor, _) = f.frozen_read();
+    f.edit_via_controller("New cursor");
+    f.port.fail_images(None);
+    let error = pollster::block_on(read_blueprint_session_snapshot(
+        f.session.as_ref(),
+        key,
+        Some(cursor),
+        false,
+    ))
+    .err()
+    .expect("stale expected cursor must fail");
+    assert_eq!(error.code(), ProjectSessionErrorCode::RevisionConflict);
+    assert_eq!(f.port.image_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(f.port.full_reads.load(Ordering::SeqCst), 0);
+    let current_cursor = f.cursor();
+    f.port.deny_author_cursor.store(true, Ordering::SeqCst);
+    let error = pollster::block_on(read_blueprint_session_snapshot(
+        f.session.as_ref(),
+        key,
+        Some(current_cursor),
+        false,
+    ))
+    .err()
+    .expect("author_cursor denial must not be erased by edit_cursor");
+    assert_eq!(error.code(), ProjectSessionErrorCode::PermissionDenied);
+    assert_eq!(f.port.image_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(f.port.full_reads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn core_author_undo_then_tab_return_does_not_reuse_a_same_published_stale_body() {
+    let mut f = Fixture::new();
+    f.edit_via_controller("Before Core undo");
+    let cached = f.snapshot();
+    let cursor = f.cursor();
+    let history = f.session.history_state().unwrap();
+    f.controller.suspend_author_surface();
+    assert!(f.controller.blueprint_edit_context().is_none());
+    assert!(Arc::ptr_eq(&f.snapshot(), &cached));
+
+    // The inactive tab receives no controller edit delivery. Core still owns
+    // the real Undo, author revision, cursor, and history through the same port.
+    let accepted = pollster::block_on(f.session.accept_session_edit(
+        cell_id::SystemIdGenerator.generate(),
+        ProjectCommand::Undo,
+        "Core author Undo while tab is inactive".into(),
+        cached.project_revision,
+        cursor,
+    ))
+    .unwrap();
+    assert_eq!(
+        accepted.status,
+        cell_project::ProjectSessionEditStatus::AcceptedInSession,
+        "{:?}",
+        accepted.diagnostics
+    );
+    assert_eq!(accepted.published_revision, cached.project_revision);
+    assert_eq!(accepted.from, cursor);
+    assert_eq!(accepted.to.seq, cursor.seq + 1);
+    assert_eq!(accepted.history.undo_len + 1, history.undo_len);
+    assert_eq!(accepted.history.redo_len, history.redo_len + 1);
+
+    let image = f
+        .session
+        .session_author_image(
+            cached.project,
+            f.asset,
+            cached.project_revision,
+            accepted.to,
+            32 * 1024 * 1024,
+        )
+        .unwrap();
+    assert_eq!(image.document.revision + 1, cached.document_revision);
+    let current = f.session.current_explorer_snapshot().unwrap();
+    assert_eq!(current.generation, cached.project_revision.value());
+    assert!(
+        !f.controller
+            .try_rebase_retained_blueprint(f.asset, &current),
+        "same Published revision cannot prove the inactive author body unchanged"
+    );
+    assert!(f.controller.blueprint_author.attempted.is_none());
+
+    let opened = f.controller.open_document(cached.project, f.asset);
+    assert!(opened.error_code.is_none(), "{opened:?}");
+    settle(&mut f.controller);
+    let delivered = f.snapshot();
+    assert!(!Arc::ptr_eq(&delivered, &cached));
+    assert_eq!(delivered.project_revision, cached.project_revision);
+    assert_eq!(delivered.document_revision, image.document.revision);
+    assert_eq!(delivered.edit_cursor, Some(accepted.to));
+    assert_eq!(
+        delivered.document.node(f.node).unwrap().title,
+        "Baseline lease"
+    );
+    assert_eq!(f.session.history_state().unwrap(), accepted.history);
+    assert_eq!(f.cursor(), accepted.to);
+}
+
+#[test]
+fn unsupported_auxiliary_image_cannot_authorize_a_stale_loaded_source() {
+    let mut f = Fixture::new();
+    let (key, cursor, frozen) = f.frozen_read();
+    f.edit_via_controller("Source remains authoritative");
+    let current = f.snapshot();
+    f.port
+        .fail_images(Some(ProjectSessionErrorCode::Unsupported));
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::Loaded {
+            session: Some(f.session.clone()),
+            cursor: Some(cursor),
+            key,
+            result: Ok(frozen),
+        });
+    assert!(!outcome.discard_submitted_edit);
+    assert!(Arc::ptr_eq(&f.snapshot(), &current));
+    assert_eq!(
+        f.port.full_reads.load(Ordering::SeqCst),
+        0,
+        "an unavailable auxiliary image cannot become author permission"
+    );
+}

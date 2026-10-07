@@ -85,6 +85,9 @@ pub(super) struct BlueprintControllerState {
     selected_nodes: Vec<NodeId>,
     created_selection: Option<(BlueprintEditContext, Vec<NodeId>)>,
     attempted: Option<(ProjectId, AssetId, u64, Option<GraphTarget>)>,
+    read_lease: Option<(u64, Option<cell_project::ProjectEditCursor>)>,
+    read_retries: u8,
+    read_retry_requested: bool,
     error: Option<String>,
     generation: Arc<AtomicU64>,
     pending_edit: bool,
@@ -95,6 +98,8 @@ pub(super) struct BlueprintControllerState {
 pub(super) enum BlueprintTaskEvent {
     Loaded {
         key: (ProjectId, AssetId, u64, Option<GraphTarget>),
+        session: Option<ProjectSessionHandle>,
+        cursor: Option<cell_project::ProjectEditCursor>,
         result: Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>,
     },
     Edited {
@@ -409,12 +414,49 @@ impl ProjectController {
             && snapshot.asset == asset
             && snapshot.project_revision == target_revision
         {
-            self.blueprint_author.attempted = Some((
-                current.project_id,
-                asset,
-                current.generation,
-                Some(snapshot.graph),
-            ));
+            let graph = snapshot.graph;
+            #[cfg(feature = "memory-authoring-test")]
+            if let Some(previous_cursor) = snapshot.edit_cursor {
+                let Some(session) = self.session.as_ref() else {
+                    return false;
+                };
+                let Ok(cursor) = session.edit_cursor() else {
+                    return false;
+                };
+                let metadata = session.session_author_image(
+                    current.project_id,
+                    asset,
+                    target_revision,
+                    cursor,
+                    32 * 1024 * 1024,
+                );
+                let dirty = match metadata {
+                    Ok(image) if image.document.revision == snapshot.document_revision => {
+                        image.document.dirty
+                    }
+                    Err(error)
+                        if error.code() == ProjectSessionErrorCode::Unsupported
+                            && previous_cursor == cursor =>
+                    {
+                        snapshot.dirty
+                    }
+                    _ => {
+                        self.blueprint_author.attempted = None;
+                        self.blueprint_author.read_retry_requested = false;
+                        return false;
+                    }
+                };
+                let retained = Arc::make_mut(
+                    self.blueprint_author
+                        .snapshot
+                        .as_mut()
+                        .expect("retained snapshot"),
+                );
+                retained.edit_cursor = Some(cursor);
+                retained.dirty = dirty;
+            }
+            self.blueprint_author.attempted =
+                Some((current.project_id, asset, current.generation, Some(graph)));
             return true;
         }
         if snapshot.project != current.project_id
@@ -540,17 +582,68 @@ impl ProjectController {
         }
     }
     pub(super) fn blueprint_refresh_needed(&self) -> bool {
-        self.blueprint_key()
-            .is_some_and(|key| self.blueprint_author.attempted != Some(key))
+        self.blueprint_key().is_some_and(|key| {
+            self.blueprint_author.attempted != Some(key)
+                || self.blueprint_author.read_retry_requested
+                || self.blueprint_read_source_changed()
+        })
     }
+    fn blueprint_read_source_changed(&self) -> bool {
+        self.blueprint_author.error.is_some()
+            && self
+                .session
+                .as_ref()
+                .and_then(|session| session.author_cursor().ok())
+                .is_some_and(|cursor| {
+                    self.blueprint_author.read_lease
+                        != Some((self.session_binding_generation, cursor))
+                })
+    }
+
+    fn defer_blueprint_read(
+        &mut self,
+        key: (ProjectId, AssetId, u64, Option<GraphTarget>),
+        cursor: Option<cell_project::ProjectEditCursor>,
+        error: ProjectSessionPortError,
+    ) -> ProjectControllerOutcome {
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+        self.blueprint_author.attempted = Some(key);
+        self.blueprint_author.error = Some(error.to_string());
+        let retryable = matches!(
+            error.code(),
+            ProjectSessionErrorCode::Busy
+                | ProjectSessionErrorCode::RevisionConflict
+                | ProjectSessionErrorCode::Cancelled
+        );
+        self.blueprint_author.read_retry_requested =
+            retryable && self.blueprint_author.read_retries < 3;
+        // A read failure is not a rejected author command. Keep the last body
+        // and its submitted pose until a matching authoritative delivery arrives.
+        scene_port_outcome(error)
+    }
+
     pub(super) fn start_blueprint_refresh(&mut self) -> Option<ProjectControllerOutcome> {
         if self.background_read_in_flight() {
             return None;
         }
         let key = self.blueprint_key()?;
-        if self.tasks.is_pending() || self.blueprint_author.attempted == Some(key) {
+        if self.tasks.is_pending() {
             return None;
         }
+        let source_changed = self.blueprint_read_source_changed();
+        if self.blueprint_author.attempted == Some(key)
+            && !self.blueprint_author.read_retry_requested
+            && !source_changed
+        {
+            return None;
+        }
+        if self.blueprint_author.attempted != Some(key) || source_changed {
+            self.blueprint_author.read_retries = 0;
+        }
+        if self.blueprint_author.read_retry_requested && !source_changed {
+            self.blueprint_author.read_retries += 1;
+        }
+        self.blueprint_author.read_retry_requested = false;
         let session = self.session.as_ref()?.clone();
         let select_initial = !self
             .blueprint_author
@@ -572,16 +665,38 @@ impl ProjectController {
         }
         let result = self.dispatch_task(
             move || async move {
+                let cursor = session.author_cursor();
                 #[cfg(feature = "memory-authoring-test")]
-                let result = if session_edits {
-                    read_blueprint_session_snapshot(session.as_ref(), key, None, select_initial)
-                        .await
+                let result = if let Err(error) = &cursor {
+                    Err(error.clone())
+                } else if session_edits {
+                    read_blueprint_session_snapshot(
+                        session.as_ref(),
+                        key,
+                        cursor.as_ref().ok().copied().flatten(),
+                        select_initial,
+                    )
+                    .await
                 } else {
-                    read_blueprint_snapshot(session.as_ref(), key, select_initial).await
+                    read_blueprint_snapshot(session.as_ref(), key, select_initial)
+                        .await
+                        .map(|mut snapshot| {
+                            Arc::make_mut(&mut snapshot).edit_cursor =
+                                cursor.as_ref().ok().copied().flatten();
+                            snapshot
+                        })
                 };
                 #[cfg(not(feature = "memory-authoring-test"))]
-                let result = read_blueprint_snapshot(session.as_ref(), key, select_initial).await;
-                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Loaded { key, result })
+                let result = match &cursor {
+                    Ok(_) => read_blueprint_snapshot(session.as_ref(), key, select_initial).await,
+                    Err(error) => Err(error.clone()),
+                };
+                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Loaded {
+                    key,
+                    session: Some(session),
+                    cursor: cursor.ok().flatten(),
+                    result,
+                })
             },
             "正在读取 Blueprint…".into(),
         );
@@ -595,7 +710,82 @@ impl ProjectController {
         event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
         let (mut key, result) = match event {
-            BlueprintTaskEvent::Loaded { key, result } => (key, result),
+            BlueprintTaskEvent::Loaded {
+                key,
+                session,
+                cursor,
+                result,
+            } => {
+                let same_binding = session
+                    .as_ref()
+                    .zip(self.session.as_ref())
+                    .is_some_and(|(source, current)| ProjectSessionHandle::ptr_eq(source, current));
+                if self.blueprint_key() != Some(key) || !same_binding {
+                    if self.blueprint_author.attempted == Some(key)
+                        && self.blueprint_key().is_none()
+                    {
+                        self.blueprint_author.attempted = None;
+                    }
+                    return outcome("已忽略退役来源的 Blueprint 读取回执");
+                }
+                let source = session.as_ref().expect("verified source");
+                if let Ok(snapshot) = &result {
+                    let valid = (|| {
+                        if source.manifest().project_id != key.0
+                            || snapshot.project != key.0
+                            || snapshot.asset != key.1
+                            || snapshot.project_revision.value() != key.2
+                            || source.author_cursor()? != cursor
+                        {
+                            return Err(blueprint_failure(
+                                ProjectSessionErrorCode::RevisionConflict,
+                                "Blueprint 读取来源已变化，等待当前作者映像",
+                            ));
+                        }
+                        #[cfg(feature = "memory-authoring-test")]
+                        if snapshot.edit_cursor != cursor {
+                            return Err(blueprint_failure(
+                                ProjectSessionErrorCode::RevisionConflict,
+                                "Blueprint 读取游标与回执租约不一致",
+                            ));
+                        }
+                        #[cfg(feature = "memory-authoring-test")]
+                        if let Some(cursor) = cursor {
+                            match source.session_author_image(
+                                key.0,
+                                key.1,
+                                snapshot.project_revision,
+                                cursor,
+                                32 * 1024 * 1024,
+                            ) {
+                                Ok(image)
+                                    if image.document.revision == snapshot.document_revision
+                                        && image.document.dirty == snapshot.dirty => {}
+                                Ok(_) => {
+                                    return Err(blueprint_failure(
+                                        ProjectSessionErrorCode::RevisionConflict,
+                                        "Blueprint 文档作者版本已变化",
+                                    ));
+                                }
+                                Err(error)
+                                    if error.code() == ProjectSessionErrorCode::Unsupported => {}
+                                Err(error) => return Err(error),
+                            }
+                        }
+                        Ok(())
+                    })();
+                    if let Err(error) = valid {
+                        return self.defer_blueprint_read(key, cursor, error);
+                    }
+                }
+                if let Err(error) = result {
+                    return self.defer_blueprint_read(key, cursor, error);
+                }
+                self.blueprint_author.read_lease = Some((self.session_binding_generation, cursor));
+                self.blueprint_author.read_retries = 0;
+                self.blueprint_author.read_retry_requested = false;
+                (key, result)
+            }
             #[cfg(feature = "memory-authoring-test")]
             BlueprintTaskEvent::SessionEdited {
                 key,
@@ -624,7 +814,7 @@ impl ProjectController {
                     }
                     Err(error) => return scene_port_outcome(error),
                 };
-                self.record_session_accepted(key.0, session, &accepted);
+                self.record_session_accepted(key.0, session.clone(), &accepted);
                 if self.current_project_id() != Some(key.0) {
                     return outcome("原项目 Blueprint 编辑已被会话接受");
                 }
@@ -662,6 +852,8 @@ impl ProjectController {
                         });
                         self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
                             key,
+                            session: Some(session.clone()),
+                            cursor: Some(accepted.to),
                             result: Ok(snapshot),
                         });
                         self.blueprint_author.attempted = Some(key);
@@ -724,7 +916,7 @@ impl ProjectController {
                         .is_ok_and(|r| r.status == ProjectCommandStatus::Applied)
                     && let Some(Ok(delivery)) = delivery
                 {
-                    let (snapshot, model_changed) = match delivery {
+                    let (mut snapshot, model_changed) = match delivery {
                         BlueprintEditDelivery::Full {
                             snapshot,
                             model,
@@ -778,8 +970,22 @@ impl ProjectController {
                     let revision = snapshot.project_revision;
                     self.document_revision = Some(revision);
                     let new_key = (key.0, key.1, revision.value(), key.3);
+                    #[cfg(feature = "memory-authoring-test")]
+                    {
+                        Arc::make_mut(&mut snapshot).edit_cursor = self
+                            .session
+                            .as_ref()
+                            .and_then(|source| source.author_cursor().ok())
+                            .flatten();
+                    }
                     self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
                         key: new_key,
+                        session: self.session.clone(),
+                        cursor: self
+                            .session
+                            .as_ref()
+                            .and_then(|source| source.author_cursor().ok())
+                            .flatten(),
                         result: Ok(snapshot),
                     });
                     self.blueprint_author.attempted = Some(new_key);
@@ -961,8 +1167,12 @@ async fn read_blueprint_session_snapshot(
     expected_cursor: Option<cell_project::ProjectEditCursor>,
     select_initial: bool,
 ) -> Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError> {
+    let advertised_cursor = session.author_cursor()?;
     let cursor = session.edit_cursor()?;
-    if expected_cursor.is_some_and(|expected| expected != cursor) {
+    if advertised_cursor.is_some_and(|advertised| advertised != cursor)
+        || expected_cursor
+            .is_some_and(|expected| expected != cursor || advertised_cursor != Some(expected))
+    {
         return Err(blueprint_failure(
             ProjectSessionErrorCode::RevisionConflict,
             "Blueprint 会话编辑序列已变化",
@@ -1445,6 +1655,9 @@ fn project_property_blueprint(
 }
 impl ProjectController {
     pub fn blueprint_edit_context(&self) -> Option<BlueprintEditContext> {
+        if self.blueprint_author.error.is_some() {
+            return None;
+        }
         self.blueprint_snapshot().map(|s| BlueprintEditContext {
             graph: s.graph,
             project: s.project,
@@ -2202,6 +2415,8 @@ mod tests {
         controller.blueprint_author.attempted = Some(key);
         controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
             key,
+            session: None,
+            cursor: None,
             result: Ok(Arc::new(BlueprintAuthorSnapshot {
                 graph,
                 project,
@@ -2233,3 +2448,7 @@ mod tests {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "blueprint_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "blueprint_read_lease_tests.rs"]
+mod read_lease_tests;

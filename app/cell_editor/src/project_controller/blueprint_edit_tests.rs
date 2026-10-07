@@ -142,6 +142,12 @@ fn graph_switch_discards_old_view_delivery_but_consumes_accepted_author_write() 
     // Even a delayed successful read of A cannot install into B's view.
     controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
         key: old_key,
+        session: controller.session.clone(),
+        cursor: controller
+            .session
+            .as_ref()
+            .and_then(|source| source.author_cursor().ok())
+            .flatten(),
         result: Ok(before),
     });
     assert_eq!(controller.blueprint_snapshot().unwrap().graph, graph_b);

@@ -445,3 +445,22 @@ vMF到GGX使用作者代码的1/kappa约定，带RGB8保守死区、近零／不
 [RT3i证据](../../docs/development/evidence/pathtrace-rt3i-2026-10-06/README.md)包含168组f64／CPU／GPU、
 真实Job回退／对齐白炉、153次三种策略多seed对照。小起伏案例MSE约3.1倍退化，默认继续关闭；
 高光展宽不是通用画质／无偏证明。作者字段不变，实际GUI／运动及其它footprint验收继续。
+
+## IOR／Specular 扩展的先行数值合同
+
+[独立 f64 参考](../tests/pathtrace_ior_specular_reference.rs) 验证下一算法档案的端点、
+互易性与能量耦合；当前生产 WGSL 尚未消费这三个作者参数或新增两张贴图。
+依据 [IOR](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior)
+与 [Specular](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_specular)
+规范，以稳定比值计算介质 F0；Specular 颜色调制后夹取端点，再乘 weight，F90 为 weight。
+IOR=0 明确代表基础无限 IOR 模式，不能夹取成1。
+
+候选统一模型分别求介质／导体 SS 与 MS，再以 metallic 线性混合；漫反射乘
+`base*(1-metallic)*To*Ti/(PI*Ta)`，T 是介质方向反射率最大分量的补量，Ta 为其半球均值。
+相同介质 F90 时反射能量对 F0 单调，固定最大 F0 分量同时决定方向与平均预算。
+`Ta=0` 返回零漫反射。参考包含独立中点积分及有界解析方向函数的归一化验证；
+它不替代实际 GGX LUT、生产 WGSL、PDF/PMF、GPU 白炉或两 ABI 验收。
+
+此连续模型在默认纯介质／纯导体端点保持原表达，有色半金属会改变原先先混合 F0、
+再逐色耦合的结果。后续实现使用明确的新单一算法档案并记录这种差异，
+不按参数是否中性切换隐藏公式，也不承诺旧半金属的逐值图像等价。

@@ -1,0 +1,430 @@
+{
+  "actual_output": {
+    "height": 512,
+    "invalid_samples": 0,
+    "max_spp": 16,
+    "mean_spp": 16.0,
+    "min_spp": 16,
+    "png": "/Volumes/App/codex/Cell-raytrace-qa/rt4n/replay.png",
+    "target_spp": 16,
+    "width": 512
+  },
+  "adapter": {
+    "backend": "Metal",
+    "device": 0,
+    "device_type": "IntegratedGpu",
+    "driver": "",
+    "driver_info": "",
+    "name": "Apple M4",
+    "vendor": 0
+  },
+  "argv": [
+    "--recipe",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4k/native-navigation-final-recipe.json",
+    "--out",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4n/replay.png",
+    "--write-recipe",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4n/replay-recipe.json",
+    "--performance-report",
+    "/Volumes/App/codex/Cell-raytrace-qa/rt4n/replay-performance.json",
+    "--timeout",
+    "180"
+  ],
+  "batch_policy": {
+    "effective_tile_pixel_limit": 131072,
+    "priority": "background",
+    "priority_pixel_quantum": 131072,
+    "requested_tile_pixels": 262144,
+    "tail_tiles": "Also limited to the remaining pixels of the current complete-image sweep"
+  },
+  "buffer_layout": {
+    "device_max_storage_buffers_per_shader_stage": 8,
+    "request_source": "strict-recipe",
+    "requested": "extended8",
+    "resolved": "extended8",
+    "scene_buffer_count": 7,
+    "scene_buffers": [
+      {
+        "binding": 1,
+        "buffer_descriptor_bytes": 57382560,
+        "payload_bytes": 57382560
+      },
+      {
+        "binding": 2,
+        "buffer_descriptor_bytes": 6225408,
+        "payload_bytes": 6225408
+      },
+      {
+        "binding": 3,
+        "buffer_descriptor_bytes": 39840,
+        "payload_bytes": 39840
+      },
+      {
+        "binding": 4,
+        "buffer_descriptor_bytes": 9600,
+        "payload_bytes": 9600
+      },
+      {
+        "binding": 5,
+        "buffer_descriptor_bytes": 240,
+        "payload_bytes": 240
+      },
+      {
+        "binding": 6,
+        "buffer_descriptor_bytes": 82845696,
+        "payload_bytes": 82845696
+      },
+      {
+        "binding": 7,
+        "buffer_descriptor_bytes": 266256,
+        "payload_bytes": 266256
+      }
+    ],
+    "storage_buffer_count": 8
+  },
+  "complete": true,
+  "frozen_parameters": {
+    "camera": {
+      "aspect_ratio": null,
+      "far": null,
+      "fov_y_degrees": 40.0,
+      "near": 0.0,
+      "origin_f64_bits": [
+        "bed6000000000000",
+        "3ff1decd98000000",
+        "3fd46456a1317586"
+      ],
+      "position": [
+        5.727210998535156,
+        4.871279239654541,
+        14.347024917602539
+      ],
+      "projection": {
+        "kind": "perspective"
+      },
+      "target": [
+        0.0,
+        2.9802322387695312e-8,
+        -1.111253644658916e-9
+      ],
+      "up": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    "lighting": {
+      "kind": "lights",
+      "recipe": {
+        "enabled": true,
+        "include_source_lights": true,
+        "intensity": 1.0,
+        "lights": [
+          {
+            "kind": "rectangle",
+            "position": [
+              1.5,
+              1.6,
+              1.7
+            ],
+            "radiance": [
+              7.0,
+              6.300000190734863,
+              5.599999904632568
+            ],
+            "size": [
+              1.3,
+              1.3
+            ],
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "kind": "rectangle",
+            "position": [
+              -1.6,
+              0.8,
+              1.0
+            ],
+            "radiance": [
+              2.0,
+              2.799999952316284,
+              4.0
+            ],
+            "size": [
+              1.1,
+              1.1
+            ],
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "kind": "rectangle",
+            "position": [
+              0.4,
+              1.5,
+              -1.6
+            ],
+            "radiance": [
+              5.0,
+              5.0,
+              5.0
+            ],
+            "size": [
+              0.9,
+              0.9
+            ],
+            "target": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "preset": "softbox"
+      }
+    },
+    "material_overrides": [],
+    "output": {
+      "batch_pixels": 262144,
+      "denoise": "off",
+      "display_profile": "narkowicz-fit-srgb-v1",
+      "exposure_ev": 0.0,
+      "samples_per_pixel": 16,
+      "size": [
+        512,
+        512
+      ]
+    },
+    "stage": {
+      "kind": "none"
+    },
+    "trace": {
+      "background": "white",
+      "diagnostic": "beauty",
+      "diffuse_bounces": 4,
+      "environment_intensity": 1.0,
+      "environment_rotation_radians": 0.0,
+      "glossy_bounces": 4,
+      "grounded_background": null,
+      "mask_filter": "mip-threshold-v1",
+      "max_bounces": 6,
+      "normal_filter": "renormalize-v1",
+      "roulette_start": 3,
+      "sampling": "counter-hash-v1",
+      "seed": 1,
+      "shadow_catcher": null
+    }
+  },
+  "geometry": {
+    "bvh": {
+      "leaves": 64973,
+      "maximum_depth": 18,
+      "median_fallback_items": 6292,
+      "median_fallbacks": 1071,
+      "median_sorted_items": 6292,
+      "nodes": 129696,
+      "sah_splits": 63652
+    },
+    "instances": 249,
+    "referenced_blas": 249,
+    "retained_cpu_layout_bytes": 153056243,
+    "triangles": 199245
+  },
+  "host_batch_scope": {
+    "callback_to_observed": "callback entry to Host collector observation, normally immediately after poll; getter/fallback can also drain completion; not image decode/presentation completion or GUI input latency",
+    "encode_and_finish": "Host Instant before encoder/pins/budget setup through encode_next and encoder.finish; recorded only for successfully submitted Some guards",
+    "non_sampling": "Some guards with no sample dispatch: may contain scene uploads, patch/readback/publication/denoise or no sampling work; not classified as upload-only",
+    "percentiles": "Inclusive upper ceilings from fixed 256-bin log2 nanoseconds / four subdivisions per exponent; final bucket capped by Duration::MAX; not exact sorted percentiles",
+    "sampling": "Core sampling_tile Some proves a real sample dispatch and freezes its actual pixel interval; a sampling batch can also publish a frame",
+    "storage": "Two fixed classes, five histograms per class and one pending scalar mailbox; CPU owner remains alive with callback clones; no per-batch growing Vec",
+    "submit_call": "Host Instant around DeviceResources::submit_tracked; CPU call wall time, not GPU execution",
+    "submit_to_callback": "submit-call start to entry of the existing Queue completion callback; includes submit CPU work, queue work and software callback dispatch/poll delay; queue watermark can include other producer work",
+    "submit_to_observed": "submit-call start to Host observation of that callback stamp; includes existing pending sleeps/poll cadence"
+  },
+  "host_batches": {
+    "completed": 69,
+    "fallback_observations": 0,
+    "inconsistent_events": 0,
+    "max_tile": 131072,
+    "non_sampling": {
+      "callback_to_observed": {
+        "count": 37,
+        "max_seconds": 1.25e-6,
+        "mean_seconds": 2.9962162162162163e-7,
+        "min_seconds": 8.3e-8,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 2.2300000000000005e-7,
+        "p95_upper_seconds": 1.2790000000000004e-6,
+        "p99_upper_seconds": 1.2790000000000004e-6
+      },
+      "completed": 37,
+      "encode_and_finish": {
+        "count": 37,
+        "max_seconds": 0.001152416,
+        "mean_seconds": 0.0006235473513513513,
+        "min_seconds": 0.000029917,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0006553590000000002,
+        "p95_upper_seconds": 0.0010485750000000004,
+        "p99_upper_seconds": 0.0013107190000000003
+      },
+      "max_tile": 0,
+      "observed": 37,
+      "sample_pixels": 0,
+      "submit_call": {
+        "count": 37,
+        "max_seconds": 0.0001025,
+        "mean_seconds": 0.000015149675675675675,
+        "min_seconds": 7.791e-6,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.000012287000000000003,
+        "p95_upper_seconds": 0.000032767000000000013,
+        "p99_upper_seconds": 0.00011468700000000002
+      },
+      "submit_to_callback": {
+        "count": 37,
+        "max_seconds": 0.016752917,
+        "mean_seconds": 0.0022525450270270268,
+        "min_seconds": 0.001060083,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0015728630000000005,
+        "p95_upper_seconds": 0.014680063000000004,
+        "p99_upper_seconds": 0.01677721500000001
+      },
+      "submit_to_observed": {
+        "count": 37,
+        "max_seconds": 0.01675375,
+        "mean_seconds": 0.0022528446486486486,
+        "min_seconds": 0.001060417,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.0015728630000000005,
+        "p95_upper_seconds": 0.014680063000000004,
+        "p99_upper_seconds": 0.01677721500000001
+      },
+      "submitted": 37
+    },
+    "observed": 69,
+    "pending_count": 0,
+    "sample_pixels": 4194304,
+    "sampling": {
+      "callback_to_observed": {
+        "count": 32,
+        "max_seconds": 1.333e-6,
+        "mean_seconds": 3.776875e-7,
+        "min_seconds": 8.4e-8,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 2.550000000000001e-7,
+        "p95_upper_seconds": 1.2790000000000004e-6,
+        "p99_upper_seconds": 1.5350000000000003e-6
+      },
+      "completed": 32,
+      "encode_and_finish": {
+        "count": 32,
+        "max_seconds": 0.000232084,
+        "mean_seconds": 0.00006973303125,
+        "min_seconds": 0.000037042,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.00005734300000000002,
+        "p95_upper_seconds": 0.00016383900000000004,
+        "p99_upper_seconds": 0.0002621430000000001
+      },
+      "max_tile": 131072,
+      "observed": 32,
+      "sample_pixels": 4194304,
+      "submit_call": {
+        "count": 32,
+        "max_seconds": 0.00006325,
+        "mean_seconds": 0.0000154453125,
+        "min_seconds": 8.167e-6,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.000012287000000000003,
+        "p95_upper_seconds": 0.000032767000000000013,
+        "p99_upper_seconds": 0.00006553500000000003
+      },
+      "submit_to_callback": {
+        "count": 32,
+        "max_seconds": 0.046357084,
+        "mean_seconds": 0.01087083984375,
+        "min_seconds": 0.007882625,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.010485759000000004,
+        "p95_upper_seconds": 0.012582911000000004,
+        "p99_upper_seconds": 0.050331647000000014
+      },
+      "submit_to_observed": {
+        "count": 32,
+        "max_seconds": 0.046357584,
+        "mean_seconds": 0.01087121753125,
+        "min_seconds": 0.007882917,
+        "overflow_samples": 0,
+        "p50_upper_seconds": 0.010485759000000004,
+        "p95_upper_seconds": 0.012582911000000004,
+        "p99_upper_seconds": 0.050331647000000014
+      },
+      "submitted": 32
+    },
+    "submitted": 69,
+    "valid": true
+  },
+  "identity": {
+    "base_prepared_input_sha256": "2207b5d419a117d826bd7e5ce911ce3648d7b706f0a0efc21a4501c35d2bfa95",
+    "executable_path": "/Volumes/App/codex/Cell-RT3e-QA/cargo-target/debug/headless",
+    "frozen_recipe_hash_scope": "Exact RenderJobSnapshot::encode pretty-JSON bytes, not the original input-file formatting",
+    "frozen_recipe_sha256": "b04f136da92833c715717226c2394d7ba0bac72800e905220d79a138f27a1ff0",
+    "input_recipe_path": "/Volumes/App/codex/Cell-raytrace-qa/rt4k/native-navigation-final-recipe.json",
+    "prepared_input_profile": "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+    "renderer_profile": "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2",
+    "resolve_shader_sha256": "9b8378aa7cd5cff2dc7fad40a2e2d903794c4178e39043c4b4bb9b25e456bbf2",
+    "trace_shader_sha256": "a600a6a64ebe6ebc7b03824a725ea49bfb700443212f209b5ae17a3bb3e5a2c5"
+  },
+  "limitations": [
+    "All values are host Instant wall durations, not CPU utilization, GPU timestamps, pure traversal time or pure BVH time",
+    "Run total begins at async run entry and ends after PNG publication; excludes process startup and performance report serialization/publication",
+    "Reporting freezes a strict snapshot when one was not otherwise requested; that overhead is recorded separately",
+    "No algorithm, sampling seed, batch policy, readback schedule or NPY payload is changed by this output option",
+    "Optional batch diagnostics add fixed CPU collectors and Host clock/lock observations; submit-to-callback includes CPU submission, prior queue work and callback dispatch/poll delay, not pure GPU execution or GUI input p95",
+    "Driver/pipeline/cache warmness and other system work are not controlled; compare repeated qualified runs",
+    "This report identifies compiled shader/profile content, not a cryptographic attestation of the executable file"
+  ],
+  "profile": "wall-clock-stages-v1",
+  "report_limits": {
+    "argv_count": 128,
+    "argv_utf8_bytes": 65536,
+    "cpu_phase_bytes": 16777216,
+    "host_batch_collector_managed_bytes": 21520,
+    "output_bytes": 393216
+  },
+  "schema_id": "cell.raytrace_headless_performance",
+  "schema_version": 1,
+  "stage_scope": {
+    "oidn": "Whole denoise_with_options call including library/backend setup, auxiliary preparation/filtering and returned image work; diagnostics may bypass filtering; null when disabled",
+    "png_encode_and_publish": "PNG encoder plus write_artifact_new staging, file sync and no-overwrite publication; excludes separately timed display/RGBA conversion",
+    "render_job_new_host_call": "Whole RenderJob::new_with_priority_and_abi call: GPU allocation and device pipeline cache acquire/creation; initial scene copy encoding/submission occurs later in advance, not here",
+    "sampling_to_target_and_final_readback": "Existing advance/is_complete pump: CPU encode/poll/admission, queued uploads, GPU execution, progressive and required final readback, progress logging and 1ms pending sleeps; no separate readback clock",
+    "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time"
+  },
+  "wall_seconds": {
+    "adapter_device_setup": 0.019105209,
+    "completion_validation_wait": 1.166e-6,
+    "display_transform_and_rgba8": 0.00341825,
+    "filtered_npy_capture": null,
+    "final_readback_separate": null,
+    "oidn": null,
+    "other_setup_and_bookkeeping": 0.0031550840000000857,
+    "pipeline_validation_wait": 1.167e-6,
+    "png_encode_and_publish": 0.008732583,
+    "raw_npy_capture": null,
+    "render_job_new_host_call": 0.010503208,
+    "run_entry_to_png_publication": 1.226004,
+    "sampling_to_target_and_final_readback": 0.463734333,
+    "snapshot_freeze_and_optional_recipe_write": 0.063238167,
+    "source_load_and_prepare": 0.654114833
+  }
+}

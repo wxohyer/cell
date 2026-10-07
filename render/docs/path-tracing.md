@@ -70,11 +70,46 @@ origin与默认相机固定；超出固定origin精度范围要求rebuild。形�
 实例184B、light88B（候选80＋权重8），上限仍512MiB。首次prepare额外保留每实例24B局部
 未扩张边界及HDR积分；均由原CPU forecast／retained计账，不增加GPU字节或ABI字段。
 
-该API不更新已上传的PathTracer buffers。Host持有的共享`Arc<PreparedScene>`及CpuBudget keeper
-不能直接取得可变引用；候选复制须另准入旧＋新驻留／峰值。正式Project TRS输入、GPU增量上传、
-在途隔离及refit/rebuild质量策略仍是后续接入边界，不能把CPU基础视作编辑器已自动启用refit。
+exclusive API不更新已上传的PathTracer buffers。共享`Arc<PreparedScene>`及CpuBudget keeper
+不能直接取得可变引用；共享快照和GPU增量入口见下节。正式Project TRS输入及refit/rebuild
+质量策略仍是后续接入边界，不能把Core基础视作编辑器已自动启用refit。
 CPU／Metal／静态回放及未接范围见
 [RT4m证据](../../docs/development/evidence/pathtrace-rt4m-2026-10-07/README.md)。
+
+### 共享候选与 GPU 增量 refit
+
+`estimate_instance_refit_candidate()`估计共享base之外的直接增量：候选结构体＋48T／160N／80L
+动态数组；scratch为24T／24N／8L。本机候选header192B，T是TLAS节点数，N是实例数，L是全部
+光源数。base原费用单独保留；构造仍检查base＋候选peak≤512MiB，不复制几何、BLAS、材质、
+texels或完整packed records。`prepare_instance_refit()`与exclusive接口共用同一算法。
+`InstanceRefitCandidate`持强base Arc并暴露增量retained计量；dynamic digest只描述三段／
+bounds／power，须与base Arc身份一起使用，不能替代整个持久场景digest。
+
+`RenderJob::set_instance_refit()`同步接受临时候选；tagged变体为Host冻结派生view tag。
+`begin_instance_refit_request()`给异步Host准备工作一个Weak exact-Job／单调generation票据，
+`apply_instance_refit_request()`拒绝旧票据、另一个Job及重复apply；reset、cancel、较新请求和
+成功同步set都会失效旧票据。没有在本段接入GUI worker或作品Command。
+Arena `cpu_prepare::prepare_instance_refit_with_budget()`先以独立零额bind确认base在同CPU账本
+已登记，再准入增量peak＋Arc header；候选、旧候选及共享base随最后实际owner释放，拒绝未
+登记／其它账本base。Core不依赖该Host模块。
+
+GPU只copy TLAS suffix、instances和lights三段。Compact4定位对应packed子段，Extended8定位
+各typed buffer；MR预览、三角、BLAS、纹理和BSDF系数不重传。每次≤4MiB且受Frame upload／
+CPU prepare／device lease／pins额度限制。每个已编码span立即挂serial receipt，实际确认才推进
+cursor；放弃不推进。较新候选从三段开头重传，等待旧receipt，旧serial不能推进新cursor。
+跨提交原地copy没有自动回滚；部分成功后停止则仍pending，须完成冻结／最新候选或重建Job。
+
+采样、初始上传、MR copy、publication、readback及denoise copy的编码器均登记scene-use guard，
+未提交也阻止refit修改GPU数据；真实完成或encoder丢弃才退役。只保存固定counter，不存回执
+队列。refit期间禁用新采样、发布及读回；旧front可继续resolve。全部三段确认才安装bounds／
+power并reset，安装批次不采样；新完整帧才替换旧front。暂停／cancel保留pending，不推进copy；
+快照延后至恢复后的第一张新完整sweep。旧Job batch/readback仍先正常退役，不借reset清ready。
+
+guard新增Host原子计数／completion callback开销，未测其通用性能收益或输入p95；不改变shader、
+采样质量、原250ms策略或默认ABI。实际两ABI、MR／空lights、丢弃／替换／快照／票据、CPU/GPU
+保活及静态回放见[RT4n证据](../../docs/development/evidence/pathtrace-rt4n-2026-10-07/README.md)。
+GUI TRS、正式Project Command、refit质量退化后的rebuild策略、候选渲染的完整配方资格以及
+真实交互／冷热性能仍未完成；静态配方不得用旧base digest冒充候选图像资格。
 
 ## BSDF、概率与能量
 

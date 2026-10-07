@@ -875,3 +875,22 @@ Core wasm及feature-off编译分列。初CPU三项夹具／oracle误判日志保
 
 这是CPU基础边界，Host共享Arc／lease、Project TRS、GPU原地增量上传与退役保活、refit/rebuild
 质量门禁未接通；本轮没有新GUI或浏览器运行。RT4完整refit与剩余RT3／RT5–RT9继续。
+
+## RT4n 第四十七段：共享候选与GPU三段增量refit
+
+基线`def69b99`。M46算法提取共同worker，候选只存TLAS／实例／灯与base强Arc；增量header／
+数组／scratch全部准入，Host先以零额bind确认base同账本，再收费候选并按最后owner退款。
+Core Job接GPU三段copy，4/8定位正确，MR／几何／BLAS／纹理不覆盖或重传。每span即挂serial
+receipt，确认才推进；较新请求完整重传，partial无自动rollback。裸scene/accum uses也有encoded／
+submitted／Drop fence，全部确认才安装bounds/power、新epoch、新完整帧；旧front继续可用。
+
+[证据](evidence/pathtrace-rt4n-2026-10-07/README.md)：Core195／19忽略、候选CPU14、Arena136／
+13忽略，Host新3项；实际Metal增量4项，两ABI×32/64²4SPP逐bit对照完整refit／base恢复。
+补MR／empty lights、128B限额Drop／A→B→A、旧front、裸未提交、initial后span拒绝、旧Job回执、
+Weak请求票据与pause/cancel snapshot；另1实际GPU验证encoder独自保活CPU费用直到丢弃。
+Job17／准备9／shader1、Core/Arena wasm与feature-off分列。初始upload漏receipt及快照误读回
+审查缺口修正并留回归；初可见性/Atomic旧名编译记录保留。Rover静态PNG／配方严格重放仍bit同。
+
+GPU/Core与Host预算桥已完成；没有GUI TRS／async worker／Project Command、候选配方资格、
+refit/rebuild质量策略或性能采用门禁。callback有新增Host成本，未称输入p95／屏幕时间／总体
+加速；250ms、默认ABI与shader不改。RT4余项、RT3剩余及RT5–RT9继续。

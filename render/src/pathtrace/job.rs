@@ -10,7 +10,7 @@ use crate::core::{
     resource_budget::FramePins,
 };
 use std::sync::{
-    Arc,
+    Arc, Weak,
     atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
@@ -62,7 +62,18 @@ struct BatchCommit {
     completes_sweep: bool,
 }
 
+/// A Host can freeze this before asynchronous CPU preparation. It is tied to
+/// this exact job instance and consumed by one accepted synchronous apply.
+#[derive(Clone, Debug)]
+pub struct InstanceRefitRequest {
+    owner: Weak<()>,
+    generation: u64,
+}
+
 pub struct RenderJob {
+    refit_request_owner: Arc<()>,
+    refit_request_generation: u64,
+    refit_snapshot_deferred: bool,
     pub tracer: PathTracer,
     pub domain: Arc<DeviceResources>,
     pub camera: TraceCamera,
@@ -123,6 +134,9 @@ impl RenderJob {
         }
         let tracer = PathTracer::new_with_abi(domain.clone(), scene, width, height, abi)?;
         Ok(Self {
+            refit_request_owner: Arc::new(()),
+            refit_request_generation: 0,
+            refit_snapshot_deferred: false,
             tracer,
             domain,
             camera,
@@ -163,6 +177,61 @@ impl RenderJob {
             self.reset(camera, settings);
         }
     }
+    /// Queue a CPU-admitted derived snapshot. Existing batch/readback receipts
+    /// retire through the usual deferred reset; this does not edit an author scene.
+    pub fn set_instance_refit(
+        &mut self,
+        candidate: Arc<super::prepare::InstanceRefitCandidate>,
+    ) -> Result<bool, String> {
+        let next = self
+            .refit_request_generation
+            .checked_add(1)
+            .ok_or("Instance refit request generation exhausted")?;
+        let changed = self.tracer.queue_instance_refit(candidate)?;
+        self.refit_request_generation = next;
+        if changed {
+            self.refit_snapshot_deferred = true;
+            self.reset(self.camera, self.settings);
+        }
+        Ok(changed)
+    }
+    pub fn begin_instance_refit_request(&mut self) -> Result<InstanceRefitRequest, String> {
+        self.refit_request_generation = self
+            .refit_request_generation
+            .checked_add(1)
+            .ok_or("Instance refit request generation exhausted")?;
+        Ok(InstanceRefitRequest {
+            owner: Arc::downgrade(&self.refit_request_owner),
+            generation: self.refit_request_generation,
+        })
+    }
+    pub fn apply_instance_refit_request(
+        &mut self,
+        request: &InstanceRefitRequest,
+        candidate: Arc<super::prepare::InstanceRefitCandidate>,
+        tag: u64,
+    ) -> Result<bool, String> {
+        if request.generation != self.refit_request_generation
+            || !request
+                .owner
+                .upgrade()
+                .is_some_and(|owner| Arc::ptr_eq(&owner, &self.refit_request_owner))
+        {
+            return Err("Instance refit request is stale or belongs to another job".into());
+        }
+        self.set_instance_refit_tagged(candidate, tag)
+    }
+    pub fn set_instance_refit_tagged(
+        &mut self,
+        candidate: Arc<super::prepare::InstanceRefitCandidate>,
+        tag: u64,
+    ) -> Result<bool, String> {
+        let changed = self.set_instance_refit(candidate)?;
+        if changed {
+            self.tracer.set_host_view_tag(tag);
+        }
+        Ok(changed)
+    }
     pub fn set_material_factors(&mut self, patches: &[(usize, f32, f32)]) -> Result<(), String> {
         self.tracer.queue_material_factors(patches)?;
         self.reset(self.camera, self.settings);
@@ -180,6 +249,10 @@ impl RenderJob {
         Ok(())
     }
     pub fn reset(&mut self, camera: TraceCamera, settings: TraceSettings) {
+        self.refit_request_generation = self
+            .refit_request_generation
+            .checked_add(1)
+            .expect("Instance refit request generation exhausted");
         self.camera = camera;
         self.settings = settings;
         self.reset_pending = true;
@@ -198,6 +271,10 @@ impl RenderJob {
         Ok(())
     }
     pub fn cancel(&mut self) {
+        self.refit_request_generation = self
+            .refit_request_generation
+            .checked_add(1)
+            .expect("Instance refit request generation exhausted");
         self.cancelled = true;
         self.snapshot_requested = true;
     }
@@ -270,6 +347,9 @@ impl RenderJob {
             self.tile_start = commit.next_pixel;
             if commit.completes_sweep {
                 self.completed_sweeps += 1;
+                if !self.reset_pending {
+                    self.refit_snapshot_deferred = false;
+                }
                 log::debug!(target: "render_pathtrace_job", "epoch={} completed_spp={} size={}x{}", self.tracer.epoch(), self.completed_sweeps, self.width, self.height);
                 changed = true;
             }
@@ -326,12 +406,19 @@ impl RenderJob {
     }
 
     pub fn needs_encode(&self) -> bool {
+        if self.tracer.instance_refit_pending() {
+            return self.domain.budget().is_valid()
+                && !self.pending()
+                && !self.reset_pending
+                && !self.paused
+                && !self.cancelled;
+        }
         self.domain.budget().is_valid()
             && !self.pending()
             && !self.reset_pending
             && ((!self.paused && !self.cancelled && self.completed_sweeps < self.target_spp)
                 || self.raw_publish_requested
-                || self.snapshot_requested
+                || (self.snapshot_requested && !self.refit_snapshot_deferred)
                 || self.tracer.has_pending_denoise())
     }
     /// Encode at most one finite batch. The host owns encoder, budget, submission and polling.
@@ -362,7 +449,7 @@ impl RenderJob {
             self.raw_publish_requested = false;
         }
         if !running
-            && !self.snapshot_requested
+            && !(self.snapshot_requested && !self.refit_snapshot_deferred)
             && !self.raw_publish_requested
             && !self.tracer.has_pending_denoise()
         {
@@ -370,14 +457,20 @@ impl RenderJob {
         }
         let mut commit = None;
         let mut sampling_tile = None;
-        if can_publish_raw {
+        if self.tracer.instance_refit_pending() {
+            if self.paused || self.cancelled {
+                return Ok(None);
+            }
+            self.tracer
+                .encode_instance_refit_preparation(encoder, pins, budget)?;
+        } else if can_publish_raw {
             if self.tracer.encode_publish(encoder, pins)? {
                 self.raw_publish_requested = false;
             }
         } else if self.tracer.has_pending_denoise() {
             self.tracer
                 .encode_denoised_image_with_admission(encoder, pins, budget, admit)?;
-        } else if self.snapshot_requested {
+        } else if self.snapshot_requested && !self.refit_snapshot_deferred {
             self.readback = Some(self.tracer.encode_readback(encoder, pins, budget)?);
             self.snapshot_requested = false;
         } else {

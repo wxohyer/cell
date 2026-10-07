@@ -867,3 +867,374 @@ fn refit_fixed_large_origin_accepts_small_motion_and_rejects_rebase_requirement(
     same_scene(&prepared, &before);
     assert!(size_of::<Bounds>() > 0); // Original unexpanded bounds remain a CPU-only owner.
 }
+
+fn candidate_matches_exclusive(candidate: &InstanceRefitCandidate, exclusive: &PreparedScene) {
+    let base = candidate.base_scene();
+    assert_eq!(
+        bytes(&candidate.nodes),
+        bytes(&exclusive.nodes[exclusive.tlas_root as usize..])
+    );
+    assert_eq!(bytes(&candidate.instances), bytes(&exclusive.instances));
+    assert_eq!(bytes(&candidate.lights), bytes(&exclusive.lights));
+    assert_eq!(candidate.bounds(), exclusive.bounds());
+    assert_eq!(
+        candidate.light_power.map(f32::to_bits),
+        exclusive.light_power.map(f32::to_bits)
+    );
+    assert_eq!(
+        candidate.dynamic_digest(),
+        exclusive.instance_dynamic_digest()
+    );
+    assert_eq!(
+        candidate.nodes.len(),
+        base.nodes.len() - base.tlas_root as usize
+    );
+    assert_eq!(candidate.instances.len(), base.instances.len());
+    assert_eq!(candidate.lights.len(), base.lights.len());
+}
+
+#[test]
+fn refit_candidate_exact_layout_and_exclusive_m46_peak_are_separate() {
+    use std::sync::Arc;
+    let input = source();
+    let base = Arc::new(prepare(&input).unwrap());
+    let tlas = base.nodes.len() - base.tlas_root as usize;
+    let estimate = base.estimate_instance_refit_candidate().unwrap();
+    let payload = tlas * size_of::<GpuBvhNode>()
+        + base.instances.len() * size_of::<GpuInstance>()
+        + base.lights.len() * size_of::<GpuLight>();
+    let scratch =
+        (tlas + base.instances.len()) * size_of::<Bounds>() + base.lights.len() * size_of::<f64>();
+    assert_eq!(
+        estimate.retained_bytes,
+        size_of::<InstanceRefitCandidate>() + payload
+    );
+    assert_eq!(estimate.scratch_bytes, scratch);
+    assert_eq!(
+        estimate.managed_peak_bytes,
+        size_of::<InstanceRefitCandidate>() + payload + scratch
+    );
+    let legacy = base.estimate_instance_refit().unwrap();
+    let m46_scratch = tlas * (size_of::<GpuBvhNode>() + size_of::<Bounds>())
+        + base.instances.len() * size_of::<(Bounds, GpuInstance)>()
+        + base.lights.len() * (size_of::<GpuLight>() + size_of::<f64>());
+    assert_eq!(legacy.scratch_bytes, m46_scratch);
+    assert_eq!(legacy.retained_bytes, base.retained_cpu_bytes().unwrap());
+    assert_eq!(
+        legacy.managed_peak_bytes,
+        legacy.retained_bytes + m46_scratch
+    );
+    assert_eq!(
+        estimate.managed_peak_bytes,
+        legacy.scratch_bytes + size_of::<InstanceRefitCandidate>()
+    );
+    let candidate = PreparedScene::prepare_instance_refit(
+        &base,
+        &changed(&input),
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(
+        candidate.retained_cpu_bytes().unwrap(),
+        estimate.retained_bytes
+    );
+    assert_eq!(candidate.nodes.capacity(), candidate.nodes.len());
+    assert_eq!(candidate.instances.capacity(), candidate.instances.len());
+    assert_eq!(candidate.lights.capacity(), candidate.lights.len());
+    assert_eq!(candidate.statistics().estimate, legacy);
+    eprintln!(
+        "REFIT_CANDIDATE_LAYOUT header={} payload={} scratch={} incremental_peak={} base={}",
+        size_of::<InstanceRefitCandidate>(),
+        payload,
+        scratch,
+        estimate.managed_peak_bytes,
+        legacy.retained_bytes
+    );
+}
+
+#[test]
+fn refit_candidate_uses_shared_worker_and_never_copies_static_base_payloads() {
+    use std::sync::Arc;
+    let input = source();
+    let base = Arc::new(prepare(&input).unwrap());
+    let original = base.as_ref().clone();
+    let allocation = allocations(&base);
+    let desired = changed(&input);
+    let estimate = base.estimate_instance_refit_candidate().unwrap();
+    let candidate = PreparedScene::prepare_instance_refit(
+        &base,
+        &desired,
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert!(Arc::ptr_eq(candidate.base_scene(), &base));
+    assert_eq!(Arc::strong_count(&base), 2);
+    assert_eq!(allocations(candidate.base_scene()), allocation);
+    same_scene(&base, &original);
+    // The only deep clone in this comparison is the independent test oracle for
+    // the old exclusive API. Production candidates retain the original Arc.
+    let mut exclusive = base.as_ref().clone();
+    let exclusive_peak = exclusive
+        .estimate_instance_refit()
+        .unwrap()
+        .managed_peak_bytes;
+    let statistics = exclusive
+        .refit_instances_with_cancel(&desired, exclusive_peak, &|| false)
+        .unwrap();
+    candidate_matches_exclusive(&candidate, &exclusive);
+    assert_eq!(
+        candidate.statistics().changed_instances,
+        statistics.changed_instances
+    );
+    assert_eq!(
+        candidate.statistics().refitted_nodes,
+        statistics.refitted_nodes
+    );
+    assert_eq!(
+        candidate.statistics().updated_emitters,
+        statistics.updated_emitters
+    );
+    assert_ne!(candidate.dynamic_digest(), base.instance_dynamic_digest());
+    assert_eq!(
+        bytes(&candidate.base_scene().triangles),
+        bytes(&original.triangles)
+    );
+    assert_eq!(
+        bytes(&candidate.base_scene().nodes[..base.tlas_root as usize]),
+        bytes(&original.nodes[..base.tlas_root as usize])
+    );
+    assert_eq!(
+        bytes(&candidate.base_scene().materials),
+        bytes(&original.materials)
+    );
+    assert_eq!(
+        bytes(&candidate.base_scene().texels),
+        bytes(&original.texels)
+    );
+    assert_eq!(
+        bytes(&candidate.base_scene().records),
+        bytes(&original.records)
+    );
+    let repeated = PreparedScene::prepare_instance_refit(
+        &base,
+        &desired,
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(candidate.dynamic_digest(), repeated.dynamic_digest());
+    assert_eq!(bytes(&candidate.nodes), bytes(&repeated.nodes));
+    assert_eq!(bytes(&candidate.instances), bytes(&repeated.instances));
+    assert_eq!(bytes(&candidate.lights), bytes(&repeated.lights));
+}
+
+#[test]
+fn refit_candidate_noop_contains_exact_base_payload_and_can_return_from_other_state() {
+    use std::sync::Arc;
+    let input = source();
+    let base = Arc::new(prepare(&input).unwrap());
+    let estimate = base.estimate_instance_refit_candidate().unwrap();
+    let moved = PreparedScene::prepare_instance_refit(
+        &base,
+        &changed(&input),
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    let initial = PreparedScene::prepare_instance_refit(
+        &base,
+        &worlds(&input),
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    candidate_matches_exclusive(&initial, &base);
+    let statistics = initial.statistics();
+    assert_eq!(
+        (
+            statistics.changed_instances,
+            statistics.refitted_nodes,
+            statistics.updated_emitters
+        ),
+        (0, 0, 0)
+    );
+    assert_ne!(
+        initial.dynamic_digest(),
+        moved.dynamic_digest(),
+        "zero changes relative to base still replace a different active dynamic state"
+    );
+    assert!(Arc::ptr_eq(initial.base_scene(), moved.base_scene()));
+    let mut sub_quantum = worlds(&input);
+    sub_quantum[0][3][0] += 1e-12;
+    assert_ne!(sub_quantum[0], input.instances[0].world);
+    let quantized = PreparedScene::prepare_instance_refit(
+        &base,
+        &sub_quantum,
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(quantized.statistics().changed_instances, 0);
+    candidate_matches_exclusive(&quantized, &base);
+}
+
+#[test]
+fn refit_candidate_arc_owner_outlives_caller_and_digest_does_not_claim_base_identity() {
+    use std::sync::Arc;
+    let input = source();
+    let base = Arc::new(prepare(&input).unwrap());
+    let weak = Arc::downgrade(&base);
+    let allocation = allocations(&base);
+    let estimate = base.estimate_instance_refit_candidate().unwrap();
+    let candidate = PreparedScene::prepare_instance_refit(
+        &base,
+        &worlds(&input),
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    let original_full_digest = base.render_input_digest();
+    drop(base);
+    assert_eq!(weak.strong_count(), 1);
+    assert!(weak.upgrade().is_some());
+    assert_eq!(allocations(candidate.base_scene()), allocation);
+    let mut other_input = input.clone();
+    // A nonemitting material's roughness changes the static base but not these
+    // dynamic payloads. The candidate must retain its exact, different Arc.
+    other_input.materials[0].roughness = 0.875;
+    let other_base = Arc::new(prepare(&other_input).unwrap());
+    assert_ne!(other_base.render_input_digest(), original_full_digest);
+    let other = PreparedScene::prepare_instance_refit(
+        &other_base,
+        &worlds(&other_input),
+        other_base
+            .estimate_instance_refit_candidate()
+            .unwrap()
+            .managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(candidate.dynamic_digest(), other.dynamic_digest());
+    assert!(!Arc::ptr_eq(candidate.base_scene(), other.base_scene()));
+    drop(candidate);
+    assert!(
+        weak.upgrade().is_none(),
+        "candidate was the last owner, not a hidden scene cache"
+    );
+}
+
+#[test]
+fn refit_candidate_incremental_global_and_overflow_admission_precede_payload_work() {
+    use std::sync::Arc;
+    let input = source();
+    let base = Arc::new(prepare(&input).unwrap());
+    let before = base.as_ref().clone();
+    let allocation = allocations(&base);
+    let estimate = base.estimate_instance_refit_candidate().unwrap();
+    let checks = Cell::new(0);
+    let error = PreparedScene::prepare_instance_refit(
+        &base,
+        &changed(&input),
+        estimate.managed_peak_bytes - 1,
+        &|| {
+            checks.set(checks.get() + 1);
+            false
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("budget"));
+    assert_eq!(
+        checks.get(),
+        1,
+        "budget rejection precedes transform/payload worker"
+    );
+    same_scene(&base, &before);
+    assert_eq!(allocations(&base), allocation);
+    assert_eq!(Arc::strong_count(&base), 1);
+    // Exercise exact checked arithmetic without allocating a 512MiB fixture.
+    let exact_base = MAX_CPU_BYTES - estimate.managed_peak_bytes;
+    super::admit_candidate_peak(exact_base, estimate, estimate.managed_peak_bytes).unwrap();
+    assert!(super::admit_candidate_peak(exact_base + 1, estimate, usize::MAX).is_err());
+    assert!(
+        super::admit_candidate_peak(usize::MAX, estimate, usize::MAX)
+            .unwrap_err()
+            .contains("overflow")
+    );
+    let accepted = PreparedScene::prepare_instance_refit(
+        &base,
+        &changed(&input),
+        estimate.managed_peak_bytes,
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(
+        accepted.retained_cpu_bytes().unwrap(),
+        estimate.retained_bytes
+    );
+}
+
+#[test]
+fn refit_candidate_invalid_inputs_and_every_cancel_point_never_mutate_or_retain_base() {
+    use std::sync::Arc;
+    let input = source();
+    let base = Arc::new(prepare(&input).unwrap());
+    let before = base.as_ref().clone();
+    let allocation = allocations(&base);
+    let budget = base
+        .estimate_instance_refit_candidate()
+        .unwrap()
+        .managed_peak_bytes;
+    let changed = changed(&input);
+    let mut invalid = vec![changed[..changed.len() - 1].to_vec()];
+    for value in [0., f64::NAN, f64::INFINITY] {
+        let mut matrices = worlds(&input);
+        matrices[0][0][0] = value;
+        invalid.push(matrices);
+    }
+    let mut far = worlds(&input);
+    for matrix in &mut far {
+        matrix[3][0] += 1e9;
+    }
+    invalid.push(far);
+    for matrices in invalid {
+        assert!(
+            PreparedScene::prepare_instance_refit(&base, &matrices, budget, &|| false).is_err()
+        );
+        same_scene(&base, &before);
+        assert_eq!(Arc::strong_count(&base), 1);
+    }
+    for (label, matrices) in [("changed", changed), ("no-op", worlds(&input))] {
+        let calls = Cell::new(0usize);
+        let candidate = PreparedScene::prepare_instance_refit(&base, &matrices, budget, &|| {
+            calls.set(calls.get() + 1);
+            false
+        })
+        .unwrap();
+        let total = calls.get();
+        drop(candidate);
+        assert!(total > input.instances.len() && total < 10_000);
+        for stop in 0..total {
+            let seen = Cell::new(0usize);
+            let error = PreparedScene::prepare_instance_refit(&base, &matrices, budget, &|| {
+                let index = seen.get();
+                seen.set(index + 1);
+                index >= stop
+            })
+            .unwrap_err();
+            assert!(
+                error.contains("cancel"),
+                "{label} checkpoint {stop}/{total}: {error}"
+            );
+            same_scene(&base, &before);
+            assert_eq!(allocations(&base), allocation);
+            assert_eq!(
+                Arc::strong_count(&base),
+                1,
+                "failed candidates retain no base owner"
+            );
+        }
+        eprintln!("REFIT_CANDIDATE_CANCEL {label}: {total} exact checked checkpoints");
+    }
+}

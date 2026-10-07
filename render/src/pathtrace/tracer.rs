@@ -16,6 +16,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use wgpu::util::DeviceExt;
+mod instance_refit;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
@@ -621,6 +622,8 @@ pub struct PathTracer {
     domain: Arc<DeviceResources>,
     consumer: ConsumerLease,
     scene: Arc<PreparedScene>,
+    instance_refit: instance_refit::InstanceRefitState,
+    scene_uses: Arc<AtomicU64>,
     actual_abi: TraceAbi,
     scene_buffers: Vec<ManagedBuffer>,
     accumulation: ManagedBuffer,
@@ -765,6 +768,8 @@ impl PathTracer {
             domain,
             consumer,
             scene,
+            instance_refit: Default::default(),
+            scene_uses: Arc::new(AtomicU64::new(0)),
             actual_abi: abi,
             scene_buffers,
             accumulation,
@@ -930,6 +935,9 @@ impl PathTracer {
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
     ) -> Result<bool, String> {
+        if self.instance_refit_pending() {
+            return Ok(false);
+        }
         // Explicit raw presentation wins over queued derived pixels. A prior GPU copy must
         // still finish/abandon before its shared back buffer can be reused.
         self.retire_denoise();
@@ -972,6 +980,7 @@ impl PathTracer {
         encoder.on_submitted_work_done(move || {
             guard.0.store(1, Ordering::Release);
         });
+        self.track_scene_use(encoder)?;
         self.pending_publication = Some(PublicationReceipt {
             metadata: PresentationMetadata {
                 width: self.width,
@@ -1009,6 +1018,9 @@ impl PathTracer {
     /// The composition root additionally checks its scene generation and snapshot serial.
     /// Pixel validation/packing is deferred to bounded chunks, not a whole-image UI-thread pass.
     pub fn queue_denoised_image(&mut self, image: Arc<TraceImage>) -> Result<(), String> {
+        if self.instance_refit_pending() {
+            return Err("Instance refit is pending".into());
+        }
         let Some((_, settings)) = self.configuration else {
             return Err("No current tracing snapshot accepts a denoised image".into());
         };
@@ -1047,6 +1059,9 @@ impl PathTracer {
         Ok(())
     }
     pub fn has_pending_denoise(&self) -> bool {
+        if self.instance_refit_pending() {
+            return false;
+        }
         self.pending_denoise.is_some()
             || self.denoise_copy_receipt.is_some()
             || self
@@ -1093,6 +1108,9 @@ impl PathTracer {
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<bool, String> {
         if !self.poll_denoise_copy() || self.pending_publication.is_some() {
+            return Ok(false);
+        }
+        if self.instance_refit_pending() {
             return Ok(false);
         }
         let Some(upload) = &self.pending_denoise else {
@@ -1247,6 +1265,7 @@ impl PathTracer {
         encoder.on_submitted_work_done(move || {
             guard.0.store(1, Ordering::Release);
         });
+        self.track_scene_use(encoder)?;
         let end_pixel = first_pixel + count;
         self.denoise_copy_receipt = Some(DenoiseCopyReceipt {
             serial,
@@ -1383,6 +1402,7 @@ impl PathTracer {
             guard.0.store(1, Ordering::Release);
         });
         let all_encoded = count == self.pending_material_patches.len();
+        self.track_scene_use(encoder)?;
         self.material_patch_receipt = Some(MaterialPatchReceipt { patches, state });
         Ok(all_encoded)
     }
@@ -1464,16 +1484,17 @@ impl PathTracer {
                 );
                 offset += count;
                 allowed -= count;
+                // A later span can fail admission. Already encoded copies must
+                // still have a receipt and scene-use fence before returning Err.
+                let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
+                let guard = UploadGuard(state.clone());
+                encoder.on_submitted_work_done(move || {
+                    guard.0.store(1, Ordering::Release);
+                });
+                self.track_scene_use(encoder)?;
+                self.pending_upload = Some(UploadReceipt { end: offset, state });
             }
             base += size;
-        }
-        if offset > self.uploaded {
-            let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
-            let guard = UploadGuard(state.clone());
-            encoder.on_submitted_work_done(move || {
-                guard.0.store(1, Ordering::Release);
-            });
-            self.pending_upload = Some(UploadReceipt { end: offset, state });
         }
         Ok(false)
     }
@@ -1499,6 +1520,9 @@ impl PathTracer {
         }
         self.pin(pins)?;
         if !self.advance_upload(encoder, pins, budget)? {
+            return Ok(false);
+        }
+        if !self.advance_instance_refit(encoder, pins, budget)? {
             return Ok(false);
         }
         if !self.encode_material_patches(encoder, pins, budget)? {
@@ -1550,11 +1574,15 @@ impl PathTracer {
         let forward = camera_frame.forward;
         let right = camera_frame.right;
         let up = camera_frame.up;
-        let extent = self
-            .scene
-            .bounds_max
+        let bounds = self
+            .applied_instance_refit()
+            .map_or(self.scene.bounds(), |v| v.bounds());
+        let light_power = self
+            .applied_instance_refit()
+            .map_or(self.scene.light_power, |v| v.light_power);
+        let extent = bounds[1]
             .iter()
-            .zip(self.scene.bounds_min)
+            .zip(bounds[0])
             .map(|(a, b)| (a - b).abs())
             .fold(0f32, f32::max);
         let uniform = TraceUniform {
@@ -1605,8 +1633,8 @@ impl PathTracer {
             ],
             record_offsets: self.scene.record_offsets,
             light_power: [
-                self.scene.light_power[0],
-                self.scene.light_power[1],
+                light_power[0],
+                light_power[1],
                 settings.environment_intensity,
                 0.,
             ],
@@ -1668,6 +1696,8 @@ impl PathTracer {
         pass.set_pipeline(&self.trace.resource.pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(tile.count.div_ceil(64), 1, 1);
+        drop(pass);
+        self.track_scene_use(encoder)?;
         Ok(true)
     }
     fn uniform(
@@ -1840,6 +1870,9 @@ impl PathTracer {
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
     ) -> Result<ReadbackTicket, String> {
+        if self.instance_refit_pending() {
+            return Err("Instance refit is pending; readback is gated".into());
+        }
         self.pin(pins)?;
         let size = self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64;
         let buffer = allocate_buffer(
@@ -1866,6 +1899,7 @@ impl PathTracer {
         encoder.map_buffer_on_submit(&buffer.buffer, wgpu::MapMode::Read, .., move |r| {
             guard.finish(r.map_err(|e| e.to_string()))
         });
+        self.track_scene_use(encoder)?;
         Ok(ReadbackTicket {
             buffer: buffer.buffer,
             result,

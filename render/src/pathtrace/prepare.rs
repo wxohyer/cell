@@ -18,7 +18,10 @@ pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
 mod memory;
 mod refit;
-pub use refit::{InstanceRefitEstimate, InstanceRefitStatistics};
+pub use refit::{
+    InstanceRefitCandidate, InstanceRefitCandidateEstimate, InstanceRefitEstimate,
+    InstanceRefitStatistics,
+};
 #[cfg(test)]
 mod source_identity_tests;
 mod textures;

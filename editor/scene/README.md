@@ -67,6 +67,12 @@ Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only �
 
 ## 静态读取与来源转换
 
+`AssetResourceSnapshot::load_texture` 可读取独立的精确 Texture 根版本。
+`TextureSnapshotDemand::Metadata` 只授权和校验描述符，不读像素块；`Pixels` 读取完整规范像素，
+提供共享 `ResourceCache` 时复用封闭 mip 证明。两条路径均冻结 Catalog／ProjectRevision，
+缓存命中后仍重新授权并在结束复核根版本。纹理格式证明不等于环境映射或非负 radiance 证明；
+这些角色由消费方另行检查。独立 Texture 不以材质贴图用途推断需求。
+
 `SceneResourceSnapshot` 从授权端口读取作者正文与固定资源版本，展开实例并复用不可变 CPU 块。
 `SceneLoadPlan` 分批读取完整校验后的描述符与载荷，保留独立就绪度、预算、授权、取消和故障边界。
 `SceneSnapshotReadPort` 统一正式 Project Reader 与冻结运行 Reader；Busy 有界退避不改变冻结身份。

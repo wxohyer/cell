@@ -28,7 +28,7 @@ mod static_import;
 pub use static_import::StaticGltfImport;
 
 mod asset_resource_snapshot;
-pub use asset_resource_snapshot::AssetResourceSnapshot;
+pub use asset_resource_snapshot::{AssetResourceSnapshot, TextureSnapshotDemand};
 pub use editor_resources::{PreparedResources, resource_cache};
 mod resource_snapshot;
 mod scene_read_port;

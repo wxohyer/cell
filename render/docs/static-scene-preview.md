@@ -165,6 +165,9 @@ CPU packed 缓存另为 274,416 字节。关闭某视图的 IBL 保留 renderer 
 
 ### 外部 HDR 的只读 IBL 入口
 
+规范 sealed RGBA16F Texture 可经[共享有界环境桥](environment-texture.md)直接进入该
+PreparedEnvironment；feature-off可用，原RGB32借用入口、预滤波profile和GPU布局不变。
+
 Host 在 CPU worker 上调用 `PreparedEnvironment::prepare`，提供冻结的线性 Rec.709 RGB32
 等距柱状图和取消回调。默认最多 8192 单边、4194304 像素、48 MiB 输入；输入借用不复制，
 结果仅保留 274416 字节 packed cube。尺寸、有限非负值、长度及输出预算先检查；每 1024

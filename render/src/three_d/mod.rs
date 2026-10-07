@@ -10,6 +10,7 @@ mod area_lighting;
 mod auxiliary;
 mod environment;
 mod environment_image;
+pub mod environment_texture;
 mod gizmo;
 mod lighting;
 mod lines;

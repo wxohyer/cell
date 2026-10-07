@@ -1,0 +1,7 @@
+{
+  "arena/raytrace/src/snapshot.rs": "86b367536266af01e72b1520deddd93b601ebe89cce9b5583d84245bf0e1bf74",
+  "arena/raytrace/src/snapshot/instance_pose.rs": "bad1f91d820db32a4ccbece85a56db8df8a228e36210ea7e2010680102b0b128",
+  "arena/raytrace/src/cpu_budget.rs": "1d6e32276eebb49aca000c76c83fd0f38a8b7c94bc0b7d9d0d0ebcd0693dc2c7",
+  "arena/raytrace/src/bin/headless.rs": "e03e346c829a9a7382ce83df2e1eb6c2ce74375fb239cb73458a5093359b407e",
+  "arena/raytrace/tests/pose_snapshot_gpu.rs": "c9be19ec5cf8b14b9a9c05fa7a0cd22474805a7b24b27d3812c4da17d502ab32"
+}

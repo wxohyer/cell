@@ -318,6 +318,9 @@ pub struct CpuOwned<T> {
     lease: ManuallyDrop<CpuLease>,
 }
 impl<T> CpuOwned<T> {
+    pub fn belongs_to(&self, budget: &CpuBudget) -> bool {
+        Arc::ptr_eq(&self.lease.0.budget.0, &budget.0)
+    }
     pub fn lease(&self) -> CpuLease {
         (*self.lease).clone()
     }

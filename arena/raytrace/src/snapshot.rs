@@ -29,6 +29,9 @@ use std::{
 
 pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
+pub const POSE_SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_pose_snapshot";
+pub mod instance_pose;
+use instance_pose::{PoseDescription, PreparedInstancePose, SharedPreparedInstancePose};
 pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v2";
 pub const EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2";
 
@@ -85,6 +88,11 @@ pub enum CameraSelection {
     Source { node: u32, key: String },
 }
 #[derive(Clone, Debug, PartialEq)]
+struct SnapshotPose {
+    description: PoseDescription,
+    effective_prepared_input_sha256: String,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct RenderJobSnapshot {
     format_generation: String,
     schema_id: String,
@@ -98,6 +106,7 @@ pub struct RenderJobSnapshot {
     resolve_shader_sha256: String,
     renderer_profile: String,
     prepared_profile: String,
+    instance_pose: Option<SnapshotPose>,
 }
 /// Capture metadata before asynchronous hashing/file selection. The PreparedScene
 /// alias keeps its independently registered owner alive across source changes.
@@ -108,8 +117,38 @@ pub struct SnapshotCapture {
     parameters: RenderRecipeParameters,
     prepared: Arc<PreparedScene>,
     captured_abi: Option<TraceAbi>,
+    instance_pose: Option<SharedPreparedInstancePose>,
 }
 impl SnapshotCapture {
+    /// Desired pose artifact, sealed by preparation from the exact loaded base.
+    /// This may be frozen before GPU completion; image publication separately
+    /// requires the actual applied digest. Pair data has its own CPU lease.
+    pub fn new_with_instance_pose(
+        budget: &CpuBudget,
+        pose: SharedPreparedInstancePose,
+        make: impl FnOnce() -> Result<
+            (
+                SnapshotModel,
+                SnapshotEnvironment,
+                CameraSelection,
+                RenderRecipeParameters,
+                Arc<PreparedScene>,
+            ),
+            String,
+        >,
+    ) -> Result<CpuOwned<Self>, String> {
+        Self::with_instance_pose(Self::new(budget, make)?, pose)
+    }
+    pub fn with_instance_pose(
+        mut capture: CpuOwned<Self>,
+        pose: SharedPreparedInstancePose,
+    ) -> Result<CpuOwned<Self>, String> {
+        if !Arc::ptr_eq(&capture.prepared, pose.candidate().base_scene()) {
+            return Err("Pose capture belongs to another prepared owner".into());
+        }
+        capture.instance_pose = Some(pose);
+        Ok(capture)
+    }
     /// Capture a current GPU job only when the existing static recipe can replay
     /// its base input. This check stays on the caller thread; expensive hashing
     /// is still deferred to freeze on a worker.
@@ -159,6 +198,7 @@ impl SnapshotCapture {
             parameters,
             prepared,
             captured_abi: None,
+            instance_pose: None,
         };
         let retained = size_of::<Self>()
             + metadata_heap(
@@ -184,7 +224,12 @@ impl SnapshotCapture {
         let (trace_shader_sha256, resolve_shader_sha256) = shader_digests(abi);
         let value = RenderJobSnapshot {
             format_generation: cell_3d::FORMAT_GENERATION.into(),
-            schema_id: SNAPSHOT_SCHEMA_ID.into(),
+            schema_id: if self.instance_pose.is_some() {
+                POSE_SNAPSHOT_SCHEMA_ID
+            } else {
+                SNAPSHOT_SCHEMA_ID
+            }
+            .into(),
             schema_version: SNAPSHOT_SCHEMA_VERSION,
             model: self.model.clone(),
             environment: self.environment.clone(),
@@ -195,6 +240,10 @@ impl SnapshotCapture {
             resolve_shader_sha256,
             renderer_profile: renderer_profile(abi).into(),
             prepared_profile: prepare::PREPARED_INPUT_PROFILE.into(),
+            instance_pose: self.instance_pose.as_ref().map(|pose| SnapshotPose {
+                description: pose.description().clone(),
+                effective_prepared_input_sha256: hex(&pose.candidate().render_input_digest()),
+            }),
         };
         value.validate()?;
         let bytes = value.retained_bytes()?;
@@ -357,6 +406,39 @@ fn metadata_heap(
     Ok(bytes)
 }
 impl RenderJobSnapshot {
+    pub fn has_instance_pose(&self) -> bool {
+        self.instance_pose.is_some()
+    }
+    pub fn effective_prepared_input_sha256(&self) -> &str {
+        self.instance_pose
+            .as_ref()
+            .map_or(&self.base_prepared_input_sha256, |v| {
+                &v.effective_prepared_input_sha256
+            })
+    }
+    pub fn prepare_pose(
+        &self,
+        loaded: &LoadedScene,
+        budget: &CpuBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<CpuOwned<PreparedInstancePose>>, String> {
+        self.verify_loaded(loaded)?;
+        let Some(pose) = &self.instance_pose else {
+            return Ok(None);
+        };
+        let prepared = pose.description.prepare_bound(loaded, budget, cancelled)?;
+        if cancelled() {
+            return Err("pose verification cancelled".into());
+        }
+        if hex(&prepared.candidate().render_input_digest()) != pose.effective_prepared_input_sha256
+        {
+            return Err("snapshot effective pose input differs; replay refused".into());
+        }
+        if cancelled() {
+            return Err("pose verification cancelled".into());
+        }
+        Ok(Some(prepared))
+    }
     /// Only exact known renderer profiles select a layout; device capabilities never rewrite it.
     pub fn buffer_abi(&self) -> Result<TraceAbi, String> {
         match self.renderer_profile.as_str() {
@@ -367,7 +449,12 @@ impl RenderJobSnapshot {
     }
     pub fn validate(&self) -> Result<(), String> {
         if self.format_generation != cell_3d::FORMAT_GENERATION
-            || self.schema_id != SNAPSHOT_SCHEMA_ID
+            || self.schema_id
+                != if self.instance_pose.is_some() {
+                    POSE_SNAPSHOT_SCHEMA_ID
+                } else {
+                    SNAPSHOT_SCHEMA_ID
+                }
             || self.schema_version != SNAPSHOT_SCHEMA_VERSION
         {
             return Err("unsupported render snapshot generation, identity or version".into());
@@ -387,6 +474,12 @@ impl RenderJobSnapshot {
         if !hex_valid(&self.base_prepared_input_sha256) {
             return Err("invalid snapshot prepared input digest".into());
         }
+        if let Some(pose) = &self.instance_pose {
+            pose.description.validate()?;
+            if !hex_valid(&pose.effective_prepared_input_sha256) {
+                return Err("invalid effective pose input digest".into());
+            }
+        }
         Ok(())
     }
     fn retained_bytes(&self) -> Result<usize, String> {
@@ -398,6 +491,10 @@ impl RenderJobSnapshot {
             + self.resolve_shader_sha256.capacity()
             + self.renderer_profile.capacity()
             + self.prepared_profile.capacity()
+            + self.instance_pose.as_ref().map_or(0, |v| {
+                v.description.overrides.capacity() * size_of::<instance_pose::PoseOverride>()
+                    + v.effective_prepared_input_sha256.capacity()
+            })
             + metadata_heap(
                 &self.model,
                 &self.environment,
@@ -431,9 +528,17 @@ impl RenderJobSnapshot {
             CameraSelection::Custom => json!({"kind":"custom"}),
             CameraSelection::Source { node, key } => json!({"kind":"source","node":node,"key":key}),
         };
-        Ok(
-            json!({"format_generation":self.format_generation,"schema_id":self.schema_id,"schema_version":self.schema_version,"model":model,"environment":environment,"camera_selection":camera,"parameters":serde_json::to_value(&self.parameters).map_err(|_|"cannot encode render recipe parameters")?,"base_prepared_input_sha256":self.base_prepared_input_sha256,"renderer":{"profile":self.renderer_profile,"prepared_input_profile":self.prepared_profile,"trace_shader_sha256":self.trace_shader_sha256,"resolve_shader_sha256":self.resolve_shader_sha256}}),
-        )
+        let mut value = json!({"format_generation":self.format_generation,"schema_id":self.schema_id,"schema_version":self.schema_version,"model":model,"environment":environment,"camera_selection":camera,"parameters":serde_json::to_value(&self.parameters).map_err(|_|"cannot encode render recipe parameters")?,"base_prepared_input_sha256":self.base_prepared_input_sha256,"renderer":{"profile":self.renderer_profile,"prepared_input_profile":self.prepared_profile,"trace_shader_sha256":self.trace_shader_sha256,"resolve_shader_sha256":self.resolve_shader_sha256}});
+        if let Some(pose) = &self.instance_pose {
+            value.as_object_mut().unwrap().insert(
+                "instance_pose".into(),
+                json!({
+                    "description": pose.description.to_value()?,
+                    "effective_prepared_input_sha256": pose.effective_prepared_input_sha256,
+                }),
+            );
+        }
+        Ok(value)
     }
     pub fn encode(&self, budget: &CpuBudget) -> Result<CpuOwned<Vec<u8>>, String> {
         let mut phase = budget.reserve(METADATA_PHASE).map_err(|e| e.to_string())?;
@@ -459,26 +564,61 @@ impl RenderJobSnapshot {
                 .map_err(|_| "invalid snapshot JSON or duplicate object key".into())
         })?;
         let mut phase = budget.reserve(METADATA_PHASE).map_err(|e| e.to_string())?;
+        let id = raw
+            .as_object()
+            .and_then(|m| m.get("schema_id"))
+            .ok_or("snapshot identity is required")?;
+        let pose = match text(id, 64)? {
+            SNAPSHOT_SCHEMA_ID => false,
+            POSE_SNAPSHOT_SCHEMA_ID => true,
+            _ => return Err("unsupported render snapshot identity".into()),
+        };
         let map = object(
             &raw,
-            &[
-                "format_generation",
-                "schema_id",
-                "schema_version",
-                "model",
-                "environment",
-                "camera_selection",
-                "parameters",
-                "base_prepared_input_sha256",
-                "renderer",
-            ],
+            if pose {
+                &[
+                    "format_generation",
+                    "schema_id",
+                    "schema_version",
+                    "model",
+                    "environment",
+                    "camera_selection",
+                    "parameters",
+                    "base_prepared_input_sha256",
+                    "renderer",
+                    "instance_pose",
+                ][..]
+            } else {
+                &[
+                    "format_generation",
+                    "schema_id",
+                    "schema_version",
+                    "model",
+                    "environment",
+                    "camera_selection",
+                    "parameters",
+                    "base_prepared_input_sha256",
+                    "renderer",
+                ][..]
+            },
         )?;
         if text(&map["format_generation"], 64)? != cell_3d::FORMAT_GENERATION
-            || text(&map["schema_id"], 64)? != SNAPSHOT_SCHEMA_ID
             || unsigned(&map["schema_version"])? != SNAPSHOT_SCHEMA_VERSION
         {
-            return Err("unsupported render snapshot generation, identity or version".into());
+            return Err("unsupported render snapshot generation or version".into());
         }
+        let instance_pose = if pose {
+            let data = object(
+                &map["instance_pose"],
+                &["description", "effective_prepared_input_sha256"],
+            )?;
+            Some(SnapshotPose {
+                description: instance_pose::decode_description(&data["description"])?,
+                effective_prepared_input_sha256: digest(&data["effective_prepared_input_sha256"])?,
+            })
+        } else {
+            None
+        };
         let model = decode_model(&map["model"])?;
         let environment = decode_environment(&map["environment"])?;
         let camera_selection = decode_camera_selection(&map["camera_selection"])?;
@@ -497,7 +637,12 @@ impl RenderJobSnapshot {
             .map_err(|_| "invalid render recipe parameter structure")?;
         let value = Self {
             format_generation: cell_3d::FORMAT_GENERATION.into(),
-            schema_id: SNAPSHOT_SCHEMA_ID.into(),
+            schema_id: if pose {
+                POSE_SNAPSHOT_SCHEMA_ID
+            } else {
+                SNAPSHOT_SCHEMA_ID
+            }
+            .into(),
             schema_version: SNAPSHOT_SCHEMA_VERSION,
             model,
             environment,
@@ -508,6 +653,7 @@ impl RenderJobSnapshot {
             resolve_shader_sha256: digest(&renderer["resolve_shader_sha256"])?,
             renderer_profile: text(&renderer["profile"], 256)?.into(),
             prepared_profile: text(&renderer["prepared_input_profile"], 256)?.into(),
+            instance_pose,
         };
         value.validate()?;
         if cancelled() {

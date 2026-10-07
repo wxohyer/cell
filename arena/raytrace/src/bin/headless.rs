@@ -59,6 +59,7 @@ async fn run() -> anyhow::Result<()> {
   --mask-filter mip-threshold-v1|primary-base-material-v1  Experimental primary Mask material base-level supersampling
   --capture-npy DIR  Optional linear beauty/coverage and guide QA buffers, before denoise
   --capture-filtered-npy DIR  Optional filtered HDR QA buffers; requires denoise
+  --instance-pose FILE  Sparse source-order absolute f64-bit instance pose; no source writes
   --recipe FILE  Replay a strict content-qualified render job snapshot
   --write-recipe NEW_FILE  Export this resolved request without overwriting a file
   --performance-report NEW_JSON  Optional wall-clock stage report; refuses overwrite; not GPU timestamps
@@ -98,6 +99,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "--capture-npy",
                 "--capture-filtered-npy",
                 "--recipe",
+                "--instance-pose",
                 "--write-recipe",
                 "--performance-report",
                 "--grounded",
@@ -222,6 +224,37 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         .map_err(anyhow::Error::msg)?
     };
     let load_wall_seconds = load_started.elapsed().as_secs_f64();
+    let pose_started = Instant::now();
+    let prepared_pose = if let Some(recipe) = &recipe {
+        recipe
+            .prepare_pose(&loaded, raytrace::cpu_budget::host_cpu_budget(), &|| false)
+            .map_err(anyhow::Error::msg)?
+    } else if let Some(path) = options.get("--instance-pose") {
+        let description = raytrace::snapshot::instance_pose::read_description(
+            PathBuf::from(path).as_path(),
+            raytrace::cpu_budget::host_cpu_budget(),
+            &|| false,
+        )
+        .map_err(anyhow::Error::msg)?;
+        Some(
+            description
+                .prepare_bound(&loaded, raytrace::cpu_budget::host_cpu_budget(), &|| false)
+                .map_err(anyhow::Error::msg)?,
+        )
+    } else {
+        None
+    };
+    let pose_prepare_wall_seconds = pose_started.elapsed().as_secs_f64();
+    let prepared_pose = prepared_pose
+        .map(|pose| {
+            raytrace::snapshot::instance_pose::SharedPreparedInstancePose::new(
+                pose,
+                raytrace::cpu_budget::host_cpu_budget(),
+            )
+        })
+        .transpose()
+        .map_err(anyhow::Error::msg)?;
+
     let prepared = &loaded.prepared;
     for diagnostic in prepared.diagnostics() {
         eprintln!("Scene: {diagnostic}");
@@ -472,6 +505,12 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             ))
         })
         .map_err(anyhow::Error::msg)?;
+        let capture = if let Some(pose) = &prepared_pose {
+            SnapshotCapture::with_instance_pose(capture, pose.clone())
+                .map_err(anyhow::Error::msg)?
+        } else {
+            capture
+        };
         let fresh = capture
             .freeze_with_abi(raytrace::cpu_budget::host_cpu_budget(), requested_abi)
             .map_err(anyhow::Error::msg)?;
@@ -566,6 +605,11 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         .push_error_scope(wgpu::ErrorFilter::Validation);
     job.presentation_enabled = false;
     job.settings = settings;
+    if let Some(pose) = &prepared_pose {
+        job.set_instance_refit_tagged(pose.candidate().clone(), 1)
+            .map_err(anyhow::Error::msg)?;
+    }
+
     if !patches.is_empty() {
         job.set_material_factors(&patches)
             .map_err(anyhow::Error::msg)?;
@@ -632,6 +676,16 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
         bail!("GPU validation: {error}");
     }
     let completion_validation_wall_seconds = completion_validation_started.elapsed().as_secs_f64();
+    if let Some(pose) = &prepared_pose {
+        let actual = job
+            .tracer
+            .applied_prepared_input_digest()
+            .map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            actual == pose.candidate().render_input_digest(),
+            "Completed image does not belong to the frozen instance pose"
+        );
+    }
     let image = job.image.as_ref().context("missing completed output")?;
     let mut raw_capture_wall_seconds = None;
     if let Some(directory) = options.get("--capture-npy") {
@@ -745,6 +799,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "retained_cpu_layout_bytes": prepared.retained_cpu_bytes().map_err(anyhow::Error::msg)?,
         });
         let accounted_wall_seconds = load_wall_seconds
+            + pose_prepare_wall_seconds
             + snapshot_wall_seconds.unwrap_or(0.)
             + device_setup_wall_seconds
             + job_new_wall_seconds
@@ -825,6 +880,7 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             },
             "wall_seconds": {
                 "source_load_and_prepare": load_wall_seconds,
+                "instance_pose_cpu_prepare": pose_prepare_wall_seconds,
                 "snapshot_freeze_and_optional_recipe_write": snapshot_wall_seconds,
                 "adapter_device_setup": device_setup_wall_seconds,
                 "render_job_new_host_call": job_new_wall_seconds,

@@ -909,3 +909,16 @@ guard拒绝尚不能被当前静态格式回放的pose，完成base恢复后通�
 回放各1通过；无Window。Core/Arena wasm、feature-off与新headless构建分列。测试夹具默认构造
 API误用及Host constructor误用编译日志保留并修正，不放宽生产预算／断言。
 GUI TRS、pose格式/配方、完整rebuild质量策略及性能采用仍未完成；不把本段当作整体RT4完成。
+
+## RT4p 第四十九段：稀疏f64姿态配方与CLI回放
+
+基线`7f6a2b78`。Native新增独立pose snapshot身份，static v1原格式／字节不改。256稀疏source-order
+absolute world矩阵以16位lowerhex保留原f64；post-stage源序、基础SHA和effective SHA严格验证，
+不由GPU f32反推。worlds128N、描述／candidate、shared Arc额外24B独立准入，无keeper budget环。
+CLI desired capture与实际image出版资格分开，完成前核actual applied digest，fixedorigin/camera。
+
+[证据](evidence/pathtrace-rt4p-pose/README.md)：Arena144／14忽略、integration CPU2、实际Metal1
+通过；两ABI×两Builtin64²4SPP，Raw/guides/samples/内存PNG逐bit对照。真实CLI Materials256²16SPP
+姿态图、配方及4NPY最终回放逐字节相同，旧Rover静态PNG／配方也同。shared24B漏计及hash后
+cancel审查缺口修正，初TMPDIR未就绪的旧测试失败原日志保留，同额度重跑通过。
+Native/wasm编译与无新Window分列；无GUI TRS/作者Command/性能采用声明，后续阶段继续。

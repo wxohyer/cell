@@ -23,6 +23,9 @@ Native 目录发现与下载环境缓存检查在独立后台执行，取消／�
 Core已提供共享CPU候选和GPU三段增量refit，Host预算及实际Metal回归见
 [RT4n证据](../../docs/development/evidence/pathtrace-rt4n-2026-10-07/README.md)。
 当前工作台没有TRS入口；源资产与作者状态保持只读，不以Core接口存在宣称GUI接入完成。
+CLI `--instance-pose FILE`可应用最多256项source-order绝对f64矩阵，独立pose配方严格保存
+基础／有效输入摘要与位模式；现有static配方不变，`--recipe`不允许外部pose覆盖。
+实际出图／线性数据回放与预算见[RT4p姿态配方](../../docs/development/evidence/pathtrace-rt4p-pose/README.md)。
 
 输出页可选“独立随机”与“低差异 · Sobol”；档案改变重置采样，增加目标SPP继续同一前缀。
 CLI用`--sampling counter-hash-v1|sobol4-shuffled-scrambled-v1`，严格配方保存明确版本且不允许覆盖。

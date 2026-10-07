@@ -17,6 +17,8 @@ mod lines;
 mod orbit;
 mod outline;
 mod policy;
+mod recipe_camera;
+pub use recipe_camera::fixed_camera_from_recipe;
 mod preview_display;
 mod preview_lighting;
 mod scene;

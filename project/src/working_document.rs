@@ -1,0 +1,120 @@
+//! The document body has exactly one representation owned by the working copy.
+//! Typed bodies are immutable; bytes are a memoized read/publication projection.
+use crate::ProjectDomainWorkingState;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{
+    fmt,
+    ops::Deref,
+    sync::{Arc, OnceLock},
+};
+
+#[derive(Clone)]
+pub struct ProjectDocumentBytes(Arc<Body>);
+
+struct Body {
+    state: Option<Arc<dyn ProjectDomainWorkingState>>,
+    bytes: OnceLock<Vec<u8>>,
+}
+
+impl ProjectDocumentBytes {
+    pub fn from_working_state(state: Arc<dyn ProjectDomainWorkingState>) -> Self {
+        Self(Arc::new(Body {
+            state: Some(state),
+            bytes: OnceLock::new(),
+        }))
+    }
+
+    pub(crate) fn with_baseline(state: Arc<dyn ProjectDomainWorkingState>, bytes: Vec<u8>) -> Self {
+        Self(Arc::new(Body {
+            state: Some(state),
+            bytes: OnceLock::from(bytes),
+        }))
+    }
+
+    pub fn working_state(&self) -> Option<&Arc<dyn ProjectDomainWorkingState>> {
+        self.0.state.as_ref()
+    }
+
+    pub fn is_materialized(&self) -> bool {
+        self.0.bytes.get().is_some()
+    }
+    pub fn size_upper_bound(&self) -> usize {
+        self.0.bytes.get().map_or_else(
+            || {
+                self.0
+                    .state
+                    .as_ref()
+                    .expect("typed document body")
+                    .encoded_size_upper_bound()
+            },
+            Vec::len,
+        )
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl From<Vec<u8>> for ProjectDocumentBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(Body {
+            state: None,
+            bytes: OnceLock::from(bytes),
+        }))
+    }
+}
+
+impl From<Arc<Vec<u8>>> for ProjectDocumentBytes {
+    fn from(bytes: Arc<Vec<u8>>) -> Self {
+        Arc::unwrap_or_clone(bytes).into()
+    }
+}
+
+impl Default for ProjectDocumentBytes {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl Deref for ProjectDocumentBytes {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Vec<u8> {
+        self.0
+            .bytes
+            .get_or_init(|| self.0.state.as_ref().expect("typed document body").encode())
+    }
+}
+
+impl AsRef<Vec<u8>> for ProjectDocumentBytes {
+    fn as_ref(&self) -> &Vec<u8> {
+        self
+    }
+}
+
+impl PartialEq for ProjectDocumentBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other) || self.as_ref() == other.as_ref()
+    }
+}
+impl Eq for ProjectDocumentBytes {}
+
+impl fmt::Debug for ProjectDocumentBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProjectDocumentBytes")
+            .field("typed", &self.0.state.as_ref().map(|state| state.schema()))
+            .field("materialized_len", &self.0.bytes.get().map(Vec::len))
+            .finish()
+    }
+}
+
+impl Serialize for ProjectDocumentBytes {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_ref().serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for ProjectDocumentBytes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(Into::into)
+    }
+}

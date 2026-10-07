@@ -129,7 +129,7 @@ async fn fixture() -> (
         crate::ProjectWorkingCopy {
             domain: "test.extract".into(),
             revision: 0,
-            bytes: Arc::new(b"source".to_vec()),
+            bytes: b"source".to_vec().into(),
             dirty: true,
         },
     );

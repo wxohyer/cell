@@ -426,8 +426,11 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             let recovery_path = VirtualPath::new(
                 StorageScheme::Project,
                 format!(
-                    ".cell/recovery/{}/{}-{}.rec",
+                    ".cell/recovery/{}/{}/{}-{}.rec",
                     session.edit_cursor().session.as_raw(),
+                    session.last_publication().unwrap().paths[".cell/HEAD.json"]
+                        .unwrap()
+                        .hex(),
                     first,
                     last,
                 ),

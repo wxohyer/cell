@@ -234,7 +234,7 @@ pub(crate) async fn read_document_image_with_context<S: AsyncStorage>(
     Ok(ProjectWorkingCopy {
         domain: adapter.domain().to_string(),
         revision: document_revision,
-        bytes: Arc::new(bytes),
+        bytes: bytes.into(),
         dirty,
     })
 }

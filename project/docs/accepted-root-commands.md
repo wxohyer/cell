@@ -1,0 +1,229 @@
+# AcceptedRoot command and recovery API
+
+This contract applies to `cell_project` with `memory-first-authoring` enabled.
+ProjectSession remains the only author-state, ID, revision and history authority.
+Native and Web call the same Core; there is no editor dependency or GUI-only reducer.
+Compilation and Core tests are not browser, native GUI or DedicatedWorker acceptance.
+
+## Public entry points
+
+The existing `ProjectSessionCommandPort` accepts an author command:
+
+```rust
+accept_session_edit(
+    command_id,
+    command,
+    label,
+    expected_published_revision,
+    expected_edit,
+) -> ProjectSessionFuture<ProjectSessionEditResult>
+```
+
+The provider binds its Principal. `expected_edit` is the exact
+`ProjectEditCursor { session, seq }`; the Published revision is not replaced by
+the revision observed at dispatch. Acceptance returns `AcceptedInSession`, a
+real changes list, exact from/to cursors, actual Published revision and the one
+Project history state. It advances EditSeq, not Head or ProjectRevision.
+
+Same command ID with the same input is idempotent within retained receipts.
+Changing input under the same ID or reusing an older accepted ID is rejected.
+Confirmed inputs remain one unmerged command per EditSeq. Drafts remain caller
+previews and never acquire authority by using this API.
+
+`accept_prepared_session_edit(plan, expected_edit)` consumes an opaque sealed
+`ImportResourceGraph` prepared by the same provider. Core checks the reviewed
+author epoch, adapter registry, Principal, exact Head, live seal and staged objects
+before using the same candidate installation, history and recovery path. Ordinary
+commands cannot forge a sealed graph. This returns `AcceptedInSession`, never a
+durable `Applied` receipt; only an explicit or scheduled save publishes Head.
+
+## Current accepted variants
+
+| Variants | Preparation and history |
+| --- | --- |
+| `ApplySemanticAction` | Existing domain reducer, typed local delta when supported, full candidate fallback otherwise; reversible history. |
+| `Undo`, `Redo` | Existing global history, current policy and domain/entrypoint validation. |
+| `RenameEntry`, `MoveEntries`, `SetEntrypoint` | Existing resource reducer and complete candidate authorization/relations; reversible history. |
+| `UpdateProjectSettings` | Existing settings preparation and manifest-source checks; repeated accepted settings use the true Published baseline. |
+| `CreateFolder`, `CreateAsset`, `DeleteEntries`, `RestoreEntries` | Existing resource reducer, retirement/tombstone identities, dependency checks and reversible history. |
+| `DuplicateAssets` | Existing whole identity/exact-version copy preparation, source reads and domain remapping. |
+| `ImportFiles` | Existing file-kind classification, canonical-domain adapter checks, allocated asset/version identities and candidate bodies. |
+| `ReplaceAssetContent` | Shared single-`content` preparation built on the existing working-copy version commit builder; explicit target only. |
+| `ExtractDomainArtifact` | Existing domain-owned source/artifact preparation, source and create authorization, saved-owner preservation and one reversible candidate. |
+| `CreateCheckpoint` | Shared checkpoint preparation; no transient Undo entry and no Redo clearing. |
+
+Preparers are reused through `prepare_change_set`, dependency completion,
+relation validation, deletion-reference checks, authorization and changed-document
+validation. Core does not bypass the durable pending-root guard or create a second
+Catalog semantics layer. Non-target working copies are not rewritten by metadata
+or content-replacement commands. Extraction intentionally changes its owner and
+creates its artifact; copying uses the existing complete identity map.
+
+`ReplaceAssetContent` previously had an enum declaration but no reducer. Its
+shared implementation supports only role `content`. Multi-blob replacement
+requires the existing complete candidate-graph contract and is explicitly rejected,
+not converted into an incomplete update. Other dirty documents are untouched.
+
+## Checkpoint contract
+
+`prepare_checkpoint_change` is shared by durable and accepted entry points.
+It checks `project.checkpoint`, asset reads and relation evidence. It snapshots
+existing materialized `current_revision` pointers; it does not commit dirty author
+bytes. The real diff is `CheckpointCreated`.
+
+Accepted checkpoints advance EditSeq and make the author root unpublished, even
+when history is empty and all document copies are clean. Reload therefore cannot
+silently discard a checkpoint-only root. A checkpoint does not enter transient
+Undo or clear Redo. Recovery records its non-history effect explicitly.
+
+A checkpoint accepted while a frozen save is invisible retains the saved version
+identities it actually observed. Recovery verifies those immutable saved records;
+it does not reissue CreateCheckpoint against a newer Head.
+
+## Immutable objects and publication
+
+Object-bearing candidates retain the original prepared version records and CAS
+writes. The shared bounded immutable-store implementation verifies digest, length
+and exact existing bytes. It never repairs a corrupt existing object by clobbering
+it. New version roots, primary bodies and auxiliary references are checked.
+
+Sealed imports stage auxiliary blocks in the publication journal object store.
+Before author installation, Core verifies their new-version references, exact
+lengths and digests, then promotes them to the canonical resource object store.
+The combined candidate byte budget is 512 MiB; each read is bounded by its exact
+block length. Existing corrupt canonical objects are rejected, never overwritten.
+The canonical objects are flushed before the author state/history becomes visible.
+Recovery permits new import/copy parent folders only when they contain newly
+created assets; it cannot create unrelated folders or modify existing folders.
+
+History and recovery budgets are checked before installation. Object staging and
+flush must succeed before Core installs the candidate and commits its ID frontier.
+This staging writes immutable CAS only: no Head or Content publication occurs.
+A failed stage can leave an unreferenced immutable object, but cannot discard or
+replace earlier accepted author state/history/IDs. Errors preserve their typed
+commit/storage/session classification rather than being flattened into text.
+
+Current author state, complete Undo/Redo and recovery sidecars provide retention
+roots. The retention inventory is conservative and does not authorize deletion.
+
+## ProjectSave and frozen suffixes
+
+```rust
+save_all_session_edits(
+    command_id,
+    label,
+    expected_published_revision,
+    expected_edit,
+) -> ProjectSessionFuture<ProjectSessionSaveResult>
+```
+
+This is **ProjectSave**, not document-save. Core freezes an isolated full candidate
+at the exact cursor and reserves IDs from the live allocator. Heavy validation,
+encoding and publication run outside the live Session guard. Later accepted edits
+are captured and reinstalled after the published prefix; the allocator is never
+reset from the frozen worker. Catalog, objects and author bodies share this prefix.
+
+Dirty-document publication preserves reversible UndoSave. UndoSave retains author
+bytes and restores dirty/version state. Metadata-only publication does not create
+an empty UndoSave item. Later ordinary edits are undone before the inserted save
+step. A crossing Undo retains its original target and both Redo entries.
+
+One active save and its unknown outcome remain rooted until the original request
+reconciles exact old/new Head. A conflict never clobbers an external Head. Proven
+save-only revision aliases require the exact live cursor and actual installed
+prefix; receipts always report the actual Published revision. Callers must consume
+late success and refresh/rebase their displays rather than pretending an alias is
+an old Published receipt.
+
+## Document save
+
+```rust
+save_document_session_edits(
+    command_id,
+    asset,
+    label,
+    expected_published_revision,
+    expected_edit,
+) -> ProjectSessionFuture<ProjectSessionSaveResult>
+```
+
+Document save uses the same freeze/publish/complete lane with
+`CommitWorkingCopy { asset }`. Only that asset receives a committed content
+revision and a clean working-copy marker. Other confirmed working copies remain
+dirty, keep their author bytes and history, and are not promoted to saved asset
+revisions. The ordinary project-root publication retains those working copies
+as author state, matching the existing single-asset commit contract.
+
+`saved_through` describes the durable project-author prefix; it must not be used
+to infer that every document is clean. Displays read the actual per-asset metadata.
+The live memory baseline remains available while any non-target copy is dirty.
+Later accepted edits, recovery and exact uncertain-outcome reconciliation reuse
+the project-save protocol. An already-clean target is a validated no-op and does
+not advance Head or the saved prefix. ProjectSave and autosave continue using
+`save_all_session_edits`.
+
+## Recovery and read-only reconciliation
+
+`flush_session_recovery` acknowledges only its frozen recovery prefix.
+`restore_session_recovery(paths)` installs a fully checked memory candidate once;
+it does not publish Head. Restore validates complete identity, operations, current
+permissions, domain bodies, real object evidence, entrypoint rules and relations.
+Normal Execute, Undo/Redo and non-history checkpoint effects retain their policies.
+Delete reversal requires restore permission, not an invented create permission.
+
+Inline sidecar frames keep the existing 16 MiB limit and logs the 64 MiB limit.
+When the same delta/history encoding is larger, `object_payload` stores it in
+bounded immutable publication CAS (maximum 512 MiB). The small envelope preserves
+the same seq/command ID, digest, length and resource-object roots. Payload CAS is
+written and flushed before the sidecar is acknowledged. Restore checks its digest,
+length, matching identity, exact roots and rejects chained/ambiguous payloads,
+then runs the same author/history verifier. It never re-executes the command.
+Old inline frames remain readable. A storage-free frame replay cannot materialize
+an indirect payload and explicitly rejects it; provider/Core restore supplies
+the verified object reader.
+
+For a lost restore reply, the formal read-only Query Port is:
+
+```rust
+reconcile_session_recovery(RecoveryReconciliationRequest)
+    -> ProjectSessionFuture<RecoveryRestoreReport>
+```
+
+The request binds project, Published revision, original before cursor, exact
+expected cursor, base Head, first sequence, segment count and trailing bytes.
+Core requires recorded successful-installation provenance, revalidates the exact
+selected log and objects, and compares complete live state/history/prefixes.
+The report is not synthesized from cursor arithmetic. Imported `cell.import`
+images require clean, verified primary bytes and the appropriate canonical
+adapter checks when applicable. This query changes no author/ID/history or Head.
+The host separately retains original provider/binding identity and must not ACK
+before the actual recovered projection is installed.
+
+## Explicit remaining boundaries
+
+- `CommitWorkingCopy` is a publication command, not an `AcceptedInSession` edit.
+  Its single-asset scope is exposed through `save_document_session_edits`; it must
+  not be redirected to ProjectSaveAll.
+- `RefreshProjectSettings` retains its durable external-manifest proof path; an
+  accepted-root external proof integration is not claimed.
+- Opaque `ImportResourceGraph`/sealed package staging remains its existing separate
+  contract, not automatically covered by accepting `ImportFiles`.
+- `RestoreCheckpoint` had no reducer and is not implemented or advertised here.
+- Remote/custom providers without trusted acceptance/reconciliation support return
+  explicit Unsupported; local Native/Web implementation does not prove browser
+  runtime or GUI acceptance.
+
+## Source and evidence
+
+Shared implementation: [Catalog preparation](../src/session_catalog.rs),
+[object staging](../src/session_objects.rs), [content replacement](../src/content_replace.rs),
+[acceptance](../src/session_edit.rs), [frozen save](../src/session_save.rs),
+[recovery codec](../src/session_recovery.rs), [restore](../src/session_restore.rs),
+[read-only reconciliation](../src/session_reconcile.rs).
+
+Regression sources: [Catalog/root/history cases](../src/session_catalog_tests.rs),
+[four-command object/failure/budget/frozen-suffix cases](../src/session_object_tests.rs),
+[gating-storage saves](../src/session_save_concurrency_tests.rs),
+[reconciliation](../src/session_reconcile_tests.rs).
+Current run evidence is recorded in the task checkpoint, not inferred from this
+API document or from older test totals.

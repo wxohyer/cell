@@ -1733,7 +1733,7 @@ async fn fixture_with_mutator_and_output(
             ProjectWorkingCopy {
                 domain: domain.into(),
                 revision: 4,
-                bytes: Arc::new(bytes),
+                bytes: Arc::new(bytes).into(),
                 dirty: true,
             },
         );
@@ -1807,7 +1807,7 @@ async fn fixture_with_mutator_and_output(
             pinned: None,
         };
         if let Some(frozen) = assets.get_mut(&key) {
-            frozen.bytes = copy.bytes.clone();
+            frozen.bytes = Arc::new(copy.bytes.to_vec());
             frozen.fingerprint = db::BlobId::for_bytes(&copy.bytes);
             frozen.author_revision = Some(copy.revision);
             frozen.dirty = copy.dirty;

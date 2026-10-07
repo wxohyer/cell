@@ -1214,7 +1214,16 @@ pub(crate) fn validate_domain_reference_details(
     bytes: &[u8],
 ) -> Result<Vec<crate::ProjectDomainAssetReference>, ProjectCommandError> {
     let references = adapter.referenced_assets(bytes)?;
-    for reference in &references {
+    validate_domain_reference_list(state, principal, &references)?;
+    Ok(references)
+}
+
+pub(crate) fn validate_domain_reference_list(
+    state: &ProjectResourceState,
+    principal: &cell_permission::PrincipalContext,
+    references: &[crate::ProjectDomainAssetReference],
+) -> Result<(), ProjectCommandError> {
+    for reference in references {
         crate::external_plan::authorize(state, principal, "asset.view", Some(reference.asset))?;
         let record = state.catalog.assets.get(&reference.asset).ok_or_else(|| {
             ProjectCommandError::new(
@@ -1246,7 +1255,7 @@ pub(crate) fn validate_domain_reference_details(
             }
         }
     }
-    Ok(references)
+    Ok(())
 }
 
 /// Existing single-document update paths must never silently drop auxiliary data roles.

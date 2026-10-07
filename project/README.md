@@ -16,6 +16,12 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 ProjectWorkingCopy 是已接受修改的项目权威，不是交互中的临时 Draft；领域接入通过同一
 ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Revision。
 
+会话内 typed 正文、可逆 delta、惰性字节物化及明确回退范围见
+[会话内增量作者正文](docs/session-incremental-authoring.md)。
+
+`memory-first-authoring` 的现有 Command 接受范围、CAS 对象暂存、冻结项目保存、
+Undo/recovery 与尚未覆盖入口见[AcceptedRoot 命令与恢复 API](docs/accepted-root-commands.md)。
+
 ## 多 Blob 导入
 
 [有界资源导入暂存](docs/import-staging.md)记录显式暂存、封存、取消、预算与保留根。
@@ -35,7 +41,8 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 - `ProjectCommand::ExtractDomainArtifact`：由领域 Adapter 准备不可改写的双资源提取候选，
   一次事务创建新资源并更新来源宿主。宿主已保存镜像与当前作者镜像分别保留，完整来源
   读取和创建权限在发布前复核；Undo/Redo 复用已分配身份。领域地址迁移映射由 Preview
-  返回，不自动重写其它消费者。内存作者会话的 durable 提取仍要求先显式保存已有编辑。
+  返回，不自动重写其它消费者。durable 入口不隐式发布 pending root；内存作者会话可通过
+  `accept_session_edit` 在 pending root 上接受同一提取候选，之后由显式 ProjectSave 发布。
   实现见 `src/domain_extraction.rs` 与 `src/extraction_prepare.rs`。
 
 - [资源包导入与导出](docs/resource-package.md)：选中资源和传递依赖打包为 `.cellpack`；

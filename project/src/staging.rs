@@ -196,9 +196,10 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                     copy.filter(|copy| !copy.dirty)
                         .map(|copy| copy.bytes.as_ref().clone())
                 };
-                if let Some(bytes) = bytes {
-                    sources.insert(content_path(&after_asset.path)?, Some(bytes));
-                }
+                // Undo of a first save has no committed Content baseline. Its
+                // accepted dirty body remains in Session, while the saved-only
+                // mirror must become absent so Redo sees the same precondition.
+                sources.insert(content_path(&after_asset.path)?, bytes);
             }
         }
     }

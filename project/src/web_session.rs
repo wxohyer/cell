@@ -144,6 +144,36 @@ impl ProjectSessionQueryPort for WebProjectSession {
             })
         })
     }
+    #[cfg(feature = "memory-first-authoring")]
+    fn reconcile_session_recovery(
+        &self,
+        request: crate::session_recovery::RecoveryReconciliationRequest,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|cause| web_port_error("reconcile session recovery", cause))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "reconcile session recovery",
+                    "external project generation changed",
+                ));
+            }
+            let report = resource
+                .reconcile_session_recovery(&self.principal, &request)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "reconcile session recovery",
+                    "external project generation changed",
+                ));
+            }
+            Ok(report)
+        })
+    }
     fn resource_package_companions(
         &self,
         assets: &[db::AssetId],
@@ -478,6 +508,28 @@ impl ProjectSessionCommandPort for WebProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn accept_prepared_session_edit(
+        &self,
+        plan: crate::ProjectPreparedCommand,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async move {
+            let plan = plan.into_local()?;
+            if plan.request.principal != self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "accept prepared session edit",
+                    "plan principal differs from this session",
+                ));
+            }
+            let mut resource = self.import_resource("accept prepared session edit", true)?;
+            Ok(resource
+                .accept_prepared_in_session(plan, expected_edit)
+                .await)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,
         command_id: crate::ProjectCommandId,
@@ -489,7 +541,9 @@ impl ProjectSessionCommandPort for WebProjectSession {
             let mut resource = self
                 .writable_resource()
                 .map_err(|error| web_port_error("save all session edits", error))?;
-            if self.generation.has_external_generation(resource.revision()) {
+            if !resource.session_save_needs_reconciliation()
+                && self.generation.has_external_generation(resource.revision())
+            {
                 return Err(ProjectSessionPortError::new(
                     ProjectSessionErrorCode::ExternalConflict,
                     "save all session edits",
@@ -505,9 +559,138 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 dry_run: false,
                 command: ProjectCommand::SaveAll,
             };
-            resource.begin_write();
-            let mut result = resource.save_all_in_session(&request, expected_edit).await;
-            resource.finish();
+            if resource.session_save_in_progress() {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "save all session edits",
+                    "another frozen save is active",
+                ));
+            }
+            let frozen = match resource.freeze_session_save(&request, expected_edit) {
+                Err(result) => return Ok(result),
+                Ok(None) => {
+                    resource.begin_write();
+                    let mut result = resource.save_all_in_session(&request, expected_edit).await;
+                    resource.finish();
+                    if result.command.status == ProjectCommandStatus::Applied {
+                        if let Err(error) = self.generation.publish(result.command.revision) {
+                            result
+                                .command
+                                .diagnostics
+                                .push(crate::ProjectDiagnostic::new(
+                                    crate::ProjectErrorCode::OperationFailed,
+                                    format!(
+                                        "generation notification failed after save: {}",
+                                        js_message(error)
+                                    ),
+                                ));
+                        }
+                    }
+                    return Ok(result);
+                }
+                Ok(Some(frozen)) => frozen,
+            };
+            drop(resource); // Put the live author authority back before validation/I/O.
+            let storage = WebHybridStorage::open(&self.database)
+                .await
+                .map_err(|error| web_port_error("save all session edits", error.into()))?;
+            let completed = frozen.publish(&storage).await;
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("save all session edits", error))?;
+            let mut result = resource.complete_session_save(completed);
+            if result.command.status == ProjectCommandStatus::Applied {
+                if let Err(error) = self.generation.publish(result.command.revision) {
+                    result
+                        .command
+                        .diagnostics
+                        .push(crate::ProjectDiagnostic::new(
+                            crate::ProjectErrorCode::OperationFailed,
+                            format!(
+                                "generation notification failed after save: {}",
+                                js_message(error)
+                            ),
+                        ));
+                }
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_document_session_edits(
+        &self,
+        command_id: crate::ProjectCommandId,
+        asset: db::AssetId,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("save document session edits", error))?;
+            if !resource.session_save_needs_reconciliation()
+                && self.generation.has_external_generation(resource.revision())
+            {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "save document session edits",
+                    "external project generation changed",
+                ));
+            }
+            let request = ProjectCommandRequest {
+                command_id,
+                expected_revision: expected_published_revision,
+                principal: self.principal.clone(),
+                label: label.clone(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::CommitWorkingCopy {
+                    asset,
+                    message: label,
+                },
+            };
+            if resource.session_save_in_progress() {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "save document session edits",
+                    "another frozen save is active",
+                ));
+            }
+            let frozen = match resource.freeze_session_save(&request, expected_edit) {
+                Err(result) => return Ok(result),
+                Ok(None) => {
+                    resource.begin_write();
+                    let mut result = resource.save_all_in_session(&request, expected_edit).await;
+                    resource.finish();
+                    if result.command.status == ProjectCommandStatus::Applied {
+                        if let Err(error) = self.generation.publish(result.command.revision) {
+                            result
+                                .command
+                                .diagnostics
+                                .push(crate::ProjectDiagnostic::new(
+                                    crate::ProjectErrorCode::OperationFailed,
+                                    format!(
+                                        "generation notification failed after save: {}",
+                                        js_message(error)
+                                    ),
+                                ));
+                        }
+                    }
+                    return Ok(result);
+                }
+                Ok(Some(frozen)) => frozen,
+            };
+            drop(resource); // Put the live author authority back before validation/I/O.
+            let storage = WebHybridStorage::open(&self.database)
+                .await
+                .map_err(|error| web_port_error("save document session edits", error.into()))?;
+            let completed = frozen.publish(&storage).await;
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("save document session edits", error))?;
+            let mut result = resource.complete_session_save(completed);
             if result.command.status == ProjectCommandStatus::Applied {
                 if let Err(error) = self.generation.publish(result.command.revision) {
                     result

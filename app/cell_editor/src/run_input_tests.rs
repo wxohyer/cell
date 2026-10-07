@@ -530,7 +530,7 @@ impl Fixture {
                 ProjectWorkingCopy {
                     domain: "cell.scene".into(),
                     revision: 4,
-                    bytes: Arc::new(bytes),
+                    bytes: Arc::new(bytes).into(),
                     dirty: true,
                 },
             );

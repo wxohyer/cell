@@ -15,6 +15,10 @@ use crate::{
 #[cfg(feature = "memory-first-authoring")]
 const MAX_EDIT_RECEIPTS: usize = 256;
 
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "session_history_body_tests.rs"]
+mod session_history_body_tests;
+
 cell_id::define_id!(pub struct ProjectEditSessionId("projectedit"));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -93,12 +97,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let error = |code, message| {
             crate::ProjectSessionPortError::new(code, "session author image", message)
         };
-        if self.recovery_required {
-            return Err(error(
-                Code::RecoveryRequired,
-                "project needs publication recovery",
-            ));
-        }
+        // An uncertain save gates writes, not observation of already accepted
+        // memory authority. This I/O-free lease reports the last confirmed
+        // Published revision; it does not assert a recovered/durable Head.
         if project != self.state.catalog.project_id {
             return Err(error(
                 Code::InvalidTarget,
@@ -125,7 +126,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "author body has not been materialized in this session",
             )
         })?;
-        if document.bytes.len() as u64 > max_bytes {
+        if document.bytes.size_upper_bound() as u64 > max_bytes {
             return Err(error(
                 Code::BudgetExceeded,
                 "session author image exceeds budget",
@@ -151,6 +152,31 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub async fn accept_in_session(
         &mut self,
         request: &ProjectSessionEditRequest,
+    ) -> ProjectSessionEditResult {
+        self.accept_in_session_with_plan(request, None).await
+    }
+
+    /// Install an opaque sealed import through the same author/history/recovery path.
+    /// The reviewed epoch and seal remain mandatory; this does not publish Head.
+    #[cfg(feature = "memory-first-authoring")]
+    pub async fn accept_prepared_in_session(
+        &mut self,
+        prepared: crate::PreparedProjectCommand<G>,
+        expected: ProjectEditCursor,
+    ) -> ProjectSessionEditResult {
+        let request = ProjectSessionEditRequest {
+            command: prepared.request.clone(),
+            expected,
+        };
+        self.accept_in_session_with_plan(&request, Some(prepared))
+            .await
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    async fn accept_in_session_with_plan(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+        mut prepared: Option<crate::PreparedProjectCommand<G>>,
     ) -> ProjectSessionEditResult {
         let command = &request.command;
         if let Some((previous, receipt)) = self.edit_receipts.get(&command.command_id) {
@@ -184,9 +210,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         }
-        if let Err(error) = self.validate_request(command) {
-            return self.edit_failure(command, error);
-        }
+        let command = match self.session_edit_command(command, request.expected) {
+            Ok(command) => command,
+            Err(error) => return self.edit_failure(command, error),
+        };
+        let command = command.as_ref();
         if command.dry_run {
             return self.edit_failure(
                 command,
@@ -205,6 +233,52 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         }
+        if let Some(plan) = prepared.as_ref() {
+            if !matches!(command.command, ProjectCommand::ImportResourceGraph { .. })
+                || plan.import.is_none()
+            {
+                return self.edit_failure(
+                    command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "prepared session acceptance requires an opaque sealed import",
+                    ),
+                );
+            }
+            if self.state_epoch != plan.state_epoch
+                || self.domain_adapters.len() != plan.adapter_count
+            {
+                return self.edit_failure(
+                    command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "reviewed import no longer matches the author state or adapter registry",
+                    ),
+                );
+            }
+            if let Err(error) = self.authorize_change_set(&command.principal, &plan.change, false) {
+                return self.edit_failure(command, error);
+            }
+            let import = plan.import.as_ref().expect("checked sealed import");
+            match self
+                .validate_import_seal(&import.seal, &command.principal, &import.context)
+                .await
+            {
+                Ok((head, blobs)) if head == plan.head && blobs == *plan.change.staged_objects => {}
+                Ok(_) => {
+                    return self.edit_failure(
+                        command,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "reviewed import Head or sealed objects changed",
+                        ),
+                    );
+                }
+                Err(error) => {
+                    return self.edit_failure(command, import_prepare::import_error(error));
+                }
+            }
+        }
         let Some(next_seq) = self.edit_seq.checked_add(1) else {
             return self.edit_failure(
                 command,
@@ -214,46 +288,93 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         };
+        let recovery_seed = self.published_state.is_none().then(|| {
+            let (undo, redo) = self.history.entries_for_backup();
+            (undo.to_vec(), redo.to_vec())
+        });
+        let mut nonundo_change = None;
         let (changes, recovery_frame) = match &command.command {
             ProjectCommand::ApplySemanticAction { .. } => {
-                let mut next_ids = self.ids.clone();
-                let change = match self.prepare_change_set(command, &mut next_ids).await {
+                let incremental = match self.prepare_incremental_edit(command).await {
                     Ok(change) => change,
                     Err(error) => return self.edit_failure(command, error),
                 };
-                if let Err(error) = self.validate_change_documents(&change).await {
-                    return self.edit_failure(command, error);
-                }
-                for requirement in change.authorization_requirements(false) {
-                    if let Err(error) = self.authorize_requirement(&command.principal, requirement)
+                if let Some(change) = incremental {
+                    let next_epoch = match self.state_epoch.checked_add(1) {
+                        Some(epoch) => epoch,
+                        None => {
+                            return self.edit_failure(
+                                command,
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::RevisionOverflow,
+                                    "state epoch exhausted",
+                                ),
+                            );
+                        }
+                    };
+                    let changes = change.forward_changes().to_vec();
+                    let recovery_frame = PendingRecoveryFrame::from_domain_delta(
+                        next_seq,
+                        command.command_id,
+                        change.operations(),
+                        false,
+                    )
+                    .map(|frame| frame.with_history_execute(&change));
+                    let published = self.published_state.is_none().then(|| self.state.clone());
+                    let prepared = match self.history.prepare_execute(&mut self.state, change) {
+                        Ok(prepared) => prepared,
+                        Err(error) => return self.edit_failure(command, history_error(error)),
+                    };
+                    if let Some(published) = published {
+                        self.published_state = Some(published);
+                    }
+                    self.state_epoch = next_epoch;
+                    self.history
+                        .commit_prepared::<ProjectResourceState>(prepared);
+                    (changes, recovery_frame)
+                } else {
+                    let mut next_ids = self.ids.clone();
+                    let change = match self.prepare_change_set(command, &mut next_ids).await {
+                        Ok(change) => change,
+                        Err(error) => return self.edit_failure(command, error),
+                    };
+                    if let Err(error) = self.validate_change_documents(&change).await {
+                        return self.edit_failure(command, error);
+                    }
+                    for requirement in change.authorization_requirements(false) {
+                        if let Err(error) =
+                            self.authorize_requirement(&command.principal, requirement)
+                        {
+                            return self.edit_failure(command, error);
+                        }
+                    }
+                    let changes = change.forward_changes().to_vec();
+                    let mut candidate = self.state.clone();
+                    let prepared = match self.history.prepare_execute(&mut candidate, change) {
+                        Ok(prepared) => prepared,
+                        Err(error) => return self.edit_failure(command, history_error(error)),
+                    };
+                    if let Err(error) = self.validate_entrypoint_transition(&self.state, &candidate)
                     {
                         return self.edit_failure(command, error);
                     }
+                    let recovery_frame = PendingRecoveryFrame::from_author_transition(
+                        next_seq,
+                        command.command_id,
+                        &self.state,
+                        &candidate,
+                        prepared.operation_for_acceptance().operations(),
+                    )
+                    .map(|frame| frame.with_history_execute(prepared.operation_for_acceptance()));
+                    if self.published_state.is_none() {
+                        self.published_state = Some(self.state.clone());
+                    }
+                    self.install_state(candidate, self.revision);
+                    self.history
+                        .commit_prepared::<ProjectResourceState>(prepared);
+                    self.ids = next_ids;
+                    (changes, recovery_frame)
                 }
-                let changes = change.forward_changes().to_vec();
-                let mut candidate = self.state.clone();
-                let prepared = match self.history.prepare_execute(&mut candidate, change) {
-                    Ok(prepared) => prepared,
-                    Err(error) => return self.edit_failure(command, history_error(error)),
-                };
-                if let Err(error) = self.validate_entrypoint_transition(&self.state, &candidate) {
-                    return self.edit_failure(command, error);
-                }
-                let recovery_frame = PendingRecoveryFrame::from_author_transition(
-                    next_seq,
-                    command.command_id,
-                    &self.state,
-                    &candidate,
-                    prepared.operation_for_acceptance().operations(),
-                );
-                if self.published_state.is_none() {
-                    self.published_state = Some(self.state.clone());
-                }
-                self.install_state(candidate, self.revision);
-                self.history
-                    .commit_prepared::<ProjectResourceState>(prepared);
-                self.ids = next_ids;
-                (changes, recovery_frame)
             }
             ProjectCommand::Undo | ProjectCommand::Redo => {
                 let undo = matches!(command.command, ProjectCommand::Undo);
@@ -280,51 +401,223 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 {
                     return self.edit_failure(command, error);
                 }
-                let changes = if undo {
-                    step.reverse_changes().to_vec()
+                if step.is_domain_delta() {
+                    let [crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. }] =
+                        step.operations()
+                    else {
+                        unreachable!("domain history contains one delta")
+                    };
+                    let asset = *asset;
+                    // SetWorkingCopy history and deserialized bodies are byte-backed.
+                    // Reopen that same author image before replaying a typed delta.
+                    let body = match self
+                        .prepare_history_body(&command.principal, asset, schema)
+                        .await
+                    {
+                        Ok(body) => body,
+                        Err(error) => return self.edit_failure(command, error),
+                    };
+                    let Some(next_epoch) = self.state_epoch.checked_add(1) else {
+                        return self.edit_failure(
+                            command,
+                            ProjectCommandError::new(
+                                ProjectErrorCode::RevisionOverflow,
+                                "state epoch exhausted",
+                            ),
+                        );
+                    };
+                    let changes = if undo {
+                        step.reverse_changes()
+                    } else {
+                        step.forward_changes()
+                    }
+                    .to_vec();
+                    let recovery_frame = PendingRecoveryFrame::from_domain_delta(
+                        next_seq,
+                        command.command_id,
+                        step.operations(),
+                        undo,
+                    )
+                    .map(|frame| frame.with_history_move(step.id, undo));
+                    let published = self.published_state.is_none().then(|| self.state.clone());
+                    let previous_body = std::mem::replace(
+                        &mut self
+                            .state
+                            .working_copies
+                            .get_mut(&asset)
+                            .expect("checked copy")
+                            .bytes,
+                        body,
+                    );
+                    let moved = if undo {
+                        self.history.prepare_undo(&mut self.state)
+                    } else {
+                        self.history.prepare_redo(&mut self.state)
+                    };
+                    if let Err(error) = moved {
+                        self.state
+                            .working_copies
+                            .get_mut(&asset)
+                            .expect("checked copy")
+                            .bytes = previous_body;
+                        return self.edit_failure(command, history_error(error));
+                    }
+                    if let Some(published) = published {
+                        self.published_state = Some(published);
+                    }
+                    self.state_epoch = next_epoch;
+                    if undo {
+                        self.history.commit_undo::<ProjectResourceState>();
+                    } else {
+                        self.history.commit_redo::<ProjectResourceState>();
+                    }
+                    (changes, recovery_frame)
                 } else {
-                    step.forward_changes().to_vec()
+                    let changes = if undo {
+                        step.reverse_changes().to_vec()
+                    } else {
+                        step.forward_changes().to_vec()
+                    };
+                    let mut candidate = self.state.clone();
+                    let moved = if undo {
+                        self.history.prepare_undo(&mut candidate)
+                    } else {
+                        self.history.prepare_redo(&mut candidate)
+                    };
+                    if let Err(error) = moved {
+                        return self.edit_failure(command, history_error(error));
+                    }
+                    if let Err(error) = candidate.retain_published_history(
+                        self.published_state.as_ref().unwrap_or(&self.state),
+                    ) {
+                        return self.edit_failure(command, operation_error(error));
+                    }
+                    if let Err(error) = self.validate_entrypoint_transition(&self.state, &candidate)
+                    {
+                        return self.edit_failure(command, error);
+                    }
+                    let recovery_frame = PendingRecoveryFrame::from_author_transition(
+                        next_seq,
+                        command.command_id,
+                        &self.state,
+                        &candidate,
+                        step.operations(),
+                    )
+                    .map(|frame| frame.with_history_move(step.id, undo));
+                    if self.published_state.is_none() {
+                        self.published_state = Some(self.state.clone());
+                    }
+                    self.install_state(candidate, self.revision);
+                    if undo {
+                        self.history.commit_undo::<ProjectResourceState>();
+                    } else {
+                        self.history.commit_redo::<ProjectResourceState>();
+                    }
+                    (changes, recovery_frame)
+                }
+            }
+            _ if super::session_catalog::accepts_catalog(&command.command)
+                || prepared.is_some() =>
+            {
+                use db::ReversibleOperation;
+                let mut ids = self.ids.clone();
+                let (mut change, import) = if let Some(plan) = prepared.take() {
+                    ids = plan.next_ids;
+                    (plan.change, plan.import)
+                } else {
+                    match self.prepare_accepted_catalog(command, &mut ids).await {
+                        Ok(change) => (change, None),
+                        Err(error) => return self.edit_failure(command, error),
+                    }
                 };
+                let no_history = matches!(command.command, ProjectCommand::CreateCheckpoint { .. });
+                let changes = change.forward_changes().to_vec();
                 let mut candidate = self.state.clone();
-                let moved = if undo {
-                    self.history.prepare_undo(&mut candidate)
+                let prepared = if no_history {
+                    if let Err(error) = change.apply(&mut candidate) {
+                        return self.edit_failure(command, operation_error(error));
+                    }
+                    None
                 } else {
-                    self.history.prepare_redo(&mut candidate)
+                    match self.history.prepare_execute(&mut candidate, change.clone()) {
+                        Ok(prepared) => Some(prepared),
+                        Err(error) => return self.edit_failure(command, history_error(error)),
+                    }
                 };
-                if let Err(error) = moved {
-                    return self.edit_failure(command, history_error(error));
+                if let Err(error) = candidate.validate() {
+                    return self.edit_failure(command, operation_error(error));
                 }
-                if let Err(error) = self.validate_entrypoint_transition(&self.state, &candidate) {
-                    return self.edit_failure(command, error);
-                }
-                let recovery_frame = PendingRecoveryFrame::from_author_transition(
+                let frame = PendingRecoveryFrame::from_author_transition(
                     next_seq,
                     command.command_id,
                     &self.state,
                     &candidate,
-                    step.operations(),
-                );
+                    change.operations(),
+                )
+                .map(|frame| {
+                    if no_history {
+                        frame.with_checkpoint(&change)
+                    } else {
+                        frame.with_history_execute(&change)
+                    }
+                });
+                // Fail before acceptance if a new Catalog frame cannot be recovered.
+                if let Err(error) = frame.as_ref().map_err(Clone::clone).and_then(|frame| {
+                    let (frame, _) = frame
+                        .clone()
+                        .with_history_seed(recovery_seed.clone())
+                        .to_storage_frame()?;
+                    let bytes =
+                        serde_json::to_vec(&frame).map_err(|_| RecoveryLogError::Corrupt)?;
+                    if bytes.len() > crate::session_recovery::MAX_RECOVERY_FRAME_BYTES {
+                        return Err(RecoveryLogError::Budget);
+                    }
+                    Ok(())
+                }) {
+                    return self.edit_failure(
+                        command,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::BudgetExceeded,
+                            error.to_string(),
+                        ),
+                    );
+                }
+                if let Err(error) = self.stage_accepted_objects(&change, &candidate).await {
+                    return self.edit_failure(command, error);
+                }
+                if let Some(import) = import {
+                    // Recheck cancellation and exact live seal after object staging.
+                    if let Err(error) = import.context.check(0) {
+                        return self.edit_failure(command, persistence_error(error.into()));
+                    }
+                    if let Err(error) = self.consume_import_seal(&import.seal, &command.principal) {
+                        return self.edit_failure(command, import_prepare::import_error(error));
+                    }
+                }
                 if self.published_state.is_none() {
                     self.published_state = Some(self.state.clone());
                 }
                 self.install_state(candidate, self.revision);
-                if undo {
-                    self.history.commit_undo::<ProjectResourceState>();
+                if let Some(prepared) = prepared {
+                    self.history
+                        .commit_prepared::<ProjectResourceState>(prepared);
                 } else {
-                    self.history.commit_redo::<ProjectResourceState>();
+                    nonundo_change = Some(change);
                 }
-                (changes, recovery_frame)
+                self.ids = ids;
+                (changes, frame)
             }
             _ => {
                 return self.edit_failure(
                     command,
                     ProjectCommandError::new(
                         ProjectErrorCode::Unsupported,
-                        "only author actions and Undo/Redo support session acceptance",
+                        "command has no accepted-root implementation; original author state retained",
                     ),
                 );
             }
         };
+        let recovery_frame = recovery_frame.map(|frame| frame.with_history_seed(recovery_seed));
         let from = request.expected;
         self.edit_seq = next_seq;
         let mut receipt = ProjectSessionEditResult {
@@ -337,6 +630,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history: self.history_state(),
             diagnostics: Vec::new(),
         };
+        if let Some(change) = nonundo_change {
+            self.record_session_checkpoint_save_edit(&change, &receipt);
+        } else {
+            self.record_session_save_edit(command, &receipt);
+        }
         self.record_recovery_frame(recovery_frame, &mut receipt.diagnostics);
         self.edit_receipts
             .insert(command.command_id, (request.clone(), receipt.clone()));
@@ -348,6 +646,204 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
         }
         receipt
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    async fn prepare_history_body(
+        &self,
+        principal: &cell_permission::PrincipalContext,
+        asset: db::AssetId,
+        schema: &str,
+    ) -> Result<crate::ProjectDocumentBytes, ProjectCommandError> {
+        let adapter = self.adapter_for(asset)?;
+        let copy = self.state.working_copies.get(&asset).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "incremental history body missing",
+            )
+        })?;
+        if adapter.working_state_schema() != Some(schema)
+            || copy.domain != adapter.domain().as_str()
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "incremental history codec changed",
+            ));
+        }
+        let bytes = if let Some(body) = copy.bytes.working_state() {
+            if body.schema() != schema {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "incremental history codec changed",
+                ));
+            }
+            copy.bytes.clone()
+        } else {
+            const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
+            if copy.bytes.size_upper_bound() as u64 > MAX_BODY_BYTES {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "incremental history body exceeds budget",
+                ));
+            }
+            let baseline = copy.bytes.as_ref();
+            adapter.validate_document(baseline)?;
+            let context = cell_storage::OperationContext::default().with_budget(MAX_BODY_BYTES);
+            let evidence = crate::domain_relations::validate_document(
+                &self.storage,
+                &self.state,
+                principal,
+                &self.domain_adapters,
+                asset,
+                baseline,
+                &Default::default(),
+                &context,
+            )
+            .await?;
+            crate::domain_relations::verify_stored_objects(
+                &self.storage,
+                &evidence.objects,
+                &context,
+            )
+            .await?;
+            let body = adapter
+                .open_working_state(asset, baseline)?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "incremental history codec unavailable",
+                    )
+                })?;
+            if body.schema() != schema {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "incremental history codec changed",
+                ));
+            }
+            if body.encoded_size_upper_bound() as u64 > MAX_BODY_BYTES {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "incremental history body exceeds budget",
+                ));
+            }
+            crate::ProjectDocumentBytes::with_baseline(body, baseline.clone())
+        };
+        crate::transaction::validate_domain_reference_list(
+            &self.state,
+            principal,
+            bytes
+                .working_state()
+                .expect("checked history body")
+                .referenced_assets(),
+        )?;
+        Ok(bytes)
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    async fn prepare_incremental_edit(
+        &mut self,
+        command: &ProjectCommandRequest,
+    ) -> Result<Option<ProjectChangeSet>, ProjectCommandError> {
+        let ProjectCommand::ApplySemanticAction { asset, request } = &command.command else {
+            return Ok(None);
+        };
+        self.authorize_requirement(
+            &command.principal,
+            &crate::AuthorizationRequirement::asset(
+                &self.state.catalog,
+                "project.domain.edit",
+                *asset,
+            ),
+        )?;
+        let adapter = self.adapter_for(*asset)?;
+        let Some(schema) = adapter.working_state_schema() else {
+            return Ok(None);
+        };
+        let Some(copy) = self.state.working_copies.get(asset) else {
+            return Ok(None);
+        };
+        if copy.domain != adapter.domain().as_str() {
+            return Ok(None);
+        }
+        if copy
+            .bytes
+            .working_state()
+            .is_none_or(|state| state.schema() != schema)
+        {
+            // Cold initialization validates the existing body and its complete sources once.
+            // The byte adapter remains the explicit fallback for unsupported document shapes.
+            let bytes = copy.bytes.as_ref().clone();
+            let Some(state) = adapter.open_working_state(*asset, &bytes)? else {
+                return Ok(None);
+            };
+            let descriptors = crate::domain_relations::resolve_action_sources(
+                &self.storage,
+                &self.state,
+                &command.principal,
+                &self.domain_adapters,
+                adapter.as_ref(),
+                *asset,
+                &bytes,
+                request,
+                &cell_storage::OperationContext::default().with_budget(64 * 1024 * 1024),
+            )
+            .await?;
+            if adapter.validate_relations(*asset, &bytes, &descriptors)?
+                != crate::ProjectDomainRelationCheck::Complete
+            {
+                return Ok(None);
+            }
+            self.state
+                .working_copies
+                .get_mut(asset)
+                .expect("same session asset")
+                .bytes = crate::ProjectDocumentBytes::with_baseline(state, bytes);
+        }
+        let copy = &self.state.working_copies[asset];
+        let body = copy.bytes.working_state().expect("initialized typed body");
+        crate::transaction::validate_domain_reference_list(
+            &self.state,
+            &command.principal,
+            body.referenced_assets(),
+        )?;
+        let Some(applied) = body.prepare_action(*asset, copy.revision, request)? else {
+            return Ok(None);
+        };
+        let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
+        let after = crate::session_recovery::RecoveryCopyMeta {
+            domain: copy.domain.clone(),
+            revision: copy.revision.checked_add(1).ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionOverflow,
+                    "author revision exhausted",
+                )
+            })?,
+            dirty: true,
+        };
+        let operation = crate::ProjectResourceOperation::ApplyDomainDelta {
+            asset: *asset,
+            schema: schema.into(),
+            before,
+            after,
+            delta: applied.delta.clone(),
+            reversed: false,
+        };
+        let change = ProjectChangeSet::from_domain_delta(
+            cell_id::SystemIdGenerator.generate::<db::ChangeSetId>(),
+            &command.label,
+            &self.state.catalog,
+            operation,
+            *asset,
+            applied,
+        )
+        .with_source_reads(
+            &self.state.catalog,
+            body.referenced_assets()
+                .iter()
+                .map(|reference| reference.asset),
+        );
+        self.authorize_change_set(&command.principal, &change, false)?;
+        Ok(Some(change))
     }
 
     #[cfg(feature = "memory-first-authoring")]

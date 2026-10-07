@@ -120,6 +120,43 @@ impl<O> OperationHistory<O> {
         self.limits
     }
 
+    /// Restore caller-verified history in its original stack order and enforce
+    /// the same budget without replaying author commands or allocating new IDs.
+    pub fn from_entries<T>(
+        undo: Vec<O>,
+        redo: Vec<O>,
+        limits: HistoryLimits,
+    ) -> Result<Self, OperationHistoryError<O::Error>>
+    where
+        O: ReversibleOperation<T>,
+    {
+        let undo_bytes = undo
+            .iter()
+            .map(O::estimated_bytes)
+            .try_fold(0usize, usize::checked_add)
+            .unwrap_or(usize::MAX);
+        let redo_bytes = redo
+            .iter()
+            .map(O::estimated_bytes)
+            .try_fold(0usize, usize::checked_add)
+            .unwrap_or(usize::MAX);
+        let estimated = undo_bytes.checked_add(redo_bytes).unwrap_or(usize::MAX);
+        if estimated > limits.max_bytes
+            || undo.len().saturating_add(redo.len()) > limits.max_operations
+        {
+            return Err(OperationHistoryError::OperationTooLarge {
+                estimated,
+                limit: limits.max_bytes,
+            });
+        }
+        Ok(Self {
+            undo,
+            redo,
+            limits,
+            undo_bytes,
+        })
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use db::{
@@ -54,7 +51,7 @@ pub struct ProjectResourceState {
 pub struct ProjectWorkingCopy {
     pub domain: String,
     pub revision: u64,
-    pub bytes: Arc<Vec<u8>>,
+    pub bytes: crate::ProjectDocumentBytes,
     pub dirty: bool,
 }
 
@@ -243,6 +240,11 @@ impl ProjectResourceState {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ProjectResourceOperation {
+    SetCheckpoint {
+        id: db::ProjectCheckpointId,
+        before: Option<Box<db::ProjectCheckpoint>>,
+        after: Option<Box<db::ProjectCheckpoint>>,
+    },
     SetProjectMetadata {
         before_name: String,
         after_name: String,
@@ -287,6 +289,15 @@ pub enum ProjectResourceOperation {
         before: Option<Box<ProjectWorkingCopy>>,
         after: Option<Box<ProjectWorkingCopy>>,
     },
+    /// Session-local direct delta. Durable publication still serializes the final body.
+    ApplyDomainDelta {
+        asset: AssetId,
+        schema: String,
+        before: crate::session_recovery::RecoveryCopyMeta,
+        after: crate::session_recovery::RecoveryCopyMeta,
+        delta: serde_json::Value,
+        reversed: bool,
+    },
     SetRevisionRecord {
         id: AssetRevisionId,
         before: Option<Box<AssetRevision>>,
@@ -330,6 +341,11 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                             })
                             .sum::<usize>()
                 }
+                Self::SetCheckpoint { before, after, .. } => before
+                    .iter()
+                    .chain(after)
+                    .map(|c| c.message.len() + c.revisions.len() * 64)
+                    .sum(),
                 Self::SetFolder { path, .. } => path.as_str().len(),
                 Self::SetAsset { before, after, .. }
                 | Self::SetRetiredAsset { before, after, .. } => {
@@ -353,6 +369,18 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                 Self::SetWorkingCopy { before, after, .. } => {
                     before.as_deref().map_or(0, estimate_working_copy)
                         + after.as_deref().map_or(0, estimate_working_copy)
+                }
+                Self::ApplyDomainDelta {
+                    schema,
+                    before,
+                    after,
+                    delta,
+                    ..
+                } => {
+                    schema.len()
+                        + before.domain.len()
+                        + after.domain.len()
+                        + serde_json::to_vec(delta).map_or(usize::MAX / 2, |bytes| bytes.len())
                 }
                 Self::SetRevisionRecord { before, after, .. } => {
                     before.as_deref().map_or(0, estimate_revision)
@@ -391,6 +419,30 @@ impl ProjectResourceOperation {
         reverse: bool,
     ) -> Result<(), ProjectResourceOperationError> {
         match self {
+            Self::SetCheckpoint { id, before, after } => {
+                let (expected, replacement) = if reverse {
+                    (after, before)
+                } else {
+                    (before, after)
+                };
+                if target.catalog.checkpoints.get(id) != expected.as_deref() {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "checkpoint changed".into(),
+                    ));
+                }
+                match replacement {
+                    Some(checkpoint) => {
+                        target
+                            .catalog
+                            .checkpoints
+                            .insert(*id, (**checkpoint).clone());
+                    }
+                    None => {
+                        target.catalog.checkpoints.remove(id);
+                    }
+                }
+                Ok(())
+            }
             Self::SetProjectMetadata {
                 before_name,
                 after_name,
@@ -560,6 +612,48 @@ impl ProjectResourceOperation {
                 }
                 Ok(())
             }
+            Self::ApplyDomainDelta {
+                asset,
+                schema,
+                before,
+                after,
+                delta,
+                reversed,
+            } => {
+                let reverse = reverse ^ *reversed;
+                let (expected, replacement) = if reverse {
+                    (after, before)
+                } else {
+                    (before, after)
+                };
+                let copy = target.working_copies.get_mut(asset).ok_or_else(|| {
+                    ProjectResourceOperationError::StateMismatch(
+                        "incremental working copy missing".into(),
+                    )
+                })?;
+                if crate::session_recovery::RecoveryCopyMeta::from(&*copy) != *expected {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "incremental author metadata changed".into(),
+                    ));
+                }
+                let state = copy
+                    .bytes
+                    .working_state()
+                    .filter(|state| state.schema() == schema)
+                    .ok_or_else(|| {
+                        ProjectResourceOperationError::StateMismatch(
+                            "incremental codec unavailable".into(),
+                        )
+                    })?;
+                let next = state.transition(delta, reverse).map_err(|error| {
+                    ProjectResourceOperationError::StateMismatch(error.to_string())
+                })?;
+                copy.bytes = crate::ProjectDocumentBytes::from_working_state(next);
+                copy.domain.clone_from(&replacement.domain);
+                copy.revision = replacement.revision;
+                copy.dirty = replacement.dirty;
+                Ok(())
+            }
             Self::SetRevisionRecord { id, before, after } => {
                 let expected = if reverse { after } else { before };
                 let replacement = if reverse { before } else { after };
@@ -692,7 +786,6 @@ pub enum ProjectResourceOperationError {
 #[cfg(test)]
 mod shared_copy_tests {
     use super::ProjectWorkingCopy;
-    use std::sync::Arc;
 
     #[test]
     fn cloned_draft_shares_bytes_without_changing_stored_json() {
@@ -703,7 +796,7 @@ mod shared_copy_tests {
             dirty: true,
         };
         let cloned = copy.clone();
-        assert!(Arc::ptr_eq(&copy.bytes, &cloned.bytes));
+        assert!(copy.bytes.ptr_eq(&cloned.bytes));
         let stored = serde_json::to_value(&copy).unwrap();
         assert_eq!(stored["bytes"], serde_json::json!([1, 2, 3]));
         assert_eq!(

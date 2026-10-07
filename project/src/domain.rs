@@ -10,6 +10,45 @@ pub struct ProjectDomainApplyResult {
     pub reverse_diff: SemanticDiff,
 }
 
+/// An immutable typed author body, owned exclusively through ProjectWorkingCopy.
+/// Implementations use structural sharing and local validation for supported edits.
+/// Returning None explicitly requests the existing full byte adapter path.
+pub trait ProjectDomainWorkingState: Send + Sync {
+    fn schema(&self) -> &str;
+    /// A domain may expose a read-only typed lease without encoding its body.
+    /// Project never downcasts or depends on the concrete type.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+    /// Conservative serialized byte bound, maintained by local deltas. This
+    /// must never encode the body; session author leases use it for read budgets.
+    fn encoded_size_upper_bound(&self) -> usize;
+    fn prepare_action(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError>;
+    /// Check complete identity, exact old values and budgets before returning a new body.
+    /// Errors must leave the original body unchanged. Recovery uses this same reducer.
+    fn transition(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+    ) -> Result<std::sync::Arc<dyn ProjectDomainWorkingState>, ProjectCommandError>;
+    /// Only valid, serializable, byte-budgeted states may implement this contract.
+    /// Called lazily for explicit reads, snapshots, publication, and byte fallbacks.
+    fn encode(&self) -> Vec<u8>;
+    /// Topology-preserving edits retain these exact identities; Project reauthorizes them.
+    fn referenced_assets(&self) -> &[ProjectDomainAssetReference];
+}
+
+pub struct ProjectDomainDeltaResult {
+    pub delta: serde_json::Value,
+    pub diff: SemanticDiff,
+    pub reverse_diff: SemanticDiff,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectDomainAssetReference {
@@ -62,6 +101,17 @@ impl ProjectDocumentIdentityMap {
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Stable codec key. Changing adapter configuration may disable/reinitialize typed work.
+    fn working_state_schema(&self) -> Option<&str> {
+        None
+    }
+    fn open_working_state(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+    ) -> Result<Option<std::sync::Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+        Ok(None)
+    }
     /// Request only the authorized source images needed to project a query.
     /// This uses the same exact/current distinction as relation validation.
     fn query_source_requirements(

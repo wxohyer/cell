@@ -199,6 +199,37 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             })
         })
     }
+    #[cfg(feature = "memory-first-authoring")]
+    fn reconcile_session_recovery(
+        &self,
+        request: crate::session_recovery::RecoveryReconciliationRequest,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "reconcile session recovery",
+                        "unmanaged project has no recovery authority",
+                    )
+                })?
+                .try_lock()
+                .map_err(|cause| match cause {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "reconcile session recovery",
+                        "resource session is busy",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                        "reconcile session recovery",
+                        DesktopProjectCommandError::Poisoned,
+                    ),
+                })?;
+            pollster::block_on(resource.reconcile_session_recovery(&self.principal, &request))
+        })
+    }
     fn resource_package_companions(
         &self,
         assets: &[db::AssetId],
@@ -636,6 +667,28 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn accept_prepared_session_edit(
+        &self,
+        plan: crate::ProjectPreparedCommand,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async move {
+            let plan = plan.into_local()?;
+            if plan.request.principal != self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "accept prepared session edit",
+                    "plan principal differs from this session",
+                ));
+            }
+            let mut resource = self.import_resource("accept prepared session edit", true)?;
+            Ok(pollster::block_on(
+                resource.accept_prepared_in_session(plan, expected_edit),
+            ))
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,
         command_id: ProjectCommandId,
@@ -644,9 +697,23 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
         Box::pin(async move {
-            self.ensure_discovery_write_ready()
-                .map_err(|error| desktop_port_error("save all session edits", error))?;
-            let mut resource = self.import_resource("save all session edits", false)?;
+            let reconcile = {
+                let resource = self.import_resource("save all session edits", false)?;
+                if resource.session_save_in_progress() {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "save all session edits",
+                        "another frozen save is active",
+                    ));
+                }
+                resource.session_save_needs_reconciliation()
+            };
+            // Our own uncertain Head can look external to the watcher. Only the
+            // original frozen request can reconcile; its exact old/new Head is checked.
+            if !reconcile {
+                self.ensure_discovery_write_ready()
+                    .map_err(|error| desktop_port_error("save all session edits", error))?;
+            }
             let request = ProjectCommandRequest {
                 command_id,
                 expected_revision: expected_published_revision,
@@ -656,13 +723,160 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 dry_run: false,
                 command: ProjectCommand::SaveAll,
             };
-            let result = pollster::block_on(resource.save_all_in_session(&request, expected_edit));
+            let frozen = {
+                let mut resource = self.import_resource("save all session edits", false)?;
+                if resource.session_save_in_progress() {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "save all session edits",
+                        "another frozen save is active",
+                    ));
+                }
+                match resource.freeze_session_save(&request, expected_edit) {
+                    Err(result) => return Ok(result),
+                    Ok(None) => {
+                        let result = pollster::block_on(
+                            resource.save_all_in_session(&request, expected_edit),
+                        );
+                        if result.command.status == crate::ProjectCommandStatus::Applied {
+                            self.external
+                                .lock()
+                                .map_err(|_| {
+                                    desktop_port_error(
+                                        "save all session edits",
+                                        DesktopProjectCommandError::Poisoned,
+                                    )
+                                })?
+                                .acknowledge(
+                                    resource.last_publication().expect("save published receipt"),
+                                );
+                        }
+                        return Ok(result);
+                    }
+                    Ok(Some(frozen)) => frozen,
+                }
+            };
+            // Same mounted authority as recovery flush, while the Session remains available.
+            let storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, &self.root)
+                .build()
+                .map_err(|error| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::StorageUnavailable,
+                        "save all session edits",
+                        error.to_string(),
+                    )
+                })?;
+            let completed = frozen.publish(&storage).await;
+            let mut resource = self.import_resource("save all session edits", false)?;
+            let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
                 self.external
                     .lock()
                     .map_err(|_| {
                         desktop_port_error(
                             "save all session edits",
+                            DesktopProjectCommandError::Poisoned,
+                        )
+                    })?
+                    .acknowledge(resource.last_publication().expect("save published receipt"));
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_document_session_edits(
+        &self,
+        command_id: ProjectCommandId,
+        asset: db::AssetId,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            let reconcile = {
+                let resource = self.import_resource("save document session edits", false)?;
+                if resource.session_save_in_progress() {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "save document session edits",
+                        "another frozen save is active",
+                    ));
+                }
+                resource.session_save_needs_reconciliation()
+            };
+            // Our own uncertain Head can look external to the watcher. Only the
+            // original frozen request can reconcile; its exact old/new Head is checked.
+            if !reconcile {
+                self.ensure_discovery_write_ready()
+                    .map_err(|error| desktop_port_error("save document session edits", error))?;
+            }
+            let request = ProjectCommandRequest {
+                command_id,
+                expected_revision: expected_published_revision,
+                principal: self.principal.clone(),
+                label: label.clone(),
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::CommitWorkingCopy {
+                    asset,
+                    message: label,
+                },
+            };
+            let frozen = {
+                let mut resource = self.import_resource("save document session edits", false)?;
+                if resource.session_save_in_progress() {
+                    return Err(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "save document session edits",
+                        "another frozen save is active",
+                    ));
+                }
+                match resource.freeze_session_save(&request, expected_edit) {
+                    Err(result) => return Ok(result),
+                    Ok(None) => {
+                        let result = pollster::block_on(
+                            resource.save_all_in_session(&request, expected_edit),
+                        );
+                        if result.command.status == crate::ProjectCommandStatus::Applied {
+                            self.external
+                                .lock()
+                                .map_err(|_| {
+                                    desktop_port_error(
+                                        "save document session edits",
+                                        DesktopProjectCommandError::Poisoned,
+                                    )
+                                })?
+                                .acknowledge(
+                                    resource.last_publication().expect("save published receipt"),
+                                );
+                        }
+                        return Ok(result);
+                    }
+                    Ok(Some(frozen)) => frozen,
+                }
+            };
+            // Same mounted authority as recovery flush, while the Session remains available.
+            let storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, &self.root)
+                .build()
+                .map_err(|error| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::StorageUnavailable,
+                        "save document session edits",
+                        error.to_string(),
+                    )
+                })?;
+            let completed = frozen.publish(&storage).await;
+            let mut resource = self.import_resource("save document session edits", false)?;
+            let result = resource.complete_session_save(completed);
+            if result.command.status == crate::ProjectCommandStatus::Applied {
+                self.external
+                    .lock()
+                    .map_err(|_| {
+                        desktop_port_error(
+                            "save document session edits",
                             DesktopProjectCommandError::Poisoned,
                         )
                     })?

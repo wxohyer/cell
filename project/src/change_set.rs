@@ -35,6 +35,158 @@ pub struct ProjectChangeSet {
 }
 
 impl ProjectChangeSet {
+    pub(crate) fn recovery_record(&self) -> crate::session_recovery::RecoveryHistoryRecord {
+        let mut objects = self.staged_objects.as_ref().clone();
+        objects.extend(
+            self.new_objects
+                .iter()
+                .map(|(id, bytes)| (*id, bytes.len() as u64)),
+        );
+        objects.extend(
+            self.relation_evidence
+                .objects
+                .iter()
+                .map(|(id, len)| (*id, *len)),
+        );
+        crate::session_recovery::RecoveryHistoryRecord {
+            id: self.id,
+            label: self.label.clone(),
+            merge_key: self.merge_key.clone(),
+            affected_assets: self.affected_assets.clone(),
+            operations: self.operations().to_vec(),
+            forward_changes: self.forward_changes.clone(),
+            reverse_changes: self.reverse_changes.clone(),
+            capability: self.capability.clone(),
+            forward_requirements: self.forward_requirements.clone(),
+            reverse_requirements: self.reverse_requirements.clone(),
+            objects,
+        }
+    }
+
+    pub(crate) fn from_recovery_record(
+        catalog: &db::ResourceCatalog,
+        record: crate::session_recovery::RecoveryHistoryRecord,
+    ) -> Self {
+        let mut operations = ChangeSet::new(record.id, record.label.clone());
+        if let Some(key) = &record.merge_key {
+            operations = operations.with_merge_key(key.clone());
+        }
+        for operation in record.operations {
+            operations.push(operation);
+        }
+        let mut forward_requirements = crate::authorization::requirements(
+            catalog,
+            operations.operations(),
+            &record.capability,
+            false,
+        );
+        forward_requirements.extend(record.forward_requirements);
+        forward_requirements.sort();
+        forward_requirements.dedup();
+        let mut reverse_requirements = crate::authorization::requirements(
+            catalog,
+            operations.operations(),
+            &record.capability,
+            true,
+        );
+        reverse_requirements.extend(record.reverse_requirements);
+        reverse_requirements.sort();
+        reverse_requirements.dedup();
+        let mut relation_evidence = crate::domain_relations::ProjectRelationEvidence::default();
+        relation_evidence.objects = record.objects.clone();
+        Self {
+            id: record.id,
+            label: record.label,
+            merge_key: record.merge_key,
+            dependency_impact: ProjectDependencyImpact {
+                affected_assets: record.affected_assets.clone(),
+                blocking_dependents: Vec::new(),
+            },
+            affected_assets: record.affected_assets,
+            operations,
+            forward_changes: record.forward_changes,
+            reverse_changes: record.reverse_changes,
+            capability: record.capability,
+            new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
+            forward_requirements,
+            reverse_requirements,
+            external_inputs: None,
+            relation_evidence,
+            semantic_mapping: Vec::new(),
+        }
+    }
+    pub(crate) fn from_domain_delta(
+        id: ChangeSetId,
+        label: &str,
+        catalog: &db::ResourceCatalog,
+        operation: ProjectResourceOperation,
+        asset: AssetId,
+        applied: crate::ProjectDomainDeltaResult,
+    ) -> Self {
+        let ProjectResourceOperation::ApplyDomainDelta { before, after, .. } = &operation else {
+            unreachable!("domain delta constructor requires a delta")
+        };
+        let changes = |diff, old, new, dirty| {
+            vec![
+                ProjectChange::Semantic {
+                    asset,
+                    diff,
+                    before_author_revision: Some(old),
+                    after_author_revision: Some(new),
+                },
+                ProjectChange::WorkingCopyChanged { asset, dirty },
+            ]
+        };
+        let forward_changes = changes(applied.diff, before.revision, after.revision, after.dirty);
+        let reverse_changes = changes(
+            applied.reverse_diff,
+            after.revision,
+            before.revision,
+            before.dirty,
+        );
+        let mut operations = ChangeSet::new(id, label);
+        operations.push(operation);
+        let capability = "project.domain.edit";
+        Self {
+            id,
+            label: label.into(),
+            merge_key: None,
+            affected_assets: vec![asset],
+            dependency_impact: ProjectDependencyImpact {
+                affected_assets: vec![asset],
+                blocking_dependents: Vec::new(),
+            },
+            forward_requirements: crate::authorization::requirements(
+                catalog,
+                operations.operations(),
+                capability,
+                false,
+            ),
+            reverse_requirements: crate::authorization::requirements(
+                catalog,
+                operations.operations(),
+                capability,
+                true,
+            ),
+            operations,
+            forward_changes,
+            reverse_changes,
+            capability: capability.into(),
+            new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
+            external_inputs: None,
+            relation_evidence: Default::default(),
+            semantic_mapping: Vec::new(),
+        }
+    }
+
+    pub(crate) fn is_domain_delta(&self) -> bool {
+        matches!(
+            self.operations(),
+            [ProjectResourceOperation::ApplyDomainDelta { .. }]
+        )
+    }
     /// Builds the common single-domain-edit operation set without cloning the complete
     /// ProjectResourceState or scanning every catalog collection. Dependency replacement is
     /// optional because a scalar edit with no domain reads leaves the catalog topology intact.
@@ -130,6 +282,24 @@ impl ProjectChangeSet {
                 before: before.catalog.project_metadata.clone(),
                 after: after.catalog.project_metadata.clone(),
             });
+        }
+        for id in before
+            .catalog
+            .checkpoints
+            .keys()
+            .chain(after.catalog.checkpoints.keys())
+            .copied()
+            .collect::<BTreeSet<_>>()
+        {
+            let old = before.catalog.checkpoints.get(&id);
+            let new = after.catalog.checkpoints.get(&id);
+            if old != new {
+                operations.push(ProjectResourceOperation::SetCheckpoint {
+                    id,
+                    before: old.cloned().map(Box::new),
+                    after: new.cloned().map(Box::new),
+                });
+            }
         }
         for path in folder_paths {
             let before_present = before.folders.contains(&path);
@@ -331,6 +501,20 @@ impl ProjectChangeSet {
             reverse,
         );
         requirements.extend(self.settings_read_requirements(catalog));
+        requirements.extend(crate::authorization::history_minimum_requirements(
+            catalog,
+            self.operations(),
+            reverse,
+        ));
+        requirements.extend(
+            if reverse {
+                self.reverse_requirements.iter()
+            } else {
+                self.forward_requirements.iter()
+            }
+            .filter(|requirement| requirement.capability.as_str() == "asset.view")
+            .cloned(),
+        );
         requirements.sort();
         requirements.dedup();
         requirements
@@ -498,6 +682,9 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
                 .iter()
                 .chain(&self.reverse_changes)
                 .map(|change| match change {
+                    ProjectChange::Semantic { diff, .. } => {
+                        serde_json::to_vec(diff).map_or(usize::MAX / 2, |bytes| bytes.len())
+                    }
                     ProjectChange::AssetDependenciesChanged { before, after, .. } => before
                         .iter()
                         .chain(after)

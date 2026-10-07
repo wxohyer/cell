@@ -47,13 +47,23 @@ pub use asset_query::{
     ASSET_QUERY_MAX_BYTES, ASSET_QUERY_MAX_LIMIT, ASSET_QUERY_MAX_SCANNED,
     ASSET_QUERY_SCHEMA_VERSION, AuthorizedAssetEntry, ProjectAssetPage, ProjectAssetQuery,
 };
+#[path = "content_replace.rs"]
+mod content_replace;
 #[path = "save_all.rs"]
 mod save_all;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "save_all_tests.rs"]
 mod save_all_tests;
+#[path = "session_catalog.rs"]
+mod session_catalog;
 #[path = "session_edit.rs"]
 mod session_edit;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "session_objects.rs"]
+mod session_objects;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "session_reconcile.rs"]
+mod session_reconcile;
 #[cfg(feature = "memory-first-authoring")]
 #[path = "session_restore.rs"]
 mod session_restore;
@@ -105,6 +115,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     recovery_disabled: bool,
     #[cfg(feature = "memory-first-authoring")]
     recovery_synced_seq: u64,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_restore_source: Option<session_reconcile::RecoveryRestoreSource>,
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
     recovery_required: bool,
@@ -207,6 +219,8 @@ where
             recovery_disabled: false,
             #[cfg(feature = "memory-first-authoring")]
             recovery_synced_seq: 0,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_restore_source: None,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -258,6 +272,8 @@ where
             recovery_disabled: false,
             #[cfg(feature = "memory-first-authoring")]
             recovery_synced_seq: 0,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_restore_source: None,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -369,7 +385,9 @@ where
     }
 
     pub fn has_uncommitted_changes(&self) -> bool {
-        self.history.can_undo() || self.state.working_copies.values().any(|copy| copy.dirty)
+        self.has_unpublished_edits()
+            || self.history.can_undo()
+            || self.state.working_copies.values().any(|copy| copy.dirty)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -457,6 +475,14 @@ where
         }
         if self.state.catalog.policies == policies {
             return Ok(());
+        }
+        if self.has_unpublished_edits() {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "policy publication requires an explicit save of pending session edits",
+                ),
+            ));
         }
         let mut candidate = self.state.clone();
         candidate.catalog.policies = policies;
@@ -589,6 +615,15 @@ where
             dry_run: false,
             command: ProjectCommand::ReloadExternalChanges,
         };
+        if self.has_unpublished_edits() {
+            return self.failure(
+                &request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "external publication cannot implicitly publish pending session edits",
+                ),
+            );
+        }
         if let Err(error) = self.validate_request(&request) {
             return self.failure(&request, error);
         }
@@ -901,6 +936,9 @@ where
                 self.prepare_settings_change(request, ids).await
             }
             ProjectCommand::SaveAll => self.prepare_save_all(request, ids),
+            ProjectCommand::ReplaceAssetContent { .. } => {
+                self.prepare_content_replacement(request, ids).await
+            }
             ProjectCommand::ExtractDomainArtifact { .. } => {
                 self.prepare_domain_extraction(request, ids).await
             }
@@ -1106,6 +1144,15 @@ where
         request: &ProjectCommandRequest,
         applied_operations: usize,
     ) -> ProjectCommandResult {
+        if self.has_unpublished_edits() {
+            return self.failure(
+                request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "durable operation cannot implicitly publish pending session edits",
+                ),
+            );
+        }
         if let Err(error) = self.validate_request(request) {
             return self.failure(request, error);
         }
@@ -1192,33 +1239,12 @@ where
         request: &ProjectCommandRequest,
         message: &str,
     ) -> ProjectCommandResult {
-        if let Err(error) = self.authorize(&request.principal, "project.checkpoint") {
-            return self.failure(request, error);
-        }
-        for (asset, record) in &self.state.catalog.assets {
-            if record.current_revision.is_some()
-                && let Err(error) = self.authorize_requirement(
-                    &request.principal,
-                    &crate::AuthorizationRequirement::asset(
-                        &self.state.catalog,
-                        "asset.view",
-                        *asset,
-                    ),
-                )
-            {
-                return self.failure(request, error);
-            }
-        }
-        let evidence = match self
-            .validate_candidate_relations(
-                &request.principal,
-                &self.state,
-                &Default::default(),
-                &cell_storage::OperationContext::default(),
-            )
+        let mut ids = self.ids.clone();
+        let mut change = match self
+            .prepare_checkpoint_change(request, message, &mut ids)
             .await
         {
-            Ok(evidence) => evidence,
+            Ok(change) => change,
             Err(error) => return self.failure(request, error),
         };
         if request.dry_run {
@@ -1228,27 +1254,11 @@ where
             Ok(revision) => revision,
             Err(error) => return self.failure(request, error),
         };
-        let mut ids = self.ids.clone();
-        let checkpoint = cell_id::IdGeneratorExt::generate::<db::ProjectCheckpointId>(&mut ids);
         let mut candidate = self.state.clone();
-        candidate.catalog.checkpoints.insert(
-            checkpoint,
-            db::ProjectCheckpoint {
-                id: checkpoint,
-                created_at: chrono::Utc::now(),
-                author: request.principal.principal(),
-                message: message.to_owned(),
-                revisions: candidate
-                    .catalog
-                    .assets
-                    .iter()
-                    .filter_map(|(asset, record)| {
-                        record.current_revision.map(|revision| (*asset, revision))
-                    })
-                    .collect(),
-            },
-        );
-        candidate.catalog.updated_at = chrono::Utc::now();
+        use db::ReversibleOperation;
+        if let Err(error) = change.apply(&mut candidate) {
+            return self.failure(request, operation_error(error));
+        }
         if let Err(error) = self
             .persist_candidate_objects(
                 next_revision,
@@ -1256,7 +1266,7 @@ where
                 &Default::default(),
                 &Default::default(),
                 None,
-                &evidence.objects,
+                &change.relation_evidence.objects,
             )
             .await
         {
@@ -1267,7 +1277,7 @@ where
         self.applied(
             request,
             next_revision,
-            vec![ProjectChange::CheckpointCreated { checkpoint }],
+            change.forward_changes().to_vec(),
             self.history_state(),
         )
     }

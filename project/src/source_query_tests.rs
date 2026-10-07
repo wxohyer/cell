@@ -127,7 +127,7 @@ fn shared_query_is_readonly_authorized_and_cursor_tracks_source_revision() {
                 ProjectWorkingCopy {
                     domain: "test.source_query".into(),
                     revision: 3,
-                    bytes: Arc::new(b"body".to_vec()),
+                    bytes: b"body".to_vec().into(),
                     dirty: true,
                 },
             );

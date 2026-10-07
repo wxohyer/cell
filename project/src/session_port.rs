@@ -155,6 +155,20 @@ pub trait ProjectSessionQueryPort {
             ))
         })
     }
+    /// Read-only authoritative reconciliation of a lost restore reply on this provider.
+    #[cfg(feature = "memory-first-authoring")]
+    fn reconcile_session_recovery(
+        &self,
+        _request: crate::session_recovery::RecoveryReconciliationRequest,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "reconcile session recovery",
+                "provider has no authoritative recovery reconciliation query",
+            ))
+        })
+    }
     /// Domain-declared ownership companions of a bounded resource selection at one revision.
     fn resource_package_companions(
         &self,
@@ -390,6 +404,22 @@ pub trait ProjectSessionCommandPort {
         })
     }
 
+    /// Consume an opaque, reviewed sealed import without publishing other author edits.
+    #[cfg(feature = "memory-first-authoring")]
+    fn accept_prepared_session_edit(
+        &self,
+        _plan: crate::ProjectPreparedCommand,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "accept prepared session edit",
+                "provider has no memory-first sealed import protocol",
+            ))
+        })
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,
@@ -403,6 +433,25 @@ pub trait ProjectSessionCommandPort {
                 ProjectSessionErrorCode::Unsupported,
                 "save all session edits",
                 "provider has no memory-first save protocol",
+            ))
+        })
+    }
+
+    /// Save one document without committing other dirty document revisions.
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_document_session_edits(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _asset: db::AssetId,
+        _label: String,
+        _expected_published_revision: crate::ProjectRevision,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "save document session edits",
+                "provider has no scoped memory-first save protocol",
             ))
         })
     }

@@ -55,6 +55,19 @@ pub(crate) fn requirements(
     }
     for operation in operations {
         match operation {
+            ProjectResourceOperation::SetCheckpoint { before, after, .. } => {
+                required.insert(AuthorizationRequirement::project(
+                    catalog,
+                    "project.checkpoint",
+                ));
+                for asset in before.iter().chain(after).flat_map(|c| c.revisions.keys()) {
+                    required.insert(AuthorizationRequirement::asset(
+                        catalog,
+                        "asset.view",
+                        *asset,
+                    ));
+                }
+            }
             ProjectResourceOperation::SetAsset { id, before, after } => {
                 let (before, after) = if reverse {
                     (after, before)
@@ -63,7 +76,10 @@ pub(crate) fn requirements(
                 };
                 let effect = match (before.is_some(), after.is_some()) {
                     (true, false) => "project.resource.delete",
-                    (false, true) if catalog.retired_assets.contains_key(id) => {
+                    (false, true)
+                        if effect == "project.resource.restore"
+                            || catalog.retired_assets.contains_key(id) =>
+                    {
                         "project.resource.restore"
                     }
                     (false, true) => "project.resource.create",
@@ -80,6 +96,7 @@ pub(crate) fn requirements(
                 }
             }
             ProjectResourceOperation::SetWorkingCopy { asset, .. }
+            | ProjectResourceOperation::ApplyDomainDelta { asset, .. }
                 if capability.starts_with("project.domain.")
                     || capability == "project.resource.reconcile" =>
             {
@@ -124,6 +141,65 @@ pub(crate) fn requirements(
                     ));
                 }
             }
+            _ => {}
+        }
+    }
+    required.into_iter().collect()
+}
+
+/// Recovery history is untrusted input. Derive minimum write capabilities from
+/// actual reversible operations rather than accepting a serialized capability
+/// name as proof that a metadata/content/layout mutation was authorized.
+pub(crate) fn history_minimum_requirements(
+    catalog: &ResourceCatalog,
+    operations: &[ProjectResourceOperation],
+    reverse: bool,
+) -> Vec<AuthorizationRequirement> {
+    let mut required = BTreeSet::new();
+    for operation in operations {
+        match operation {
+            ProjectResourceOperation::SetCheckpoint { before, after, .. } => {
+                required.insert(AuthorizationRequirement::project(catalog, "project.checkpoint"));
+                for asset in before.iter().chain(after).flat_map(|c| c.revisions.keys()) {
+                    required.insert(AuthorizationRequirement::asset(catalog, "asset.view", *asset));
+                }
+            }
+            ProjectResourceOperation::SetAsset { id, before, after } => {
+                let (before, after) = if reverse { (after, before) } else { (before, after) };
+                match (before, after) {
+                    (None, Some(_)) => {
+                        let capability = if catalog.retired_assets.contains_key(id) { "project.resource.restore" } else { "project.resource.create" };
+                        required.insert(AuthorizationRequirement::project(catalog, capability));
+                        required.insert(AuthorizationRequirement::asset(catalog, capability, *id));
+                    }
+                    (Some(_), None) => {
+                        required.insert(AuthorizationRequirement::project(catalog, "project.resource.delete"));
+                        required.insert(AuthorizationRequirement::asset(catalog, "project.resource.delete", *id));
+                    }
+                    (Some(before), Some(after)) => {
+                        let before_parent = before.path.as_str().rsplit_once('/').map(|(parent, _)| parent);
+                        let after_parent = after.path.as_str().rsplit_once('/').map(|(parent, _)| parent);
+                        let path_capability = if before_parent == after_parent { "project.resource.rename" } else { "project.resource.move" };
+                        for (changed, capability) in [(before.path != after.path, path_capability), (before.display_name != after.display_name, "project.resource.rename")] {
+                            if changed {
+                                required.insert(AuthorizationRequirement::project(catalog, capability));
+                                required.insert(AuthorizationRequirement::asset(catalog, capability, *id));
+                            }
+                        }
+                        if before.current_revision != after.current_revision {
+                            required.insert(AuthorizationRequirement::asset(catalog, "project.domain.commit", *id));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ProjectResourceOperation::SetWorkingCopy { asset, .. } => {
+                if !operations.iter().any(|operation| matches!(operation, ProjectResourceOperation::SetAsset { id, before, after } if id == asset && (before.is_none() || after.is_none()))) {
+                    required.insert(AuthorizationRequirement::asset(catalog, "project.domain.edit", *asset));
+                }
+            }
+            ProjectResourceOperation::ApplyDomainDelta { asset, .. } => { required.insert(AuthorizationRequirement::asset(catalog, "project.domain.edit", *asset)); }
+            ProjectResourceOperation::SetProjectMetadata { .. } => { required.insert(AuthorizationRequirement::project(catalog, "project.settings.edit")); }
             _ => {}
         }
     }

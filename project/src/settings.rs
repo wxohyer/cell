@@ -151,9 +151,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let disk_settings = manifest.settings();
         self.authorize_settings_main(principal, settings.main)?;
         self.authorize_settings_main(principal, disk_settings.main)?;
-        let external_settings = (disk_settings != settings
-            || self
-                .state
+        let baseline = self.published_state.as_ref().unwrap_or(&self.state);
+        let external_settings = (disk_settings != current_settings(baseline)
+            || baseline
                 .catalog
                 .project_manifest_hash
                 .is_some_and(|hash| hash != manifest_hash))
@@ -203,13 +203,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "project.json changed after the settings form was loaded",
             ));
         }
+        let baseline = self.published_state.as_ref().unwrap_or(&self.state);
         if !external
-            && (self
-                .state
+            && (baseline
                 .catalog
                 .project_manifest_hash
                 .is_some_and(|hash| hash != actual_hash)
-                || manifest.settings() != current_settings(&self.state))
+                || manifest.settings() != current_settings(baseline))
         {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
@@ -302,13 +302,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         candidate: &mut ProjectResourceState,
         external: Option<&crate::staging::ExternalPublicationInputs>,
     ) -> Result<(), ProjectCommandError> {
-        if candidate.catalog.project_metadata.is_none()
-            && self.state.catalog.project_metadata.is_none()
+        self.bind_settings_manifest_from(&self.state, candidate, external)
+            .await
+    }
+
+    pub(super) async fn bind_settings_manifest_from(
+        &self,
+        before: &ProjectResourceState,
+        candidate: &mut ProjectResourceState,
+        external: Option<&crate::staging::ExternalPublicationInputs>,
+    ) -> Result<(), ProjectCommandError> {
+        if candidate.catalog.project_metadata.is_none() && before.catalog.project_metadata.is_none()
         {
             return Ok(());
         }
-        let changed = current_settings(&self.state) != current_settings(candidate)
-            || self.state.entrypoints != candidate.entrypoints
+        let changed = current_settings(before) != current_settings(candidate)
+            || before.entrypoints != candidate.entrypoints
             || external.is_some_and(|e| e.expected.contains_key(MANIFEST_PATH));
         if !changed {
             return Ok(());
@@ -319,7 +328,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .and_then(|e| e.expected.get(MANIFEST_PATH))
             .copied()
             .flatten()
-            .or(self.state.catalog.project_manifest_hash);
+            .or(before.catalog.project_manifest_hash);
         if expected.is_some_and(|hash| hash != actual_hash) {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,

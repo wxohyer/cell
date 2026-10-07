@@ -544,7 +544,7 @@ impl Fixture {
                 ProjectWorkingCopy {
                     domain: domain.into(),
                     revision: 4,
-                    bytes: Arc::new(bytes),
+                    bytes: Arc::new(bytes).into(),
                     dirty: true,
                 },
             );
@@ -1042,7 +1042,7 @@ fn native_public_session_prepares_new_scene_and_prefab_without_publishing_or_hea
             assert_eq!(source.dirty, author.document.dirty);
             assert_eq!(source.saved_revision, author.saved_revision);
             assert_eq!(source.author_revision, Some(author.document.revision));
-            assert_eq!(source.bytes, author.document.bytes);
+            assert_eq!(source.bytes.as_ref(), author.document.bytes.as_ref());
         }
         let prepared = prepare_scene(&frozen, &session, frozen.root, OperationContext::default())
             .await

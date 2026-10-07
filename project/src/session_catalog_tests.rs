@@ -1,0 +1,670 @@
+use super::*;
+use cell_id::SequenceIdGenerator;
+use cell_permission::{Effect, PolicyRule, SubjectSelector};
+use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
+use cell_storage::{MemoryStorage, OperationContext, Storage, StorageScheme, VirtualPath};
+use db::{
+    AssetId, AssetKind, AssetPath, AssetRecord, HistoryLimits, ProjectManifest, ResourceCatalog,
+};
+
+struct Counter;
+#[path = "session_object_tests.rs"]
+mod object_tests;
+impl ProjectDomainAdapter for Counter {
+    fn duplicate_document_with_identities(
+        &self,
+        _: AssetId,
+        _: AssetId,
+        bytes: &[u8],
+        _: &crate::ProjectDocumentIdentityMap,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        Ok(bytes.to_vec())
+    }
+    fn prepare_extraction(
+        &self,
+        context: &crate::ProjectDomainExtractionContext,
+        input: crate::ProjectDomainExtractionInput<'_>,
+        _: &crate::ProjectDomainDescriptors,
+    ) -> Result<crate::ProjectDomainExtraction, ProjectCommandError> {
+        let old: u64 = std::str::from_utf8(input.current).unwrap().parse().unwrap();
+        let next = (old + 1).to_string().into_bytes();
+        let diff = |before, after| cell_semantics::SemanticDiff {
+            changes: vec![cell_semantics::SemanticChange::PropertyChanged {
+                target: input.request.target.clone(),
+                property: "test.value".parse().unwrap(),
+                before: Some(SemanticValue::Integer(before)),
+                after: Some(SemanticValue::Integer(after)),
+            }],
+        };
+        Ok(crate::ProjectDomainExtraction {
+            owner_current: next,
+            owner_saved: input.saved.map(<[u8]>::to_vec),
+            owner_diff: diff(old as i64, old as i64 + 1),
+            owner_reverse_diff: diff(old as i64 + 1, old as i64),
+            artifact: crate::ProjectDomainArtifact {
+                asset: context.new_asset,
+                kind: AssetKind::Binary,
+                domain: "test.catalog".into(),
+                current: b"99".to_vec(),
+                saved: Some(b"99".to_vec()),
+            },
+            references: Vec::new(),
+            semantic_mapping: Default::default(),
+        })
+    }
+    fn domain(&self) -> cell_semantics::SemanticName {
+        "test.catalog".parse().unwrap()
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        *kind == AssetKind::Binary
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        Ok(b"0".to_vec())
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<crate::ProjectDomainApplyResult, ProjectCommandError> {
+        let SemanticValue::Integer(value) = request.arguments[&"test.value".parse().unwrap()]
+        else {
+            panic!()
+        };
+        Ok(crate::ProjectDomainApplyResult {
+            bytes: value.to_string().into_bytes(),
+            diff: Default::default(),
+            reverse_diff: Default::default(),
+        })
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .is_none()
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "invalid counter",
+            ));
+        }
+        Ok(())
+    }
+}
+type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
+struct Fixture {
+    session: Session,
+    ids: SequenceIdGenerator,
+    principal: PrincipalContext,
+    asset: AssetId,
+    other: AssetId,
+}
+impl Fixture {
+    async fn new() -> Self {
+        let mut ids = SequenceIdGenerator::new(11_000_000);
+        let project = ids.generate();
+        let asset = ids.generate();
+        let other = ids.generate();
+        let principal = PrincipalContext::new(ids.generate());
+        let mut catalog = ResourceCatalog::new(project, "Accepted catalog");
+        for capability in [
+            "project.view",
+            "asset.view",
+            "project.domain.edit",
+            "project.domain.commit",
+            "project.checkpoint",
+            "project.resource.rename",
+            "project.resource.move",
+            "project.resource.create",
+            "project.resource.delete",
+            "project.resource.restore",
+            "project.resource.duplicate",
+            "project.resource.import",
+            "project.resource.set_entrypoint",
+            "project.settings.edit",
+        ] {
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        let now = chrono::Utc::now();
+        for (id, path) in [
+            (asset, "Blueprints/Main.bin"),
+            (other, "Blueprints/Other.bin"),
+        ] {
+            catalog.assets.insert(
+                id,
+                AssetRecord {
+                    id,
+                    kind: AssetKind::Binary,
+                    path: AssetPath::new(path).unwrap(),
+                    display_name: path.into(),
+                    tags: Default::default(),
+                    current_revision: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            );
+        }
+        let storage = MemoryStorage::default();
+        storage
+            .write_atomic(
+                &VirtualPath::new(StorageScheme::Project, "project.json").unwrap(),
+                &serde_json::to_vec(&ProjectManifest::new(project, "Accepted catalog")).unwrap(),
+                &OperationContext::default(),
+            )
+            .unwrap();
+        let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        for (id, bytes) in [(asset, b"0".as_slice()), (other, b"7".as_slice())] {
+            state.working_copies.insert(
+                id,
+                crate::ProjectWorkingCopy {
+                    domain: "test.catalog".into(),
+                    revision: 0,
+                    bytes: bytes.to_vec().into(),
+                    dirty: true,
+                },
+            );
+        }
+        let mut session = ProjectResourceSession::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(11_100_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        session.register_domain_adapter(Arc::new(Counter)).unwrap();
+        session
+            .register_entrypoint_policy(ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: [AssetKind::Binary].into(),
+            })
+            .unwrap();
+        let mut f = Self {
+            session,
+            ids,
+            principal,
+            asset,
+            other,
+        };
+        let save = f.request(ProjectCommand::SaveAll);
+        assert_eq!(
+            f.session.execute(&save).await.status,
+            ProjectCommandStatus::Applied
+        );
+        f
+    }
+    fn request(&mut self, command: ProjectCommand) -> ProjectCommandRequest {
+        ProjectCommandRequest {
+            command_id: self.ids.generate(),
+            expected_revision: self.session.revision(),
+            principal: self.principal.clone(),
+            label: "Accepted catalog regression".into(),
+            merge_key: None,
+            dry_run: false,
+            command,
+        }
+    }
+    async fn accept(&mut self, command: ProjectCommand) -> crate::ProjectSessionEditResult {
+        let command = self.request(command);
+        let result = self
+            .session
+            .accept_in_session(&crate::ProjectSessionEditRequest {
+                expected: self.session.edit_cursor(),
+                command,
+            })
+            .await;
+        assert_eq!(
+            result.status,
+            crate::ProjectSessionEditStatus::AcceptedInSession,
+            "{:?}",
+            result.diagnostics
+        );
+        result
+    }
+    async fn edit(&mut self, value: i64) {
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: self.asset,
+            request: SemanticActionRequest {
+                request_id: self.ids.generate(),
+                target: SemanticRef::persistent(
+                    "test.catalog".parse().unwrap(),
+                    *self.asset.as_raw(),
+                ),
+                operation: "test.set".parse().unwrap(),
+                arguments: [("test.value".parse().unwrap(), SemanticValue::Integer(value))].into(),
+                expected_revision: Some(self.session.state.working_copies[&self.asset].revision),
+                dry_run: false,
+            },
+        };
+        self.accept(command).await;
+    }
+    async fn save(&mut self) {
+        let command = self.request(ProjectCommand::SaveAll);
+        let cursor = self.session.edit_cursor();
+        let result = self.session.save_all_in_session(&command, cursor).await;
+        assert_eq!(
+            result.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            result.command.diagnostics
+        );
+    }
+    fn head(&self) -> Vec<u8> {
+        self.session
+            .storage()
+            .read(
+                &VirtualPath::new(
+                    StorageScheme::Project,
+                    crate::publication::PROJECT_HEAD_PATH,
+                )
+                .unwrap(),
+                &OperationContext::default(),
+            )
+            .unwrap()
+    }
+    async fn recover(&mut self) -> Session {
+        self.session.flush_recovery().await.unwrap();
+        assert!(!self.session.recovery_disabled);
+        let paths = self
+            .session
+            .recovery_candidates()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.base_matches_current_head)
+            .unwrap()
+            .paths;
+        let storage = std::mem::take(&mut self.session.storage);
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(11_200_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(Counter)).unwrap();
+        reopened
+            .register_entrypoint_policy(ProjectEntrypointPolicy {
+                role: "main".into(),
+                allowed_kinds: [AssetKind::Binary].into(),
+            })
+            .unwrap();
+        reopened
+            .restore_recovery_segments(&self.principal, &paths)
+            .await
+            .unwrap();
+        assert_eq!(reopened.state, self.session.state);
+        assert_eq!(histories(&reopened), histories(&self.session));
+        assert_eq!(reopened.edit_cursor(), self.session.edit_cursor());
+        assert_eq!(
+            reopened.saved_through_seq(),
+            self.session.saved_through_seq()
+        );
+        reopened
+    }
+}
+fn histories(
+    s: &Session,
+) -> (
+    Vec<crate::session_recovery::RecoveryHistoryRecord>,
+    Vec<crate::session_recovery::RecoveryHistoryRecord>,
+) {
+    let (undo, redo) = s.history.entries_for_backup();
+    (
+        undo.iter().map(ProjectChangeSet::recovery_record).collect(),
+        redo.iter().map(ProjectChangeSet::recovery_record).collect(),
+    )
+}
+
+#[test]
+fn checkpoint_only_accepted_root_is_dirty_and_cannot_be_lost_by_reload() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let storage = std::mem::take(&mut f.session.storage);
+        f.session = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(11_300_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        f.session
+            .register_domain_adapter(Arc::new(Counter))
+            .unwrap();
+        assert!(!f.session.history.can_undo());
+        assert!(
+            f.session
+                .state
+                .working_copies
+                .values()
+                .all(|copy| !copy.dirty)
+        );
+        f.accept(ProjectCommand::CreateCheckpoint {
+            message: "Only pending metadata".into(),
+        })
+        .await;
+        let state = f.session.state.clone();
+        let cursor = f.session.edit_cursor();
+        assert!(f.session.has_uncommitted_changes());
+        assert!(matches!(
+            f.session.reload_from_storage().await,
+            Err(ProjectResourceSessionError::DirtyExternalReload)
+        ));
+        assert_eq!(f.session.state, state);
+        assert_eq!(f.session.edit_cursor(), cursor);
+        let history = histories(&f.session);
+        f.save().await;
+        assert_eq!(histories(&f.session), history);
+        assert_eq!(
+            f.session.state.catalog.checkpoints,
+            state.catalog.checkpoints
+        );
+    });
+}
+
+#[test]
+fn accepted_checkpoint_keeps_saved_versions_dirty_body_and_both_history_stacks() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let saved = f.session.state.catalog.assets[&f.asset].current_revision;
+        f.edit(123).await;
+        f.edit(124).await;
+        f.accept(ProjectCommand::Undo).await;
+        let body = f.session.state.working_copies.clone();
+        let history = histories(&f.session);
+        let head = f.head();
+        let published = f.session.revision();
+        let accepted = f
+            .accept(ProjectCommand::CreateCheckpoint {
+                message: "Saved, not dirty author".into(),
+            })
+            .await;
+        let [ProjectChange::CheckpointCreated { checkpoint }] = accepted.changes.as_slice() else {
+            panic!("checkpoint diff missing")
+        };
+        assert_eq!(
+            f.session.state.catalog.checkpoints[checkpoint]
+                .revisions
+                .get(&f.asset)
+                .copied(),
+            saved
+        );
+        assert_eq!(f.session.state.working_copies, body);
+        assert_eq!(histories(&f.session), history);
+        assert_eq!(f.head(), head);
+        assert_eq!(accepted.published_revision, published);
+        let mut reopened = f.recover().await;
+        let undo = f.request(ProjectCommand::Undo);
+        let result = reopened
+            .accept_in_session(&crate::ProjectSessionEditRequest {
+                command: undo,
+                expected: reopened.edit_cursor(),
+            })
+            .await;
+        assert_eq!(
+            result.status,
+            crate::ProjectSessionEditStatus::AcceptedInSession
+        );
+        assert!(reopened.state.catalog.checkpoints.contains_key(checkpoint));
+    });
+}
+
+#[test]
+fn accepted_rename_move_entrypoint_and_create_use_true_diff_and_recover_without_changing_bodies() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.edit(123).await;
+        let copies = f.session.state.working_copies.clone();
+        let head = f.head();
+        let renamed = f
+            .accept(ProjectCommand::RenameEntry {
+                target: crate::ProjectEntryRef::Asset { id: f.asset },
+                name: "Renamed.bin".into(),
+            })
+            .await;
+        assert!(!renamed.changes.is_empty());
+        f.accept(ProjectCommand::CreateFolder {
+            parent: crate::ProjectEntryRef::Project {
+                id: f.session.state.catalog.project_id,
+            },
+            name: "Destination".into(),
+        })
+        .await;
+        f.accept(ProjectCommand::MoveEntries {
+            targets: vec![crate::ProjectEntryRef::Asset { id: f.asset }],
+            destination: crate::ProjectEntryRef::Folder {
+                path: AssetPath::new("Destination").unwrap(),
+            },
+        })
+        .await;
+        f.accept(ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(f.asset),
+        })
+        .await;
+        f.accept(ProjectCommand::CreateAsset {
+            parent: crate::ProjectEntryRef::Folder {
+                path: AssetPath::new("Destination").unwrap(),
+            },
+            name: "New.bin".into(),
+            kind: AssetKind::Binary,
+        })
+        .await;
+        assert_eq!(f.session.state.working_copies, copies);
+        assert_eq!(f.head(), head);
+        assert_eq!(
+            f.session.state.catalog.assets[&f.asset].path.as_str(),
+            "Destination/Renamed.bin"
+        );
+        let mut recovered = f.recover().await;
+        assert_eq!(recovered.state.entrypoints.get("main"), Some(&f.asset));
+        let undo = f.request(ProjectCommand::Undo);
+        assert_eq!(
+            recovered
+                .accept_in_session(&crate::ProjectSessionEditRequest {
+                    expected: recovered.edit_cursor(),
+                    command: undo
+                })
+                .await
+                .status,
+            crate::ProjectSessionEditStatus::AcceptedInSession
+        );
+    });
+}
+
+#[test]
+fn accepted_settings_can_update_twice_then_publish_manifest_and_keep_save_undo_contract() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.edit(123).await;
+        let hash = f.session.state.catalog.project_manifest_hash.unwrap();
+        let other = f.session.state.working_copies[&f.other].clone();
+        for name in ["First", "Second"] {
+            let mut settings = super::super::settings::current_settings(&f.session.state);
+            settings.name = name.into();
+            settings.main = Some(f.asset);
+            f.accept(ProjectCommand::UpdateProjectSettings {
+                settings,
+                expected_manifest: hash,
+            })
+            .await;
+        }
+        let view = f
+            .session
+            .query_project_settings(
+                &f.principal,
+                &ProjectSettingsQuery {
+                    project: f.session.state.catalog.project_id,
+                    expected_revision: f.session.revision(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(view.settings.name, "Second");
+        assert!(view.external_settings.is_none());
+        f.save().await;
+        let (manifest, _) = super::super::settings::read_manifest(
+            f.session.storage(),
+            f.session.state.catalog.project_id,
+        )
+        .await
+        .unwrap();
+        assert_eq!(manifest.name, "Second");
+        assert_eq!(manifest.settings().main, Some(f.asset));
+        assert_eq!(f.session.state.working_copies[&f.other], other);
+        f.accept(ProjectCommand::Undo).await;
+        assert_eq!(
+            f.session.state.working_copies[&f.asset].bytes.as_slice(),
+            b"123"
+        );
+        assert!(f.session.state.working_copies[&f.asset].dirty);
+        assert_eq!(f.session.state.catalog.project_name, "Second");
+        f.accept(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state.catalog.project_name, "First");
+        f.recover().await;
+    });
+}
+
+#[test]
+fn accepted_delete_restore_preserves_dirty_author_and_global_history_through_recovery() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.edit(123).await;
+        let original = f.session.state.working_copies[&f.asset].clone();
+        f.accept(ProjectCommand::DeleteEntries {
+            targets: vec![crate::ProjectEntryRef::Asset { id: f.asset }],
+        })
+        .await;
+        assert!(!f.session.state.catalog.assets.contains_key(&f.asset));
+        f.accept(ProjectCommand::RestoreEntries {
+            targets: vec![crate::ProjectEntryRef::Asset { id: f.asset }],
+        })
+        .await;
+        assert_eq!(f.session.state.working_copies[&f.asset], original);
+        f.recover().await;
+    });
+}
+
+#[test]
+fn frozen_save_keeps_later_rename_checkpoint_ids_and_metadata_only_save_history() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.edit(123).await;
+        let old_saved = f.session.state.catalog.assets[&f.asset]
+            .current_revision
+            .unwrap();
+        let request = f.request(ProjectCommand::SaveAll);
+        let cursor = f.session.edit_cursor();
+        let frozen = f
+            .session
+            .freeze_session_save(&request, cursor)
+            .unwrap()
+            .unwrap();
+        f.accept(ProjectCommand::RenameEntry {
+            target: crate::ProjectEntryRef::Asset { id: f.asset },
+            name: "During.bin".into(),
+        })
+        .await;
+        let cp = f
+            .accept(ProjectCommand::CreateCheckpoint {
+                message: "Original saved snapshot".into(),
+            })
+            .await;
+        let [ProjectChange::CheckpointCreated { checkpoint }] = cp.changes.as_slice() else {
+            panic!()
+        };
+        let mut frontier = f.session.ids.clone();
+        let completed = frozen.publish(f.session.storage()).await;
+        let saved = f.session.complete_session_save(completed);
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            saved.command.diagnostics
+        );
+        assert_eq!(saved.saved_through, cursor);
+        assert_eq!(f.session.edit_cursor(), cp.to);
+        assert_eq!(
+            f.session.state.catalog.assets[&f.asset].path.as_str(),
+            "Blueprints/During.bin"
+        );
+        assert_eq!(
+            f.session.state.catalog.checkpoints[checkpoint].revisions[&f.asset],
+            old_saved
+        );
+        assert!(!f.session.state.working_copies[&f.asset].dirty);
+        let mut actual = f.session.ids.clone();
+        assert_eq!(
+            frontier.generate::<crate::ProjectCommandId>(),
+            actual.generate::<crate::ProjectCommandId>()
+        );
+        let mut recovered = f.recover().await;
+        let before_history = histories(&recovered);
+        let mut request = f.request(ProjectCommand::SaveAll);
+        request.expected_revision = recovered.revision();
+        let saved = recovered
+            .save_all_in_session(&request, recovered.edit_cursor())
+            .await;
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            saved.command.diagnostics
+        );
+        assert_eq!(histories(&recovered), before_history);
+        assert!(recovered.state.catalog.checkpoints.contains_key(checkpoint));
+    });
+}
+
+#[test]
+fn unsupported_versions_and_revoked_checkpoint_fail_without_losing_author_or_allocators() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        f.edit(123).await;
+        let state = f.session.state.clone();
+        let history = histories(&f.session);
+        let cursor = f.session.edit_cursor();
+        let mut ids = f.session.ids.clone();
+        let next = ids.generate::<crate::ProjectCommandId>();
+        let mut request = f.request(ProjectCommand::CreateCheckpoint {
+            message: "Denied".into(),
+        });
+        request.principal = PrincipalContext::new(f.ids.generate());
+        let result = f
+            .session
+            .accept_in_session(&crate::ProjectSessionEditRequest {
+                expected: cursor,
+                command: request,
+            })
+            .await;
+        assert_eq!(result.status, crate::ProjectSessionEditStatus::Rejected);
+        let checkpoint = f.ids.generate();
+        let request = f.request(ProjectCommand::RestoreCheckpoint { checkpoint });
+        let result = f
+            .session
+            .accept_in_session(&crate::ProjectSessionEditRequest {
+                expected: cursor,
+                command: request,
+            })
+            .await;
+        assert_eq!(result.status, crate::ProjectSessionEditStatus::Unsupported);
+        assert_eq!(f.session.state, state);
+        assert_eq!(histories(&f.session), history);
+        assert_eq!(f.session.edit_cursor(), cursor);
+        let mut ids = f.session.ids.clone();
+        assert_eq!(ids.generate::<crate::ProjectCommandId>(), next);
+    });
+}

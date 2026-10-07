@@ -221,7 +221,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             crate::ProjectWorkingCopy {
                 domain: result.artifact.domain,
                 revision: 0,
-                bytes: Arc::new(result.artifact.current.clone()),
+                bytes: result.artifact.current.clone().into(),
                 dirty: false,
             },
         );
@@ -230,7 +230,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             crate::ProjectWorkingCopy {
                 domain: current.domain,
                 revision: next_author_revision,
-                bytes: Arc::new(result.owner_current),
+                bytes: result.owner_current.into(),
                 dirty: true,
             },
         );

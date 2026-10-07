@@ -61,6 +61,33 @@ impl SessionAutosaveScheduler {
         }
     }
 
+    /// Restore independently verified prefixes without hiding dirty accepted work.
+    pub fn from_restored(
+        policy: AutosavePolicy,
+        latest: u64,
+        saved: u64,
+        recovery_synced: u64,
+        now_ms: u64,
+    ) -> Option<Self> {
+        if saved > recovery_synced || recovery_synced > latest {
+            return None;
+        }
+        let pending = usize::try_from(latest - recovery_synced).ok()?;
+        Some(Self {
+            policy,
+            latest_edit_seq: latest,
+            saved_through_seq: saved,
+            recovery_synced_seq: recovery_synced,
+            first_dirty_at_ms: (latest > saved).then_some(now_ms),
+            last_edit_at_ms: (latest > saved).then_some(now_ms),
+            first_recovery_pending_at_ms: (pending > 0).then_some(now_ms),
+            recovery_pending_count: pending,
+            save_in_flight: None,
+            recovery_in_flight: None,
+            retry_after_ms: None,
+        })
+    }
+
     pub fn accepted(&mut self, seq: u64, now_ms: u64) -> bool {
         if seq != self.latest_edit_seq.saturating_add(1) {
             return false;
@@ -204,6 +231,32 @@ impl SessionAutosaveScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_synced_edits_are_dirty_until_published() {
+        let mut clock =
+            SessionAutosaveScheduler::from_restored(AutosavePolicy::default(), 19, 11, 19, 1000)
+                .unwrap();
+        assert_eq!(clock.saved_through_seq(), 11);
+        assert_eq!(clock.recovery_synced_seq(), 19);
+        assert_eq!(clock.take_recovery_due(2000), None);
+        assert_eq!(clock.take_save_due(5999, false), None);
+        assert_eq!(clock.take_save_due(6000, false), Some(19));
+        assert!(clock.accepted(20, 6001));
+        assert!(clock.saved(19, 6010));
+        assert_eq!(clock.take_recovery_due(6251), Some(20));
+    }
+
+    #[test]
+    fn restored_unsynced_suffix_and_invalid_prefixes_are_not_hidden() {
+        let policy = AutosavePolicy::default();
+        let mut clock = SessionAutosaveScheduler::from_restored(policy, 22, 10, 20, 1000).unwrap();
+        assert_eq!(clock.take_recovery_due(1249), None);
+        assert_eq!(clock.take_recovery_due(1250), Some(22));
+        assert!(SessionAutosaveScheduler::from_restored(policy, 20, 21, 20, 0).is_none());
+        assert!(SessionAutosaveScheduler::from_restored(policy, 20, 5, 21, 0).is_none());
+        assert!(SessionAutosaveScheduler::from_restored(policy, 20, 19, 18, 0).is_none());
+    }
 
     #[test]
     fn clean_cursor_baseline_starts_after_existing_published_sequence() {

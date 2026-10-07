@@ -110,7 +110,7 @@ fn frozen(
                 saved_revision: session.state().catalog.assets[&asset].current_revision,
                 author_revision: Some(copy.revision),
                 dirty: copy.dirty,
-                bytes: copy.bytes.clone(),
+                bytes: Arc::new(copy.bytes.to_vec()),
                 fingerprint,
                 references: vec![],
                 blobs: Default::default(),

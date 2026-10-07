@@ -224,7 +224,7 @@ impl SceneSnapshotReadPort for FrozenSceneReader<'_> {
                     document: cell_project::ProjectWorkingCopy {
                         domain: source.domain.clone(),
                         revision: source.author_revision.unwrap_or(0),
-                        bytes: source.bytes.clone(),
+                        bytes: source.bytes.clone().into(),
                         dirty: source.dirty,
                     },
                     references: source.references.clone(),

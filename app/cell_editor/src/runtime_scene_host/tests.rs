@@ -253,7 +253,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
             ProjectWorkingCopy {
                 domain: domain.to_string(),
                 revision: 4,
-                bytes: Arc::new(bytes.clone()),
+                bytes: Arc::new(bytes.clone()).into(),
                 dirty: true,
             },
         );
@@ -307,7 +307,7 @@ async fn fixture_impl(trial: bool) -> Fixture {
                 saved_revision: None,
                 author_revision: Some(copy.revision),
                 dirty: copy.dirty,
-                bytes: copy.bytes.clone(),
+                bytes: Arc::new(copy.bytes.to_vec()),
                 fingerprint: BlobId::for_bytes(&copy.bytes),
                 references: Vec::new(),
                 blobs: Default::default(),

@@ -10,6 +10,8 @@ pub mod delta_journal;
 mod desktop_startup;
 mod diff;
 mod domain;
+mod working_document;
+pub use working_document::ProjectDocumentBytes;
 mod domain_extraction;
 mod domain_query;
 mod domain_relations;
@@ -86,7 +88,7 @@ pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
-    ProjectDomainAssetReference,
+    ProjectDomainAssetReference, ProjectDomainDeltaResult, ProjectDomainWorkingState,
 };
 pub use domain_extraction::*;
 pub use domain_query::{

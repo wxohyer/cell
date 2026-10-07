@@ -1006,6 +1006,29 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         context.check(bytes.len() as u64)?;
         let hash = BlobId::for_bytes(bytes);
         let target = object_path(hash)?;
+        self.store_immutable_at(target, bytes, context).await?;
+        Ok(hash)
+    }
+
+    /// Same immutable-store contract, in the formal resource CAS namespace.
+    pub(crate) async fn store_resource_object_bounded(
+        &self,
+        bytes: &[u8],
+        context: &OperationContext,
+    ) -> Result<BlobId, ProjectCommitError> {
+        context.check(bytes.len() as u64)?;
+        let hash = BlobId::for_bytes(bytes);
+        self.store_immutable_at(resource_object_path(hash)?, bytes, context)
+            .await?;
+        Ok(hash)
+    }
+
+    async fn store_immutable_at(
+        &self,
+        target: VirtualPath,
+        bytes: &[u8],
+        context: &OperationContext,
+    ) -> Result<(), ProjectCommitError> {
         match self.storage.metadata_async(&target).await {
             Ok(metadata) => {
                 if metadata.is_directory || metadata.len != bytes.len() as u64 {
@@ -1024,7 +1047,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             Err(error) => return Err(error.into()),
         }
         context.check(bytes.len() as u64)?;
-        Ok(hash)
+        Ok(())
     }
 
     pub(crate) async fn object_bounded(

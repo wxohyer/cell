@@ -758,3 +758,96 @@ const PIZ_RGB32_16X16: &[u8] = &[
     0, 0, 0, 0, 0, 1, 35, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 82, 0, 0, 0, 0, 0, 0, 0, 4,
     48, 195, 12, 139, 255, 191, 227, 127, 247, 252, 175, 254, 255, 64,
 ];
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn source_record_draft_preserves_real_file_chunks_and_resolves_one_exact_texture_slot() {
+    use cell_3d::import_record::{HDR_TEXTURE_RECIPE, ImportRecordDraft};
+    let bytes = half_exr(&[[0, 0, 0]; 32]);
+    let mut options = options();
+    options.limits.block_bytes = 16;
+    let (result, sink) = import(&bytes, &options);
+    let result = result.unwrap();
+    let draft = result.source_record_draft().unwrap();
+    assert_eq!(draft.recipe.format, HDR_TEXTURE_RECIPE);
+    assert_eq!(draft.recipe.selected_scene, None);
+    assert_eq!(draft.recipe.sidecar.len(), 1);
+    assert_eq!(
+        draft.recipe.sidecar[0].locator,
+        format!("file/{}", result.file.path)
+    );
+    assert_eq!(draft.recipe.sidecar[0].source, result.file.source);
+    assert_eq!(draft.sources.len(), 1);
+    assert_eq!(draft.objects.len(), 1);
+    assert_eq!(
+        draft.objects[0].target_slot.as_deref(),
+        Some(result.asset.key.as_str())
+    );
+    assert!(
+        draft.blocks.len() < draft.sources[0].chunks.len(),
+        "repeated source bytes must share a real DataBlock"
+    );
+    assert!(draft.blocks.iter().all(|b| b.role.starts_with("source-")));
+    let mut ids = SequenceIdGenerator::new(388100);
+    let target = AssetRef {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let record = draft
+        .resolve(&BTreeMap::from([(result.asset.key.clone(), target)]))
+        .unwrap();
+    let reassembled: Vec<_> = record.sources[0]
+        .chunks
+        .iter()
+        .flat_map(|span| {
+            let block = record.blocks.iter().find(|b| b.role == span.role).unwrap();
+            let raw = &sink.blobs[&block.blob];
+            record.validate_blob(&block.role, raw).unwrap();
+            raw[span.offset as usize..(span.offset + span.len) as usize].to_vec()
+        })
+        .collect();
+    assert_eq!(reassembled, bytes);
+    assert_eq!(record.sources[0].digest, BlobId::for_bytes(&bytes));
+    assert_eq!(record.references(), vec![target]);
+    assert_eq!(record.report.statistics, result.statistics);
+    assert_eq!(record.source_map.mappings[0].target.local_id, None);
+    assert_eq!(
+        ImportRecordDraft::decode(&draft.encode().unwrap()).unwrap(),
+        draft
+    );
+    let mut unpinned = target;
+    unpinned.revision = None;
+    assert!(
+        draft
+            .resolve(&BTreeMap::from([(result.asset.key.clone(), unpinned)]))
+            .is_err()
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn source_record_helper_rejects_mismatched_source_target_profile_and_chunk_metadata() {
+    let bytes = half_exr(&[[0x4000, 0, 0]; 3]);
+    let mut options = options();
+    options.limits.block_bytes = 16;
+    let (result, _) = import(&bytes, &options);
+    let good = result.unwrap();
+    for case in 0..9 {
+        let mut bad = good.clone();
+        match case {
+            0 => bad.importer.profile = "cell.static-gltf-v2".into(),
+            1 => bad.file.kind = cell_3d_tools::SourceFileKind::Dependency,
+            2 => bad.outcome.source.project_namespace = "foreign-source".into(),
+            3 => bad.outcome.target.as_mut().unwrap().key = "other-candidate".into(),
+            4 => bad.outcome.target.as_mut().unwrap().local_id = Some("not-root".into()),
+            5 => bad.statistics.output_assets = 2,
+            6 => bad.file.len += 1,
+            7 => bad.file.chunks[0].len = 0,
+            _ => {
+                bad.file.chunks[1].blob = bad.file.chunks[0].blob;
+                bad.file.chunks[1].len = bad.file.chunks[0].len - 1;
+            }
+        }
+        assert!(bad.source_record_draft().is_err(), "case {case}");
+    }
+}

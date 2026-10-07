@@ -21,6 +21,9 @@ mod resource_adapter;
 pub use resource_adapter::ThreeDResourceAdapter;
 mod import_record_adapter;
 pub use import_record_adapter::ImportRecordAdapter;
+mod import_sink;
+mod hdr_import;
+pub use hdr_import::{HdrImportError, HdrImportTarget, ProjectHdrTextureImport};
 mod static_import;
 pub use static_import::StaticGltfImport;
 

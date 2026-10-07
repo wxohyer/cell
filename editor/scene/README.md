@@ -78,6 +78,14 @@ Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only �
 同时建立 Prefab 和来源记录。未知发布结果保留暂存清理句柄并查询回执，不能盲目重试。
 普通导入、资源包导入与复制均沿 Native/Web Storage Port 的同一作品规则执行。
 
+`ProjectHdrTextureImport::begin` 冻结来源身份、ProjectRevision、实际目录及两个相对输出路径；
+`prepare` 通过共享 ProjectBlobSink 调用规范 HDR 转换器，准备一个 Texture 与真实来源 Record。
+Record 固定绑定该 Texture 的事务分配版本，原来源 SHA、顺序块与报告留存；不制造 Model、
+Prefab 或 scene/0。调用方对原 ProjectPreparedCommand apply 一次，准备与取消不增加作者历史。
+准备失败用新 OperationContext 清理，清理失败保留原因；未知 apply 结果保留原 job/receipt，
+不得隐式取消或重放。`HdrImportTarget` 由调用方审阅，路径冲突由 Project 原规则拒绝，不静默改名。
+Native/Web 与无窗口调用共享此入口；GUI、GPU 和浏览器完成状态需要各自实际验收。
+
 ## 导航与验证
 
 - [场景编辑与自包含 GLB 接入](docs/scene-editing.md)

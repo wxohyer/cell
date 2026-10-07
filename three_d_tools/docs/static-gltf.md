@@ -57,6 +57,11 @@ skin、morph、动画及无法表示的 shear 返回不支持。具体接受/拒
 该入口只扩展 Host 来源能力；动画、skin、morph 的静态档案拒绝规则仍然成立。
 
 `scene_editor::StaticGltfImport::begin` 开始正式项目暂存；Host 持有 job 并调用 `prepare`。
+底层 `scene_editor` 私有 `import_sink` 复用原 ProjectBlobSink、staged_blocks 与错误映射，
+由 glTF 与 HDR 档案共用；glTF 的 Scene/Model/Prefab 图、身份侧车和统计规则仍独立保留。
+ImportRecipe.selected_scene 的 Rust 类型为 required nullable，但 glTF 必须 Some(scene)，
+JSON 仍是原数字，null/缺键都拒绝，不补默认场景。
+
 prepare 成功返回不可修改、一次性 `ProjectPreparedCommand`，Host 再通过同一 Session 的
 `apply_prepared` 提交；准备前后 Project Revision 不变。应用失败不替换此前成功资源。
 

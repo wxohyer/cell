@@ -1,6 +1,6 @@
 use cell_3d::{
     asset::{AssetError, AssetRef},
-    import_record::{IMPORT_RECORD_KIND, ImportRecord, ImportRecordDraft},
+    import_record::{HDR_TEXTURE_RECIPE, IMPORT_RECORD_KIND, ImportRecord, ImportRecordDraft},
 };
 use cell_project::{
     ImportDocumentContext, ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult,
@@ -75,13 +75,15 @@ impl ProjectDomainAdapter for ImportRecordAdapter {
         &self,
         bytes: &[u8],
     ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
-        Ok(ImportRecord::decode(bytes)
-            .map_err(domain_error)?
+        let record = ImportRecord::decode(bytes).map_err(domain_error)?;
+        let expected_kind =
+            (record.recipe.format == HDR_TEXTURE_RECIPE).then_some(AssetKind::Texture);
+        Ok(record
             .references()
             .into_iter()
             .map(|r| ProjectDomainAssetReference {
                 asset: r.asset,
-                expected_kind: None,
+                expected_kind: expected_kind.clone(),
                 pinned_revision: r.revision,
             })
             .collect())

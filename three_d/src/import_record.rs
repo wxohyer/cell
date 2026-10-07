@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const IMPORT_RECORD_KIND: &str = "cell.import_record";
+pub const HDR_TEXTURE_RECIPE: &str = "hdr.texture.v1";
+pub const HDR_TEXTURE_IMPORT_PROFILE: &str = "cell.environment-hdr-rgba16f-v1";
 
 /// Version 1 source fingerprint, independent of newly allocated sidecar identities.
 pub fn source_snapshot_digest<'a>(
@@ -70,9 +72,34 @@ pub struct SourceLocator {
 pub struct ImportRecipe {
     pub format: String,
     pub root_name: String,
-    pub selected_scene: u32,
+    /// Required JSON key: a glTF scene number, or explicit null for the HDR texture profile.
+    #[serde(deserialize_with = "required_selected_scene")]
+    pub selected_scene: Option<u32>,
     pub snapshot_digest: BlobId,
     pub sidecar: Vec<SourceLocator>,
+}
+
+// A custom deserializer without serde(default) keeps missing distinct from explicit null.
+fn required_selected_scene<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u32>, D::Error> {
+    Option::<u32>::deserialize(deserializer)
+}
+fn recipe_scene(recipe: &ImportRecipe) -> AssetResult<Option<u32>> {
+    match recipe.format.as_str() {
+        "gltf.static.v2" | "gltf.animated.v1" => recipe
+            .selected_scene
+            .map(Some)
+            .ok_or(invalid("glTF recipe requires a selected scene")),
+        HDR_TEXTURE_RECIPE => {
+            require(
+                recipe.selected_scene.is_none(),
+                "HDR texture recipe requires explicit null selected_scene",
+            )?;
+            Ok(None)
+        }
+        _ => Err(invalid("import recipe profile")),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,13 +188,7 @@ impl ImportRecord {
         }
         self.source_map.validate().map_err(provenance)?;
         self.report.validate().map_err(provenance)?;
-        require(
-            matches!(
-                self.recipe.format.as_str(),
-                "gltf.static.v2" | "gltf.animated.v1"
-            ),
-            "import recipe profile",
-        )?;
+        let selected_scene = recipe_scene(&self.recipe)?;
         require(
             db::AssetPath::new(&self.recipe.root_name).is_ok(),
             "root source name",
@@ -199,10 +220,12 @@ impl ImportRecord {
                 "mixed sidecar namespaces",
             )?;
         }
-        require(
-            locators.contains(&format!("scene/{}", self.recipe.selected_scene)),
-            "selected scene absent from sidecar",
-        )?;
+        if let Some(scene) = selected_scene {
+            require(
+                locators.contains(&format!("scene/{scene}")),
+                "selected scene absent from sidecar",
+            )?;
+        }
         let blocks: BTreeMap<_, _> = self.blocks.iter().map(|b| (b.role.as_str(), b)).collect();
         require(
             blocks.len() == self.blocks.len(),
@@ -350,7 +373,7 @@ impl ImportRecord {
             expected_targets == actual_targets,
             "source map and import outcomes disagree",
         )?;
-        {
+        if let Some(selected_scene) = selected_scene {
             let profile_ok = if self.recipe.format == "gltf.animated.v1" {
                 matches!(
                     self.report.importer.profile.as_str(),
@@ -371,11 +394,8 @@ impl ImportRecord {
                     .map(|entry| &entry.source)
                     .ok_or(invalid("Prefab recipe locator missing"))
             };
-            let model_source = lookup(&format!("scene/{}", self.recipe.selected_scene))?;
-            let prefab_source = lookup(&format!(
-                "generated/prefab/scene/{}",
-                self.recipe.selected_scene
-            ))?;
+            let model_source = lookup(&format!("scene/{selected_scene}"))?;
+            let prefab_source = lookup(&format!("generated/prefab/scene/{}", selected_scene))?;
             let model = expected_targets
                 .get(model_source)
                 .ok_or(invalid("selected Model outcome missing"))?;
@@ -395,6 +415,52 @@ impl ImportRecord {
                         && outcome.losses.is_empty()
                 }),
                 "generated Prefab outcome must be exact",
+            )?;
+        }
+        if selected_scene.is_none() {
+            require(
+                self.report.importer.profile == HDR_TEXTURE_IMPORT_PROFILE,
+                "HDR texture importer profile",
+            )?;
+            require(
+                self.sources.len() == 1 && root.kind == SourceFileKind::Root && root.len > 0,
+                "HDR texture recipe requires exactly one nonempty root source",
+            )?;
+            require(
+                self.recipe.sidecar.len() == 1
+                    && self.recipe.sidecar[0].locator == format!("file/{}", self.recipe.root_name)
+                    && self.recipe.sidecar[0].source == root.source,
+                "HDR texture recipe requires its single real root-file locator",
+            )?;
+            require(
+                self.source_map.mappings.len() == 1
+                    && self.report.outcomes.len() == 1
+                    && self.report.statistics.input_objects == 1
+                    && self.report.statistics.output_assets == 1,
+                "HDR texture recipe requires one converted root outcome",
+            )?;
+            let target = expected_targets
+                .get(&root.source)
+                .ok_or(invalid("HDR texture root outcome missing"))?;
+            require(
+                target.local_id.is_none(),
+                "HDR texture target must be an asset root",
+            )?;
+            require(
+                matches!(
+                    self.report.outcomes[0].fidelity,
+                    ImportFidelity::Exact | ImportFidelity::Approximate
+                ),
+                "HDR texture outcome must describe the converted radiance texture",
+            )?;
+            require(
+                self.report.warnings.iter().all(|warning| {
+                    warning
+                        .source
+                        .as_ref()
+                        .is_none_or(|source| source == &root.source)
+                }),
+                "HDR texture warning source differs from its root source",
             )?;
         }
         let mut revisions = BTreeMap::new();
@@ -464,6 +530,7 @@ impl ImportRecordDraft {
         {
             return Err(AssetError::Unsupported);
         }
+        recipe_scene(&draft.recipe)?;
         Ok(draft)
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
@@ -473,6 +540,7 @@ impl ImportRecordDraft {
         {
             return Err(AssetError::Unsupported);
         }
+        recipe_scene(&self.recipe)?;
         let bytes = serde_json::to_vec_pretty(self)?;
         if bytes.len() > MAX_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
@@ -486,6 +554,7 @@ impl ImportRecordDraft {
         {
             return Err(AssetError::Unsupported);
         }
+        recipe_scene(&self.recipe)?;
         if self.objects.len() > MAX_ITEMS {
             return Err(AssetError::Budget);
         }

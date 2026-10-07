@@ -163,7 +163,7 @@ impl Fixture {
             recipe: ImportRecipe {
                 format: "gltf.static.v2".into(),
                 root_name: root_name.into(),
-                selected_scene: 1,
+                selected_scene: Some(1),
                 snapshot_digest,
                 sidecar,
             },
@@ -369,7 +369,7 @@ fn current_requires_the_selected_scene_model_and_generated_prefab_outcomes() {
     assert!(no_locator.validate().is_err());
 
     let mut wrong_scene = fixture.record();
-    wrong_scene.recipe.selected_scene = 0;
+    wrong_scene.recipe.selected_scene = Some(0);
     assert!(
         wrong_scene.validate().is_err(),
         "an unselected scene locator cannot stand in for its published targets"
@@ -468,7 +468,7 @@ fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baselin
     let reopened = ImportRecord::decode(&encoded).unwrap();
     assert_eq!(reopened, record);
     assert_eq!(reopened.encode().unwrap(), encoded);
-    assert_eq!(reopened.recipe.selected_scene, 1);
+    assert_eq!(reopened.recipe.selected_scene, Some(1));
     assert_eq!(reopened.recipe.root_name, ROOT_NAME);
     assert_eq!(reopened.source_map.mappings.len(), 4);
     assert_eq!(reopened.report.statistics.output_assets, 3);
@@ -735,7 +735,7 @@ fn maximum_source_path_and_its_file_locator_survive_record_encoding() {
     );
     let reopened = ImportRecord::decode(&record.encode().unwrap()).unwrap();
     assert_eq!(reopened.recipe.root_name, root_name);
-    assert_eq!(reopened.recipe.selected_scene, 1);
+    assert_eq!(reopened.recipe.selected_scene, Some(1));
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -743,7 +743,7 @@ fn maximum_source_path_and_its_file_locator_survive_record_encoding() {
 fn selected_scene_must_exist_in_the_exact_snapshot_sidecar() {
     let fixture = Fixture::new();
     let mut unavailable = fixture.draft.clone();
-    unavailable.recipe.selected_scene = 99;
+    unavailable.recipe.selected_scene = Some(99);
     assert!(unavailable.resolve(&fixture.bindings).is_err());
 }
 
@@ -803,4 +803,335 @@ fn current_record_and_draft_reject_old_generation_and_old_static_recipe() {
     unknown.recipe.format = "gltf.animated.v1".into();
     unknown.importer.profile = "cell.gltf-animated-unknown".into();
     assert!(unknown.resolve(&fixture.bindings).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn gltf_record_and_draft_current_json_bytes_are_stable() {
+    // Captured from 40e6446e before selected_scene became required nullable.
+    let fixture = Fixture::new();
+    for (recipe, profile, record_hash, draft_hash) in [
+        (
+            "gltf.static.v2",
+            "cell.static-gltf-v2",
+            "adff9e43e86943156c5ef4e05caef595f5c76c2f7144b0540ace52cb98bc9329",
+            "b01890355d269c22fa5a3d3f682bb96e025b92cddb9723c43394dd248839ac36",
+        ),
+        (
+            "gltf.static.v2",
+            "cell.gltf-punctual-v1",
+            "0d56a815f8dfa04305e0133bcc712e17c99a891d84e0056a1ca531c95ffbdd36",
+            "cc3be4e76078cc62306dd9929709b0d653ad05e77c637a5e013a082b3431b494",
+        ),
+        (
+            "gltf.animated.v1",
+            "cell.gltf-animated-v1",
+            "f5e573d23138509890470efabd34d0842bfe392d07cef4524b08cb6c1ce85bd3",
+            "2fc9fdfacd10dea218eb1dc8ef920070a3e32a7df56c5a70ea849366f86455f7",
+        ),
+        (
+            "gltf.animated.v1",
+            "cell.gltf-animated-punctual-v1",
+            "67c3a5742637b0267124515cacd2f89c21ca68802f1a35af31ad7bc77bfa4a20",
+            "5ee150e5a6aa54c5f3c5cd8c8896823f60ea6b351d86cf1d0d4296abd71688c6",
+        ),
+    ] {
+        let mut draft = fixture.draft.clone();
+        draft.recipe.format = recipe.into();
+        draft.importer.profile = profile.into();
+        let record = draft.resolve(&fixture.bindings).unwrap();
+        assert_eq!(
+            BlobId::for_bytes(&record.encode().unwrap()).hex(),
+            record_hash,
+            "{profile}"
+        );
+        assert_eq!(
+            BlobId::for_bytes(&draft.encode().unwrap()).hex(),
+            draft_hash,
+            "{profile}"
+        );
+        assert_eq!(
+            serde_json::to_value(&record).unwrap()["recipe"]["selected_scene"],
+            serde_json::json!(1)
+        );
+    }
+}
+
+fn hdr_fixture() -> Fixture {
+    let root_name = "studio/environment.hdr";
+    let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    bytes.extend_from_slice(&[128, 64, 32, 130, 128, 16, 0, 133]);
+    let identity = SourceIdentity {
+        project_namespace: "hdr-source-namespace".into(),
+        object: SourceObjectIdentity::Persistent {
+            id: "host-maintained-source".into(),
+        },
+    };
+    let payloads: BTreeMap<String, Vec<u8>> = [
+        ("source-0".into(), bytes[..16].to_vec()),
+        ("source-1".into(), bytes[16..].to_vec()),
+    ]
+    .into();
+    let blocks: Vec<_> = payloads
+        .iter()
+        .map(|(role, bytes)| DataBlock {
+            role: role.clone(),
+            blob: BlobId::for_bytes(bytes),
+            len: bytes.len() as u64,
+        })
+        .collect();
+    let sources = vec![SourceFileSnapshot {
+        kind: SourceFileKind::Root,
+        source: identity.clone(),
+        name: root_name.into(),
+        digest: BlobId::for_bytes(&bytes),
+        len: bytes.len() as u64,
+        chunks: blocks
+            .iter()
+            .map(|b| BlobSpan {
+                role: b.role.clone(),
+                offset: 0,
+                len: b.len,
+            })
+            .collect(),
+    }];
+    let mut ids = SequenceIdGenerator::new(934000);
+    let bindings = BTreeMap::from([(
+        "hdr-texture".into(),
+        AssetRef {
+            asset: ids.generate(),
+            revision: Some(ids.generate()),
+        },
+    )]);
+    Fixture {
+        draft: ImportRecordDraft {
+            format_generation: cell_3d::FORMAT_GENERATION.into(),
+            schema_id: "cell.import_record_draft".into(),
+            schema_version: 1,
+            recipe: ImportRecipe {
+                format: HDR_TEXTURE_RECIPE.into(),
+                root_name: root_name.into(),
+                selected_scene: None,
+                snapshot_digest: source_snapshot_digest([(
+                    root_name,
+                    BlobId::for_bytes(&bytes),
+                    bytes.len() as u64,
+                )])
+                .unwrap(),
+                sidecar: vec![SourceLocator {
+                    locator: format!("file/{root_name}"),
+                    source: identity.clone(),
+                }],
+            },
+            blocks,
+            sources,
+            importer: ImporterIdentity {
+                name: "cell_3d_tools".into(),
+                version: "0.1.0".into(),
+                profile: HDR_TEXTURE_IMPORT_PROFILE.into(),
+            },
+            objects: vec![ImportedObjectDraft {
+                source: identity,
+                target_slot: Some("hdr-texture".into()),
+                local_id: None,
+                fidelity: ImportFidelity::Exact,
+                losses: vec![],
+                required_action: None,
+            }],
+            warnings: vec![],
+            budget: ImportBudget::default(),
+            statistics: ImportStatistics {
+                input_bytes: bytes.len() as u64,
+                decoded_bytes: 40,
+                output_bytes: bytes.len() as u64 + 16,
+                input_objects: 1,
+                output_assets: 1,
+                output_blobs: 3,
+            },
+        },
+        bindings,
+        payloads,
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn hdr_record_uses_one_real_file_identity_one_pinned_root_and_explicit_null_scene() {
+    let fixture = hdr_fixture();
+    let record = fixture.record();
+    assert_eq!(record.recipe.format, HDR_TEXTURE_RECIPE);
+    assert_eq!(record.recipe.selected_scene, None);
+    assert_eq!(record.recipe.sidecar.len(), 1);
+    assert!(record.recipe.sidecar[0].locator.starts_with("file/"));
+    assert_eq!(record.references(), vec![fixture.bindings["hdr-texture"]]);
+    let encoded = record.encode().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&encoded).unwrap()["recipe"]["selected_scene"],
+        serde_json::Value::Null
+    );
+    assert_eq!(ImportRecord::decode(&encoded).unwrap(), record);
+    assert_eq!(
+        ImportRecordDraft::decode(&fixture.draft.encode().unwrap()).unwrap(),
+        fixture.draft
+    );
+    let bytes: Vec<_> = record.sources[0]
+        .chunks
+        .iter()
+        .flat_map(|span| {
+            fixture.payloads[&span.role][span.offset as usize..(span.offset + span.len) as usize]
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(BlobId::for_bytes(&bytes), record.sources[0].digest);
+    for block in &record.blocks {
+        record
+            .validate_blob(&block.role, &fixture.payloads[&block.role])
+            .unwrap();
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn required_nullable_selected_scene_rejects_missing_or_wrong_profile_values_in_both_envelopes() {
+    for fixture in [Fixture::new(), hdr_fixture()] {
+        let hdr = fixture.draft.recipe.format == HDR_TEXTURE_RECIPE;
+        for original in [
+            serde_json::to_value(fixture.record()).unwrap(),
+            serde_json::to_value(&fixture.draft).unwrap(),
+        ] {
+            let is_draft = original["schema_id"] == "cell.import_record_draft";
+            let accepted = |v: &serde_json::Value| {
+                if is_draft {
+                    ImportRecordDraft::decode(&serde_json::to_vec(v).unwrap()).is_ok()
+                } else {
+                    ImportRecord::decode(&serde_json::to_vec(v).unwrap()).is_ok()
+                }
+            };
+            assert!(accepted(&original));
+            let mut missing = original.clone();
+            missing["recipe"]
+                .as_object_mut()
+                .unwrap()
+                .remove("selected_scene");
+            assert!(!accepted(&missing), "missing must not be treated as null");
+            let mut wrong = original.clone();
+            wrong["recipe"]["selected_scene"] = if hdr {
+                serde_json::json!(0)
+            } else {
+                serde_json::Value::Null
+            };
+            assert!(!accepted(&wrong));
+            let mut unknown = original.clone();
+            unknown["recipe"]["format"] = serde_json::json!("hdr.texture.v2");
+            assert!(!accepted(&unknown));
+            let mut extra = original.clone();
+            extra["recipe"]["image_root"] = serde_json::json!("invented");
+            assert!(!accepted(&extra));
+        }
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn hdr_profile_does_not_accept_gltf_targets_extra_sources_foreign_identity_or_unpinned_output() {
+    let fixture = hdr_fixture();
+    let base = fixture.record();
+    let mut cases = Vec::new();
+    let mut wrong = base.clone();
+    wrong.report.importer.profile = "cell.static-gltf-v2".into();
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.recipe.selected_scene = Some(0);
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.recipe.sidecar[0].locator = "scene/0".into();
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.recipe.sidecar.push(SourceLocator {
+        locator: "image/root".into(),
+        source: wrong.sources[0].source.clone(),
+    });
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.sources.push(wrong.sources[0].clone());
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.source_map.mappings[0].source = source("foreign");
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.report.outcomes[0].source = source("foreign");
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.report.statistics.input_objects = 2;
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.source_map.mappings[0].target.local_id = Some("not-root".into());
+    wrong.report.outcomes[0].target = Some(wrong.source_map.mappings[0].target.clone());
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.source_map.mappings[0].target.baseline_revision = None;
+    wrong.report.outcomes[0].target = Some(wrong.source_map.mappings[0].target.clone());
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.report.outcomes[0].fidelity = ImportFidelity::PreservedOnly;
+    wrong.report.outcomes[0].losses = vec![ImportLoss {
+        feature: "preserved".into(),
+        description: "no actual conversion".into(),
+    }];
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.report.warnings.push(ImportWarning {
+        code: "foreign".into(),
+        message: "warning for another source".into(),
+        source: Some(source("foreign")),
+    });
+    cases.push(wrong);
+    let mut wrong = base.clone();
+    wrong.recipe.snapshot_digest = BlobId::for_bytes(b"other source snapshot");
+    cases.push(wrong);
+    // Internally consistent generic provenance with a second target is still outside HDR v1.
+    let mut wrong = base.clone();
+    let mut other = wrong.sources[0].source.clone();
+    other.object = SourceObjectIdentity::Persistent {
+        id: "second-output".into(),
+    };
+    let mut ids = SequenceIdGenerator::new(965000);
+    let target = SourceTarget {
+        asset: ids.generate(),
+        local_id: None,
+        baseline_revision: Some(ids.generate()),
+    };
+    wrong.recipe.sidecar.push(SourceLocator {
+        locator: "generated/extra".into(),
+        source: other.clone(),
+    });
+    wrong.source_map.mappings.push(SourceMapping {
+        source: other.clone(),
+        target: target.clone(),
+    });
+    wrong.report.outcomes.push(ImportOutcome {
+        source: other,
+        target: Some(target),
+        fidelity: ImportFidelity::Exact,
+        losses: vec![],
+        required_action: None,
+    });
+    wrong.report.statistics.input_objects = 2;
+    wrong.report.statistics.output_assets = 2;
+    wrong.report.validate().unwrap();
+    wrong.source_map.validate().unwrap();
+    cases.push(wrong);
+    for (index, record) in cases.iter().enumerate() {
+        assert!(record.validate().is_err(), "case {index}");
+        assert!(
+            ImportRecord::decode(&serde_json::to_vec(record).unwrap()).is_err(),
+            "case {index}"
+        );
+    }
+    let mut bindings = fixture.bindings.clone();
+    bindings.get_mut("hdr-texture").unwrap().revision = None;
+    assert!(fixture.draft.resolve(&bindings).is_err());
+    let mut bindings = fixture.bindings.clone();
+    bindings.insert("unused".into(), fixture.bindings["hdr-texture"]);
+    assert!(fixture.draft.resolve(&bindings).is_err());
 }

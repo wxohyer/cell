@@ -2,6 +2,7 @@
 //! Hosts own source authorization, stable SourceIdentity and staging cancellation/publication.
 mod half;
 mod preflight;
+mod source_record;
 
 use crate::{source, types::*};
 use cell_3d::{asset::*, provenance::*};
@@ -14,7 +15,7 @@ use std::{
 
 /// Stored scene-linear Rec.709/D65 RGB; nearest-even binary16, A=1, one top-left mip.
 /// Missing primaries are interpreted by this explicit profile and reported, never inferred.
-pub const HDR_TEXTURE_PROFILE: &str = "cell.environment-hdr-rgba16f-v1";
+pub const HDR_TEXTURE_PROFILE: &str = cell_3d::import_record::HDR_TEXTURE_IMPORT_PROFILE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HdrSourceFormat {

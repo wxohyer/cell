@@ -867,7 +867,7 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
         assert_eq!(record.recipe.format, "gltf.static.v2");
         assert_eq!(record.report.importer.profile, "cell.static-gltf-v2");
         assert_eq!(record.report.statistics.output_assets, 3);
-        assert_eq!(record.recipe.selected_scene, 0);
+        assert_eq!(record.recipe.selected_scene, Some(0));
         assert_eq!(record.sources.len(), 3);
         assert!(
             record

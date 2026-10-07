@@ -77,6 +77,13 @@ Host 取消原 staging run 清理，丢弃 future 不等于取消暂存。
 `GeneratedOutcome`、警告、统计、档案身份和精度损失。它使用导入局部 key
 `hdr-texture`，不制造临时正式 AssetId。
 
+`HdrTextureImport::source_record_draft()` 生成正式来源记录的未解析 draft：
+`recipe.format=hdr.texture.v1`、`selected_scene` 显式 null、一个真实 `file/<root_name>`
+locator，以及与 Texture candidate key 同名的 pinned target_slot。按 SHA 去重来源块，
+将 SourceChunk 转为真实 `source-n` DataBlock 与保持顺序的 BlobSpan；不分配正式 UUID。
+Host 必须把 Texture 像素块和 Record 来源块绑定到同一 Project 候选图，完整使用已暂存块。
+领域边界和按档案严格规则见 [ImportRecord v1](../../three_d/docs/import-record-v1.md)。
+
 Project 给出真实目标后，可调用 `HdrTextureImport::report(SourceTarget)` 生成、验证
 现有 `ImportReport`。报告的 Exact 仅指本显式档案中数值转换无需量化且无 alpha 丢弃；
 它不表示完成环境绑定、普通颜色纹理 alpha 语义或实际渲染验收。
@@ -93,4 +100,6 @@ PNG/JPEG glTF 路径仍输出原 `Rgba8Unorm`；启用 image 的 hdr/exr feature
 half 及相邻 half 的 f32 中点与两侧，检查 nearest-even。
 
 这些测试同时带现有 wasm 测试标记；编译通过不等于实际浏览器解码通过。正式 Project
-导入、Texture 根展示、环境资产引用与 GPU 消费由各自后续接入验证。
+导入使用 `scene_editor::ProjectHdrTextureImport`，它与 glTF 共用私有 import_sink 暂存
+桥，但分别构建各自的 candidate graph；Texture 与真实来源 Record 一次提交。
+Texture 根展示、环境资产引用与 GPU 消费由各自接入验证。

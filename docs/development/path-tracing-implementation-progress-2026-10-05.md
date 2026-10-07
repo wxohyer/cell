@@ -739,3 +739,12 @@ GPU布局／profiles不变。Rover mesh scratch13,478,400→1,209,600B，含HDR�
 通过，Native／Core与Arena wasm通过；三场景30次PNG／recipe／4NPY逐bit一致。
 Host加载range重叠，不作可靠提速声明。Rover原索引不复用，冷热／属性打包另段验证，
 RT3剩余、RT4后续及RT5–RT9继续。
+
+## RT4f 第三十八段：冷热布局候选拒绝采用
+
+基线`fed3f34f`。完成单Vec热48T／冷240T＋16B header候选，不保留AoS双份；
+prepared35、GPU3、Job17／prepare9／vertexcolor1／shader1、Arena109、wasm验证通过。
+[三场景30次](evidence/pathtrace-rt4f-2026-10-07/README.md)PNG／4NPY逐bit一致，
+但Cornell／实例采样与读回p50退化14.3%／15.1%，Rover无可靠收益，未通过性能采用门槛。
+候选源码与patch保留生成目录／必要证据，生产已恢复fed3f34f，不添加无收益默认或双算法。
+SAH／28B引用工作项继续；紧凑属性／8槽／refit及其余阶段未完成。

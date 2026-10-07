@@ -1,8 +1,9 @@
-# 临时展示与工作室配方
+# 展示、工作室与项目作者配方
 
 `render_recipe` 提供与 GPU、来源路径、UI 和项目无关的临时参数。当前共享 `RenderRecipeParameters`、`StageRecipe`、
 `StudioRecipe`；它们是嵌套 DTO，调用者在使用和解码后必须执行 `validate`。项目资产、稳定
-SemanticRef、Command 和独立作业快照的 envelope 不由本模块代管。
+SemanticRef、Command 和独立作业快照的 envelope 由对应 Adapter/Host 管理。
+本模块还提供下面独立项目作者 envelope。
 
 ## 灯光
 
@@ -59,8 +60,7 @@ Arena 从不可变 base 场景组合派生结果，反复切换不累加构件�
 
 `RenderRecipeParameters`已包含相机rebase frame／完整光学、当前追踪／输出参数、Stage／Studio
 与临时材质覆盖；Source locator、HDR文件引用和独立envelope仍属于Host。
-[Native作业快照](../../arena/raytrace/docs/render-job-snapshots.md)复用此DTO；项目资产与Command
-尚未接入。shadow catcher及高级材质仍按后续阶段推进，不能因DTO存在而标记完成。
+[Native作业快照](../../arena/raytrace/docs/render-job-snapshots.md)复用此DTO；项目作者 DTO 与 scene_editor Adapter 已提供；App 注册、GUI 和实际消费仍需后续接入。shadow catcher及高级材质仍按后续阶段推进，不能因DTO存在而标记完成。
 
 
 ## 完整请求参数
@@ -80,3 +80,20 @@ Stage／Studio的可空preset显式存在，编辑后的完整参数不靠默认
 `direction`和`rebase`提供CPU参考；render的两种背景pass复用相同GPU公式。
 它不产生几何、不参与照明／反射，也不是shadow catcher。RenderRecipeParameters中的
 `grounded_background`必须显式提供null或完整对象；未知／缺失字段仍拒绝。
+
+## 项目作者正文
+
+`RenderRecipeAsset` 为独立 `cell-baseline-1` / `cell.render_recipe` / 1 envelope，
+限256 KiB、16层、8192节点；streaming admission 拒绝重复键，typed 解析拒绝未知/缺失字段。
+Source 显式 None 或真实 Model AssetRef；Environment 为 None、固定 Builtin 或 Texture引用。
+AssetRef 的 revision 必须显式提供；null 为浮动保存版，非null为完整owner限定的精确pin。
+
+`ProjectRecipeSettings` 聚合原 camera/trace/output/stage/lighting 五组；共享 validate，
+没有 material_overrides/index 作者字段。相机 origin f64 位词不变，强度/旋转仅由trace持有。
+`new` 创建合法未绑定作品；`require_bound_source` 拒绝未绑定渲染，永不制造 Model AssetId。
+Builtin `cell.neutral-studio-v1` 明确定义为 linear Rec.709/D65、1×1、RGB `[0.04;3]` 常量源，
+没有灯组；`constant_radiance` 供正式消费者复用。Texture mapping 仅允许
+`equirectangular-linear-rec709-radiance-v1`；纯DTO不读取像素或授权它作为环境。
+
+[scene_editor 作者合同](../../editor/scene/docs/render-recipe-authoring.md)拥有正式Project
+关系/Command/Diff与复制；本模块纯编解码不代表环境渲染、GUI或作业运行已验收。

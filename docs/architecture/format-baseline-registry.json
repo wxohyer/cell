@@ -979,6 +979,23 @@
         "arena/raytrace/src/snapshot.rs",
         "arena/raytrace/src/cpu_json.rs"
       ]
+    },
+    {
+      "schema_id": "cell.render_recipe",
+      "schema_version": 1,
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "type": "RenderRecipeAsset",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RENDER_RECIPE_SCHEMA",
+      "version_constant": "CURRENT_SCHEMA_VERSION",
+      "constant_source": "three_d/src/lib.rs",
+      "codec_sources": [
+        "three_d/src/render_recipe/asset.rs"
+      ],
+      "decode_policy": "decode_then_validate"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1339,6 +1356,11 @@
       "owner": "arena/raytrace/src/snapshot.rs",
       "format": "cell.render_job_snapshot",
       "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_verified_before_replay; derived_artifact_only_no_project_authority"
+    },
+    {
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "format": "cell.render_recipe",
+      "policy": "decode_then_validate"
     }
   ],
   "serialization_boundary_audit": [
@@ -3709,6 +3731,50 @@
     {
       "owner": "editor/scene/src/material_texture_actions.rs",
       "function": "material_texture_binding_set_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.render_recipe"
+      ]
+    },
+    {
+      "owner": "three_d/src/render_recipe/asset.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload",
+      "families": [
+        "cell.render_recipe"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/render_recipe_actions.rs",
+      "function": "budget",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/render_recipe_actions.rs",
+      "function": "candidate",
+      "serde_call": "serde_json::from_value",
+      "count": 4,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/render_recipe_actions.rs",
+      "function": "snapshot",
       "serde_call": "serde_json::to_value",
       "count": 1,
       "review": "nested_dto_or_third_party",

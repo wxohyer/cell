@@ -1033,7 +1033,12 @@ pub(crate) fn import_requires_adapter(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         matches!(
             extension.to_ascii_lowercase().as_str(),
-            "cellmodel" | "cellmaterial" | "celltexture" | "cellimport" | "blueprint_library"
+            "cellmodel"
+                | "cellmaterial"
+                | "celltexture"
+                | "cellimport"
+                | "cellrenderrecipe"
+                | "blueprint_library"
         )
     })
 }
@@ -1049,6 +1054,7 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
         Some("cellimport") => db::AssetKind::Custom("cell.import_record".into()),
+        Some("cellrenderrecipe") => db::AssetKind::Custom("cell.render_recipe".into()),
         Some("material" | "cellmaterial") => db::AssetKind::Material,
         // Source image files stay generic Image assets. `Texture` is reserved for Cell's
         // authored texture format and its renderer-specific metadata.
@@ -1251,6 +1257,18 @@ pub(crate) fn require_content_only_revision(
 
 #[cfg(test)]
 mod gaussian_source_classification_tests {
+    #[test]
+    fn canonical_render_recipe_sources_require_a_registered_domain_adapter() {
+        for name in ["Studio.cellrenderrecipe", "Studio.CELLRENDERRECIPE"] {
+            assert_eq!(
+                super::imported_kind(name),
+                db::AssetKind::Custom("cell.render_recipe".into())
+            );
+            assert!(super::import_requires_adapter(name));
+        }
+        assert_eq!(super::imported_kind("Studio.recipe"), db::AssetKind::Binary);
+        assert!(!super::import_requires_adapter("Studio.recipe"));
+    }
     #[test]
     fn raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry() {
         for name in ["cloud.ply", "cloud.SPLAT", "cloud.ksplat", "cloud.KSPLAT"] {

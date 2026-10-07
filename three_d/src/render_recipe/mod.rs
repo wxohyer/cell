@@ -1,5 +1,5 @@
-//! Pure temporary render parameters and deterministic presets. No project, source locator,
-//! GPU or UI ownership. A Host snapshot or Project asset must supply its own identity envelope.
+//! Pure render parameters, deterministic presets and stable project recipe data.
+//! No project I/O, source locator, GPU or UI ownership.
 use serde::{Deserialize, Serialize};
 
 mod catcher;
@@ -7,7 +7,9 @@ mod geometry;
 pub use catcher::ShadowCatcher;
 mod grounded;
 pub use grounded::GroundedBackground;
+mod asset;
 mod parameters;
+pub use asset::*;
 pub use geometry::{StageGeometryEstimate, estimate_stage_geometry, generate_stage_geometry};
 pub use parameters::*;
 

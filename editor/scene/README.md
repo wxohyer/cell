@@ -65,6 +65,15 @@ Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only �
 [作者合同](../../docs/architecture/material-authoring-actions.md)记录已实现操作与后续 Inspector／HDR 范围；
 [无窗口项目证据](../../docs/development/evidence/material-pbr-author-actions/README.md)不代表 GUI 或画面验收。
 
+## RenderRecipe 作者入口
+
+`RenderRecipeProjectAdapter` 提供独立 Custom(`cell.render_recipe`) 作者合同和
+`prepare_render_recipe_action`，沿现有 Session/Command 编辑完整 source、environment、camera
+与五组 settings。未绑定 source 可保存但不可渲染；Model/Texture 类型与精确 pin 由 Project
+关系读取校验，环境描述仅接受 RGBA16F/TopLeft。完整 Diff、NoChange、Undo/Redo 和保存重开
+复用统一 Project。复制/包重映射缺精确 pin 映射拒绝，不持久化 prepared material index。
+详见[Recipe 作者合同](docs/render-recipe-authoring.md)。App 注册、GUI 和环境渲染接入仍需竖向闭环。
+
 ## 静态读取与来源转换
 
 `AssetResourceSnapshot::load_texture` 可读取独立的精确 Texture 根版本。

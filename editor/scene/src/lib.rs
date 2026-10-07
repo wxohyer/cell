@@ -17,6 +17,11 @@ mod project_adapter;
 pub use prefab::{PrefabProjectAdapter, prefab_component_ref, prefab_entity_ref};
 pub use project_adapter::{SceneProjectAdapter, component_ref, entity_ref, scene_root_ref};
 
+mod render_recipe_adapter;
+pub use render_recipe_adapter::{
+    RenderRecipeProjectAdapter, render_recipe_asset_kind, render_recipe_root_ref,
+};
+
 mod resource_adapter;
 pub use resource_adapter::ThreeDResourceAdapter;
 mod import_record_adapter;

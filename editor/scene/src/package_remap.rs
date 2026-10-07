@@ -151,3 +151,41 @@ pub(crate) fn import_record_exact_resources(
     }
     Ok(())
 }
+
+/// Recipe references preserve external pins; internal pins require exact owner/revision maps.
+pub(crate) fn render_recipe_exact_resources(
+    recipe: &mut cell_3d::render_recipe::RenderRecipeAsset,
+    identities: &cell_project::ProjectDocumentIdentityMap,
+) -> Result<(), ProjectCommandError> {
+    let remap = |r: AssetRef| -> Result<AssetRef, ProjectCommandError> {
+        let mapped = identities.remap(ImportAssetIdentity {
+            asset: r.asset,
+            revision: r.revision,
+        })?;
+        Ok(AssetRef {
+            asset: mapped.asset,
+            revision: mapped.revision,
+        })
+    };
+    // Resolve the complete small reference set before changing either field.
+    // A late missing pin may not leave a partially rewritten candidate.
+    let model = match recipe.source {
+        cell_3d::render_recipe::RecipeSource::Model { model } => Some(remap(model)?),
+        _ => None,
+    };
+    let texture = match recipe.environment {
+        cell_3d::render_recipe::RecipeEnvironment::Texture { texture, .. } => Some(remap(texture)?),
+        _ => None,
+    };
+    if let (Some(mapped), cell_3d::render_recipe::RecipeSource::Model { model }) =
+        (model, &mut recipe.source)
+    {
+        *model = mapped;
+    }
+    if let (Some(mapped), cell_3d::render_recipe::RecipeEnvironment::Texture { texture, .. }) =
+        (texture, &mut recipe.environment)
+    {
+        *texture = mapped;
+    }
+    Ok(())
+}

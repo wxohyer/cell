@@ -1,3 +1,7 @@
+#[path = "material_extensions.rs"]
+mod extensions;
+pub(crate) use extensions::{pbr_extensions, specular_infos, validate_pbr_extensions};
+
 use crate::{
     source::{IdentityTable, Inventory, Parsed},
     types::*,
@@ -13,8 +17,9 @@ use std::{
 pub(crate) struct MaterialConversion {
     pub asset: ImportedAsset,
     pub images: BTreeSet<usize>,
-    pub binding_locators: Vec<String>,
+    pub binding_locators: Vec<(String, Vec<cell_3d::provenance::ImportLoss>)>,
     pub uv_sets: Vec<u8>,
+    pub losses: Vec<cell_3d::provenance::ImportLoss>,
 }
 pub(crate) fn convert_material(
     parsed: &Parsed,
@@ -46,7 +51,7 @@ pub(crate) fn convert_material(
             emissive: array(raw.get("emissiveFactor"), [0.; 3])?,
             normal_scale: number(raw["normalTexture"].get("scale"), 1.)?,
             occlusion_strength: number(raw["occlusionTexture"].get("strength"), 1.)?,
-            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+            extensions: pbr_extensions(raw)?,
         }
     };
     // Validate shared parameter contracts without allocating placeholder project identities.
@@ -104,7 +109,7 @@ pub(crate) fn convert_material(
             TextureChannels::Rgb,
         ),
     ];
-    for (name, info, usage, color_space, channels) in infos {
+    for (name, info, usage, color_space, channels) in infos.into_iter().chain(specular_infos(raw)) {
         if material.unlit() && usage != TextureUsage::BaseColor {
             continue;
         }
@@ -137,7 +142,7 @@ pub(crate) fn convert_material(
             id.as_str().to_owned(),
             table.key(&format!("image/{image}"))?,
         );
-        binding_locators.push(locator);
+        binding_locators.push((locator, extensions::unsupported_losses(info)));
         uv_sets.push(uv_set as u8);
         draft.textures.push(TextureBindingDraft {
             id,
@@ -161,6 +166,7 @@ pub(crate) fn convert_material(
         images,
         binding_locators,
         uv_sets,
+        losses: extensions::unsupported_losses(raw),
     })
 }
 fn sampler(value: gltf::texture::Sampler<'_>) -> Sampler {

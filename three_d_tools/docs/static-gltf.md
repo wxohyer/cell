@@ -51,6 +51,42 @@ root/JSON、外部输入、解码累计量、工作集准入、输出字节/块�
 skin、morph、动画及无法表示的 shear 返回不支持。具体接受/拒绝与精度门限由转换器
 及回归 fixture 共同维护；这不代表模型已经在视口绘制。
 
+## IOR / Specular 作者映射
+
+当前 generic extensions 路径支持 `KHR_materials_ior` 与 `KHR_materials_specular` 的完整作者映射。
+数值从有界原始 JSON 读取 f64，保留 IOR、specularFactor、specularColorFactor；默认值分别为
+1.5、1、[1,1,1]。缺字段取 schema 默认，显式 null、错型、未知未表示字段及非法范围拒绝。
+IOR 可为 0 或 >=1，specular color 可大于 1；定义参照 Khronos 的
+[IOR schema](https://raw.githubusercontent.com/KhronosGroup/glTF/main/extensions/2.0/Khronos/KHR_materials_ior/schema/material.KHR_materials_ior.schema.json)与
+[Specular schema](https://raw.githubusercontent.com/KhronosGroup/glTF/main/extensions/2.0/Khronos/KHR_materials_specular/schema/material.KHR_materials_specular.schema.json)。
+与 Unlit 或旧 specular-glossiness 同材质并存时拒绝，不隐式选择其中一种语义。
+
+| glTF 输入 | Cell 作者值 |
+| --- | --- |
+| `ior` | `PbrExtensions.ior` |
+| `specularFactor` | `PbrExtensions.specular_weight` |
+| `specularColorFactor` | `PbrExtensions.specular_color`，linear RGB |
+| `specularTexture` | SpecularWeight / Linear / Alpha |
+| `specularColorTexture` | SpecularColor / sRGB / RGB |
+
+两种新贴图使用原 Texture 候选、Blob 与精确来源映射路径。材质绑定沿既有 glTF 策略保存
+浮动 AssetRef；ImportRecord 的 SourceMap/report 保存初始精确 revision。index、实际 UV、KHR_texture_transform
+及 sampler 全部保留。即使变换覆盖 texCoord，原 texCoord 的类型和整数范围也须合法。
+选中的 UV 必须存在于使用该材质的每个 primitive；新角色不改变原 RGBA8 PNG/JPEG 转换政策。
+仅实际存在的新贴图产生 `binding/<material>/specular_weight` 或 `specular_color` locator。
+旧五种 locator 继续无条件保留，中性或缺失扩展不会消耗新身份；旧中性 Material/Draft
+canonical bytes 与五贴图来源 ID 序列保持稳定。新增 locator 仍计入对象预算，侧车重放要求
+相同来源 snapshot 与完整 locator 集。
+
+依赖继续使用 gltf 1.4.1 已开启的 generic extensions，无新增 feature、版本或 lock 变更。
+完整执行 gltf-json 的结构验证；仅精确匹配 `extensionsRequired[index]` 中已由本地完整校验的
+IOR/specular 所产生的 Unsupported 错误可委托给此映射。原 required 声明保留，其余错误全部拒绝。
+未知 required 扩展拒绝；未知 optional 扩展留存来源并报告 Loss，受影响的 Material／绑定
+outcome 标记 Approximate。只有完整映射的已知参数/贴图才报告 Exact。
+
+这里的 Exact 表示作者资源映射保真。当前 raster/Arena 渲染 profile 仍会明确拒绝非中性扩展
+或任何 Specular map；导入成功不表示这些扩展已完成 GPU 着色或视觉验收。
+
 ## 项目接入
 
 正式 Cell Editor 的 Mac 来源选择已通过 `scene_editor::import_gltf_source` 接入 root + 外部来源包。

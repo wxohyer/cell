@@ -1264,3 +1264,192 @@ fn dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs
         }
     });
 }
+
+#[test]
+fn required_ior_specular_project_import_preserves_source_bindings_baseline_pins_and_readonly_reopen()
+ {
+    use cell_3d::asset::{ColorSpace, MaterialModel, PbrExtensions, TextureChannels, TextureUsage};
+    pollster::block_on(async {
+        let (_temp, session) = fixture().await;
+        let (root, mut resolver) = animated_textured_triangle();
+        let mut raw: serde_json::Value = serde_json::from_slice(&root).unwrap();
+        raw.as_object_mut().unwrap().remove("animations");
+        raw["extensionsUsed"] = serde_json::json!([
+            "KHR_materials_ior",
+            "KHR_materials_specular",
+            "KHR_texture_transform"
+        ]);
+        raw["extensionsRequired"] =
+            serde_json::json!(["KHR_materials_ior", "KHR_materials_specular"]);
+        raw["materials"][0]["extensions"] = serde_json::json!({
+            "KHR_materials_ior":{"ior":0.},
+            "KHR_materials_specular":{"specularFactor":0.375,"specularColorFactor":[2.5,0.3,1.],
+                "specularTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"offset":[0.25,-0.5],"scale":[2.,3.],"rotation":0.125,"texCoord":0}}},
+                "specularColorTexture":{"index":0,"texCoord":0}}});
+        let root = serde_json::to_vec(&raw).unwrap();
+        let revision = session.revision();
+        let history = session.history_state();
+        let job = StaticGltfImport::begin(
+            &session,
+            ImportOptions::new("pbr-extension-project", "triangle.gltf"),
+            revision,
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let plan = job
+            .prepare(
+                &session,
+                &root,
+                &mut resolver,
+                &mut SequenceIdGenerator::new(9_810_000),
+                ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.history_state(), history);
+        assert!(session.current_catalog().assets.is_empty());
+        assert_eq!(plan.preview().imported_assets.len(), 5);
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+        let contents = read_all(&session).await;
+        let catalog = session.current_catalog();
+        let material_id = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == db::AssetKind::Material)
+            .unwrap()
+            .id;
+        let texture_id = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == db::AssetKind::Texture)
+            .unwrap()
+            .id;
+        let record_id = catalog
+            .assets
+            .values()
+            .find(|asset| {
+                asset.kind
+                    == db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into())
+            })
+            .unwrap()
+            .id;
+        let document = AssetDocument::decode(&contents[&material_id]).unwrap();
+        let AssetData::Material(material) = document.data else {
+            panic!()
+        };
+        assert!(
+            matches!(material.model, MaterialModel::Pbr { extensions, .. } if extensions == PbrExtensions { ior: 0., specular_weight: 0.375, specular_color: [2.5, 0.3, 1.] })
+        );
+        assert!(material.requires_pbr_extensions());
+        assert_eq!(material.textures.len(), 3);
+        for binding in &material.textures {
+            assert_eq!(binding.texture.asset, texture_id);
+            // Existing glTF candidate references float; the source record pins the import baseline.
+            assert_eq!(
+                binding.texture.revision,
+                material.textures[0].texture.revision
+            );
+            assert_eq!(binding.texture.revision, None);
+        }
+        let record = ImportRecord::decode(&contents[&record_id]).unwrap();
+        assert!(
+            record
+                .references()
+                .iter()
+                .any(|reference| reference.asset == texture_id
+                    && reference.revision == catalog.assets[&texture_id].current_revision
+                    && reference.revision.is_some())
+        );
+        let sidecar = retained_sidecar(&session, record_id, &record).await;
+        for (role, usage, space, channels) in [
+            (
+                "specular_weight",
+                TextureUsage::SpecularWeight,
+                ColorSpace::Linear,
+                TextureChannels::Alpha,
+            ),
+            (
+                "specular_color",
+                TextureUsage::SpecularColor,
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ] {
+            let binding = material
+                .textures
+                .iter()
+                .find(|binding| binding.usage == usage)
+                .unwrap();
+            assert_eq!((binding.color_space, binding.channels), (space, channels));
+            let source = SourceIdentity {
+                project_namespace: sidecar.project_namespace.clone(),
+                object: sidecar.entries[&format!("binding/0/{role}")].clone(),
+            };
+            let mapping = record
+                .source_map
+                .mappings
+                .iter()
+                .find(|mapping| mapping.source == source)
+                .unwrap();
+            assert_eq!(mapping.target.asset, material_id);
+            assert_eq!(
+                mapping.target.local_id.as_deref(),
+                Some(binding.id.as_str())
+            );
+            assert_eq!(
+                mapping.target.baseline_revision,
+                catalog.assets[&material_id].current_revision
+            );
+            let outcome = record
+                .report
+                .outcomes
+                .iter()
+                .find(|outcome| outcome.source == source)
+                .unwrap();
+            assert_eq!(outcome.fidelity, ImportFidelity::Exact);
+            assert!(outcome.losses.is_empty());
+        }
+        let weight = material
+            .textures
+            .iter()
+            .find(|binding| binding.usage == TextureUsage::SpecularWeight)
+            .unwrap();
+        assert_eq!(weight.transform.offset, [0.25, -0.5]);
+        assert_eq!(weight.transform.scale, [2., 3.]);
+        assert_eq!(weight.transform.rotation, 0.125);
+        assert_eq!(
+            session
+                .execute_command(ProjectCommand::Undo, "Undo extension import")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert!(session.current_catalog().assets.is_empty());
+        assert_eq!(
+            session
+                .execute_command(ProjectCommand::Redo, "Redo extension import")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(read_all(&session).await, contents);
+        let path = session.root().to_owned();
+        drop(session);
+        let reopened = DesktopProjectSession::open(&path, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(read_all(&reopened).await, contents);
+        assert_eq!(
+            retained_sidecar(&reopened, record_id, &record).await,
+            sidecar
+        );
+    });
+}

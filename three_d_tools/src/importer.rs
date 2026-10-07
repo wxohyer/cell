@@ -157,17 +157,17 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
             &format!("material/{index}"),
             &key,
             None,
-            Vec::new(),
+            converted.losses,
             &mut mappings,
             &mut outcomes,
         )?;
-        for locator in converted.binding_locators {
+        for (locator, losses) in converted.binding_locators {
             mapped(
                 &table,
                 &locator,
                 &key,
                 Some(table.key(&locator)?),
-                Vec::new(),
+                losses,
                 &mut mappings,
                 &mut outcomes,
             )?;

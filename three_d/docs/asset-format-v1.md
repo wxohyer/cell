@@ -76,7 +76,7 @@ PBR 的可选 `extensions` 严格对象当前只有 `ior`、`specular_weight`、
 IOR 必须有限且为 0 或 >=1；weight 在 [0,1]；color 为有限非负 RGB，允许大于 1。
 这些是作者存储范围；目前非中性扩展或任何 Specular 贴图在 raster / Arena pathtrace
 CPU 准备入口明确报 Unsupported，不会静默套用中性着色。基础六字段编辑和临时 Overlay
-只替换 `PbrBaseParameters`，保留作者扩展与完整绑定。当前没有 glTF KHR 解析或新 GPU 布局。
+只替换 `PbrBaseParameters`，保留作者扩展与完整绑定。glTF 来源映射见[静态导入档案](../../three_d_tools/docs/static-gltf.md#ior--specular-作者映射)；GPU 布局与着色支持仍独立演进。
 
 | 纹理用途 | 解码色彩空间 | 通道 |
 | --- | --- | --- |

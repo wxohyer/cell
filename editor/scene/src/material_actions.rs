@@ -1,6 +1,6 @@
 //! Pure material reducer and its existing ProjectSession preparation bridge.
 use cell_3d::asset::{
-    AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES, MaterialModel, PbrBaseParameters,
+    AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES, MaterialModel, PbrBaseParameters, PbrExtensions,
 };
 use cell_project::{
     ProjectCommand, ProjectCommandError, ProjectDomainApplyResult, ProjectDomainSchema,
@@ -14,6 +14,8 @@ mod textures;
 
 const OPERATION: &str = "material.pbr_parameters_set";
 const PARAMETER: &str = "material.parameters";
+const EXTENSIONS_OPERATION: &str = "material.pbr_extensions_set";
+const EXTENSIONS_PARAMETER: &str = "material.extensions";
 pub(super) const NO_CHANGE: &str =
     "material.no_change: parameters equal the authorized author baseline";
 
@@ -85,6 +87,17 @@ pub(super) fn schema() -> ProjectDomainSchema {
             "Exactly material.base_color (linear RGBA), material.metallic, material.roughness, material.emissive (linear HDR RGB), material.normal_scale and material.occlusion_strength; finite f64 values",
         )],
     )];
+    operations.push(cell_project::domain_operation(
+        EXTENSIONS_OPERATION,
+        &["resource3d.document"],
+        "Set complete PBR IOR/specular author parameters, preserving base fields and all texture references",
+        vec![cell_project::domain_parameter(
+            EXTENSIONS_PARAMETER,
+            Some(SemanticValueKind::Object),
+            true,
+            "Exactly material.ior (0 or >=1), material.specular_weight (0..1), material.specular_color (nonnegative linear RGB); finite f64 values, no implicit defaults",
+        )],
+    ));
     for (operation, target, summary, argument) in [
         (
             textures::ADD,
@@ -263,6 +276,45 @@ fn parameters(request: &SemanticActionRequest) -> Result<PbrBaseParameters, Proj
         occlusion_strength: number(&values[&name("occlusion_strength")])?,
     })
 }
+fn extensions(request: &SemanticActionRequest) -> Result<PbrExtensions, ProjectCommandError> {
+    if request
+        .arguments
+        .keys()
+        .any(|key| key.as_str() != EXTENSIONS_PARAMETER)
+    {
+        return Err(invalid("unknown material extension argument"));
+    }
+    cell_project::validate_domain_request(&schema(), request)?;
+    let SemanticValue::Object(values) = &request.arguments[&name(EXTENSIONS_PARAMETER)] else {
+        unreachable!()
+    };
+    let keys = ["ior", "specular_weight", "specular_color"];
+    if values.len() != keys.len() || keys.iter().any(|key| !values.contains_key(&name(key))) {
+        return Err(invalid(
+            "material.extensions requires exactly the three PBR extension fields",
+        ));
+    }
+    let result = PbrExtensions {
+        ior: number(&values[&name("ior")])?,
+        specular_weight: number(&values[&name("specular_weight")])?,
+        specular_color: vector(&values[&name("specular_color")])?,
+    };
+    result.validate().map_err(super::asset_error)?;
+    Ok(result)
+}
+fn extension_value(value: &PbrExtensions) -> SemanticValue {
+    SemanticValue::Object(std::collections::BTreeMap::from([
+        (name("ior"), SemanticValue::Number(value.ior)),
+        (
+            name("specular_weight"),
+            SemanticValue::Number(value.specular_weight),
+        ),
+        (
+            name("specular_color"),
+            SemanticValue::List(value.specular_color.map(SemanticValue::Number).to_vec()),
+        ),
+    ]))
+}
 fn semantic_json(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
     Ok(match value {
         serde_json::Value::Null => SemanticValue::Null,
@@ -333,11 +385,7 @@ pub(super) fn snapshot(
     let kind = model["kind"].as_str().expect("typed material model");
     put("material.model", serde_json::json!(kind), false)?;
     for (key, value) in model["value"].as_object().expect("typed model fields") {
-        put(
-            &format!("material.{kind}.{key}"),
-            value.clone(),
-            pbr && key != "extensions",
-        )?;
+        put(&format!("material.{kind}.{key}"), value.clone(), pbr)?;
     }
     put(
         "material.alpha",
@@ -351,12 +399,25 @@ pub(super) fn snapshot(
         serde_json::to_value(&material.textures).map_err(|e| invalid(e.to_string()))?,
         false,
     )?;
+    // Discovery exposes effective defaults even when canonical neutral storage omits the block.
+    // A parameter edit then changes one complete property, not its descriptor topology.
+    if let MaterialModel::Pbr { extensions, .. } = &material.model {
+        root.properties.insert(
+            name("material.pbr.extensions"),
+            SemanticProperty {
+                value: extension_value(extensions),
+                mutable: true,
+                sensitive: false,
+            },
+        );
+    }
     textures::append_snapshot(asset, material, pbr, &mut out)?;
     out.canonicalize();
     Ok(out)
 }
 enum Edit {
     Parameters(PbrBaseParameters),
+    Extensions(PbrExtensions),
     Texture(textures::Edit),
 }
 fn parsed(
@@ -367,7 +428,7 @@ fn parsed(
 ) -> Result<(AssetDocument, Edit), ProjectCommandError> {
     if !matches!(
         request.operation.as_str(),
-        OPERATION | textures::ADD | textures::SET | textures::REMOVE
+        OPERATION | EXTENSIONS_OPERATION | textures::ADD | textures::SET | textures::REMOVE
     ) {
         return Err(error(
             ProjectErrorCode::Unsupported,
@@ -388,8 +449,10 @@ fn parsed(
             "semantic dry-run must use ProjectCommandRequest.dry_run",
         ));
     }
-    if matches!(request.operation.as_str(), OPERATION | textures::ADD)
-        && request.target != root_ref(asset)
+    if matches!(
+        request.operation.as_str(),
+        OPERATION | EXTENSIONS_OPERATION | textures::ADD
+    ) && request.target != root_ref(asset)
     {
         return Err(error(
             ProjectErrorCode::InvalidTarget,
@@ -412,6 +475,8 @@ fn parsed(
     }
     let edit = if request.operation.as_str() == OPERATION {
         Edit::Parameters(parameters(request)?)
+    } else if request.operation.as_str() == EXTENSIONS_OPERATION {
+        Edit::Extensions(extensions(request)?)
     } else {
         Edit::Texture(textures::parse(asset, material, request)?)
     };
@@ -422,7 +487,7 @@ fn references_after(document: &AssetDocument, edit: &Edit) -> Vec<cell_3d::asset
         unreachable!()
     };
     match edit {
-        Edit::Parameters(_) => material
+        Edit::Parameters(_) | Edit::Extensions(_) => material
             .textures
             .iter()
             .map(|binding| binding.texture)
@@ -467,7 +532,7 @@ pub(super) fn apply(
     revision: u64,
     request: &SemanticActionRequest,
 ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-    if request.operation.as_str() != OPERATION {
+    if !matches!(request.operation.as_str(), OPERATION | EXTENSIONS_OPERATION) {
         return Err(invalid(
             "texture binding actions require Project source/context dispatch",
         ));
@@ -531,6 +596,14 @@ fn reduce(
             .model
             .apply_base_parameters(model)
             .map_err(super::asset_error)?,
+        Edit::Extensions(value) => {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                unreachable!()
+            };
+            let changed = *extensions != value;
+            *extensions = value;
+            changed
+        }
         Edit::Texture(edit) => edit.apply(material, asset, context)?,
     };
     material.validate().map_err(super::asset_error)?;

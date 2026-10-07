@@ -87,6 +87,47 @@ async fn open(root: &std::path::Path, mode: ProjectAccessMode) -> DesktopProject
 }
 #[test]
 fn project_prepare_cancel_noop_conflict_undo_redo_save_and_readonly_reopen() {
+    exercise_parameter_project(request);
+}
+#[test]
+fn extension_operation_prepare_raw_equivalence_conflict_history_save_and_feature_off_reopen() {
+    exercise_parameter_project(extension_request);
+}
+fn extension_request(asset: AssetId, revision: u64, value: f64) -> SemanticActionRequest {
+    extension_value_request(
+        asset,
+        revision,
+        PbrExtensions {
+            ior: 0.,
+            specular_weight: 0.4,
+            specular_color: [value * 10., 0.3, 1.],
+        },
+    )
+}
+fn extension_value_request(
+    asset: AssetId,
+    revision: u64,
+    value: PbrExtensions,
+) -> SemanticActionRequest {
+    let mut request = request(asset, revision, 0.2);
+    request.operation = name("material.pbr_extensions_set");
+    request.arguments = BTreeMap::from([(
+        name("material.extensions"),
+        SemanticValue::Object(BTreeMap::from([
+            (name("ior"), SemanticValue::Number(value.ior)),
+            (
+                name("specular_weight"),
+                SemanticValue::Number(value.specular_weight),
+            ),
+            (
+                name("specular_color"),
+                SemanticValue::List(value.specular_color.map(SemanticValue::Number).to_vec()),
+            ),
+        ])),
+    )]);
+    request
+}
+fn exercise_parameter_project(request: fn(AssetId, u64, f64) -> SemanticActionRequest) {
     pollster::block_on(async {
         let temporary = tempfile::Builder::new()
             .prefix("cell-material-actions-")
@@ -1099,5 +1140,174 @@ fn project_texture_sources_require_asset_view_actual_texture_body_and_exact_owne
                 assert_eq!(session.revision(), revision);
             }
         }
+    });
+}
+
+#[test]
+fn extension_operation_preserves_all_seven_authorized_pins_through_save_and_reopen() {
+    pollster::block_on(async {
+        let temporary = tempfile::Builder::new()
+            .prefix("cell-pbr-extensions-")
+            .tempdir()
+            .unwrap();
+        let root = temporary.path().join("PbrExtensions.cell");
+        let (session, asset) = material_project(&root).await;
+        let roles = [
+            TextureUsage::BaseColor,
+            TextureUsage::MetallicRoughness,
+            TextureUsage::Normal,
+            TextureUsage::Occlusion,
+            TextureUsage::Emissive,
+            TextureUsage::SpecularWeight,
+            TextureUsage::SpecularColor,
+        ];
+        let mut references = Vec::new();
+        for (index, usage) in roles.into_iter().enumerate() {
+            let texture = import_texture(&session, &format!("Role{index}")).await;
+            references.push(texture);
+            let plan = prepare_texture(&session, asset, "add", &binding(texture, usage))
+                .await
+                .unwrap();
+            assert_eq!(
+                session.apply_prepared(plan).await.unwrap().status,
+                ProjectCommandStatus::Applied
+            );
+        }
+        let before = author(&session, asset).await;
+        let before_document = AssetDocument::decode(&before.document.bytes).unwrap();
+        assert_eq!(before_document.references().len(), 7);
+        let plan = ThreeDResourceAdapter::prepare_material_action(
+            &session,
+            session.manifest().project_id,
+            asset,
+            session.revision(),
+            extension_request(asset, before.document.revision, 0.9),
+            "Set specular parameters".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let history = session.history_state();
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+        let after = author(&session, asset).await;
+        let after_document = AssetDocument::decode(&after.document.bytes).unwrap();
+        assert_eq!(after_document.references(), before_document.references());
+        assert_eq!(bindings(&after), bindings(&before));
+        let (AssetData::Material(old), AssetData::Material(new)) =
+            (&before_document.data, &after_document.data)
+        else {
+            panic!()
+        };
+        assert_eq!(old.model.base_parameters(), new.model.base_parameters());
+        for (command, expected) in [
+            (ProjectCommand::Undo, &before.document),
+            (ProjectCommand::Redo, &after.document),
+        ] {
+            assert_eq!(
+                session
+                    .execute_command(command, "Extension history")
+                    .unwrap()
+                    .status,
+                ProjectCommandStatus::Applied
+            );
+            assert_eq!(&author(&session, asset).await.document, expected);
+        }
+        let current = author(&session, asset).await;
+        let neutral =
+            extension_value_request(asset, current.document.revision, PbrExtensions::NEUTRAL);
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::ApplySemanticAction {
+                        asset,
+                        request: neutral
+                    },
+                    "Reset extensions"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let neutral = author(&session, asset).await;
+        let neutral_history = session.history_state();
+        let neutral_revision = session.revision();
+        let request =
+            extension_value_request(asset, neutral.document.revision, PbrExtensions::NEUTRAL);
+        assert!(
+            ThreeDResourceAdapter::prepare_material_action(
+                &session,
+                session.manifest().project_id,
+                asset,
+                neutral_revision,
+                request.clone(),
+                "Neutral no change".into(),
+                OperationContext::default()
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::ApplySemanticAction { asset, request },
+                    "Raw neutral no change"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Rejected
+        );
+        assert_eq!(session.history_state(), neutral_history);
+        assert_eq!(session.revision(), neutral_revision);
+        assert_eq!(author(&session, asset).await, neutral);
+        assert_eq!(
+            session
+                .execute_command(ProjectCommand::Undo, "Restore nonneutral author values")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(author(&session, asset).await.document, after.document);
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: "Save extensions".into()
+                    },
+                    "Save"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let saved = author(&session, asset).await;
+        let delete = session
+            .execute_command(
+                ProjectCommand::DeleteEntries {
+                    targets: vec![ProjectEntryRef::Asset {
+                        id: references[6].asset,
+                    }],
+                },
+                "Delete specular color dependency",
+            )
+            .unwrap();
+        assert_eq!(delete.status, ProjectCommandStatus::Rejected);
+        assert_eq!(author(&session, asset).await, saved);
+        drop(session);
+        let reopened = open(&root, ProjectAccessMode::ReadOnly).await;
+        let restored = author(&reopened, asset).await;
+        assert_eq!(restored.document.bytes, saved.document.bytes);
+        assert_eq!(
+            AssetDocument::decode(&restored.document.bytes)
+                .unwrap()
+                .references(),
+            before_document.references()
+        );
     });
 }

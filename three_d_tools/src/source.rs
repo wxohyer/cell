@@ -60,6 +60,7 @@ pub(crate) fn parse_root(
     // The library exposes usize counts. Reject overflowing source values before those conversions.
     check_source_sizes(&raw, limits)?;
     check_integer_fields(&raw)?;
+    crate::material::validate_pbr_extensions(&raw)?;
     for image in raw
         .get("images")
         .and_then(|value| value.as_array())
@@ -89,7 +90,39 @@ pub(crate) fn parse_root(
         }
     }
     let json: gltf::json::Root = serde_json::from_slice(&bytes[json])?;
-    let document = gltf::Document::from_json(json).map_err(|e| invalid(e.to_string()))?;
+    // Keep every library structural check. Only the exact required-extension
+    // Unsupported paths for our fully validated generic adapters are exempt.
+    use gltf::json::validation::{Error as ValidationError, Validate};
+    let delegated = json
+        .extensions_required
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| {
+            matches!(
+                name.as_str(),
+                "KHR_materials_ior" | "KHR_materials_specular"
+            )
+        })
+        .map(|(index, name)| {
+            gltf::json::Path::new()
+                .field("extensionsRequired")
+                .index(index)
+                .value_str(name)
+        })
+        .collect::<Vec<_>>();
+    let mut validation_errors = Vec::new();
+    json.validate(&json, gltf::json::Path::new, &mut |path, error| {
+        let path = path();
+        if error != ValidationError::Unsupported || !delegated.contains(&path) {
+            validation_errors.push((path, error));
+        }
+    });
+    if !validation_errors.is_empty() {
+        return Err(invalid(
+            gltf::Error::Validation(validation_errors).to_string(),
+        ));
+    }
+    let document = gltf::Document::from_json_without_validation(json);
     if !allow_node_animation
         && (document.animations().len() != 0
             || document.skins().len() != 0
@@ -168,7 +201,11 @@ fn glb_ranges(bytes: &[u8]) -> ImportResult<(Range<usize>, Option<Range<usize>>)
 pub(crate) fn supported_extension(name: &str) -> bool {
     matches!(
         name,
-        "KHR_materials_unlit" | "KHR_texture_transform" | "KHR_lights_punctual"
+        "KHR_materials_unlit"
+            | "KHR_texture_transform"
+            | "KHR_lights_punctual"
+            | "KHR_materials_ior"
+            | "KHR_materials_specular"
     )
 }
 
@@ -200,30 +237,64 @@ fn validate_extensions(raw: &serde_json::Value) -> ImportResult<()> {
             }
         }
     }
-    let mut stack = vec![raw];
-    while let Some(value) = stack.pop() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Location {
+        Root,
+        Materials,
+        Material,
+        Other,
+    }
+    let mut stack = vec![(raw, Location::Root)];
+    while let Some((value, location)) = stack.pop() {
         match value {
             serde_json::Value::Object(object) => {
                 if let Some(extensions) = object.get("extensions") {
                     let entries = extensions
                         .as_object()
                         .ok_or_else(|| invalid("extensions must be an object"))?;
-                    for name in entries.keys() {
+                    for (name, payload) in entries {
                         require(
                             declared.contains(name.as_str()),
                             "extension payload is not declared as used",
                         )?;
+                        if matches!(
+                            name.as_str(),
+                            "KHR_materials_ior" | "KHR_materials_specular"
+                        ) {
+                            require(
+                                location == Location::Material,
+                                "IOR/specular extension must belong to a material",
+                            )?;
+                        }
+                        // Known payloads contain textureInfo objects with their own
+                        // extension declarations. Unknown payloads remain opaque source data.
+                        if supported_extension(name) {
+                            stack.push((payload, Location::Other));
+                        }
                     }
                 }
-                // Application extras have no glTF extension semantics.
-                stack.extend(
-                    object
-                        .iter()
-                        .filter(|(key, _)| key.as_str() != "extras" && key.as_str() != "extensions")
-                        .map(|(_, value)| value),
-                );
+                for (key, value) in object {
+                    if key == "extras" || key == "extensions" {
+                        continue;
+                    }
+                    stack.push((
+                        value,
+                        if location == Location::Root && key == "materials" {
+                            Location::Materials
+                        } else {
+                            Location::Other
+                        },
+                    ));
+                }
             }
-            serde_json::Value::Array(values) => stack.extend(values),
+            serde_json::Value::Array(values) => {
+                let child = if location == Location::Materials {
+                    Location::Material
+                } else {
+                    Location::Other
+                };
+                stack.extend(values.iter().map(|value| (value, child)));
+            }
             _ => {}
         }
     }
@@ -886,6 +957,13 @@ impl IdentityTable {
                 "emissive",
             ] {
                 locators.insert(format!("binding/{index}/{usage}"));
+            }
+            for (usage, info, ..) in
+                crate::material::specular_infos(&parsed.raw["materials"][index])
+            {
+                if info.is_some() {
+                    locators.insert(format!("binding/{index}/{usage}"));
+                }
             }
         }
         for image in parsed.document.images() {

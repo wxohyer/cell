@@ -117,11 +117,12 @@ UI 下拉选项必须来自当前授权 Catalog，不接受路径、名称、Wid
 
 操作登记在 `ThreeDResourceAdapter::operation_schema`，domain 保持 `cell.resource3d`，
 权限沿用 `project.domain.edit`，risk=Reversible，reversible=true。
-下表四项后端已实现；参数 Inspector 已接线，纹理表单仍待后续实现。
+下表五项后端已实现；基础参数 Inspector 已接线，IOR/Specular 数值与纹理表单仍待后续 GUI 接入。
 
 | operation | target kind | 必填参数 | 原子语义 |
 | --- | --- | --- | --- |
 | `material.pbr_parameters_set` | resource3d.document | `material.parameters: Object` | 一次替换完整六字段基础参数块；保留其它作者值 |
+| `material.pbr_extensions_set` | resource3d.document | `material.extensions: Object` | 一次替换完整 IOR/Specular 三字段；保留六基础字段及全部绑定 |
 | `material.texture_binding_add` | resource3d.document | `material.binding: Object` | 新增一个完整绑定；usage 和 LocalId 均不可冲突；追加到现有顺序 |
 | `material.texture_binding_set` | material.texture_binding | `material.binding: Object` | 以完整绑定替换该目标的参数；id/usage 必须与现有目标一致；保留原数组位置 |
 | `material.texture_binding_remove` | material.texture_binding | 无 | 删除一个存在的完整目标；移除引用和依赖，保留其它绑定顺序 |
@@ -131,6 +132,14 @@ UI 下拉选项必须来自当前授权 Catalog，不接受路径、名称、Wid
 列表长度按前述字段固定，不接受稀疏未定义/自动补默认、字符串数字、未知键或模型 tag。
 完整块方便颜色/数值一次确认和多字段批量调整；一次只改一个字段时，准备层从冻结授权基线保留其它五个值。
 这不是全 Material 替换请求。基础块操作不得重编码删除后续高级扩展。
+
+`material.extensions` 必须恰好包含 `material.ior`、`material.specular_weight`、
+`material.specular_color` 三个键。IOR 为有限的 0 或 >=1；weight 为 [0,1]；color 为有限非负
+linear RGB，允许大于 1。操作不为缺键补默认，不接受 null、错型、未知键或非有限值。
+快照始终用 `material.pbr.extensions` 投影有效三字段值，包括中性默认；该属性可通过本操作修改。
+中性 canonical 正文仍省略扩展对象。修改与回到中性各产生单个完整属性 Diff；原六字段操作
+与扩展操作都保留完整七角色引用。相同三字段值通过共享准备入口返回无计划，raw Action 返回
+既有明确 NoChange，权限校验仍先执行，不产生空事务。
 
 绑定对象严格包含第3.2节字段，包括显式可空值；add 唯一排除 id，set 必含 id。
 set 可更换 Texture、pin、UV、transform、sampler，
@@ -158,7 +167,7 @@ GUI/Agent/CLI 从同一 schema和解析器取得规则；不复制一套前端�
 
 ## 5. 执行、授权与完整 Diff
 
-`ThreeDResourceAdapter::prepare_material_action` 是基础参数的共享类型化准备入口，模式沿用现有
+`ThreeDResourceAdapter::prepare_material_action` 是基础参数、扩展参数与纹理操作的共享准备入口，模式沿用现有
 [`prepare_scene_edit`](../../editor/scene/src/editing.rs)：接收原 `ProjectSessionPort`、
 完整 Material 目标和读取基线、类型化请求、IdGenerator及OperationContext；
 读取 `ProjectAuthorDocument`，校验 Project/Asset/domain/种类/schema/作者版本，准备
@@ -293,7 +302,7 @@ Undo/Redo/保存重开、只读/权限降级、发布失败/未知结果/迟到A
 
 `PbrExtensions` 的 IOR/Specular 数值随完整作者描述、Snapshot/Diff 和保存重开保留。
 `material.pbr_parameters_set` 与 Draft/Submitted Overlay 只携带六字段 `PbrBaseParameters`，
-执行时按字段应用，不能用重新构造的 MaterialModel 擦除扩展。扩展 Snapshot 属性只读，
+执行时按字段应用，不能用重新构造的 MaterialModel 擦除扩展。扩展数值仅由完整三键操作修改，
 相同基础参数仍是 no-op；新贴图同样走既有 Texture Command、身份、精确引用与历史路径。
 当前渲染 CPU 入口对非中性扩展和任意 Specular map 明确 Unsupported；作者范围和
 中性省略规则见[Material 格式](../../three_d/docs/asset-format-v1.md#material-与-texture)。

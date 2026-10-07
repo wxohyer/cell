@@ -422,3 +422,494 @@ fn jpeg_remains_rgba8_and_hdr_codec_features_do_not_expand_gltf_texture_policy()
     let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
     assert!(matches!(result, Err(ImportError::Unsupported(_))));
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pbr_extension_neutral_import_identity_and_canonical_baseline() {
+    for payload in [
+        None,
+        Some(json!({"KHR_materials_ior":{},"KHR_materials_specular":{}})),
+        Some(
+            json!({"KHR_materials_ior":{"ior":1.5},"KHR_materials_specular":{"specularFactor":1.,"specularColorFactor":[1.,1.,1.]}}),
+        ),
+    ] {
+        let (mut raw, mut resolver) = fixture();
+        if let Some(payload) = payload {
+            declare_pbr(&mut raw);
+            raw["materials"][0]["extensions"] = payload;
+        }
+        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+        let draft = result.unwrap();
+        let material = imported_material(&draft);
+        assert_eq!(
+            BlobId::for_bytes(&material.document.encode().unwrap()).hex(),
+            "2e3fcc500fb8778feefd962b0fd5ed352dbeb74f83ab3b8d5293df18060f01c8"
+        );
+        assert_eq!(
+            BlobId::for_bytes(&serde_json::to_vec(&draft.sidecar.entries).unwrap()).hex(),
+            "4e7496563bfccd36ed8bb259f5ff0e56ee1c51047868b5bdc7edfb5c2282d0bc"
+        );
+        assert!(
+            !draft
+                .sidecar
+                .entries
+                .keys()
+                .any(|key| key.contains("specular_"))
+        );
+    }
+}
+fn declare_pbr(raw: &mut Value) {
+    let names = raw["extensionsUsed"].as_array_mut().unwrap();
+    names.push(json!("KHR_materials_ior"));
+    names.push(json!("KHR_materials_specular"));
+    raw["extensionsRequired"] = json!(["KHR_materials_ior", "KHR_materials_specular"]);
+}
+fn imported_material(draft: &ImportDraft) -> &ImportedAsset {
+    draft
+        .assets
+        .iter()
+        .find(|asset| matches!(asset.document.data, ResourceDraftData::Material(_)))
+        .unwrap()
+}
+fn specular_fixture() -> (Value, Resolver) {
+    let (mut raw, resolver) = fixture();
+    declare_pbr(&mut raw);
+    raw["materials"][0]["extensions"] = json!({
+    "KHR_materials_ior":{"ior":0.},
+    "KHR_materials_specular":{
+        "specularFactor":0.123456789012345,
+        "specularColorFactor":[2.3,0.4,1e100],
+        "specularTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"offset":[-0.25,0.125],"scale":[2.,3.],"rotation":0.123456789012345,"texCoord":1}}},
+        "specularColorTexture":{"index":1,"texCoord":1,"extensions":{"KHR_texture_transform":{"offset":[0.5,-0.25],"scale":[-1.,0.75],"rotation":-0.5}}}
+    }});
+    (raw, resolver)
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn required_pbr_extensions_map_exact_values_roles_uv_sampler_pixels_and_source_ids() {
+    use cell_3d::provenance::ImportFidelity;
+    let (raw, mut resolver) = specular_fixture();
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let asset = imported_material(&draft);
+    let ResourceDraftData::Material(material) = &asset.document.data else {
+        panic!()
+    };
+    assert!(
+        matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100]})
+    );
+    assert_eq!(material.textures.len(), 7);
+    let weight = &material.textures[5];
+    let color = &material.textures[6];
+    assert_eq!(
+        (
+            weight.usage,
+            weight.color_space,
+            weight.channels,
+            weight.uv_set
+        ),
+        (
+            TextureUsage::SpecularWeight,
+            ColorSpace::Linear,
+            TextureChannels::Alpha,
+            1
+        )
+    );
+    assert_eq!(
+        (color.usage, color.color_space, color.channels, color.uv_set),
+        (
+            TextureUsage::SpecularColor,
+            ColorSpace::Srgb,
+            TextureChannels::Rgb,
+            1
+        )
+    );
+    assert_eq!(
+        weight.transform,
+        TextureTransform {
+            offset: [-0.25, 0.125],
+            scale: [2., 3.],
+            rotation: 0.123456789012345
+        }
+    );
+    assert_eq!(
+        color.transform,
+        TextureTransform {
+            offset: [0.5, -0.25],
+            scale: [-1., 0.75],
+            rotation: -0.5
+        }
+    );
+    assert_eq!(weight.sampler, material.textures[0].sampler);
+    assert_eq!(color.sampler, material.textures[1].sampler);
+    assert_eq!(asset.bindings.len(), 7);
+    assert_eq!(
+        asset
+            .bindings
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        1
+    );
+    for (binding, role) in [(weight, "specular_weight"), (color, "specular_color")] {
+        let identity = &draft.sidecar.entries[&format!("binding/0/{role}")];
+        assert!(draft.mappings.iter().any(|m| &m.source.object == identity
+            && m.target.key == asset.key
+            && m.target.local_id.as_deref() == Some(binding.id.as_str())));
+        assert!(draft.outcomes.iter().any(|o| &o.source.object == identity
+            && o.fidelity == ImportFidelity::Exact
+            && o.losses.is_empty()));
+    }
+    assert!(draft.outcomes.iter().any(|o| {
+        o.target
+            .as_ref()
+            .is_some_and(|t| t.key == asset.key && t.local_id.is_none())
+            && o.fidelity == ImportFidelity::Exact
+            && o.losses.is_empty()
+    }));
+    let texture = draft
+        .assets
+        .iter()
+        .find_map(|a| {
+            if let ResourceDraftData::Texture(t) = &a.document.data {
+                Some(t)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(sink.blobs[&texture.blocks[0].blob], [128, 64, 32, 127]);
+    let mut ids = SequenceIdGenerator::new(991000);
+    let refs = asset
+        .bindings
+        .keys()
+        .map(|id| {
+            (
+                id.clone(),
+                AssetRef {
+                    asset: ids.generate(),
+                    revision: Some(ids.generate()),
+                },
+            )
+        })
+        .collect();
+    let resolved = asset.document.resolve(&refs).unwrap();
+    let AssetData::Material(resolved) = resolved.data else {
+        panic!()
+    };
+    assert!(resolved.requires_pbr_extensions());
+    assert_eq!(resolved.textures.len(), 7);
+    let (_, mut resolver) = fixture();
+    let mut options = ImportOptions::new("material-tests", "model.gltf");
+    options.sidecar = Some(draft.sidecar.clone());
+    let mut sink = Sink::default();
+    let replay = pollster::block_on(import_static_gltf(
+        &serde_json::to_vec(&raw).unwrap(),
+        &options,
+        &mut resolver,
+        &mut sink,
+        &mut SequenceIdGenerator::new(888000),
+        &ImportControl::default(),
+    ))
+    .unwrap();
+    assert_eq!(replay.sidecar, draft.sidecar);
+    assert_eq!(
+        imported_material(&replay).document.encode().unwrap(),
+        asset.document.encode().unwrap()
+    );
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn one_actual_specular_map_allocates_only_that_new_locator() {
+    for (field, role) in [
+        ("specularTexture", "specular_weight"),
+        ("specularColorTexture", "specular_color"),
+    ] {
+        let (mut raw, mut resolver) = fixture();
+        declare_pbr(&mut raw);
+        raw["materials"][0]["extensions"] = json!({"KHR_materials_specular":{field:{"index":1}}});
+        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+        let draft = result.unwrap();
+        let locators = draft
+            .sidecar
+            .entries
+            .keys()
+            .filter(|key| key.starts_with("binding/0/specular_"))
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(locators, vec![format!("binding/0/{role}")]);
+    }
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pbr_extension_null_wrong_ranges_shadow_uv_and_bad_indices_fail_before_output() {
+    let cases = [
+        ("/materials/0/extensions/KHR_materials_ior", Value::Null),
+        ("/materials/0/extensions/KHR_materials_ior/ior", Value::Null),
+        ("/materials/0/extensions/KHR_materials_ior/ior", json!(0.5)),
+        (
+            "/materials/0/extensions/KHR_materials_specular",
+            json!(false),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularFactor",
+            json!(1.1),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularFactor",
+            Value::Null,
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularColorFactor",
+            json!([1., -0.1, 1.]),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularColorFactor",
+            json!([1., 1.]),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture",
+            Value::Null,
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/index",
+            json!(99),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/index",
+            json!(0.5),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/texCoord",
+            json!(-1),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/texCoord",
+            Value::Null,
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform",
+            Value::Null,
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/offset",
+            Value::Null,
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/rotation",
+            json!("bad"),
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/texCoord",
+            Value::Null,
+        ),
+        (
+            "/materials/0/extensions/KHR_materials_specular/specularTexture/extensions/KHR_texture_transform/texCoord",
+            json!(4),
+        ),
+    ];
+    for (path, value) in cases {
+        let (mut raw, mut resolver) = specular_fixture();
+        *raw.pointer_mut(path).unwrap() = value;
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        assert!(result.is_err(), "{path}");
+        assert!(sink.blobs.is_empty(), "{path}");
+    }
+    let (mut raw, mut resolver) = specular_fixture();
+    raw["materials"][0]["extensions"]["KHR_materials_ior"]["future"] = json!(1);
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Unsupported(_))));
+    assert!(sink.blobs.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn delegated_required_extensions_do_not_hide_other_validation_or_unknown_required_errors() {
+    for (path, value) in [
+        ("/nodes/0/mesh", json!(99)),
+        ("/textures/0/source", json!(99)),
+        ("/samplers/0/wrapS", json!(12)),
+    ] {
+        let (mut raw, mut resolver) = specular_fixture();
+        *raw.pointer_mut(path).unwrap() = value;
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        assert!(
+            matches!(result, Err(ImportError::Invalid(_))),
+            "{path}: {result:?}"
+        );
+        assert!(sink.blobs.is_empty());
+    }
+    let (mut raw, mut resolver) = specular_fixture();
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_clearcoat"));
+    raw["extensionsRequired"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_clearcoat"));
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(
+        matches!(result,Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_clearcoat"))
+    );
+    assert!(sink.blobs.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn unsupported_optional_material_payloads_mark_material_approximate_and_known_only_stays_exact() {
+    use cell_3d::provenance::ImportFidelity;
+    for nested in [false, true] {
+        let (mut raw, mut resolver) = specular_fixture();
+        raw.as_object_mut().unwrap().remove("extensionsRequired");
+        raw["extensionsUsed"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("EXT_unrepresented"));
+        if nested {
+            raw["materials"][0]["extensions"]["KHR_materials_specular"]["specularTexture"]["extensions"]
+                ["EXT_unrepresented"] = json!({"value":2});
+        } else {
+            raw["materials"][0]["extensions"]["EXT_unrepresented"] = json!({"value":2});
+        }
+        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+        let draft = result.unwrap();
+        let material = imported_material(&draft);
+        assert!(draft.outcomes.iter().any(|o| {
+            o.target
+                .as_ref()
+                .is_some_and(|t| t.key == material.key && t.local_id.is_none())
+                && o.fidelity == ImportFidelity::Approximate
+                && o.losses.iter().any(|l| l.feature == "EXT_unrepresented")
+        }));
+        if nested {
+            let ResourceDraftData::Material(value) = &material.document.data else {
+                panic!()
+            };
+            let binding = &value.textures[5];
+            assert!(
+                draft.outcomes.iter().any(|o| o
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| t.key == material.key
+                        && t.local_id.as_deref() == Some(binding.id.as_str()))
+                    && o.fidelity == ImportFidelity::Approximate
+                    && o.losses.iter().any(|l| l.feature == "EXT_unrepresented"))
+            );
+        }
+    }
+    let (mut raw, mut resolver) = specular_fixture();
+    raw.as_object_mut().unwrap().remove("extensionsRequired");
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let material = imported_material(&draft);
+    assert!(draft.outcomes.iter().any(|o| {
+        o.target
+            .as_ref()
+            .is_some_and(|t| t.key == material.key && t.local_id.is_none())
+            && o.fidelity == ImportFidelity::Exact
+    }));
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pbr_payload_location_conflicts_nested_declarations_and_missing_uv_are_rejected() {
+    for other in ["KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness"] {
+        let (mut raw, mut resolver) = specular_fixture();
+        raw["extensionsUsed"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(other));
+        raw["materials"][0]["extensions"][other] = json!({});
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        assert!(result.is_err());
+        assert!(sink.blobs.is_empty());
+    }
+    let (mut raw, mut resolver) = specular_fixture();
+    raw["materials"][0]["extensions"]["KHR_materials_ior"]["extensions"] =
+        json!({"KHR_texture_transform":{}});
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(result.is_err());
+    assert!(sink.blobs.is_empty());
+    let (mut raw, mut resolver) = specular_fixture();
+    raw["extensions"] = json!({"KHR_materials_ior":{}});
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(result.is_err());
+    assert!(sink.blobs.is_empty());
+    let (mut raw, mut resolver) = specular_fixture();
+    raw["materials"][0]["extensions"]["KHR_materials_specular"]["specularTexture"]["extensions"]
+        ["EXT_undeclared"] = json!({});
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(result.is_err());
+    assert!(sink.blobs.is_empty());
+    let (mut raw, mut resolver) = specular_fixture();
+    raw["meshes"][0]["primitives"][0]["attributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("TEXCOORD_1");
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(result.is_err());
+    assert!(sink.blobs.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn actual_specular_binding_locators_are_charged_to_the_source_identity_budget() {
+    let (mut raw, mut resolver) = fixture();
+    raw["materials"].as_array_mut().unwrap().push(json!({}));
+    let (baseline, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let limit = baseline.unwrap().sidecar.entries.len() + 1;
+    let (specular, _) = specular_fixture();
+    raw["materials"][0]["extensions"] = specular["materials"][0]["extensions"].clone();
+    declare_pbr(&mut raw);
+    let (result, sink) = import(
+        &raw,
+        &mut resolver,
+        ImportLimits {
+            max_objects: limit,
+            ..Default::default()
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(ImportError::Budget("source identity objects"))
+    ));
+    assert!(sink.blobs.is_empty());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping() {
+    for expected in [
+        PbrExtensions {
+            ior: f64::MAX,
+            specular_weight: 1e-100,
+            specular_color: [f64::MAX, 0., 2.],
+        },
+        PbrExtensions {
+            ior: f64::from_bits(1.5f64.to_bits() + 1),
+            specular_weight: 0.,
+            specular_color: [0., 0., 0.],
+        },
+    ] {
+        let (mut raw, mut resolver) = fixture();
+        declare_pbr(&mut raw);
+        raw["materials"][0]["extensions"] = json!({"KHR_materials_ior":{"ior":expected.ior},"KHR_materials_specular":{"specularFactor":expected.specular_weight,"specularColorFactor":expected.specular_color}});
+        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+        let draft = result.unwrap();
+        let ResourceDraftData::Material(material) = &imported_material(&draft).document.data else {
+            panic!()
+        };
+        assert!(
+            matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==expected)
+        );
+        assert!(
+            !draft
+                .sidecar
+                .entries
+                .keys()
+                .any(|key| key.starts_with("binding/0/specular_"))
+        );
+        assert!(
+            String::from_utf8(imported_material(&draft).document.encode().unwrap())
+                .unwrap()
+                .contains("extensions")
+        );
+    }
+}

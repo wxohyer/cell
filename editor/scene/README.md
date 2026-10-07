@@ -58,7 +58,10 @@ Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioS
 语义值受 16 KiB、128 节点、4 层和 32 数字预算约束；不能精确表示为 f64 的整数拒绝转换。
 
 正文、正反 Diff、Undo/Redo、保存和只读权限均由现有 Project 管理。
-`material.texture_binding_add/set/remove` 编辑完整五用途绑定；Add 由 Project 分配新 LocalId，
+`material.pbr_extensions_set` 以 `material.extensions` 一次确认恰好三键
+`material.ior/specular_weight/specular_color`，保持六个基础字段及全部引用。
+Snapshot 始终投影有效默认值；canonical 正文仍在精确中性时省略扩展块。
+`material.texture_binding_add/set/remove` 编辑完整七用途绑定；Add 由 Project 分配新 LocalId，
 Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only 关系根读取实际 Texture 描述并验证授权。
 完整目标、完整正反 Diff、无变化与保存重开复用同一 Project 路径，
 [纹理后端证据](../../docs/development/evidence/material-texture-author-actions/README.md)不代表纹理 GUI。

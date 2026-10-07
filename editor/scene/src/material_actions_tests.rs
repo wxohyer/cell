@@ -139,7 +139,7 @@ fn six_parameters_preserve_complete_bindings_and_generate_reversible_complete_di
             .unwrap()
             .affordances
             .len(),
-        2
+        3
     );
     assert!(
         view.nodes
@@ -276,7 +276,7 @@ fn full_identity_author_revision_model_budget_and_noop_are_enforced() {
             .unwrap()
             .operations
             .len(),
-        4
+        5
     );
 }
 
@@ -387,7 +387,7 @@ fn texture_schema_keeps_complete_utf8_identity_order_and_actual_binding_values()
     );
     assert!(root.properties.contains_key(&name("material.textures")));
     let schema = schema();
-    assert_eq!(schema.operations.len(), 4);
+    assert_eq!(schema.operations.len(), 5);
     assert!(schema.operations.iter().all(
         |op| op.action.reversible && op.action.permission == Some(name("project.domain.edit"))
     ));
@@ -599,7 +599,7 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
         .find(|n| n.reference == root_ref(a))
         .unwrap()
         .properties[&name("material.pbr.extensions")];
-    assert!(!prop.mutable);
+    assert!(prop.mutable);
     let mut noop = r;
     noop.expected_revision = Some(5);
     assert!(
@@ -612,4 +612,161 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
         applied.reverse_diff,
         diff_complete_snapshots(&view, &snapshot(a, &bytes, 4).unwrap()).unwrap()
     );
+}
+
+fn extension_request(asset: AssetId, value: PbrExtensions) -> SemanticActionRequest {
+    let mut request = request(asset);
+    request.operation = name(EXTENSIONS_OPERATION);
+    request.arguments = BTreeMap::from([(
+        name(EXTENSIONS_PARAMETER),
+        SemanticValue::Object(BTreeMap::from([
+            (name("ior"), SemanticValue::Number(value.ior)),
+            (
+                name("specular_weight"),
+                SemanticValue::Number(value.specular_weight),
+            ),
+            (
+                name("specular_color"),
+                SemanticValue::List(value.specular_color.map(SemanticValue::Number).to_vec()),
+            ),
+        ])),
+    )]);
+    request
+}
+#[test]
+fn extension_operation_preserves_base_fields_references_and_complete_reversible_diff() {
+    let a = asset();
+    let before = material();
+    let bytes = before.encode().unwrap();
+    assert_eq!(
+        apply(a, &bytes, 4, &extension_request(a, PbrExtensions::NEUTRAL))
+            .unwrap_err()
+            .message,
+        NO_CHANGE
+    );
+    let value = PbrExtensions {
+        ior: 0.,
+        specular_weight: 0.123456789012345,
+        specular_color: [3., 0.2, f64::MAX],
+    };
+    let request = extension_request(a, value);
+    let applied = apply(a, &bytes, 4, &request).unwrap();
+    let after = AssetDocument::decode(&applied.bytes).unwrap();
+    assert_eq!(after.references(), before.references());
+    let (AssetData::Material(old), AssetData::Material(new)) = (&before.data, &after.data) else {
+        panic!()
+    };
+    assert_eq!(new.model.base_parameters(), old.model.base_parameters());
+    assert_eq!(
+        (&new.alpha, new.double_sided, &new.textures),
+        (&old.alpha, old.double_sided, &old.textures)
+    );
+    assert!(matches!(new.model,MaterialModel::Pbr {extensions,..} if extensions==value));
+    assert_eq!(applied.diff.changes.len(), 1);
+    assert!(
+        matches!(&applied.diff.changes[0],SemanticChange::PropertyChanged {property,before:Some(_),after:Some(_),..} if property.as_str()=="material.pbr.extensions")
+    );
+    let snapshot_after = snapshot(a, &applied.bytes, 5).unwrap();
+    assert_eq!(
+        applied.reverse_diff,
+        diff_complete_snapshots(&snapshot_after, &snapshot(a, &bytes, 4).unwrap()).unwrap()
+    );
+    let root = snapshot_after
+        .nodes
+        .iter()
+        .find(|n| n.reference == root_ref(a))
+        .unwrap();
+    assert!(root.properties[&name("material.pbr.extensions")].mutable);
+    assert!(
+        root.affordances
+            .iter()
+            .any(|action| action.operation.as_str() == EXTENSIONS_OPERATION)
+    );
+    let mut noop = request;
+    noop.expected_revision = Some(5);
+    assert_eq!(
+        apply(a, &applied.bytes, 5, &noop).unwrap_err().message,
+        NO_CHANGE
+    );
+    let mut reset = extension_request(a, PbrExtensions::NEUTRAL);
+    reset.expected_revision = Some(5);
+    let restored = apply(a, &applied.bytes, 5, &reset).unwrap();
+    assert_eq!(restored.bytes, bytes);
+}
+#[test]
+fn extension_operation_requires_exact_fields_legal_numbers_and_valid_owner() {
+    let a = asset();
+    let bytes = material().encode().unwrap();
+    let valid = extension_request(
+        a,
+        PbrExtensions {
+            ior: 1.123456789012345,
+            specular_weight: 0.8,
+            specular_color: [2., 3., 4.],
+        },
+    );
+    for value in [
+        PbrExtensions {
+            ior: 0.5,
+            ..Default::default()
+        },
+        PbrExtensions {
+            ior: f64::INFINITY,
+            ..Default::default()
+        },
+        PbrExtensions {
+            specular_weight: 1.1,
+            ..Default::default()
+        },
+        PbrExtensions {
+            specular_color: [-1., 0., 0.],
+            ..Default::default()
+        },
+        PbrExtensions {
+            specular_color: [0., f64::NAN, 0.],
+            ..Default::default()
+        },
+    ] {
+        assert!(apply(a, &bytes, 4, &extension_request(a, value)).is_err());
+    }
+    for field in ["ior", "specular_weight", "specular_color"] {
+        let mut r = valid.clone();
+        let SemanticValue::Object(fields) =
+            r.arguments.get_mut(&name(EXTENSIONS_PARAMETER)).unwrap()
+        else {
+            panic!()
+        };
+        fields.remove(&name(field));
+        assert!(apply(a, &bytes, 4, &r).is_err());
+        let mut r = valid.clone();
+        let SemanticValue::Object(fields) =
+            r.arguments.get_mut(&name(EXTENSIONS_PARAMETER)).unwrap()
+        else {
+            panic!()
+        };
+        fields.insert(name(field), SemanticValue::Null);
+        assert!(apply(a, &bytes, 4, &r).is_err());
+    }
+    let mut extra = valid.clone();
+    let SemanticValue::Object(fields) = extra
+        .arguments
+        .get_mut(&name(EXTENSIONS_PARAMETER))
+        .unwrap()
+    else {
+        panic!()
+    };
+    fields.insert(name("unknown"), SemanticValue::Number(1.));
+    assert!(apply(a, &bytes, 4, &extra).is_err());
+    let mut wrong = valid.clone();
+    wrong.target = root_ref(SequenceIdGenerator::new(91234).generate());
+    assert!(apply(a, &bytes, 4, &wrong).is_err());
+    let mut stale = valid.clone();
+    stale.expected_revision = Some(3);
+    assert!(apply(a, &bytes, 4, &stale).is_err());
+    let mut unlit = material();
+    let AssetData::Material(m) = &mut unlit.data else {
+        panic!()
+    };
+    m.model = MaterialModel::Unlit { color: [1.; 4] };
+    assert!(apply(a, &unlit.encode().unwrap(), 4, &valid).is_err());
 }

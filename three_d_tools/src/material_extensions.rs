@@ -1,0 +1,195 @@
+//! Raw f64 validation for the generic glTF IOR/specular extension payloads.
+use super::{array, integer, number};
+use crate::types::*;
+use cell_3d::asset::*;
+use serde_json::{Map, Value};
+
+const IOR: &str = "KHR_materials_ior";
+const SPECULAR: &str = "KHR_materials_specular";
+
+type TextureInfo<'a> = (
+    &'static str,
+    Option<&'a Value>,
+    TextureUsage,
+    ColorSpace,
+    TextureChannels,
+);
+pub(crate) fn specular_infos(raw: &Value) -> [TextureInfo<'_>; 2] {
+    let specular = &raw["extensions"][SPECULAR];
+    [
+        (
+            "specular_weight",
+            specular.get("specularTexture"),
+            TextureUsage::SpecularWeight,
+            ColorSpace::Linear,
+            TextureChannels::Alpha,
+        ),
+        (
+            "specular_color",
+            specular.get("specularColorTexture"),
+            TextureUsage::SpecularColor,
+            ColorSpace::Srgb,
+            TextureChannels::Rgb,
+        ),
+    ]
+}
+fn object<'a>(
+    value: &'a Value,
+    fields: &[&str],
+    allowed_extensions: &[&str],
+    label: &str,
+) -> ImportResult<&'a Map<String, Value>> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid(format!("{label} must be an object")))?;
+    for key in object.keys() {
+        if !fields.contains(&key.as_str()) && key != "extensions" && key != "extras" {
+            return Err(ImportError::Unsupported(format!(
+                "unrepresented {label} field {key}"
+            )));
+        }
+    }
+    if let Some(extensions) = object.get("extensions").and_then(Value::as_object) {
+        for name in extensions.keys() {
+            require(
+                !crate::source::supported_extension(name)
+                    || allowed_extensions.contains(&name.as_str()),
+                "known extension is not supported at this material payload location",
+            )?;
+        }
+    }
+    Ok(object)
+}
+pub(crate) fn pbr_extensions(raw: &Value) -> ImportResult<PbrExtensions> {
+    let extensions = &raw["extensions"];
+    let ior = extensions.get(IOR);
+    let specular = extensions.get(SPECULAR);
+    if ior.is_some() || specular.is_some() {
+        require(
+            extensions.get("KHR_materials_unlit").is_none()
+                && extensions
+                    .get("KHR_materials_pbrSpecularGlossiness")
+                    .is_none(),
+            "IOR/specular extensions are incompatible with unlit or specular-glossiness",
+        )?;
+    }
+    if let Some(value) = ior {
+        object(value, &["ior"], &[], IOR)?;
+    }
+    if let Some(value) = specular {
+        object(
+            value,
+            &[
+                "specularFactor",
+                "specularColorFactor",
+                "specularTexture",
+                "specularColorTexture",
+            ],
+            &[],
+            SPECULAR,
+        )?;
+    }
+    let result = PbrExtensions {
+        ior: number(ior.and_then(|v| v.get("ior")), 1.5)?,
+        specular_weight: number(specular.and_then(|v| v.get("specularFactor")), 1.)?,
+        specular_color: array(specular.and_then(|v| v.get("specularColorFactor")), [1.; 3])?,
+    };
+    result.validate()?;
+    Ok(result)
+}
+fn tex_coord(value: Option<&Value>) -> ImportResult<usize> {
+    let index = integer(value, Some(0))?;
+    require(
+        index <= u32::MAX as usize,
+        "texture coordinate index overflow",
+    )?;
+    Ok(index)
+}
+fn validate_texture(info: &Value, texture_count: usize) -> ImportResult<()> {
+    object(
+        info,
+        &["index", "texCoord"],
+        &["KHR_texture_transform"],
+        "specular texture info",
+    )?;
+    let texture = integer(info.get("index"), None)?;
+    require(
+        texture < texture_count,
+        "specular texture index out of bounds",
+    )?;
+    // Validate the base texCoord even when a transform overrides it.
+    let base_uv = tex_coord(info.get("texCoord"))?;
+    let transform = info
+        .get("extensions")
+        .and_then(|v| v.get("KHR_texture_transform"));
+    let mut effective_uv = base_uv;
+    if let Some(transform) = transform {
+        object(
+            transform,
+            &["offset", "scale", "rotation", "texCoord"],
+            &[],
+            "specular texture transform",
+        )?;
+        array(transform.get("offset"), [0.; 2])?;
+        array(transform.get("scale"), [1.; 2])?;
+        number(transform.get("rotation"), 0.)?;
+        if transform.get("texCoord").is_some() {
+            effective_uv = tex_coord(transform.get("texCoord"))?;
+        }
+    }
+    require(
+        effective_uv < 4,
+        "texture coordinate set outside static profile",
+    )
+}
+/// Called before constructing the third-party document or allocating identities/output.
+pub(crate) fn validate_pbr_extensions(raw: &Value) -> ImportResult<()> {
+    let texture_count = raw
+        .get("textures")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    for material in raw
+        .get("materials")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        pbr_extensions(material)?;
+        for (_, info, ..) in specular_infos(material) {
+            if let Some(info) = info {
+                validate_texture(info, texture_count)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Per-material fidelity excludes unsupported optional payloads even when other fields map exactly.
+pub(super) fn unsupported_losses(raw: &Value) -> Vec<cell_3d::provenance::ImportLoss> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut stack = vec![raw];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Object(object) => {
+                if let Some(extensions) = object.get("extensions").and_then(Value::as_object) {
+                    for (name, payload) in extensions {
+                        if crate::source::supported_extension(name) {
+                            stack.push(payload);
+                        } else {
+                            names.insert(name.clone());
+                        }
+                    }
+                }
+                stack.extend(
+                    object
+                        .iter()
+                        .filter(|(key, _)| key.as_str() != "extensions" && key.as_str() != "extras")
+                        .map(|(_, value)| value),
+                );
+            }
+            Value::Array(values) => stack.extend(values),
+            _ => {}
+        }
+    }
+    names.into_iter().map(|feature| cell_3d::provenance::ImportLoss {feature,description:"Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.".into()}).collect()
+}

@@ -13,12 +13,15 @@ impl RaytraceApp {
         {
             return Err("来源或参数尚未应用，请完成加载后导出配方".into());
         }
+        let pose = self.pose_export_qualification()?;
         let prepared = self.prepared.as_ref().ok_or("来源尚未准备，不能导出配方")?;
-        if let Some(job) = &self.job {
+        if let Some(job) = &self.job
+            && pose.is_none()
+        {
             job.tracer.qualify_static_recipe_base(prepared)?;
         }
         let applied = self.applied_choices.as_ref().ok_or("来源状态尚未确认")?;
-        SnapshotCapture::new(crate::cpu_budget::host_cpu_budget(), || {
+        let capture = SnapshotCapture::new(crate::cpu_budget::host_cpu_budget(), || {
             let model =
                 if let (Some(frozen), Some(views)) = (&self.frozen_model, &self.source_views) {
                     SnapshotModel::Glb {
@@ -97,7 +100,11 @@ impl RaytraceApp {
                 parameters,
                 prepared.clone(),
             ))
-        })
+        })?;
+        match pose {
+            Some(pose) => SnapshotCapture::with_instance_pose(capture, pose),
+            None => Ok(capture),
+        }
     }
     pub(super) fn capture_render_snapshot_with_abi(
         &self,

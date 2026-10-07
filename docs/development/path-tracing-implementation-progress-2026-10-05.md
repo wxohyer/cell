@@ -922,3 +922,21 @@ CLI desired capture与实际image出版资格分开，完成前核actual applied
 姿态图、配方及4NPY最终回放逐字节相同，旧Rover静态PNG／配方也同。shared24B漏计及hash后
 cancel审查缺口修正，初TMPDIR未就绪的旧测试失败原日志保留，同额度重跑通过。
 Native/wasm编译与无新Window分列；无GUI TRS/作者Command/性能采用声明，后续阶段继续。
+
+## RT4q 第五十段：有界实例姿态 GUI 与异步预览
+
+基线`578e9c7e`。worker一次冻结原f64矩阵，Geometry/Texture保持共享；控件只存256项稀疏TRS增量。
+Draft不写来源或GPU，确认一次准备；单worker/latest queue保留来源/Job/device/request票据。
+失败保留已确认姿态，ABI/质量Job替换重新应用；非base仅trace，restore完整帧后开放对照。
+配方guard拒绝Draft/work/refit pending，使用M49sealed shared pair严格冻结。
+
+[证据](evidence/pathtrace-rt4q-pose-controls/README.md)：新source5/commonpose8、controller CPU3与实际
+Metal controller1通过；Native字段输入/Apply/Cancel/zero-scale拒绝/restore分屏实际验收。
+GUI256²64SPP raw PNG及pose配方CLI回放逐字节一致，Native/wasm编译分列。
+没有正式Project TRS、删除创建、自动refit质量策略或性能采用声明；RT4余项继续。
+
+## RT5 基础参数作者后端
+
+`578e9c7e`落实唯一resource3d Adapter的PBR六参数命令、共享Project prepare、完整Diff与预算。
+无变化零计划、完整身份/版本/权限、整数到f64精度拒绝、精确纹理pin/像素保存重开见
+[后端证据](evidence/material-pbr-author-actions/README.md)。Inspector与高级扩展继续实施。

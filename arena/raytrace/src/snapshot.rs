@@ -31,6 +31,7 @@ pub const SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_snapshot";
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 1;
 pub const POSE_SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_pose_snapshot";
 pub mod instance_pose;
+pub mod pose_source;
 use instance_pose::{PoseDescription, PreparedInstancePose, SharedPreparedInstancePose};
 pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v2";
 pub const EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2";

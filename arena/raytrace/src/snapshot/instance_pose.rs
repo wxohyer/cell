@@ -6,9 +6,9 @@ use super::{
 };
 use crate::{
     cpu_budget::{CpuBudget, CpuOwned},
-    input::Matrix4,
+    input::{Matrix4, TraceInstance, TraceScene},
     loader::LoadedScene,
-    prepare::InstanceRefitCandidate,
+    prepare::{InstanceRefitCandidate, PreparedScene},
 };
 use serde_json::{Value, json};
 use std::{mem::size_of, ops::Deref, path::Path, sync::Arc};
@@ -119,6 +119,73 @@ fn validate_world(world: Matrix4) -> Result<(), String> {
         Ok(())
     }
 }
+/// Borrowed source-order matrix views; neither representation owns geometry.
+#[derive(Clone, Copy)]
+pub(super) enum OriginalWorlds<'a> {
+    Instances(&'a [TraceInstance]),
+    Frozen(&'a [Matrix4]),
+}
+impl OriginalWorlds<'_> {
+    pub(super) fn len(self) -> usize {
+        match self {
+            Self::Instances(v) => v.len(),
+            Self::Frozen(v) => v.len(),
+        }
+    }
+    fn at(self, index: usize) -> Matrix4 {
+        match self {
+            Self::Instances(v) => v[index].world,
+            Self::Frozen(v) => v[index],
+        }
+    }
+    pub(super) fn validate(
+        self,
+        base: &PreparedScene,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(), String> {
+        validate_world_count(self.len(), base)?;
+        for index in 0..self.len() {
+            check(cancelled)?;
+            validate_world(self.at(index))?;
+        }
+        Ok(())
+    }
+    /// Caller has admitted this exact allocation and validated all original matrices.
+    pub(super) fn copy(self, cancelled: &dyn Fn() -> bool) -> Result<Vec<Matrix4>, String> {
+        check(cancelled)?;
+        let mut values = crate::cpu_scene::reserve(self.len())?;
+        for index in 0..self.len() {
+            check(cancelled)?;
+            values.push(self.at(index));
+        }
+        Ok(values)
+    }
+}
+fn validate_world_count(count: usize, base: &PreparedScene) -> Result<(), String> {
+    if count == 0 || count > MAX_SOURCE_INSTANCES || count != base.instance_count() {
+        Err("instance pose requires the complete frozen source instance sequence".into())
+    } else {
+        Ok(())
+    }
+}
+pub(super) fn validate_source_membership(
+    source: &TraceScene,
+    base: &PreparedScene,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    check(cancelled)?;
+    validate_world_count(source.instances.len(), base)?;
+    for instance in &source.instances {
+        check(cancelled)?;
+        if instance.mesh >= source.meshes.len() || instance.material >= source.materials.len() {
+            return Err(
+                "instance pose source instance references a missing mesh or material".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 fn matrix_bits(value: &Value) -> Result<[[u64; 4]; 4], String> {
     let columns = value
         .as_array()
@@ -240,45 +307,36 @@ impl PoseDescription {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Arc<InstanceRefitCandidate>, String> {
         self.validate_with(cancelled)?;
-        let instances = &loaded.scene.instances;
-        if instances.is_empty()
-            || instances.len() > MAX_SOURCE_INSTANCES
-            || instances.len() != loaded.prepared.instance_count()
-        {
-            return Err(
-                "instance pose requires the complete frozen source instance sequence".into(),
-            );
-        }
-        // Validate the frozen source membership and all sparse indices before
-        // allocating a full worlds array. Vec order itself is the source ordinal.
-        for instance in instances {
-            check(cancelled)?;
-            if instance.mesh >= loaded.scene.meshes.len()
-                || instance.material >= loaded.scene.materials.len()
-            {
-                return Err(
-                    "instance pose source instance references a missing mesh or material".into(),
-                );
-            }
-            validate_world(instance.world)?;
-        }
+        validate_source_membership(&loaded.scene, &loaded.prepared, cancelled)?;
+        self.prepare_candidate_from_worlds(
+            &loaded.prepared,
+            OriginalWorlds::Instances(&loaded.scene.instances),
+            budget,
+            cancelled,
+        )
+    }
+    fn prepare_candidate_from_worlds(
+        &self,
+        base: &Arc<PreparedScene>,
+        original: OriginalWorlds<'_>,
+        budget: &CpuBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<InstanceRefitCandidate>, String> {
+        self.validate_with(cancelled)?;
+        original.validate(base, cancelled)?;
         for item in &self.overrides {
             check(cancelled)?;
-            if item.source_ordinal as usize >= instances.len() {
+            if item.source_ordinal as usize >= original.len() {
                 return Err("instance pose ordinal is outside the loaded source scene".into());
             }
         }
-        let bytes = instances
+        let bytes = original
             .len()
             .checked_mul(size_of::<Matrix4>())
             .and_then(|bytes| bytes.checked_add(size_of::<Vec<Matrix4>>()))
             .ok_or("instance pose worlds layout overflow")?;
         let mut phase = budget.reserve(bytes).map_err(|error| error.to_string())?;
-        let mut values = crate::cpu_scene::reserve(instances.len())?;
-        for instance in instances {
-            check(cancelled)?;
-            values.push(instance.world);
-        }
+        let values = original.copy(cancelled)?;
         let mut worlds = phase
             .own(values, bytes)
             .map_err(|error| error.to_string())?;
@@ -288,13 +346,8 @@ impl PoseDescription {
             worlds[item.source_ordinal as usize] = item.world();
         }
         check(cancelled)?;
-        // The full matrix owner stays charged alongside candidate scratch until
-        // the shared Core preparation returns. This also verifies the base ledger.
         let candidate = crate::cpu_prepare::prepare_instance_refit_with_budget(
-            &loaded.prepared,
-            &worlds,
-            budget,
-            cancelled,
+            base, &worlds, budget, cancelled,
         )?;
         check(cancelled)?;
         Ok(candidate)
@@ -302,6 +355,23 @@ impl PoseDescription {
     pub fn prepare_bound(
         &self,
         loaded: &LoadedScene,
+        budget: &CpuBudget,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<CpuOwned<PreparedInstancePose>, String> {
+        self.validate_with(cancelled)?;
+        validate_source_membership(&loaded.scene, &loaded.prepared, cancelled)?;
+        self.prepare_from_worlds(
+            &loaded.prepared,
+            OriginalWorlds::Instances(&loaded.scene.instances),
+            budget,
+            cancelled,
+        )
+    }
+    /// Sole sealed-description preparation path for LoadedScene and shared source.
+    pub(super) fn prepare_from_worlds(
+        &self,
+        base: &Arc<PreparedScene>,
+        original: OriginalWorlds<'_>,
         budget: &CpuBudget,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<CpuOwned<PreparedInstancePose>, String> {
@@ -317,7 +387,8 @@ impl PoseDescription {
         let mut phase = budget.reserve(bytes).map_err(|error| error.to_string())?;
         let description = self.clone();
         check(cancelled)?;
-        let candidate = description.prepare(loaded, budget, cancelled)?;
+        let candidate =
+            description.prepare_candidate_from_worlds(base, original, budget, cancelled)?;
         check(cancelled)?;
         let retained = size_of::<PreparedInstancePose>()
             + description.overrides.capacity() * size_of::<PoseOverride>();

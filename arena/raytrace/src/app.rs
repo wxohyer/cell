@@ -4,6 +4,7 @@ mod catalog_controls;
 mod catcher_controls;
 mod grounded_controls;
 mod navigation_diagnostics_controls;
+pub mod pose_controls;
 mod raster_controls;
 mod recipe_controls;
 mod sampling_clock;
@@ -54,6 +55,7 @@ struct AppliedChoices {
     selected_scene: Option<u32>,
 }
 enum LoadEvent {
+    PoseSource(Result<crate::snapshot::pose_source::SharedFrozenPoseSource, String>),
     Choices(
         Arc<crate::loader::FrozenModel>,
         Arc<Vec<crate::source_camera::SourceSceneChoice>>,
@@ -126,6 +128,7 @@ pub struct RaytraceApp {
     base: Option<Arc<TraceScene>>,
     source: Option<crate::cpu_budget::CpuOwned<TraceScene>>,
     prepared: Option<Arc<PreparedScene>>,
+    pose_controls: Option<crate::cpu_budget::CpuOwned<Box<pose_controls::PoseControls>>>,
     selected_model: String,
     loaded_model: String,
     selected_environment: String,
@@ -340,6 +343,7 @@ impl RaytraceApp {
         );
     }
     fn sync_view_controls(&mut self) {
+        self.sync_pose_controls();
         self.sync_buffer_abi_controls();
         self.select(
             "display-profile",
@@ -515,6 +519,7 @@ impl RaytraceApp {
         self.denoise_failed = None;
     }
     fn queue_source(&mut self, request: LoadRequest) {
+        self.invalidate_pose_work();
         self.navigation_invalidate("source_requested");
         if !matches!(&request.model, ModelSource::Existing(_)) {
             self.requested_model = Some(request.model.clone());
@@ -565,6 +570,18 @@ impl RaytraceApp {
                     }
                 },
             );
+            if let Ok(loaded) = &result {
+                let source = crate::snapshot::pose_source::SharedFrozenPoseSource::from_source(
+                    &loaded.scene,
+                    &loaded.prepared,
+                    crate::cpu_budget::host_cpu_budget(),
+                    &|| stop.load(Ordering::Acquire),
+                );
+                let _ = tx.send((generation, LoadEvent::PoseSource(source)));
+                if let Some(w) = &wake {
+                    w();
+                }
+            }
             let _ = tx.send((generation, LoadEvent::Finished(result)));
             if let Some(w) = wake {
                 w();
@@ -586,6 +603,10 @@ impl RaytraceApp {
             });
         if let Some((generation, event)) = loaded {
             let result = match event {
+                LoadEvent::PoseSource(source) => {
+                    self.stage_pose_source(generation, source);
+                    return;
+                }
                 LoadEvent::Choices(model, choices) => {
                     if generation == self.generation {
                         self.requested_model = Some(ModelSource::Frozen(model.clone()));
@@ -707,6 +728,7 @@ impl RaytraceApp {
                         self.base = Some(loaded.base);
                         self.source = Some(loaded.scene);
                         self.prepared = Some(loaded.prepared);
+                        self.accept_pose_source();
                         if !loaded.keep_camera {
                             self.grounded_parameters = self.fit_grounded_parameters();
                             self.catcher_parameters.ground_height =
@@ -957,6 +979,7 @@ impl RaytraceApp {
             j.target_spp = self.target_spp;
             j.tile_pixels = self.frame_budget;
         }
+        self.pump_pose();
         self.sync_sampling_clock(Instant::now());
         let result = if self.fatal {
             None
@@ -1091,6 +1114,26 @@ impl RaytraceApp {
         self.reload_scene();
     }
     fn execute(&mut self, command: &str) {
+        let pose_intent = match command {
+            "pose-apply" => Some(pose_controls::PosePreviewIntent::Apply),
+            "pose-restore-selected" => Some(pose_controls::PosePreviewIntent::RestoreSelected),
+            "pose-restore-all" => Some(pose_controls::PosePreviewIntent::RestoreAll),
+            "pose-cancel-draft" => Some(pose_controls::PosePreviewIntent::CancelDraft),
+            _ => None,
+        };
+        if let Some(intent) = pose_intent {
+            self.denoise_touched = true;
+            if let Err(e) = self.pose_preview(intent) {
+                self.status(e);
+            }
+            return;
+        }
+        if matches!(command, "export" | "export-recipe") {
+            if let Err(e) = self.pose_export_qualification() {
+                self.status(e);
+                return;
+            }
+        }
         // A delayed optional capability must not change an explicit user request.
         self.denoise_touched = true;
         match command {
@@ -1146,6 +1189,7 @@ impl RaytraceApp {
                 self.sync_sampling_clock(Instant::now());
             }
             "cancel" => {
+                self.invalidate_pose_work();
                 self.navigation_invalidate("cancelled");
                 self.cancel_catalog();
                 if self.loading.is_some()
@@ -1313,6 +1357,18 @@ impl RaytraceApp {
         ]
         .into_iter()
         .chain(["source-scene", "source-camera"])
+        .chain([
+            "pose-instance",
+            "pose-tx",
+            "pose-ty",
+            "pose-tz",
+            "pose-rx",
+            "pose-ry",
+            "pose-rz",
+            "pose-sx",
+            "pose-sy",
+            "pose-sz",
+        ])
         .find(|name| self.ui.output().id(name) == Some(action.source));
         if action.kind == UiActionKind::Closed
             && matches!(control, Some("model" | "environment-map"))
@@ -1338,6 +1394,9 @@ impl RaytraceApp {
             }
             match control {
                 Some("render-mode") => {
+                    if !self.pose_allows_render_mode(v) {
+                        return;
+                    }
                     self.set_render_mode(v);
                     return;
                 }
@@ -1545,6 +1604,9 @@ impl RaytraceApp {
         if !v.is_finite() {
             return;
         }
+        if control.is_some_and(|name| self.change_pose_number(name, v)) {
+            return;
+        }
         if control.is_some_and(|name| self.change_catcher_number(name, v)) {
             return;
         }
@@ -1715,6 +1777,7 @@ impl RaytraceApp {
             base: None,
             source: None,
             prepared: None,
+            pose_controls: pose_controls::PoseControls::new().ok(),
             selected_model,
             loaded_model: String::new(),
             selected_environment,

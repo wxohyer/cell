@@ -47,6 +47,25 @@
                   <Select id="source-scene" class="field-select" value="default"><Option value="default" label="源文件默认场景" /></Select>
                 </VBox>
               </CollapseItem>
+              <CollapseItem key="pose" label="预览姿态 · 不修改源资产">
+                <VBox class="group-body">
+                  <Label class="muted" text="本地 TRS 增量；应用才更新光追，取消编辑保留已确认姿态" />
+                  <HBox class="parameter-row"><Label class="field-label" text="实例序号" /><InputNumber id="pose-instance" class="field-number" min="0" max="65535" step="1" value="0" format="0" /></HBox>
+                  <Label class="muted" bind="lab.pose-state" />
+                  <HBox class="parameter-row"><Label class="field-label" text="平移 X (m)" /><InputNumber id="pose-tx" class="field-number" min="-1000000" max="1000000" step="0.01" value="0" format="0.000" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="平移 Y (m)" /><InputNumber id="pose-ty" class="field-number" min="-1000000" max="1000000" step="0.01" value="0" format="0.000" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="平移 Z (m)" /><InputNumber id="pose-tz" class="field-number" min="-1000000" max="1000000" step="0.01" value="0" format="0.000" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="旋转 X (°)" /><InputNumber id="pose-rx" class="field-number" min="-360" max="360" step="1" value="0" format="0.0" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="旋转 Y (°)" /><InputNumber id="pose-ry" class="field-number" min="-360" max="360" step="1" value="0" format="0.0" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="旋转 Z (°)" /><InputNumber id="pose-rz" class="field-number" min="-360" max="360" step="1" value="0" format="0.0" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="缩放 X" /><InputNumber id="pose-sx" class="field-number" min="-100" max="100" step="0.05" value="1" format="0.000" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="缩放 Y" /><InputNumber id="pose-sy" class="field-number" min="-100" max="100" step="0.05" value="1" format="0.000" /></HBox>
+                  <HBox class="parameter-row"><Label class="field-label" text="缩放 Z" /><InputNumber id="pose-sz" class="field-number" min="-100" max="100" step="0.05" value="1" format="0.000" /></HBox>
+                  <HBox class="pose-actions"><Button id="pose-apply" class="button pose-button primary" text="应用预览" on-click="pose-apply" /><Button id="pose-cancel-draft" class="button pose-button" text="取消编辑" on-click="pose-cancel-draft" /></HBox>
+                  <HBox class="pose-actions"><Button id="pose-restore-selected" class="button pose-button" text="恢复选中" on-click="pose-restore-selected" /><Button id="pose-restore-all" class="button pose-button" text="恢复全部" on-click="pose-restore-all" /></HBox>
+                  <Label class="muted" text="非基底姿态仅支持光追；恢复后的完整帧发布再开放光栅/分屏" />
+                </VBox>
+              </CollapseItem>
               <CollapseItem key="camera" label="Camera · 相机">
                 <VBox class="group-body">
                   <Select id="source-camera" class="field-select" value="fit"><Option value="fit" label="适应模型" /></Select>

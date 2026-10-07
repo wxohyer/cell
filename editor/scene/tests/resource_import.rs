@@ -1133,10 +1133,18 @@ fn readonly_resource_discovery_uses_authorized_paged_project_queries_without_wri
             query.query.cursor = cursor;
             let view = f.session.query_domain(&f.principal, &query).await.unwrap();
             assert_eq!(view.schema.domain.as_str(), "cell.resource3d");
-            assert_eq!(view.schema.operations.len(), 1);
             assert_eq!(
-                view.schema.operations[0].action.operation.as_str(),
-                "material.pbr_parameters_set"
+                view.schema
+                    .operations
+                    .iter()
+                    .map(|operation| operation.action.operation.as_str())
+                    .collect::<std::collections::BTreeSet<_>>(),
+                std::collections::BTreeSet::from([
+                    "material.pbr_parameters_set",
+                    "material.texture_binding_add",
+                    "material.texture_binding_set",
+                    "material.texture_binding_remove",
+                ])
             );
             assert_eq!(view.snapshot.nodes.len(), 1);
             nodes.extend(view.snapshot.nodes);

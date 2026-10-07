@@ -73,6 +73,32 @@ impl ThreeDResourceAdapter {
 }
 
 impl ProjectDomainAdapter for ThreeDResourceAdapter {
+    fn requires_local_identity_allocation(&self, request: &SemanticActionRequest) -> bool {
+        material_actions::allocates_identity(request)
+    }
+    fn action_source_requirements(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        material_actions::source_requirements(asset, bytes, request, descriptors)
+    }
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validates_relations_for_kind(&self, kind: &AssetKind) -> bool {
+        *kind == AssetKind::Material
+    }
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        material_actions::relations(bytes, descriptors)
+    }
     fn domain(&self) -> SemanticName {
         "cell.resource3d".parse().expect("built-in resource domain")
     }
@@ -192,6 +218,17 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         material_actions::apply(asset, bytes, revision, request)
+    }
+    fn apply_action_with_context(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+        descriptors: &cell_project::ProjectDomainDescriptors,
+        context: &cell_project::ProjectDomainActionContext<'_>,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        material_actions::apply_with_context(asset, bytes, revision, request, descriptors, context)
     }
 
     fn duplicate_document_with_identities(

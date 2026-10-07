@@ -950,3 +950,13 @@ GUI256²64SPP raw PNG及pose配方CLI回放逐字节一致，Native/wasm编译�
 实际键盘Draft/Cancel/Apply/UndoRedo/Save、文件0.35/0.45、重开0.35与scalar可见已验；
 最新cache epoch/旧bundle阻挡修复的Native重复因macOS锁屏等待，未标通过。
 全任务继续，RT5 HDR/纹理GUI/作者派生预览、RT6–RT9仍不由本段关闭。
+
+## RT5 纹理绑定作者操作与可信局部身份
+
+基线`8ee27443`。统一resource3d新增Add/Set/Remove，Project prepare分配nonce并注入真实
+Project/Asset/kind/下一提交版本。raw Add禁止客户端id，LocalId由完整scope构成；Undo恢复
+旧对象与新Add分开，不用会回退的作者revision追踪出生。Material-only关系根读取实际Texture
+描述及精确pin，完整binding/顺序/引用Diff、no-op和保存重开沿同一Project。
+[证据](evidence/material-texture-author-actions/README.md)：scene_editor累计194独立项、
+Project lib154、专项unit9/集成3及两包wasm通过，旧schema断言失败修复原日志保留。
+只读审查未见确定阻断；纹理GUI、HDR像素、浏览器/作者实时预览另继续，不称RT5完成。

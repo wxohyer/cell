@@ -72,12 +72,20 @@ Web 使用 IndexedDB 权威 + OPFS Content 镜像的 `WebHybridStorage`；wasm �
 
 `execute_command` 的走向：宿主核对租约与外改 → `authorization.rs` 集中判定授权 →
 `transaction.rs`（crate 内部）把命令编译为 `ProjectChangeSet`，领域部分经
-`ProjectDomainAdapter::apply_action` 产出正文 → `ProjectPublisher::prepare` →
+`ProjectDomainAdapter::apply_action_with_context` 产出正文 → `ProjectPublisher::prepare` →
 `publish` → 推进 `OperationHistory` 与 Revision。`dry_run` 只做校验，不是提交令牌。
 
 两阶段路径：`prepare_command` 返回 `PreparedProjectCommand`（含精确 Diff 与已分配身份），
 `apply_prepared` 消费它并重新核对 Head、状态、Adapter 注册与当前授权；准备本身零持久写入。
 要提交审阅过的精确 Diff 必须保留 Prepared 对象，不能用 dry_run 结果代替。
+
+Project 为领域 reducer 提供只读 `ProjectDomainActionContext`：实际 ProjectId、冻结项目版本与
+checked 下一提交版本，不从 Semantic arguments 解码。作者文档 revision 在 Undo 时可回退，
+不能用它充当新对象的出生序号。仅显式声明 `requires_local_identity_allocation` 的创建操作
+从本次准备的 Project ID generator 分配 nonce；未声明的既有领域继续调用原 source-aware reducer，
+不额外分配身份。领域把 nonce 与完整所属身份构成 LocalId，调用方不能选择退休对象编号。
+丢弃／dry-run 不发布这些身份；apply_prepared 仍核对原项目版本，Undo／Redo 恢复既有对象而不重新分配。
+这不增加作者格式、客户端历史或独立发布权限。
 
 ### 发布与恢复
 

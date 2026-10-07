@@ -7,6 +7,9 @@ use cell_project::{
 use cell_semantics::*;
 use db::AssetId;
 
+#[path = "material_texture_actions.rs"]
+mod textures;
+
 const OPERATION: &str = "material.pbr_parameters_set";
 const PARAMETER: &str = "material.parameters";
 pub(super) const NO_CHANGE: &str =
@@ -69,26 +72,65 @@ pub(super) fn root_ref(asset: AssetId) -> SemanticRef {
     )
 }
 pub(super) fn schema() -> ProjectDomainSchema {
+    let mut operations = vec![cell_project::domain_operation(
+        OPERATION,
+        &["resource3d.document"],
+        "Set six complete linear PBR parameters, preserving alpha and texture bindings",
+        vec![cell_project::domain_parameter(
+            PARAMETER,
+            Some(SemanticValueKind::Object),
+            true,
+            "Exactly material.base_color (linear RGBA), material.metallic, material.roughness, material.emissive (linear HDR RGB), material.normal_scale and material.occlusion_strength; finite f64 values",
+        )],
+    )];
+    for (operation, target, summary, argument) in [
+        (
+            textures::ADD,
+            "resource3d.document",
+            "Append a PBR texture binding with a Project-allocated fresh identity",
+            Some("Complete nonidentity binding fields; id is forbidden and allocated by Project"),
+        ),
+        (
+            textures::SET,
+            "material.texture_binding",
+            "Replace a complete binding, preserving LocalId, usage and position",
+            Some("Complete binding fields including its existing id"),
+        ),
+        (
+            textures::REMOVE,
+            "material.texture_binding",
+            "Remove exactly this binding while retaining all other binding order",
+            None,
+        ),
+    ] {
+        operations.push(cell_project::domain_operation(
+            operation,
+            &[target],
+            summary,
+            argument
+                .map(|description| {
+                    vec![cell_project::domain_parameter(
+                        textures::ARGUMENT,
+                        Some(SemanticValueKind::Object),
+                        true,
+                        description,
+                    )]
+                })
+                .unwrap_or_default(),
+        ));
+    }
     ProjectDomainSchema {
         schema_version: SEMANTIC_SCHEMA_VERSION,
         domain: name("cell.resource3d"),
-        operations: vec![cell_project::domain_operation(
-            OPERATION,
-            &["resource3d.document"],
-            "Set six complete linear PBR parameters, preserving alpha and texture bindings",
-            vec![cell_project::domain_parameter(
-                PARAMETER,
-                Some(SemanticValueKind::Object),
-                true,
-                "Exactly material.base_color (linear RGBA), material.metallic, material.roughness, material.emissive (linear HDR RGB), material.normal_scale and material.occlusion_strength; finite f64 values",
-            )],
-        )],
+        operations,
     }
 }
 
 fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandError> {
     if request.arguments.len() > 1 {
-        return Err(invalid("material action accepts only material.parameters"));
+        return Err(invalid(
+            "material action accepts at most one complete argument",
+        ));
     }
     let mut stack = Vec::with_capacity(128);
     stack.extend(request.arguments.values().map(|v| (v, 1)));
@@ -130,7 +172,9 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
             SemanticValue::Number(_) | SemanticValue::Integer(_) => numbers += 1,
             SemanticValue::Text(value) => charge_strings(&mut strings, value.len())?,
             SemanticValue::Reference(_) => {
-                return Err(invalid("PBR parameters do not accept semantic references"));
+                return Err(invalid(
+                    "material values do not accept untyped semantic references",
+                ));
             }
             _ => {}
         }
@@ -257,6 +301,7 @@ pub(super) fn snapshot(
         root.affordances = schema()
             .operations
             .into_iter()
+            .filter(|op| op.target_kinds.contains(&name("resource3d.document")))
             .map(|op| op.action)
             .collect();
     }
@@ -300,25 +345,33 @@ pub(super) fn snapshot(
         serde_json::to_value(&material.textures).map_err(|e| invalid(e.to_string()))?,
         false,
     )?;
+    textures::append_snapshot(asset, material, pbr, &mut out)?;
     out.canonicalize();
     Ok(out)
 }
-pub(super) fn apply(
+enum Edit {
+    Parameters(MaterialModel),
+    Texture(textures::Edit),
+}
+fn parsed(
     asset: AssetId,
     bytes: &[u8],
-    revision: u64,
+    revision: Option<u64>,
     request: &SemanticActionRequest,
-) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-    if request.target != root_ref(asset) {
+) -> Result<(AssetDocument, Edit), ProjectCommandError> {
+    if !matches!(
+        request.operation.as_str(),
+        OPERATION | textures::ADD | textures::SET | textures::REMOVE
+    ) {
         return Err(error(
-            ProjectErrorCode::InvalidTarget,
-            "material target identity does not match its owning asset",
+            ProjectErrorCode::Unsupported,
+            "unknown material author operation",
         ));
     }
     let expected = request
         .expected_revision
         .ok_or_else(|| invalid("material action requires expected author revision"))?;
-    if expected != revision {
+    if revision.is_some_and(|revision| revision != expected) {
         return Err(error(
             ProjectErrorCode::RevisionConflict,
             "material author revision changed",
@@ -329,9 +382,17 @@ pub(super) fn apply(
             "semantic dry-run must use ProjectCommandRequest.dry_run",
         ));
     }
-    let model = parameters(request)?;
-    let mut document = AssetDocument::decode(bytes).map_err(super::asset_error)?;
-    let AssetData::Material(material) = &mut document.data else {
+    if matches!(request.operation.as_str(), OPERATION | textures::ADD)
+        && request.target != root_ref(asset)
+    {
+        return Err(error(
+            ProjectErrorCode::InvalidTarget,
+            "material target identity does not match its owning asset",
+        ));
+    }
+    request_budget(request)?;
+    let document = AssetDocument::decode(bytes).map_err(super::asset_error)?;
+    let AssetData::Material(material) = &document.data else {
         return Err(error(
             ProjectErrorCode::InvalidTarget,
             "material action requires a Material asset",
@@ -343,10 +404,132 @@ pub(super) fn apply(
             "material action requires the Pbr model",
         ));
     }
-    let unchanged = material.model == model;
-    material.model = model;
+    let edit = if request.operation.as_str() == OPERATION {
+        Edit::Parameters(parameters(request)?)
+    } else {
+        Edit::Texture(textures::parse(asset, material, request)?)
+    };
+    Ok((document, edit))
+}
+fn references_after(document: &AssetDocument, edit: &Edit) -> Vec<cell_3d::asset::AssetRef> {
+    let AssetData::Material(material) = &document.data else {
+        unreachable!()
+    };
+    match edit {
+        Edit::Parameters(_) => material
+            .textures
+            .iter()
+            .map(|binding| binding.texture)
+            .collect(),
+        Edit::Texture(edit) => edit.references(material),
+    }
+}
+pub(super) fn source_requirements(
+    asset: AssetId,
+    bytes: &[u8],
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+    let (document, edit) = parsed(asset, bytes, None, request)?;
+    textures::requirements(references_after(&document, &edit), descriptors)
+}
+pub(super) fn relations(
+    bytes: &[u8],
+    descriptors: &cell_project::ProjectDomainDescriptors,
+) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+    let document = AssetDocument::decode(bytes).map_err(super::asset_error)?;
+    let AssetData::Material(material) = document.data else {
+        return Err(error(
+            ProjectErrorCode::InvalidTarget,
+            "Material relation owner must contain a Material descriptor",
+        ));
+    };
+    textures::requirements(
+        material.textures.into_iter().map(|binding| binding.texture),
+        descriptors,
+    )
+}
+pub(super) fn allocates_identity(request: &SemanticActionRequest) -> bool {
+    request.operation.as_str() == textures::ADD
+}
+
+/// Source-free pure parameter reducer retained for existing direct consumers.
+/// Texture actions require the authorized Project source/context dispatch.
+pub(super) fn apply(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    if request.operation.as_str() != OPERATION {
+        return Err(invalid(
+            "texture binding actions require Project source/context dispatch",
+        ));
+    }
+    reduce(asset, bytes, revision, request, None, None)
+}
+pub(super) fn apply_with_context(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+    context: &cell_project::ProjectDomainActionContext<'_>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    if context.asset() != asset || *context.asset_kind() != db::AssetKind::Material {
+        return Err(error(
+            ProjectErrorCode::InvalidTarget,
+            "material action requires its trusted Catalog Material owner",
+        ));
+    }
+    if descriptors.project() != Some(context.project()) {
+        return Err(error(
+            ProjectErrorCode::InvalidTarget,
+            "material source proof belongs to another Project",
+        ));
+    }
+    reduce(
+        asset,
+        bytes,
+        revision,
+        request,
+        Some(descriptors),
+        Some(context),
+    )
+}
+fn reduce(
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+    descriptors: Option<&cell_project::ProjectDomainDescriptors>,
+    context: Option<&cell_project::ProjectDomainActionContext<'_>>,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    let (mut document, edit) = parsed(asset, bytes, Some(revision), request)?;
+    if let Some(descriptors) = descriptors {
+        if !matches!(
+            textures::requirements(references_after(&document, &edit), descriptors)?,
+            cell_project::ProjectDomainRelationCheck::Complete
+        ) {
+            return Err(error(
+                ProjectErrorCode::InvalidTarget,
+                "material action lacks authorized Texture descriptors",
+            ));
+        }
+    }
+    let AssetData::Material(material) = &mut document.data else {
+        unreachable!()
+    };
+    let changed = match edit {
+        Edit::Parameters(model) => {
+            let changed = material.model != model;
+            material.model = model;
+            changed
+        }
+        Edit::Texture(edit) => edit.apply(material, asset, context)?,
+    };
     material.validate().map_err(super::asset_error)?;
-    if unchanged {
+    if !changed {
         return Err(invalid(NO_CHANGE));
     }
     let next = revision.checked_add(1).ok_or_else(|| {
@@ -356,6 +539,11 @@ pub(super) fn apply(
         )
     })?;
     let candidate = document.encode().map_err(super::asset_error)?;
+    if AssetDocument::decode(&candidate).map_err(super::asset_error)? != document {
+        return Err(invalid(
+            "material encoding changed the validated author candidate",
+        ));
+    }
     let before = snapshot(asset, bytes, revision)?;
     let after = snapshot(asset, &candidate, next)?;
     Ok(ProjectDomainApplyResult {

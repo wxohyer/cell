@@ -1,6 +1,6 @@
 # Material 作者语义操作
 
-> 状态：基础 PBR 参数后端已实现并完成无窗口项目验收；Inspector 与纹理操作仍在实施。
+> 状态：基础 PBR 参数及三项纹理绑定后端已实现并完成无窗口项目验收；Inspector 最新 Native 重验正在进行。
 > 实现基线：`raytrace` / `5b6e4d21`。本文件同时记录已实现合同与后续规格，具体范围如下。
 
 本提案落实[光追实施计划 RT5](../development/path-tracing-implementation-plan-2026-10-05.md#rt5-正式材质-作者命令与来源保真)
@@ -23,7 +23,7 @@ RenderRecipe 项目资源、HDR 像素格式及高级 BSDF 按[升级设计](pat
 
 `ThreeDResourceAdapter::operation_schema` 与 `apply_action` 已提供 `material.pbr_parameters_set`；
 [material_actions](../../editor/scene/src/material_actions.rs) 提供完整 Material 语义投影、正反 Diff 和共享准备入口。
-纹理新增／替换／删除操作尚未实现。Material Inspector 与 App 会话桥仍在实施；
+纹理新增／替换／删除操作已接入同一 Adapter。Material Inspector 与 App 会话桥已接线，最新 Native 重验仍在进行；
 现有 `PreviewProjectPort` 负责只读预览，不能从预览缓存直接构造作品工作副本。
 
 [SceneEditRequest::SetMaterialBinding](../../editor/scene/src/editing.rs)及
@@ -58,7 +58,9 @@ RenderRecipe 项目资源、HDR 像素格式及高级 BSDF 按[升级设计](pat
 采用现有 `resource_discovery::segment` 的编码规则，文档身份仍为所属 Material AssetId。
 reducer 比较完整期望引用，并验证绑定存在于该 Material。数组位置和纹理用途标签不作为绑定身份。
 更新保留 LocalId；删除后重新添加分配新的不透明 LocalId，不复用被退休的 ID。
-新 ID 由共享类型化准备层使用现有 `IdGenerator` 生成，按 `LocalId` 合同编码；不新增 GUI ID 分配规则或退休历史库。
+新 ID 由 Project 准备阶段的既有 `IdGenerator` 分配 nonce，再由领域 reducer 按完整
+Project／Material／提交版本编码为 LocalId。add 不接受客户端 `id`；Undo／Redo 恢复既有身份，
+不重新分配。作者 revision 会随 Undo 回退，不能充当出生序号；不新增 GUI ID 分配或退休历史库。
 
 ## 3. 字段展示合同与参数值
 
@@ -97,7 +99,8 @@ Occlusion 是独立可选第五槽；metallic/roughness 共用同一绑定，不
 
 `textureReference` 不是一个资产下拉框的字符串。完整参数对象必须包括：
 
-- `id: LocalId`：1–128 UTF-8 字节，现有禁止控制字符规则；在 Material 内唯一。
+- `id: LocalId`：持久绑定和 set 参数为 1–128 UTF-8 字节、禁止控制字符、Material 内唯一。
+  add 参数严格不含 id，由 Project 私有 action context 分配；prepare／Applied Diff 返回新身份。
 - `texture: { asset, revision }`：真实 Texture AssetId，revision 必须显式 null 或精确 AssetRevisionId；null 追踪当前保存版本。
 - `usage`、`color_space`、`channels`：本表明确组合，未知组合和不匹配组合拒绝。
 - `uv_set`：整数 0–3。
@@ -112,7 +115,7 @@ UI 下拉选项必须来自当前授权 Catalog，不接受路径、名称、Wid
 
 操作登记在 `ThreeDResourceAdapter::operation_schema`，domain 保持 `cell.resource3d`，
 权限沿用 `project.domain.edit`，risk=Reversible，reversible=true。
-下表首项已实现；三个纹理操作为待实施规格。
+下表四项后端已实现；参数 Inspector 已接线，纹理表单仍待后续实现。
 
 | operation | target kind | 必填参数 | 原子语义 |
 | --- | --- | --- | --- |
@@ -127,7 +130,8 @@ UI 下拉选项必须来自当前授权 Catalog，不接受路径、名称、Wid
 完整块方便颜色/数值一次确认和多字段批量调整；一次只改一个字段时，准备层从冻结授权基线保留其它五个值。
 这不是全 Material 替换请求。基础块操作不得重编码删除后续高级扩展。
 
-绑定对象严格包含第3.2节字段，包括显式可空值。set 可更换 Texture、pin、UV、transform、sampler，
+绑定对象严格包含第3.2节字段，包括显式可空值；add 唯一排除 id，set 必含 id。
+set 可更换 Texture、pin、UV、transform、sampler，
 不能顺带更改角色或 LocalId；角色迁移不在首批单绑定操作内。批量纹理操作后续使用一次正式复合候选，不能逐槽提交冒充原子操作。
 
 当前作者结构没有单独 `enabled`。首批“移除/关闭贴图”是 remove，“启用/添加贴图”是有完整合法参数的 add；
@@ -144,6 +148,8 @@ Material 正文继续1 MiB描述预算、当前总 textures≤6且 usage 唯一�
 
 `SemanticValueSchema` 当前仅能表示基础 kind、required、数值范围、allowed 与 item；
 `validate_domain_request`负责公开信封/未知顶层参数，**不能代替嵌套对象、列表长度或跨字段校验**。
+所有 SemanticValue 对象层的键均带 `material.` 命名空间；第3.2节表格描述的是持久结构字段。
+调用方宜使用 `material_texture_binding_add_value/set_value` helpers，不手写另一份嵌套命名规则。
 本批共享领域解析器先确认 operation和完整目标，再检查严格对象键、类型、预算和数值，
 生成类型化候选，调用 `MaterialAsset::validate` 与 `AssetDocument::encode`。
 GUI/Agent/CLI 从同一 schema和解析器取得规则；不复制一套前端业务范围。
@@ -255,7 +261,8 @@ Inspector/Draft/作者预览 → GUI与无窗口等价及feature-off。高级扩
 [scene_editor README](../../editor/scene/README.md)、
 [材质预览说明](../development/material-previewer.md)与相关frontend导航。
 
-基础参数新增测试及实际 Desktop 项目验收见[实施证据](../development/evidence/material-pbr-author-actions/README.md)。
+基础参数新增测试及实际 Desktop 项目验收见[实施证据](../development/evidence/material-pbr-author-actions/README.md)；
+纹理命令、来源与身份见[纹理后端证据](../development/evidence/material-texture-author-actions/README.md)。
 以下其它测试仍作为后续工作可复用落点，不表示本阶段完成它们对应的全部能力：
 
 | 当前测试文件 | 可复用的现有覆盖 |

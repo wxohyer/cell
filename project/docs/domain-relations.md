@@ -9,7 +9,10 @@ Project 检查资源权限和保存版本，领域检查该成员确实属于所
 
 ## 领域协议
 
-Adapter 的 `validates_relations()` 返回 `true` 后，Project 调用 `validate_relations`，
+Adapter 的 `validates_relations()` 返回 `true` 后，Project 还核对 `validates_relations_for_kind(kind)`，
+仅对该种类启用的根调用 `validate_relations`。新增种类 hook 默认复用既有 bool，
+多种类 Adapter 可将校验范围限定为拥有跨资源关系的种类；其它支持种类不因此新增根描述读取。
+实际被启用根引用的来源仍照常授权、检查种类与精确版本。随后 Project 调用验证器，
 传入本资产 ID、作者正文和只读 `ProjectDomainDescriptors`。
 
 - `Complete` 表示领域关系成立。

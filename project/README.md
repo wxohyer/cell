@@ -11,6 +11,10 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - 领域文档能力通过 `ProjectDomainAdapter` 注册；资源变更由 `ProjectResourceOperation` 与 `ProjectChangeSet` 统一提交；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
 
+领域创建操作可显式请求 Project 分配本次候选的局部身份 nonce；
+`ProjectDomainActionContext` 提供真实项目与提交版本，客户端参数不能冒充该上下文。
+既有 source-aware reducer 默认行为保持，细节见[命令执行与审阅后应用](docs/architecture.md#命令执行与审阅后应用)。
+
 所有 Editor / GUI / Agent / CLI 的作品修改遵守
 [Input、Command 与作品权威契约](../docs/architecture/editor-interaction-command-contract.md)。
 ProjectWorkingCopy 是已接受修改的项目权威，不是交互中的临时 Draft；领域接入通过同一

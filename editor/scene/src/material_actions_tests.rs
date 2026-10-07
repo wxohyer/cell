@@ -130,9 +130,20 @@ fn six_parameters_preserve_complete_bindings_and_generate_reversible_complete_di
     );
     let view = snapshot(a, &applied.bytes, 5).unwrap();
     assert_eq!(view.revision, 5);
-    assert_eq!(view.nodes[0].affordances.len(), 1);
+    assert_eq!(
+        view.nodes
+            .iter()
+            .find(|n| n.reference == root_ref(a))
+            .unwrap()
+            .affordances
+            .len(),
+        2
+    );
     assert!(
-        view.nodes[0]
+        view.nodes
+            .iter()
+            .find(|n| n.reference == root_ref(a))
+            .unwrap()
             .properties
             .contains_key(&name("material.textures"))
     );
@@ -263,7 +274,7 @@ fn full_identity_author_revision_model_budget_and_noop_are_enforced() {
             .unwrap()
             .operations
             .len(),
-        1
+        4
     );
 }
 
@@ -291,4 +302,265 @@ fn total_string_and_actual_escaped_request_budgets_are_checked_without_encoding_
     std::io::Write::write_all(&mut sink, &[b'x'; MAX_ACTION_BYTES]).unwrap();
     assert!(std::io::Write::write_all(&mut sink, b"x").is_err());
     assert_eq!(sink.0, MAX_ACTION_BYTES);
+}
+
+fn texture_request(
+    asset: AssetId,
+    operation: &str,
+    binding: &TextureBinding,
+) -> SemanticActionRequest {
+    let target = if operation == textures::ADD {
+        root_ref(asset)
+    } else {
+        textures::binding_ref(asset, &binding.id)
+    };
+    let value = if operation == textures::ADD {
+        super::super::ThreeDResourceAdapter::material_texture_binding_add_value(binding).unwrap()
+    } else {
+        super::super::ThreeDResourceAdapter::material_texture_binding_set_value(binding).unwrap()
+    };
+    SemanticActionRequest {
+        request_id: SequenceIdGenerator::new(723123).generate(),
+        target,
+        operation: name(operation),
+        arguments: if operation == textures::REMOVE {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([(name(textures::ARGUMENT), value)])
+        },
+        expected_revision: Some(4),
+        dry_run: false,
+    }
+}
+fn first_binding(document: &AssetDocument) -> TextureBinding {
+    let AssetData::Material(m) = &document.data else {
+        panic!()
+    };
+    m.textures[0].clone()
+}
+fn binding_fields(
+    request: &mut SemanticActionRequest,
+) -> &mut BTreeMap<SemanticName, SemanticValue> {
+    let SemanticValue::Object(v) = request
+        .arguments
+        .get_mut(&name(textures::ARGUMENT))
+        .unwrap()
+    else {
+        panic!()
+    };
+    v
+}
+#[test]
+fn texture_schema_keeps_complete_utf8_identity_order_and_actual_binding_values() {
+    let asset = asset();
+    let document = material();
+    let binding = first_binding(&document);
+    let view = snapshot(asset, &document.encode().unwrap(), 4).unwrap();
+    let reference = textures::binding_ref(asset, &binding.id);
+    let child = view
+        .nodes
+        .iter()
+        .find(|node| node.reference == reference)
+        .unwrap();
+    assert_eq!(child.affordances.len(), 2);
+    assert_eq!(
+        child.properties[&name("id")].value,
+        SemanticValue::Text(binding.id.as_str().into())
+    );
+    assert_eq!(child.relations.len(), 3); // containment, Texture identity, exact pin.
+    let SemanticIdentity::DocumentPath { document: id, path } = reference.identity else {
+        panic!()
+    };
+    assert_eq!(id, asset.into_raw());
+    assert!(!path.as_str().contains("纹理"));
+    assert!(path.as_str().starts_with("resource3d/textures/"));
+    let root = view
+        .nodes
+        .iter()
+        .find(|node| node.reference == root_ref(asset))
+        .unwrap();
+    assert_eq!(
+        root.properties[&name("texture_order")].value,
+        SemanticValue::List(vec![SemanticValue::Text(binding.id.as_str().into())])
+    );
+    assert!(root.properties.contains_key(&name("material.textures")));
+    let schema = schema();
+    assert_eq!(schema.operations.len(), 4);
+    assert!(schema.operations.iter().all(
+        |op| op.action.reversible && op.action.permission == Some(name("project.domain.edit"))
+    ));
+}
+#[test]
+fn texture_add_has_no_client_identity_and_requirements_preserve_all_pins() {
+    let asset = asset();
+    let document = material();
+    let old = first_binding(&document);
+    let mut new = old.clone();
+    new.usage = TextureUsage::Normal;
+    new.color_space = ColorSpace::Linear;
+    new.channels = TextureChannels::NormalRgbPositiveY;
+    new.texture.revision = Some(SequenceIdGenerator::new(921388).generate());
+    let mut request = texture_request(asset, textures::ADD, &new);
+    assert!(!binding_fields(&mut request).contains_key(&name("id")));
+    let bytes = document.encode().unwrap();
+    let check = source_requirements(asset, &bytes, &request, &Default::default()).unwrap();
+    let cell_project::ProjectDomainRelationCheck::Require(requirements) = check else {
+        panic!()
+    };
+    assert_eq!(requirements.len(), 2);
+    assert_eq!(requirements[0].asset, requirements[1].asset);
+    assert_ne!(
+        requirements[0].pinned_revision,
+        requirements[1].pinned_revision
+    );
+    assert!(
+        requirements
+            .iter()
+            .all(|v| v.expected_kind == Some(db::AssetKind::Texture))
+    );
+    binding_fields(&mut request).insert(name("id"), SemanticValue::Text(old.id.as_str().into()));
+    assert_eq!(
+        source_requirements(asset, &bytes, &request, &Default::default())
+            .unwrap_err()
+            .code,
+        ProjectErrorCode::InvalidRequest
+    );
+    // Even valid add cannot bypass the Project-owned allocation context.
+    let request = texture_request(asset, textures::ADD, &new);
+    assert!(reduce(asset, &bytes, 4, &request, None, None).is_err());
+}
+#[test]
+fn texture_set_and_remove_preserve_identity_usage_position_and_complete_reverse_diff() {
+    let asset = asset();
+    let mut document = material();
+    let old = first_binding(&document);
+    let mut second = old.clone();
+    second.id = LocalId::new("second/slotted").unwrap();
+    second.usage = TextureUsage::Occlusion;
+    second.color_space = ColorSpace::Linear;
+    second.channels = TextureChannels::Red;
+    let AssetData::Material(m) = &mut document.data else {
+        panic!()
+    };
+    m.textures.push(second.clone());
+    let bytes = document.encode().unwrap();
+    let mut changed = old.clone();
+    changed.texture.revision = None;
+    changed.transform.offset = [-0.125, 0.987654321012345];
+    changed.transform.scale = [0., -2.];
+    changed.sampler.mip = None;
+    let request = texture_request(asset, textures::SET, &changed);
+    let applied = reduce(asset, &bytes, 4, &request, None, None).unwrap();
+    let after = AssetDocument::decode(&applied.bytes).unwrap();
+    let AssetData::Material(m) = &after.data else {
+        panic!()
+    };
+    assert_eq!(m.textures, [changed.clone(), second.clone()]);
+    assert_eq!(
+        applied.reverse_diff,
+        diff_complete_snapshots(
+            &snapshot(asset, &applied.bytes, 5).unwrap(),
+            &snapshot(asset, &bytes, 4).unwrap()
+        )
+        .unwrap()
+    );
+    assert!(applied.diff.changes.iter().any(|change|matches!(change,SemanticChange::PropertyChanged {target,..} if *target==textures::binding_ref(asset,&old.id))));
+    let removed = reduce(
+        asset,
+        &bytes,
+        4,
+        &texture_request(asset, textures::REMOVE, &old),
+        None,
+        None,
+    )
+    .unwrap();
+    let AssetData::Material(m) = AssetDocument::decode(&removed.bytes).unwrap().data else {
+        panic!()
+    };
+    assert_eq!(m.textures, [second]);
+    assert!(
+        removed
+            .diff
+            .changes
+            .iter()
+            .any(|change| matches!(change, SemanticChange::NodeRemoved { .. }))
+    );
+    assert_eq!(
+        reduce(
+            asset,
+            &bytes,
+            4,
+            &texture_request(asset, textures::SET, &old),
+            None,
+            None
+        )
+        .unwrap_err()
+        .message,
+        NO_CHANGE
+    );
+}
+#[test]
+fn texture_bad_nested_schema_role_target_and_budget_are_rejected() {
+    let asset = asset();
+    let document = material();
+    let old = first_binding(&document);
+    let bytes = document.encode().unwrap();
+    for (key, value) in [
+        ("uv_set", SemanticValue::Number(1.5)),
+        ("uv_set", SemanticValue::Integer(4)),
+        ("uv_set", SemanticValue::Integer(9_007_199_254_740_993)),
+        ("color_space", SemanticValue::Text("linear".into())),
+        ("channels", SemanticValue::Text("rgb".into())),
+        ("usage", SemanticValue::Text("mat_cap".into())),
+        ("id", SemanticValue::Text("other".into())),
+        ("unknown", SemanticValue::Null),
+    ] {
+        let mut request = texture_request(asset, textures::SET, &old);
+        binding_fields(&mut request).insert(name(key), value);
+        assert!(
+            parsed(asset, &bytes, Some(4), &request).is_err(),
+            "accepted {key}"
+        );
+    }
+    let mut request = texture_request(asset, textures::SET, &old);
+    let SemanticValue::Object(transform) = binding_fields(&mut request)
+        .get_mut(&name("transform"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    transform.insert(name("rotation"), SemanticValue::Number(f64::INFINITY));
+    assert!(parsed(asset, &bytes, Some(4), &request).is_err());
+    let mut request = texture_request(asset, textures::SET, &old);
+    let SemanticValue::Object(sampler) = binding_fields(&mut request)
+        .get_mut(&name("sampler"))
+        .unwrap()
+    else {
+        panic!()
+    };
+    sampler.remove(&name("mip"));
+    assert!(parsed(asset, &bytes, Some(4), &request).is_err());
+    for target in [
+        root_ref(asset),
+        SemanticRef::persistent(name("material.texture_binding"), asset.into_raw()),
+        textures::binding_ref(SequenceIdGenerator::new(888888).generate(), &old.id),
+    ] {
+        let mut request = texture_request(asset, textures::SET, &old);
+        request.target = target;
+        assert!(parsed(asset, &bytes, Some(4), &request).is_err());
+    }
+    let mut request = texture_request(asset, textures::SET, &old);
+    request.arguments.insert(
+        name(textures::ARGUMENT),
+        SemanticValue::List(vec![SemanticValue::Null; 129]),
+    );
+    assert_eq!(
+        parsed(asset, &bytes, Some(4), &request).err().unwrap().code,
+        ProjectErrorCode::BudgetExceeded
+    );
+    let mut request = texture_request(asset, textures::REMOVE, &old);
+    request
+        .arguments
+        .insert(name(textures::ARGUMENT), SemanticValue::Null);
+    assert!(parsed(asset, &bytes, Some(4), &request).is_err());
 }

@@ -26,6 +26,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
     baseline: Option<Vec<u8>>,
     ids: &mut G,
     descriptors: &crate::ProjectDomainDescriptors,
+    context: &crate::ProjectDomainActionContext<'_>,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let record = state
         .catalog
@@ -65,12 +66,13 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
             adapter.domain()
         )));
     }
-    let applied = adapter.apply_action_with_sources(
+    let applied = adapter.apply_action_with_context(
         asset,
         &before_copy.bytes,
         before_copy.revision,
         request,
         descriptors,
+        context,
     )?;
     adapter.validate_document(&applied.bytes)?;
     let source_reads =

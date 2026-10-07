@@ -659,11 +659,11 @@ fn relation_adapter<'a>(
     let Some(first) = matched.next() else {
         return Ok(None);
     };
-    let mut enabled = first.validates_relations();
+    let mut enabled = first.validates_relations() && first.validates_relations_for_kind(kind);
     let mut ambiguous = false;
     for adapter in matched {
         ambiguous = true;
-        enabled |= adapter.validates_relations();
+        enabled |= adapter.validates_relations() && adapter.validates_relations_for_kind(kind);
     }
     if enabled && ambiguous {
         return Err(error(
@@ -841,6 +841,7 @@ mod tests {
 
     struct Adapter {
         enabled: bool,
+        relation_kind: Option<AssetKind>,
         check: Box<Check>,
     }
 
@@ -849,7 +850,11 @@ mod tests {
             "test.relations".parse().unwrap()
         }
         fn supports(&self, kind: &AssetKind) -> bool {
-            *kind == AssetKind::Custom("relations".into())
+            if self.relation_kind.is_some() {
+                matches!(kind, AssetKind::Material | AssetKind::Texture)
+            } else {
+                *kind == AssetKind::Custom("relations".into())
+            }
         }
         fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
             Ok(b"initial".to_vec())
@@ -868,6 +873,9 @@ mod tests {
         }
         fn validates_relations(&self) -> bool {
             self.enabled
+        }
+        fn validates_relations_for_kind(&self, kind: &AssetKind) -> bool {
+            self.enabled && self.relation_kind.as_ref().is_none_or(|only| only == kind)
         }
         fn validate_relations(
             &self,
@@ -891,8 +899,36 @@ mod tests {
     ) -> Arc<dyn ProjectDomainAdapter> {
         Arc::new(Adapter {
             enabled: true,
+            relation_kind: None,
             check: Box::new(check),
         })
+    }
+
+    #[test]
+    fn kind_specific_relation_opt_in_keeps_other_supported_kinds_out_of_root_reads() {
+        let selective: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter {
+            enabled: true,
+            relation_kind: Some(AssetKind::Material),
+            check: Box::new(|_, _, _| panic!("selection does not perform descriptor I/O")),
+        });
+        let adapters = [selective.clone()];
+        assert!(
+            relation_adapter(&adapters, &AssetKind::Texture)
+                .unwrap()
+                .is_none()
+        );
+        assert!(Arc::ptr_eq(
+            relation_adapter(&adapters, &AssetKind::Material)
+                .unwrap()
+                .unwrap(),
+            &selective
+        ));
+        let legacy = [adapter(|_, _, _| Ok(ProjectDomainRelationCheck::Complete))];
+        assert!(
+            relation_adapter(&legacy, &AssetKind::Custom("relations".into()))
+                .unwrap()
+                .is_some()
+        );
     }
 
     struct Fixture {
@@ -1391,6 +1427,7 @@ mod tests {
             let mut fixture = Fixture::new();
             fixture.root(b"root");
             let disabled: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter {
+                relation_kind: None,
                 enabled: false,
                 check: Box::new(|_, _, _| panic!("disabled validator called")),
             });

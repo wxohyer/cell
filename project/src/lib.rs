@@ -81,8 +81,8 @@ pub use command::{
 pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
-    ProjectDocumentIdentityMap, ProjectDomainAdapter, ProjectDomainApplyResult,
-    ProjectDomainAssetReference,
+    ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
+    ProjectDomainApplyResult, ProjectDomainAssetReference,
 };
 pub use domain_extraction::*;
 pub use domain_query::{

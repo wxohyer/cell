@@ -1008,6 +1008,26 @@ where
                     &cell_storage::OperationContext::default().with_budget(64 * 1024 * 1024),
                 )
                 .await?;
+                let mut action_context = crate::ProjectDomainActionContext::new(
+                    self.state.catalog.project_id,
+                    *asset,
+                    &self
+                        .state
+                        .catalog
+                        .assets
+                        .get(asset)
+                        .ok_or_else(|| {
+                            ProjectCommandError::new(
+                                ProjectErrorCode::TargetNotFound,
+                                "action owner missing",
+                            )
+                        })?
+                        .kind,
+                    self.revision,
+                )?;
+                if adapter.requires_local_identity_allocation(action) {
+                    action_context = action_context.with_allocated_identity(ids.next_raw());
+                }
                 crate::transaction::prepare_domain_change_set_with_sources(
                     &self.state,
                     *asset,
@@ -1019,6 +1039,7 @@ where
                     baseline,
                     ids,
                     &descriptors,
+                    &action_context,
                 )
                 .map(|change| {
                     change.with_source_reads(&self.state.catalog, descriptors.asset_ids())

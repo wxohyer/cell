@@ -34,5 +34,9 @@ clean非PBR仍保留已有Saved预览。
 
 生成物：`/Volumes/App/codex/Cell-raytrace-qa/rt5/material-overlay` 和 `rt5/material-overlay-app`。
 最终GPU日志 `gpu-owner-final-02.log`／证明 `gpu-owner-proof.json`；旧GPU修前和共享Sink过渡编译失败日志保留。
-独立Native包与二进制已生成；Mac锁屏，真实键盘／窗口Save-Reopen重复仍待解锁，未称通过。
+Native已补验：0.55→Draft0.12在固定viewport内改变142648像素，Cancel与原画面逐像素相同；
+确认0.18并保存后Author画面保持。真实窗口发现底部说明沿旧值，已修并补真实Widget/frame回归；
+新版二进制`5aac918e…`实窗0.72显示“临时参数草稿”，Cancel同步恢复0.18“作者参数”。
+截图`native-label-fixed-draft.png`、`native-label-fixed-cancel.png`及`native-label-fixed-proof.json`
+保留在上述目录。该二进制尚不含后来新增的original-writer恢复，不能代替其验收。
 浏览器交互、HDR材质／环境消费与正式Texture作者依赖覆盖仍在后续阶段。

@@ -948,7 +948,8 @@ GUI256²64SPP raw PNG及pose配方CLI回放逐字节一致，Native/wasm编译�
 [证据](evidence/material-pbr-inspector/README.md)：Inspector7、App material24/1忽略、真实Workbench
 连续frame/live-author两次UndoRedo回归通过，Native/defaultwasm编译分列。
 实际键盘Draft/Cancel/Apply/UndoRedo/Save、文件0.35/0.45、重开0.35与scalar可见已验；
-最新cache epoch/旧bundle阻挡修复的Native重复因macOS锁屏等待，未标通过。
+最新cache epoch/旧bundle阻挡修复已补验：实窗草稿取消、确认0.55、保存后球体持续显示，
+退出并重开同项目，Inspector、预览与Content同为0.55；原锁屏／失败日志保留。
 全任务继续，RT5 HDR/纹理GUI/作者派生预览、RT6–RT9仍不由本段关闭。
 
 ## RT5 纹理绑定作者操作与可信局部身份
@@ -982,5 +983,43 @@ Save/项目重开同值，错误清图保完整作者。
 [证据](evidence/material-author-preview/README.md)：qual3/cache5/Inspector8/Document2、
 App material26/1忽略与realframe2通过；Root修后Metal1 .19s、192px，Draft视觉改变、
 Cancel和dirtyAuthor分别PNGbit同，geometry build1/mipsArc共享/Validation none。
-审查完整owner缺口修复并留clone闭包拒绝回归，原compile过渡日志保留。Native仍锁屏
-待解锁，Web交互未验；作者纹理变更闭包/HDR材质环境/RT5其它与RT6–9继续。
+审查完整owner缺口修复并留clone闭包拒绝回归，原compile过渡日志保留。Native已补验：
+0.55→Draft0.12实际viewport改变142648像素，Cancel与原viewport逐像素相同；确认0.18保持
+dirtyAuthor画面并保存。发现Draft底部说明不刷新，修复中；不由画面正常掩盖该缺陷。
+Web交互未验；作者纹理变更闭包/HDR材质环境/RT5其它与RT6–9继续。
+
+## RT5 HDR 正式来源导入与图像显示（整合中）
+
+基线`8efd8f10`。新增严格`hdr.texture.v1`来源档案、真实来源SHA/块和Texture精确pin，
+共享Project staging、同一候选图、公开导入桥、App菜单以及半浮点派生显示。
+[证据](evidence/material-hdr-import/README.md)：Record21、codec16、ProjectRecord2、
+桥4、AppHDR8、Image11、helperCPU46通过；旧glTF20及八份canonical SHA保持。
+Native菜单生成Texture+Record、RGBA16F显示、Save/退出/重开与三个正文SHA相同通过。
+浏览器格式10/codec16/helper7共33实际通过；ChromeDriver原启动失败零测试保留，
+不宣称WebGPU/App GUI验收。
+审查发现的retained解除、部分发布分类和低分块核实额度均已第三轮修复，见c3df0b05。
+Core原writer恢复与完整Head未发布证明0ac12faa，Project lib156／定向3／wasm通过；
+App最终17、权限/dirty强化定向复跑，第三轮新普通菜单实窗显示通过。
+App注入fault回调与Core真实Applying故障证据分列，未冒充完整App故障窗口验收。
+本阶段不关闭正式环境/RenderRecipe/纹理GUI、PBR扩展或RT6–RT9。
+
+## RT5 正式配方与作者来源（接线中）
+
+e8917205建立严格Recipe作者envelope、五组共享参数、真实Model/HDR引用与精确包重绑；
+17纯Recipe、6 reducer、3真实Project（含Copy/Portable/readonly）通过，Root格式59/69。
+32ed9c18正式App注册／导入／公开prepare／保存重开回归1通过。
+f859eb02补完整Definition单一Apply，7 unit/3 Project/wasm通过；三组同时修改仍一次事务。
+frontend配方表单、Host作者确认与Model/HDR实际预览继续接线，不称GUI或最终作业已完成。
+
+96100ac6加入中性IOR/specular三字段作者格式，68项通过／2既有GPU项忽略，旧4 SHA保持；
+09f74bb9正式扩展命令与glTF映射，120通过／1既有外部Gaussian fixture忽略。
+非中性GPU渲染仍明确Unsupported，GPU30/Fresnel/后续RT6–9继续，存储或导入不当作着色验收。
+
+b4c1d0d0/dcaf3f83建立真正Project核实的封闭作者材质来源，private view不进Project IO，
+正确root＋伪Texture/暖cache仍拒绝；2 Core/1 compilefail/4 App/26 memory-runtime及wasm通过。
+完整Author预览来源与Host汇合、Texture Inspector继续；标量旧保存版路径未被当作完整纹理预览。
+
+a3a60c1d/5cc13f09为HDR Trace输入及Texture独立根，fafd5bb5
+将解码共享给feature-off Raster；[环境证据](evidence/material-hdr-environment/README.md)。
+Trace8/Metal1与RootTexture2，新增Raster6/实际Browser6/Metal sky1分别通过；
+sky字节等价及scalar零重上传不能替代PBR IBL或正式Recipe环境视觉验收。

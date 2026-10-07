@@ -29,7 +29,10 @@ App 通过现有唯一 ProjectSession 授权读作者正文，确认调用同一
 实际键盘编辑粗糙度、Cancel、Apply、Undo／Redo、CmdS 均已操作；Content 文件确认保存为 0.35。
 重启修复版本后，0.35 保留，四个标量控件均可见，中央球体保存预览正常。
 再次修改为 0.45 并保存，实窗复验发现新预览被旧缓存阻挡；原失败截图和回归日志保留。
-最终缓存修复后的实窗重复被 macOS 锁屏挡住，等待解锁继续。不得将这项称为通过。
+最终缓存修复版已补做实窗重复：从保存值 0.45 开始，草稿 0.6 取消恢复 0.45，
+确认 0.55、CmdS 后中央球体持续显示，无需切换标签或重试；退出应用并重开同项目，
+Inspector、预览说明和 Content 均保留 0.55。截图为 `native-final-save-stable.png` 与
+`native-final-reopen-stable.png`。此前锁屏和旧缓存失败证据保留。
 
 最终包 SHA-256：`31076eeefa6df831fae100c28b60e676d85a6d8a12431b5467298d9ae77f4878`。
 原始日志、截图、QA 项目及检查清单位于 `/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app`，

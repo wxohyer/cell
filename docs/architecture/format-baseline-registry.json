@@ -3779,6 +3779,22 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
+    },
+    {
+      "owner": "editor/scene/src/author_material_resource_snapshot.rs",
+      "function": "load_with_reader",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/author_material_resource_snapshot.rs",
+      "function": "load_with_reader",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
     }
   ]
 }

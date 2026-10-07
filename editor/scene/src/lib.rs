@@ -26,14 +26,16 @@ mod resource_adapter;
 pub use resource_adapter::ThreeDResourceAdapter;
 mod import_record_adapter;
 pub use import_record_adapter::ImportRecordAdapter;
-mod import_sink;
 mod hdr_import;
+mod import_sink;
 pub use hdr_import::{HdrImportError, HdrImportTarget, ProjectHdrTextureImport};
 mod static_import;
 pub use static_import::StaticGltfImport;
 
 mod asset_resource_snapshot;
 pub use asset_resource_snapshot::{AssetResourceSnapshot, TextureSnapshotDemand};
+mod author_material_resource_snapshot;
+pub use author_material_resource_snapshot::{AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey};
 pub use editor_resources::{PreparedResources, resource_cache};
 mod resource_snapshot;
 mod scene_read_port;

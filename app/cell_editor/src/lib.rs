@@ -24,6 +24,7 @@ mod editor_registry;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
 mod format_registry;
+pub mod frozen_resource_input;
 pub mod frozen_scene_input;
 mod output_service;
 pub mod run_compile;

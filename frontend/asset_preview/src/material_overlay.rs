@@ -8,6 +8,9 @@ use scene_editor::{
     AssetResourceSnapshot, AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey,
 };
 use std::sync::{Arc, Weak};
+#[path = "material_draft_overlay.rs"]
+mod draft;
+pub use draft::{MaterialDefinitionPreviewCandidate, QualifiedMaterialDraft};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MaterialPreviewLease {
@@ -61,8 +64,12 @@ pub struct QualifiedMaterialAuthor {
 }
 #[derive(Clone, Debug)]
 pub struct MaterialPreviewOverlay {
-    data: Arc<Qualification>,
-    candidate: MaterialPreviewCandidate,
+    data: OverlayData,
+}
+#[derive(Clone, Debug)]
+enum OverlayData {
+    Scalar(Arc<Qualification>, MaterialPreviewCandidate),
+    Definition(Arc<QualifiedMaterialDraft>),
 }
 impl QualifiedMaterialAuthor {
     /// No JSON parsing or dependency loading: the formal factory already verified the
@@ -217,71 +224,105 @@ impl QualifiedMaterialAuthor {
         }
         validate_parameters(&candidate.parameters)?;
         Ok(MaterialPreviewOverlay {
-            data: self.data.clone(),
-            candidate: candidate.clone(),
+            data: OverlayData::Scalar(self.data.clone(), candidate.clone()),
         })
     }
 }
 impl MaterialPreviewOverlay {
     pub fn kind(&self) -> MaterialPreviewSourceKind {
-        self.candidate.kind
+        match &self.data {
+            OverlayData::Scalar(_, c) => c.kind,
+            OverlayData::Definition(d) => d.candidate().kind,
+        }
     }
     pub fn version(&self) -> MaterialAuthorVersion {
-        self.candidate.version
+        match &self.data {
+            OverlayData::Scalar(_, c) => c.version,
+            OverlayData::Definition(d) => d.candidate().baseline.version,
+        }
     }
     pub fn generation(&self) -> u64 {
-        self.candidate.generation
+        match &self.data {
+            OverlayData::Scalar(_, c) => c.generation,
+            OverlayData::Definition(d) => d.candidate().generation,
+        }
     }
     pub fn lease(&self) -> MaterialPreviewLease {
-        self.data.lease
+        match &self.data {
+            OverlayData::Scalar(d, _) => d.lease,
+            OverlayData::Definition(d) => d.candidate().baseline.lease,
+        }
     }
     pub fn parameters(&self) -> &PbrBaseParameters {
-        &self.candidate.parameters
+        match &self.data {
+            OverlayData::Scalar(_, c) => &c.parameters,
+            OverlayData::Definition(d) => &d.candidate().definition.base,
+        }
     }
     pub(crate) fn metadata(&self) -> &Arc<MaterialAsset> {
-        &self.data.material
+        match &self.data {
+            OverlayData::Scalar(d, _) => &d.material,
+            OverlayData::Definition(d) => d.metadata(),
+        }
     }
     pub(crate) fn same_update(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data) && self.candidate == other.candidate
+        match (&self.data, &other.data) {
+            (OverlayData::Scalar(a, x), OverlayData::Scalar(b, y)) => Arc::ptr_eq(a, b) && x == y,
+            (OverlayData::Definition(a), OverlayData::Definition(b)) => a.same_update(b),
+            _ => false,
+        }
     }
+    #[cfg(test)]
     pub(crate) fn validate_source(
         &self,
         base: &Arc<AssetResourceSnapshot>,
         lease: MaterialPreviewLease,
     ) -> Result<(), String> {
-        if self.data.author_owner.is_some() {
+        let OverlayData::Scalar(data, candidate) = &self.data else {
+            return Err("完整 Draft 不能借用保存版本".into());
+        };
+        if data.author_owner.is_some() {
             return Err("作者来源不能作为保存版本使用".into());
         }
-        self.validate_resources(base, lease)
+        Self::validate_resources(data, candidate, base, lease)
     }
     pub(crate) fn validate_render_source(
         &self,
         source: &MaterialPreviewSource,
         lease: MaterialPreviewLease,
     ) -> Result<(), String> {
-        match (&self.data.author_owner, source) {
-            (None, MaterialPreviewSource::Saved(base)) => self.validate_resources(base, lease),
+        let OverlayData::Scalar(data, candidate) = &self.data else {
+            let OverlayData::Definition(d) = &self.data else {
+                unreachable!()
+            };
+            return d.validate(source, lease);
+        };
+        match (&data.author_owner, source) {
+            (None, MaterialPreviewSource::Saved(base)) => {
+                Self::validate_resources(data, candidate, base, lease)
+            }
             (Some((key, owner)), MaterialPreviewSource::Author(proof)) => {
                 if key != proof.key() || !owner.ptr_eq(&Arc::downgrade(proof)) {
                     return Err("作者来源已更新，请重新读取预览".into());
                 }
-                self.validate_resources(proof.resources(), lease)
+                Self::validate_resources(data, candidate, proof.resources(), lease)
             }
             _ => Err("预览来源类型已变化，请等待当前数据".into()),
         }
     }
     fn validate_resources(
-        &self,
+        data: &Qualification,
+        candidate: &MaterialPreviewCandidate,
         base: &Arc<AssetResourceSnapshot>,
         lease: MaterialPreviewLease,
     ) -> Result<(), String> {
-        if !self.data.base_owner.ptr_eq(&Arc::downgrade(base)) {
+        if !data.base_owner.ptr_eq(&Arc::downgrade(base)) {
             return Err("材质预览完整闭包 owner 已变，必须重新授权并取得新资格".into());
         }
-        if lease != self.data.lease
-            || base.project != self.data.version.project
-            || base.project_revision != self.data.version.project_revision
-            || base.root != self.data.base_root
+        if lease != data.lease
+            || base.project != data.version.project
+            || base.project_revision != data.version.project_revision
+            || base.root != data.base_root
             || base.kind != db::AssetKind::Material
         {
             return Err("材质预览来源或会话/视图租约已失效".into());
@@ -290,10 +331,10 @@ impl MaterialPreviewOverlay {
             .materials
             .get(&base.root)
             .ok_or("材质保存快照缺少根版本")?;
-        if !Arc::ptr_eq(saved, &self.data.base_material) {
+        if !Arc::ptr_eq(saved, &data.base_material) {
             return Err("材质预览闭包发生变化，旧覆盖已退休".into());
         }
-        validate_parameters(&self.candidate.parameters)
+        validate_parameters(&candidate.parameters)
     }
     pub(crate) fn status(&self) -> MaterialPreviewSourceStatus {
         MaterialPreviewSourceStatus {
@@ -372,3 +413,6 @@ pub(crate) mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "material_overlay_author_tests.rs"]
 pub(crate) mod author_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "material_draft_overlay_tests.rs"]
+pub(crate) mod draft_tests;

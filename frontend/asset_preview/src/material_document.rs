@@ -124,10 +124,11 @@ impl MaterialDocument {
     ) {
         self.active = active;
         self.target_asset = Some(asset);
-        if self.source_update.as_ref().is_some_and(|(_, v)| {
-            v.as_ref()
-                .is_ok_and(|v| v.source.resources().root.asset != asset)
-        }) {
+        if self
+            .source_update
+            .as_ref()
+            .is_some_and(|(_, v)| v.as_ref().is_ok_and(|v| v.source.material_asset() != asset))
+        {
             let lease = self.source_update.as_ref().unwrap().0;
             self.set_material_source(lease, Err("作者预览目标已切换，等待当前来源".into()));
         }
@@ -222,9 +223,10 @@ impl MaterialDocument {
             format!("材质预览失败：{error}")
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")
+        } else if self.preview.resources_pending() {
+            "材质草稿资源准备中；当前画面尚未切换到新候选".into()
         } else if let Ok(Some(input)) = self.effective_input() {
-            let resources = input.source.resources();
-            let material = &resources.materials[&resources.root];
+            let material = input.source.baseline_metadata().ok();
             let description = match &self.overlay_update {
                 Ok(Some(overlay)) if source_status.eligible => {
                     let parameters = overlay.parameters();
@@ -233,21 +235,27 @@ impl MaterialDocument {
                         parameters.metallic, parameters.roughness
                     )
                 }
-                _ => match material.model.base_parameters() {
+                _ => match material.and_then(|material| material.model.base_parameters()) {
                     Some(parameters) => format!(
                         "PBR · 金属度 {:.2} · 粗糙度 {:.2}",
                         parameters.metallic, parameters.roughness
                     ),
-                    None => match &material.model {
-                        cell_3d::asset::MaterialModel::Unlit { .. } => "无光照材质".into(),
-                        cell_3d::asset::MaterialModel::MatCap { .. } => "MatCap 材质".into(),
+                    None => match material.map(|material| &material.model) {
+                        Some(cell_3d::asset::MaterialModel::Unlit { .. }) => "无光照材质".into(),
+                        Some(cell_3d::asset::MaterialModel::MatCap { .. }) => "MatCap 材质".into(),
                         _ => "材质".into(),
                     },
                 },
             };
             format!(
                 "{description} · {} 张贴图 · 曝光 {:+.1} EV · 拖动旋转 / 右键平移 / 滚轮缩放",
-                material.textures.len(),
+                self.overlay_update
+                    .as_ref()
+                    .ok()
+                    .and_then(|overlay| overlay.as_ref())
+                    .map(|overlay| overlay.metadata().textures.len())
+                    .or_else(|| material.map(|m| m.textures.len()))
+                    .unwrap_or(0),
                 self.exposure_ev
             )
         } else {
@@ -341,8 +349,8 @@ impl MaterialDocument {
             Ok(Some(input)) => input,
         };
         if let Err(error) = input.validate().and_then(|()| {
-            crate::material_preview::validate_sources(
-                input.source.resources(),
+            crate::material_preview::validate_render_sources(
+                &input.source,
                 input.model.as_ref(),
                 self.preview.shape(),
             )
@@ -351,7 +359,7 @@ impl MaterialDocument {
         }
         if self
             .target_asset
-            .is_some_and(|asset| input.source.resources().root.asset != asset)
+            .is_some_and(|asset| input.source.material_asset() != asset)
         {
             return unavailable("材质来源与当前文档不匹配".into());
         }
@@ -378,6 +386,9 @@ impl MaterialDocument {
                 generation: None,
                 reason: None,
             },
+            MaterialPreviewSource::Draft { .. } => {
+                unavailable("Draft 来源尚无完整候选显示资格".into())
+            }
             MaterialPreviewSource::Author(proof) => {
                 let key = proof.key();
                 MaterialPreviewSourceStatus {
@@ -415,7 +426,7 @@ impl MaterialDocument {
             input.validate()?;
             if self
                 .target_asset
-                .is_some_and(|asset| input.source.resources().root.asset != asset)
+                .is_some_and(|asset| input.source.material_asset() != asset)
             {
                 return Err("材质来源与当前文档不匹配".into());
             }

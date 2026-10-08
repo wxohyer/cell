@@ -13,7 +13,7 @@ use scene_editor::{
 use std::{cell::RefCell, collections::BTreeMap};
 type Error = ProjectSessionPortError;
 type Authority = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
-struct Port {
+pub(crate) struct Port {
     authority: RefCell<Authority>,
     principal: PrincipalContext,
     manifest: ProjectManifest,
@@ -195,9 +195,59 @@ pub(crate) fn fixture(
     Arc<AuthorMaterialResourceSnapshot>,
     MaterialPreviewLease,
 ) {
+    let (saved, proof, lease, _) = fixture_with_port(new_binding);
+    (saved, proof, lease)
+}
+pub(crate) fn fixture_with_port(
+    new_binding: bool,
+) -> (
+    Arc<AssetResourceSnapshot>,
+    Arc<AuthorMaterialResourceSnapshot>,
+    MaterialPreviewLease,
+    Port,
+) {
+    fixture_with_pattern(new_binding, false)
+}
+pub(crate) fn fixture_with_pattern(
+    new_binding: bool,
+    patterned_saved: bool,
+) -> (
+    Arc<AssetResourceSnapshot>,
+    Arc<AuthorMaterialResourceSnapshot>,
+    MaterialPreviewLease,
+    Port,
+) {
     pollster::block_on(async {
         let (base, _, lease) = super::tests::fixture();
         let mut saved = (*base).clone();
+        if patterned_saved {
+            let version = *saved.textures.keys().next().unwrap();
+            let pixels: Arc<[u8]> = Arc::from([
+                255, 128, 32, 255, 16, 220, 40, 255, 24, 32, 255, 255, 240, 240, 240, 255,
+            ]);
+            let hash = BlobId::for_bytes(&pixels);
+            let mut texture = saved.textures[&version].as_ref().clone();
+            texture.blocks[0].blob = hash;
+            texture.blocks[0].len = 16;
+            texture.mips[0].width = 2;
+            texture.mips[0].height = 2;
+            texture.mips[0].chunks[0].len = 16;
+            saved.textures.insert(version, Arc::new(texture));
+            saved.blocks.clear();
+            saved.blocks.insert(hash, pixels);
+            saved.prepared = scene_editor::PreparedResources::prepare(
+                Some(Arc::new(
+                    editor_resources::resource_cache::ResourceCache::default(),
+                )),
+                &BTreeMap::new(),
+                &saved.textures,
+                &std::collections::BTreeSet::from([version]),
+                &saved.blocks,
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        }
         let mut saved_material = (*saved.materials[&saved.root]).clone();
         let mut params = saved_material.model.base_parameters().unwrap();
         params.base_color = [1.; 4];
@@ -492,7 +542,7 @@ pub(crate) fn fixture(
         .await
         .unwrap();
         assert_eq!(before, port.authority.borrow().history_state());
-        (Arc::new(saved), proof, lease)
+        (Arc::new(saved), proof, lease, port)
     })
 }
 pub(crate) fn candidate(proof: &AuthorMaterialResourceSnapshot) -> MaterialPreviewCandidate {

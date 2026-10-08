@@ -1,5 +1,9 @@
 //! Authorized, immutable Material and optional model versions for a studio preview.
-use scene_editor::{AssetResourceSnapshot, AuthorMaterialResourceSnapshot};
+use cell_3d::{asset::*, projection::ResourceVersion};
+use scene_editor::{
+    AssetResourceSnapshot, AuthorMaterialAnchor, AuthorMaterialResourceSnapshot,
+    MaterialDraftDependencies,
+};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -14,18 +18,88 @@ pub struct MaterialPreviewData {
 pub enum MaterialPreviewSource {
     Saved(Arc<AssetResourceSnapshot>),
     Author(Arc<AuthorMaterialResourceSnapshot>),
+    Draft {
+        anchor: Arc<AuthorMaterialAnchor>,
+        dependencies: Arc<MaterialDraftDependencies>,
+    },
 }
 impl MaterialPreviewSource {
-    pub fn resources(&self) -> &Arc<AssetResourceSnapshot> {
+    pub fn snapshot_resources(&self) -> Option<&Arc<AssetResourceSnapshot>> {
         match self {
-            Self::Saved(v) => v,
-            Self::Author(v) => v.resources(),
+            Self::Saved(v) => Some(v),
+            Self::Author(v) => Some(v.resources()),
+            Self::Draft { .. } => None,
+        }
+    }
+    pub fn project(&self) -> db::ProjectId {
+        match self {
+            Self::Draft { anchor, .. } => anchor.key().project,
+            Self::Saved(v) => v.project,
+            Self::Author(v) => v.key().project,
+        }
+    }
+    pub fn project_revision(&self) -> cell_project::ProjectRevision {
+        match self {
+            Self::Draft { anchor, .. } => anchor.key().project_revision,
+            Self::Saved(v) => v.project_revision,
+            Self::Author(v) => v.key().project_revision,
+        }
+    }
+    pub fn material_asset(&self) -> db::AssetId {
+        match self {
+            Self::Draft { anchor, .. } => anchor.key().asset,
+            Self::Saved(v) => v.root.asset,
+            Self::Author(v) => v.key().asset,
+        }
+    }
+    pub fn baseline_metadata(&self) -> Result<&Arc<MaterialAsset>, String> {
+        match self {
+            Self::Draft { anchor, .. } => Ok(anchor.material()),
+            Self::Author(v) => Ok(v.material()),
+            Self::Saved(v) => v
+                .materials
+                .get(&v.root)
+                .ok_or_else(|| "材质来源缺少根描述".into()),
+        }
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Draft {
+                anchor,
+                dependencies,
+            } => dependencies
+                .validate_owner(anchor)
+                .map_err(|e| e.to_string()),
+            _ => {
+                let snapshot = self.snapshot_resources().ok_or("缺少材质快照")?;
+                if snapshot.kind != db::AssetKind::Material {
+                    return Err("材质来源根类型不匹配".into());
+                }
+                self.baseline_metadata().map(|_| ())
+            }
+        }
+    }
+    pub(crate) fn texture_view(&self) -> MaterialTextureView {
+        match self {
+            Self::Saved(v) => MaterialTextureView::Snapshot(v.clone()),
+            Self::Author(v) => MaterialTextureView::Snapshot(v.resources().clone()),
+            Self::Draft { dependencies, .. } => MaterialTextureView::Draft(dependencies.clone()),
         }
     }
     pub(crate) fn same_owner(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Saved(a), Self::Saved(b)) => Arc::ptr_eq(a, b),
             (Self::Author(a), Self::Author(b)) => Arc::ptr_eq(a, b),
+            (
+                Self::Draft {
+                    anchor: a,
+                    dependencies: x,
+                },
+                Self::Draft {
+                    anchor: b,
+                    dependencies: y,
+                },
+            ) => Arc::ptr_eq(a, b) && Arc::ptr_eq(x, y),
             _ => false,
         }
     }
@@ -45,15 +119,10 @@ impl MaterialPreviewInput {
         }
     }
     pub fn validate(&self) -> Result<(), String> {
-        let material = self.source.resources();
-        if material.kind != db::AssetKind::Material
-            || !material.materials.contains_key(&material.root)
-        {
-            return Err("材质来源根身份不匹配".into());
-        }
+        self.source.validate()?;
         if self.model.as_ref().is_some_and(|m| {
-            m.project != material.project
-                || m.project_revision != material.project_revision
+            m.project != self.source.project()
+                || m.project_revision != self.source.project_revision()
                 || m.kind != db::AssetKind::Model
                 || !m.models.contains_key(&m.root)
         }) {
@@ -68,5 +137,41 @@ impl MaterialPreviewInput {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 _ => false,
             }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum MaterialTextureView {
+    Snapshot(Arc<AssetResourceSnapshot>),
+    Draft(Arc<MaterialDraftDependencies>),
+}
+impl MaterialTextureView {
+    pub fn resolve(&self, reference: AssetRef) -> Option<ResourceVersion> {
+        match self {
+            Self::Snapshot(v) => v.texture_version(reference),
+            Self::Draft(v) => v.resolve_texture(reference),
+        }
+    }
+    pub fn texture(&self, view: ResourceVersion) -> Option<&TextureAsset> {
+        match self {
+            Self::Snapshot(v) => v.textures.get(&view).map(AsRef::as_ref),
+            Self::Draft(v) => v.texture(view),
+        }
+    }
+    pub fn mips(&self, view: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        match self {
+            Self::Snapshot(v) => v.prepared.mips(view, self.texture(view)?),
+            Self::Draft(v) => v.decoded_mips(view),
+        }
+    }
+    pub fn block(&self, block: &DataBlock) -> Option<&[u8]> {
+        match self {
+            Self::Snapshot(v) => v
+                .blocks
+                .get(&block.blob)
+                .filter(|bytes| bytes.len() as u64 == block.len)
+                .map(AsRef::as_ref),
+            Self::Draft(v) => v.block(block),
+        }
     }
 }

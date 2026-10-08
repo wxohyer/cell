@@ -77,8 +77,10 @@ texture roles in one bounded Definition Draft. The Host selects this form or the
 base Inspector as its one mounted row owner. An authorized cached baseline binds cursor,
 read fingerprint, saved/dirty state and view lease; pixels are optional for author editing.
 One Apply builds `material.definition_set`, and Unknown preserves the submitted request
-until the original Host can verify it. Base-only Drafts use the scalar preview; changes to
-other fields explicitly keep the accepted Author image until Apply. See the
+until the original Host can verify it. The existing scalar consumer previews base-only Drafts;
+its other fields keep the accepted Author image until Apply. Hosts can use
+`definition_preview_candidate` with sealed Anchor/dependency owners for the separate
+[complete Draft preview](docs/material-draft-preview.md). See the
 [complete Material form contract](docs/material-definition-inspector.md).
 CPU/wasm form checks do not prove actual Host, Native/Web input or new Texture Draft pixels.
 
@@ -109,19 +111,19 @@ Drafts; stale actions cannot edit the replacement resource. A late Applied recei
 by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
 in Workbench theme updates.
 
-`material_data::MaterialPreviewSource` distinguishes current Saved input from the formal sealed
-Author proof. `MaterialPreviewInput` combines either origin with a same-ProjectRevision Model.
+`material_data::MaterialPreviewSource` distinguishes Saved, sealed Author and sealed Draft
+origins. `MaterialPreviewInput` combines an origin with a same-ProjectRevision Model.
 The existing Saved DTO remains supported. `QualifiedMaterialAuthor::from_author_snapshot` consumes
 already parsed, bounded Author metadata, complete source key, whole proof owner and Host lease;
 its Saved constructor retains the narrower same-binding checks. Author Alpha, double-sided and
 texture bindings use the proof's real dependency closure. The Host must reauthorize that closure
 and capture its complete key at Draft Begin; `overlay_author` cannot replace a stale Draft key
 with the latest key. No author body or hash is rebuilt on each scalar update.
-New unconfirmed texture Draft dependencies still require their own verified read path and are
-not provided by this scalar overlay. Non-representable GPU f32 values remain explicit errors
+The complete Draft pipeline uses `QualifiedMaterialDraft` and its own verified dependency path;
+the scalar overlay does not qualify new bindings. Non-representable GPU f32 values remain explicit errors
 while author f64 values stay intact.
 
-`MaterialDocument::set_material_source` selects Saved/Author/Unavailable explicitly; an error
+`MaterialDocument::set_material_source` selects Saved/Author/Draft/Unavailable explicitly; an error
 clears output eligibility and never falls back to Saved. `MaterialPreview::encode_source` checks
 the whole source owner and live lease, even without a scalar overlay. Existing Saved encode
 is retained for current callers. A real factory-backed 192-square Metal regression verifies

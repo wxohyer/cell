@@ -269,6 +269,54 @@ impl MaterialDefinitionInspector {
             parameters,
         })
     }
+    /// Complete typed candidate for the dedicated Draft qualification pipeline.
+    /// The Host must retain the Begin keys/owners and qualify dependencies; this
+    /// getter neither upgrades a missing SourceKey nor claims pixel readiness.
+    pub fn definition_preview_candidate(
+        &self,
+    ) -> Option<crate::material_overlay::MaterialDefinitionPreviewCandidate> {
+        if self.awaiting_author {
+            return None;
+        }
+        let baseline = self.baseline.as_ref()?;
+        let base = self.accepted.as_ref()?;
+        let (baseline, definition, kind, source_key, options_generation) =
+            if let Some(request) = &self.submitted {
+                (
+                    &request.baseline,
+                    &request.definition,
+                    MaterialPreviewSourceKind::Submitted,
+                    request.source_key.clone(),
+                    request.options_generation,
+                )
+            } else if let Some(draft) = &self.draft {
+                (
+                    baseline,
+                    draft,
+                    MaterialPreviewSourceKind::Draft,
+                    self.draft_source_key.clone(),
+                    self.options_generation,
+                )
+            } else {
+                (
+                    baseline,
+                    base,
+                    MaterialPreviewSourceKind::Author,
+                    self.source_key.clone(),
+                    self.options_generation,
+                )
+            };
+        Some(
+            crate::material_overlay::MaterialDefinitionPreviewCandidate {
+                baseline: baseline.clone(),
+                definition: definition.clone(),
+                source_key,
+                options_generation,
+                generation: self.generation,
+                kind,
+            },
+        )
+    }
     pub fn cancel_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
         if self.submitted.is_some() {
             return false;

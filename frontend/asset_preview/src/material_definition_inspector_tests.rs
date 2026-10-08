@@ -371,6 +371,10 @@ fn full_unknown_retains_submission_across_options_refresh_and_never_retries() {
     ));
     f.options_generation += 1;
     f.sync();
+    let preview = f.view.definition_preview_candidate().unwrap();
+    assert_eq!(preview.baseline, request.baseline);
+    assert_eq!(preview.options_generation, request.options_generation);
+    assert_eq!(preview.definition, request.definition);
     assert_eq!(f.view.submitted.as_ref(), Some(&request));
     assert!(!f.view.cancel_draft(&mut f.ui));
     assert_eq!(

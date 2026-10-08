@@ -33,9 +33,13 @@ options generation。正文仅在 owner／baseline 改变时解码，表单不�
 有正式 proof 时，Draft Begin 冻结完整 source key；不得提交时换成最新闭包 key。
 proof 的完整 owner 或依赖 key 改变使未提交 Draft 退休。
 
-仅基础参数变化复用已确认闭包的 scalar overlay。包含 IOR、Alpha、双面或纹理变化的候选
-明确显示“当前显示已确认 Author，应用后更新预览”，即使同时改了基础值也不混用旧 texels。
-新 Texture Draft 依赖闭包和完整 metadata 即时覆盖属于下一独立能力，当前不伪造 Author proof。
+原 scalar 消费路径仅为基础参数变化复用已确认闭包；包含 IOR、Alpha、双面或纹理变化的候选
+显示“当前显示已确认 Author，应用后更新预览”，即使同时改了基础值也不混用旧 texels。
+新 Host 可改用 `definition_preview_candidate` 与
+[完整 Draft 预览](material-draft-preview.md)的独立 Anchor/Texture 依赖资格。
+该 getter 保留原 Begin baseline/source key/options generation，Submitted 不套用最新 Frame。
+独立消费者支持完整 metadata 覆盖及材质槽更新；它不伪造 Author proof，
+前端 CPU／GPU验证也不代表某个 Host 已安装此新路径。
 
 prepare 前后核实冻结 author cursor，正式准备与结束读取核实 Project/root revision；
 Host 校验原 baseline 指纹／lease／options generation，Project prepared state 继续保护 apply。

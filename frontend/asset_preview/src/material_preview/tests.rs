@@ -358,6 +358,68 @@ fn hundred_draft_updates_reuse_geometry_projection_metadata_and_verified_texels(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn complete_draft_display_versions_never_alias_explicit_old_pins() {
+    let fixture = crate::material_overlay::draft_tests::fixture();
+    let source = fixture.source();
+    let mut cache = StudioCache::default();
+    let overlay = fixture.overlay(&fixture.candidate).unwrap();
+    let (first, geometry) = {
+        let studio = cache
+            .prepare_source(
+                &source,
+                None,
+                PreviewShape::Sphere,
+                true,
+                Some(&overlay),
+                Some(fixture.lease),
+            )
+            .unwrap();
+        assert_eq!(
+            studio.resolve(&AssetRef {
+                asset: studio.display_version.asset,
+                revision: Some(studio.display_version.revision)
+            }),
+            Some(studio.display_version)
+        );
+        assert!(
+            studio
+                .resolve(&AssetRef {
+                    asset: studio.geometry.subject_material.asset,
+                    revision: Some(studio.geometry.subject_material.revision)
+                })
+                .is_none()
+        );
+        assert!(studio.material(studio.display_version).is_some());
+        (studio.display_version, studio.geometry.clone())
+    };
+    let mut changed = fixture.candidate.clone();
+    changed.generation += 1;
+    changed.definition.base.roughness = 0.72;
+    let overlay = fixture.overlay(&changed).unwrap();
+    let next = cache
+        .prepare_source(
+            &source,
+            None,
+            PreviewShape::Sphere,
+            true,
+            Some(&overlay),
+            Some(fixture.lease),
+        )
+        .unwrap();
+    assert_eq!(first.asset, next.display_version.asset);
+    assert_ne!(first.revision, next.display_version.revision);
+    assert!(
+        next.resolve(&AssetRef {
+            asset: first.asset,
+            revision: Some(first.revision)
+        })
+        .is_none()
+    );
+    assert!(Arc::ptr_eq(&geometry, &next.geometry));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 #[ignore = "requires a real GPU adapter; explicit material studio acceptance"]
 fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
     let context = pollster::block_on(async {

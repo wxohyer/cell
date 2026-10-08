@@ -878,6 +878,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .await
             .map_err(import_error)?;
         Ok(crate::PreparedProjectCommand {
+            outcome_ticket: self
+                .prepared_outcomes
+                .ticket(self.state.catalog.project_id, request),
             request: request.clone(),
             change,
             next_ids: self.ids.clone(),

@@ -127,7 +127,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "project settings revision changed",
             ));
         }
-        self.authoritative_receipt().await.map_err(|e| {
+        self.authoritative_receipt(None).await.map_err(|e| {
             ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, e.to_string())
         })?;
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(

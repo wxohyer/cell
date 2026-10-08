@@ -39,6 +39,36 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn prepared_command_outcome<'a>(
+        &'a self,
+        ticket: &'a crate::ProjectPreparedOutcomeTicket,
+    ) -> ProjectSessionFuture<'a, crate::ProjectPreparedCommandOutcome> {
+        Box::pin(async move {
+            let resource = self.resource.try_borrow().map_err(|_| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "prepared command outcome",
+                    "another operation owns the project session",
+                )
+            })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "prepared command outcome",
+                    "external project generation changed",
+                ));
+            }
+            resource
+                .prepared_command_outcome(&self.principal, ticket)
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "prepared command outcome",
+                        error.code,
+                        error.message,
+                    )
+                })
+        })
+    }
     fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
         let resource = self.resource.try_borrow().map_err(|_| {
             ProjectSessionPortError::new(
@@ -1664,3 +1694,7 @@ pub enum WebProjectError {
         dirty: bool,
     },
 }
+
+#[cfg(test)]
+#[path = "prepared_outcome_web_tests.rs"]
+mod prepared_outcome_web_tests;

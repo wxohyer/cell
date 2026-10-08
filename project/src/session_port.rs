@@ -99,6 +99,20 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Observe bounded evidence for one preparation in its original session.
+    /// Unknown is never permission to retry an unknown write.
+    fn prepared_command_outcome<'a>(
+        &'a self,
+        _ticket: &'a crate::ProjectPreparedOutcomeTicket,
+    ) -> ProjectSessionFuture<'a, crate::ProjectPreparedCommandOutcome> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "prepared command outcome",
+                "provider has no prepared outcome evidence",
+            ))
+        })
+    }
     /// Synchronous authorization against the bound Principal and current session state.
     /// No storage reads, author materialization or publication. External Head observation
     /// remains a separate provider responsibility.

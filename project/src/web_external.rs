@@ -35,6 +35,11 @@ impl WebProjectGenerationChannel {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&self) {
+        self.channel.close();
+    }
+
     pub fn publish(&self, revision: ProjectRevision) -> Result<(), wasm_bindgen::JsValue> {
         self.channel.post_message(&wasm_bindgen::JsValue::from_str(
             &revision.value().to_string(),

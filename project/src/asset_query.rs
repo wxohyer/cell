@@ -216,7 +216,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before asset metadata read",
             ));
         }
-        self.authoritative_receipt().await.map_err(|_| {
+        self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",
@@ -249,7 +249,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             saved_revision: record.current_revision,
         };
         bounded_json(&result, ASSET_QUERY_MAX_BYTES)?;
-        self.authoritative_receipt().await.map_err(|_| {
+        self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",
@@ -304,14 +304,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before asset query",
             ));
         }
-        self.authoritative_receipt().await.map_err(|_| {
+        self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset query Head changed",
             )
         })?;
         let result = self.asset_page(principal, request)?;
-        self.authoritative_receipt().await.map_err(|_| {
+        self.authoritative_receipt(None).await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset query Head changed",

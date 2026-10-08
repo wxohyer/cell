@@ -85,6 +85,12 @@ Web/Remote 默认 Unsupported。此能力只提供读取资格，不宣称自动
 Undo/Redo；失败保留旧状态和恢复标记。Native 检查原租约健康，Web 保留在途写保护；
 普通 reload 的保护条件不变，健康会话不能把此入口当任意清历史操作。
 
+`prepared.outcome_ticket()` 返回可 Clone、不可序列化且绑定原 Session/具体准备/Principal 的票据。
+`prepared_command_outcome(&ticket)` 从最多32条、64 KiB的实际Core回执查询 Applied / NotApplied / Unknown，
+重新校验 `project.view`，不读取正文或完整Diff。发布不确定仅在用户显式writer恢复后，凭结构化commit ID、
+完整原Head及已终结journal/真实安装Head确证；证据不足或过期继续Unknown，不自动重试。详见
+[Prepared终态查询](docs/prepared-outcomes.md)。Remote/default provider保守Unsupported。
+
 `retire_import_if_not_published` 使用原 Session 的 opaque ImportRun、绑定 Principal、
 完整原 Head 及 settled intent 证明未发布，再退休暂存 manifest，包含已消费但未发布的 seal。
 它不凭路径缺失或仅相同 revision 推断结果，不删除任何发布字节，false/错误仍为未知。

@@ -31,6 +31,33 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn prepared_command_outcome<'a>(
+        &'a self,
+        ticket: &'a crate::ProjectPreparedOutcomeTicket,
+    ) -> ProjectSessionFuture<'a, crate::ProjectPreparedCommandOutcome> {
+        Box::pin(async move {
+            let resource = self.resource.try_lock().map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "prepared command outcome",
+                    "another operation owns the project session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "prepared command outcome",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+            resource
+                .prepared_command_outcome(&self.principal, ticket)
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "prepared command outcome",
+                        error.code,
+                        error.message,
+                    )
+                })
+        })
+    }
     fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
         let resource = self.resource.try_lock().map_err(|error| match error {
             std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
@@ -711,17 +738,16 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     DesktopProjectCommandError::Poisoned,
                 )
             })?;
+            // Acquire every fallible guard before Core can install an Applied result.
+            let mut external = self.external.lock().map_err(|_| {
+                desktop_port_error(
+                    "apply prepared command",
+                    DesktopProjectCommandError::Poisoned,
+                )
+            })?;
             let result = pollster::block_on(resource.apply_prepared(plan));
             if result.status == crate::ProjectCommandStatus::Applied {
-                self.external
-                    .lock()
-                    .map_err(|_| {
-                        desktop_port_error(
-                            "apply prepared command",
-                            DesktopProjectCommandError::Poisoned,
-                        )
-                    })?
-                    .acknowledge(resource.last_publication().expect("applied publication"));
+                external.acknowledge(resource.last_publication().expect("applied publication"));
             }
             Ok(result)
         })

@@ -371,6 +371,47 @@ fn optional_extension_loss_is_explicit_and_required_extension_fails() {
     assert!(sink.blobs.is_empty());
 }
 
+#[test]
+fn gltf_transmission_and_volume_do_not_become_cell_thin_sheet() {
+    for (extension, payload) in [
+        (
+            "KHR_materials_transmission",
+            json!({"transmissionFactor":1.}),
+        ),
+        (
+            "KHR_materials_volume",
+            json!({"thicknessFactor":1., "attenuationColor":[0.5,0.7,1.]}),
+        ),
+    ] {
+        let (mut raw, mut resolver) = fixture();
+        raw["extensionsUsed"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(extension));
+        raw["materials"][0]["extensions"] = json!({extension:payload});
+        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+        let draft = result.unwrap();
+        assert!(draft.files.iter().any(|file| file.path == "model.gltf"
+            && file.digest == BlobId::for_bytes(&serde_json::to_vec(&raw).unwrap())));
+        let ResourceDraftData::Material(material) = &imported_material(&draft).document.data else {
+            panic!()
+        };
+        assert!(
+            matches!(material.model, MaterialModel::Pbr { extensions, .. } if extensions.transmission == PbrTransmission::NEUTRAL)
+        );
+        assert!(
+            draft
+                .outcomes
+                .iter()
+                .any(|o| o.losses.iter().any(|loss| loss.feature == extension))
+        );
+        raw["extensionsRequired"] = json!([extension]);
+        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        assert!(matches!(result, Err(ImportError::Unsupported(_))));
+        assert!(sink.blobs.is_empty());
+    }
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn jpeg_remains_rgba8_and_hdr_codec_features_do_not_expand_gltf_texture_policy() {
@@ -496,7 +537,9 @@ fn required_pbr_extensions_map_exact_values_roles_uv_sampler_pixels_and_source_i
         panic!()
     };
     assert!(
-        matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100]})
+        matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100],
+            transmission: Default::default(),
+        })
     );
     assert_eq!(material.textures.len(), 7);
     let weight = &material.textures[5];
@@ -881,11 +924,13 @@ fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping
             ior: f64::MAX,
             specular_weight: 1e-100,
             specular_color: [f64::MAX, 0., 2.],
+            transmission: Default::default(),
         },
         PbrExtensions {
             ior: f64::from_bits(1.5f64.to_bits() + 1),
             specular_weight: 0.,
             specular_color: [0., 0., 0.],
+            transmission: Default::default(),
         },
     ] {
         let (mut raw, mut resolver) = fixture();

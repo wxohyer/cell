@@ -70,13 +70,26 @@ PBR 使用 metallic-roughness；base color（线性数值）、metallic、roughn
 Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaque、Mask(cutoff) 或 Blend；
 所有 cutoff 在 [0,1]，double-sided 明确记录。具体 shader 与 GPU 验证由 render 拥有。
 
-PBR 的可选 `extensions` 严格对象当前只有 `ior`、`specular_weight`、`specular_color`。
-缺失对象或对象内缺失字段取中性值 `1.5 / 1 / [1,1,1]`；显式 null、错型及未知字段拒绝。
-全部字段精确等于中性值时省略整个对象，旧 Material 与 ImportDraft canonical bytes 不变。
+PBR 的可选 `extensions` 严格对象包含 `ior`、`specular_weight`、`specular_color` 与
+可选 `transmission`。缺失扩展或字段取中性值 `1.5 / 1 / [1,1,1] / thin_sheet factor=0`；
+显式 null、错型及未知字段拒绝。全部字段精确等于中性值时省略整个对象；即使前三字段非中性，
+中性 `transmission` 仍省略，因此原 Material 与 ImportDraft canonical bytes 不变。
 IOR 必须有限且为 0 或 >=1；weight 在 [0,1]；color 为有限非负 RGB，允许大于 1。
-这些是作者存储范围；目前非中性扩展或任何 Specular 贴图在 raster / Arena pathtrace
-CPU 准备入口明确报 Unsupported，不会静默套用中性着色。基础六字段编辑和临时 Overlay
-只替换 `PbrBaseParameters`，保留作者扩展与完整绑定。glTF 来源映射见[静态导入档案](../../three_d_tools/docs/static-gltf.md#ior--specular-作者映射)；GPU 布局与着色支持仍独立演进。
+
+`PbrTransmission` 是 Copy 的作者参数块：`profile` 唯一当前值为 `thin_sheet`，`factor`
+是默认 0、有限 [0,1] 的 f64。缺块或块内缺字段取默认，未知 profile、显式 null、错型或未知
+key 拒绝。非中性块保存明确 profile/factor；它定义 opaque 与双界面薄片 BSDF 的混合权重，
+不表示 alpha coverage、glTF transmission base 层或有限体积介质。没有新增纹理用途、厚度或
+吸收占位字段。参数可以与合法作者 IOR=0、roughness、metallic、Alpha/双面并存；这些组合的
+渲染能力由消费者明确验证，不能通过作者校验修改或丢弃它们。
+
+当前正 `factor` 仅具备作者保存/Command 能力，渲染入口必须明确 Unsupported，不能静默用
+opaque 画面宣称薄片完成。`factor=0` 维持原 opaque 能力，现 IOR/specular 的 Trace 与 Raster
+支持范围分别由 render 验证。基础六字段、旧三字段扩展操作与绑定操作保留完整 transmission。
+完整定义、Snapshot/Diff、预算与保存重开见
+[材质薄片作者合同](../../editor/scene/docs/material-transmission-authoring.md)。
+glTF 来源仍见[静态导入档案](../../three_d_tools/docs/static-gltf.md#ior--specular-作者映射)；
+KHR transmission/volume 未自动映射为 thin_sheet，required 拒、optional 保留来源并报告 loss。
 
 | 纹理用途 | 解码色彩空间 | 通道 |
 | --- | --- | --- |

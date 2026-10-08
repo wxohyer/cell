@@ -1346,7 +1346,7 @@ fn required_ior_specular_project_import_preserves_source_bindings_baseline_pins_
             panic!()
         };
         assert!(
-            matches!(material.model, MaterialModel::Pbr { extensions, .. } if extensions == PbrExtensions { ior: 0., specular_weight: 0.375, specular_color: [2.5, 0.3, 1.] })
+            matches!(material.model, MaterialModel::Pbr { extensions, .. } if extensions == PbrExtensions { ior: 0., specular_weight: 0.375, specular_color: [2.5, 0.3, 1.], ..Default::default() })
         );
         assert!(material.requires_pbr_extensions());
         assert_eq!(material.textures.len(), 3);

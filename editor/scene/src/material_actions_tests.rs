@@ -662,6 +662,10 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
         ior: 0.,
         specular_weight: 0.4,
         specular_color: [2., 0.3, 1.],
+        transmission: PbrTransmission {
+            factor: 0.375,
+            ..Default::default()
+        },
     };
     let extension = *extensions;
     let bytes = before.encode().unwrap();
@@ -714,6 +718,175 @@ fn extension_request(asset: AssetId, value: PbrExtensions) -> SemanticActionRequ
     )]);
     request
 }
+
+#[test]
+fn definition_transmission_complete_diff_legacy_and_binding_preservation_and_nochange() {
+    let a = asset();
+    let before = material();
+    let AssetData::Material(original) = &before.data else {
+        panic!()
+    };
+    let mut edit = MaterialDefinitionEdit::from_material(original).unwrap();
+    edit.extensions.transmission.factor = 0.123456789012345;
+    let request = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(67123).generate())
+        .unwrap();
+    let applied = reduce(a, &before.encode().unwrap(), 4, &request, None, None).unwrap();
+    assert_eq!(applied.diff.changes.len(), 1);
+    let after = AssetDocument::decode(&applied.bytes).unwrap();
+    assert_eq!(after.references(), before.references());
+    let before_snapshot = snapshot(a, &before.encode().unwrap(), 4).unwrap();
+    let after_snapshot = snapshot(a, &applied.bytes, 5).unwrap();
+    assert_eq!(
+        applied.reverse_diff,
+        diff_complete_snapshots(&after_snapshot, &before_snapshot).unwrap()
+    );
+    let SemanticChange::PropertyChanged {
+        property,
+        before: Some(old),
+        after: Some(new),
+        ..
+    } = &applied.diff.changes[0]
+    else {
+        panic!()
+    };
+    assert_eq!(property.as_str(), "material.pbr.extensions");
+    assert_eq!(old, &extension_value(&PbrExtensions::NEUTRAL));
+    assert_eq!(new, &extension_value(&edit.extensions));
+    let mut noop = request.clone();
+    noop.expected_revision = Some(5);
+    assert_eq!(
+        reduce(a, &applied.bytes, 5, &noop, None, None)
+            .unwrap_err()
+            .message,
+        NO_CHANGE
+    );
+
+    let mut legacy = extension_request(a, edit.extensions);
+    legacy.expected_revision = Some(5);
+    assert_eq!(
+        apply(a, &applied.bytes, 5, &legacy).unwrap_err().message,
+        NO_CHANGE
+    );
+    let mut old_three = edit.extensions;
+    old_three.specular_weight = 0.4;
+    legacy = extension_request(a, old_three);
+    legacy.expected_revision = Some(5);
+    let old_edit = apply(a, &applied.bytes, 5, &legacy).unwrap();
+    let decoded = AssetDocument::decode(&old_edit.bytes).unwrap();
+    let AssetData::Material(actual) = &decoded.data else {
+        panic!()
+    };
+    assert_eq!(
+        MaterialDefinitionEdit::from_material(actual)
+            .unwrap()
+            .extensions,
+        old_three
+    );
+    assert_eq!(actual.textures, original.textures);
+
+    let mut remove = texture_request(a, textures::REMOVE, &first_binding(&decoded));
+    remove.expected_revision = Some(6);
+    let removed = reduce(a, &old_edit.bytes, 6, &remove, None, None).unwrap();
+    let AssetData::Material(removed_material) = AssetDocument::decode(&removed.bytes).unwrap().data
+    else {
+        panic!()
+    };
+    assert_eq!(
+        MaterialDefinitionEdit::from_material(&removed_material)
+            .unwrap()
+            .extensions,
+        old_three
+    );
+    let SemanticValue::Object(fields) = legacy
+        .arguments
+        .get_mut(&name(EXTENSIONS_PARAMETER))
+        .unwrap()
+    else {
+        panic!()
+    };
+    fields.insert(name("transmission"), SemanticValue::Null);
+    assert!(apply(a, &old_edit.bytes, 6, &legacy).is_err()); // exact three remains strict.
+}
+
+#[test]
+fn full_transmission_schema_range_and_budget_fail_before_source_requirements() {
+    let a = asset();
+    let before = material();
+    let AssetData::Material(original) = &before.data else {
+        panic!()
+    };
+    let edit = MaterialDefinitionEdit::from_material(original).unwrap();
+    let valid = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(81712).generate())
+        .unwrap();
+    request_budget(&valid).unwrap();
+    for case in 0..10 {
+        let mut invalid_request = valid.clone();
+        let SemanticValue::Object(definition) = invalid_request
+            .arguments
+            .get_mut(&name(definition::ARGUMENT))
+            .unwrap()
+        else {
+            panic!()
+        };
+        let SemanticValue::Object(extensions) = definition.get_mut(&name("extensions")).unwrap()
+        else {
+            panic!()
+        };
+        if case == 0 {
+            extensions.insert(name("transmission"), SemanticValue::Null);
+        } else {
+            let SemanticValue::Object(block) = extensions.get_mut(&name("transmission")).unwrap()
+            else {
+                panic!()
+            };
+            match case {
+                1 => {
+                    block.insert(name("profile"), SemanticValue::Text("volume".into()));
+                }
+                2 => {
+                    block.insert(name("profile"), SemanticValue::Null);
+                }
+                3 => {
+                    block.insert(name("factor"), SemanticValue::Text("0.5".into()));
+                }
+                4 => {
+                    block.insert(name("factor"), SemanticValue::Number(-f64::MIN_POSITIVE));
+                }
+                5 => {
+                    block.insert(name("factor"), SemanticValue::Number(1f64.next_up()));
+                }
+                6 => {
+                    block.insert(name("factor"), SemanticValue::Number(f64::NAN));
+                }
+                7 => {
+                    block.insert(name("extra"), SemanticValue::Null);
+                }
+                8 => {
+                    block.remove(&name("factor"));
+                }
+                9 => {
+                    block.insert(
+                        name("profile"),
+                        SemanticValue::Text("x".repeat(16 * 1024 + 1)),
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert!(
+            source_requirements(
+                a,
+                &before.encode().unwrap(),
+                &invalid_request,
+                &Default::default()
+            )
+            .is_err(),
+            "case {case}"
+        );
+    }
+}
 #[test]
 fn extension_operation_preserves_base_fields_references_and_complete_reversible_diff() {
     let a = asset();
@@ -729,6 +902,7 @@ fn extension_operation_preserves_base_fields_references_and_complete_reversible_
         ior: 0.,
         specular_weight: 0.123456789012345,
         specular_color: [3., 0.2, f64::MAX],
+        transmission: Default::default(),
     };
     let request = extension_request(a, value);
     let applied = apply(a, &bytes, 4, &request).unwrap();
@@ -766,7 +940,9 @@ fn extension_operation_preserves_base_fields_references_and_complete_reversible_
     let mut noop = request;
     noop.expected_revision = Some(5);
     assert_eq!(
-        apply(a, &applied.bytes, 5, &noop).unwrap_err().message,
+        reduce(a, &applied.bytes, 5, &noop, None, None)
+            .unwrap_err()
+            .message,
         NO_CHANGE
     );
     let mut reset = extension_request(a, PbrExtensions::NEUTRAL);
@@ -784,6 +960,7 @@ fn extension_operation_requires_exact_fields_legal_numbers_and_valid_owner() {
             ior: 1.123456789012345,
             specular_weight: 0.8,
             specular_color: [2., 3., 4.],
+            transmission: Default::default(),
         },
     );
     for value in [

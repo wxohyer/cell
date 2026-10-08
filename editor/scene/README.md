@@ -13,6 +13,9 @@
 
 ## 作者能力
 
+- 完整 Material Definition 支持薄片透射混合参数；基础、高光三字段与纹理操作保留该块。
+  参数保存、严格类型与事务边界见[薄片作者合同](docs/material-transmission-authoring.md)。
+  可保存参数不代表渲染器支持对应散射模型。
 - Entity、层级、完整局部 TRS、实体启用、组件添加/删除、Prefab 实例化、片段复制/粘贴、批量删除。
 - Point、Sun、Spot、Area 独立灯光组件与 Camera 光学参数、显式主相机引用。
 - 八种独立参数化 Mesh 与 Bézier/NURBS 的 Circle/Free 组件；模板转换、闭合变化和普通参数编辑各有明确 Command。

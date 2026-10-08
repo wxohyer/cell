@@ -2,8 +2,9 @@
 //! or author authority; Project validates them against its current author image.
 use super::*;
 use cell_3d::asset::{
-    AlphaMode, AssetRef, ColorSpace, LocalId, MaterialAsset, Sampler, TextureBinding,
-    TextureChannels, TextureTransform, TextureUsage,
+    AlphaMode, AssetRef, ColorSpace, LocalId, MaterialAsset, PbrTransmission,
+    PbrTransmissionProfile, Sampler, TextureBinding, TextureChannels, TextureTransform,
+    TextureUsage,
 };
 use std::collections::BTreeMap;
 
@@ -323,12 +324,23 @@ pub(super) fn parse(
     base.validate().map_err(super::super::asset_error)?;
     let ext = textures::object(
         &values[&name("extensions")],
-        &["ior", "specular_weight", "specular_color"],
+        &["ior", "specular_weight", "specular_color", "transmission"],
     )?;
     let extensions = PbrExtensions {
         ior: number(&ext[&name("ior")])?,
         specular_weight: number(&ext[&name("specular_weight")])?,
         specular_color: vector(&ext[&name("specular_color")])?,
+        transmission: {
+            let value = textures::object(&ext[&name("transmission")], &["profile", "factor"])?;
+            let profile = match textures::text(&value[&name("profile")], 32)? {
+                "thin_sheet" => PbrTransmissionProfile::ThinSheet,
+                _ => return Err(invalid("unknown material transmission profile")),
+            };
+            PbrTransmission {
+                profile,
+                factor: number(&value[&name("factor")])?,
+            }
+        },
     };
     extensions.validate().map_err(super::super::asset_error)?;
     let alpha = textures::object(&values[&name("alpha")], &["mode", "cutoff"])?;

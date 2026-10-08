@@ -33,6 +33,7 @@ fn doc() -> AssetDocument {
                 ior: 0.,
                 specular_weight: 0.4,
                 specular_color: [2., 0.3, 1.],
+                transmission: Default::default(),
             },
         },
         alpha: AlphaMode::Blend,
@@ -101,6 +102,7 @@ fn extension_request(asset: AssetId, revision: u64, value: f64) -> SemanticActio
             ior: 0.,
             specular_weight: 0.4,
             specular_color: [value * 10., 0.3, 1.],
+            transmission: Default::default(),
         },
     )
 }

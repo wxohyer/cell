@@ -27,12 +27,13 @@ pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
         "高光颜色 · sRGB / RGB",
     ),
 ];
-const EXT: [(&str, &str); 6] = [
+const EXT: [(&str, &str); 7] = [
     ("ior", "折射率 IOR（0 或 ≥1）"),
     ("specular-weight", "高光权重"),
     ("specular-r", "高光颜色 R · Linear"),
     ("specular-g", "高光颜色 G · Linear"),
     ("specular-b", "高光颜色 B · Linear"),
+    ("transmission-factor", "透射混合量"),
     ("cutoff", "Alpha 截断值"),
 ];
 const UV: [(&str, &str); 6] = [
@@ -83,8 +84,14 @@ fn form() -> String {
         .expect("base form prefix")
         .to_string();
     for (key, label) in EXT {
+        let limits = if key == "transmission-factor" {
+            out += r#"<Label text="光学薄片" class="ma-author-field"/><Label text="当前预览尚不支持正值透射。" class="ma-author-caption"/><Label text="参数可保存；0 表示关闭。" class="ma-author-caption"/><Label text="与 Alpha 覆盖透明度不同。" class="ma-author-caption"/>"#;
+            r#"min="0" max="1""#
+        } else {
+            ""
+        };
         out += &format!(
-            r##"<Label text="{label}"/><InputNumber id="ma-author-{key}" class="ma-author-number" slot-cross-align="stretch" format="#.###############" value="0" step="0.01"/>"##
+            r##"<Label text="{label}"/><InputNumber id="ma-author-{key}" class="ma-author-number" slot-cross-align="stretch" format="#.###############" value="0" step="0.01" {limits}/>"##
         );
     }
     out += r#"<Label text="透明方式"/><Select id="ma-author-alpha" width="200" height="28"/><Checkbox id="ma-author-double-sided" text="双面材质"/>"#;
@@ -189,6 +196,7 @@ fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
         "ma-author-specular-r" => edit.extensions.specular_color[0],
         "ma-author-specular-g" => edit.extensions.specular_color[1],
         "ma-author-specular-b" => edit.extensions.specular_color[2],
+        "ma-author-transmission-factor" => edit.extensions.transmission.factor,
         "ma-author-cutoff" => match edit.alpha {
             AlphaMode::Mask { cutoff } => cutoff,
             _ => 0.5,
@@ -231,6 +239,7 @@ fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Resul
         "ma-author-specular-r" => edit.extensions.specular_color[0] = value,
         "ma-author-specular-g" => edit.extensions.specular_color[1] = value,
         "ma-author-specular-b" => edit.extensions.specular_color[2] = value,
+        "ma-author-transmission-factor" => edit.extensions.transmission.factor = value,
         "ma-author-cutoff" => match &mut edit.alpha {
             AlphaMode::Mask { cutoff } => *cutoff = value,
             _ => return Err(()),

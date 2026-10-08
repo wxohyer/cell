@@ -59,6 +59,10 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
             ior: 0.,
             specular_weight: 0.7,
             specular_color: [2., 3., 4.],
+            transmission: PbrTransmission {
+                factor: 0.123456789012345,
+                ..Default::default()
+            },
         };
         edit.alpha = AlphaMode::Mask {
             cutoff: 0.123456789,
@@ -124,6 +128,19 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
         let result = candidate(&applied);
         assert_eq!(result.base, edit.base);
         assert_eq!(result.extensions, edit.extensions);
+        let legacy_noop = ThreeDResourceAdapter::prepare_material_action(
+            &session,
+            session.manifest().project_id,
+            asset,
+            session.revision(),
+            super::extension_value_request(asset, applied.document.revision, result.extensions),
+            "Legacy three fields preserve thin sheet".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert!(legacy_noop.is_none());
+        assert_eq!(author(&session, asset).await, applied);
         assert_eq!(result.alpha, edit.alpha);
         assert_eq!(result.double_sided, edit.double_sided);
         let ids = result

@@ -7,7 +7,7 @@ Host 保留原 ProjectSession、作者读取、Command、异步回执与恢复�
 
 ## 完整字段与一次确认
 
-表单编辑基础 PBR 六字段、IOR / Specular 三字段、Alpha（opaque / mask / blend）、
+表单编辑基础 PBR 六字段、IOR / Specular 三字段、光学薄片的透射混合量、Alpha（opaque / mask / blend）、
 mask cutoff、双面，以及七用途完整纹理绑定。每个角色固定合法色彩空间和通道，
 可选当前授权浮动或精确 pin 来源、UV0–3、UV 偏移／缩放／旋转、U/V 寻址、min/mag/mip。
 不存在任意 LocalId、任意 JSON 或 Texture 像素写入入口。
@@ -19,6 +19,25 @@ mask cutoff、双面，以及七用途完整纹理绑定。每个角色固定合
 取消只清尚未提交 Draft，已确认作者状态和历史不受影响。
 
 原 `MaterialInspector`、`MaterialApplyRequest` 与基础操作仍保留，原调用者不必构造完整定义。
+
+## 光学薄片作者参数
+
+`ma-author-transmission-factor` 编辑 `PbrExtensions.transmission.factor`，使用 f64、
+范围0–1、步长0.01。profile 保留原 `PbrTransmissionProfile::ThinSheet`；不提供玻璃预设，
+不联动 roughness、metallic、IOR/specular、双面、Alpha、基础颜色 alpha 或纹理绑定。
+薄片透射混合与 Alpha 覆盖透明度是不同参数。0 表示关闭；neutral 块的省略由 Domain
+序列化负责，前端继续传递完整 typed Definition，不改写作者 JSON。
+
+当前阶段仅支持这些作者参数的编辑和保存意图，预览尚不支持大于0的薄片透射，
+表单在字段旁明确说明这一能力边界。Renderer 的 Unsupported 由视口报告；
+普通反射或 Alpha Blend 画面不代表薄片透射已实现。
+
+该字段复用原数值 segment、完整 Draft、取消与一次 `material.definition_set` Apply。
+修改只写 factor，原 profile 与其余字段保留；已有正 factor 的材质编辑其他字段也保留新块。
+通用 InputNumber 对有限越界输入按 min/max 夹取；这不是 Domain 放宽合法范围。
+直接 typed 输入和正式命令仍拒绝负数、大于1以及非有限值，失败保留上次合法 Draft。
+新字段自然进入 `same_nonbase` 的完整 extensions 比较；旧 scalar 预览不混用这类 Draft，
+完整 Definition candidate 则带上原 baseline、source key、options generation 和完整透射块。
 
 ## 基线、权限与预览
 
@@ -57,6 +76,9 @@ Host 校验原 baseline 指纹／lease／options generation，Project prepared s
 
 CPU 回归覆盖无 pixels proof 的完整表单、七用途一次请求、合法数字精度、非法值、取消、
 完整 key/whole owner、cursor／lease／options 退休、Unknown 禁重试以及原基础 API。
+薄片字段追加真实挂载控件的100次语义更新、完整 Cancel/Apply、GUI clamp 与 typed 拒绝分离、
+readonly/stale、原七角色 pin/LocalId/UV/sampler 保留及 neutral omission 回归。
+前端只断言作者状态未修改且更新期间没有发出 Apply；未据此前端检查宣称 Host History 已验证。
 Command 的真实 Project／权限／保存重开回归由 scene_editor 的 material_actions 提供。
 编译与 CPU 回归不代表 CellEditor 实际控件操作、GPU 画面或 Web 浏览器验收；Host 接线后的
 这些证据应分别记录。

@@ -502,3 +502,381 @@ fn full_invalid_numbers_segment_selection_and_readonly_values_never_replace_vali
     );
     assert_eq!(f.author, before);
 }
+
+fn transmission_fixture(factor: f64) -> Fixture {
+    let mut f = Fixture::new();
+    let mut material = before_material(&f.author);
+    let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+        panic!()
+    };
+    extensions.ior = 1.7;
+    extensions.specular_weight = 0.35;
+    extensions.specular_color = [2.25, 0.7, 0.33];
+    extensions.transmission.factor = factor;
+    material.textures = form::ROLES
+        .iter()
+        .enumerate()
+        .map(|(index, (usage, _, _))| {
+            let (color_space, channels) = match usage {
+                TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
+                TextureUsage::MetallicRoughness => (
+                    ColorSpace::Linear,
+                    TextureChannels::RoughnessGreenMetallicBlue,
+                ),
+                TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
+                TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
+                TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
+                TextureUsage::SpecularColor | TextureUsage::Emissive => {
+                    (ColorSpace::Srgb, TextureChannels::Rgb)
+                }
+                TextureUsage::MatCap => unreachable!(),
+            };
+            TextureBinding {
+                id: LocalId::new(format!("retained-{index}")).unwrap(),
+                texture: f.options[index % 2].reference,
+                usage: *usage,
+                color_space,
+                channels,
+                uv_set: (index % 4) as u8,
+                transform: TextureTransform {
+                    offset: [-1.25, 2.5],
+                    scale: [-2., 0.75],
+                    rotation: 0.123456789012345,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::MirroredRepeat,
+                    wrap_v: WrapMode::ClampToEdge,
+                    min: FilterMode::Nearest,
+                    mag: FilterMode::Linear,
+                    mip: Some(FilterMode::Nearest),
+                },
+            }
+        })
+        .collect();
+    material.validate().unwrap();
+    f.author.document.bytes = Arc::new(
+        AssetDocument::new(AssetData::Material(material))
+            .encode()
+            .unwrap(),
+    );
+    f.baseline.author_fingerprint = db::BlobId::for_bytes(&f.author.document.bytes);
+    f.sync();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .update(math::Vec2::new(480., 900.), eui::UiInput::default());
+    f
+}
+fn transmission_semantics(
+    f: &mut Fixture,
+    key: &str,
+    action: eui::SemanticsAction,
+) -> Vec<Decision> {
+    let id = f.view.control_id(key).unwrap();
+    let frame = f.ui.runtime_mut().scene_mut().update_with_semantics_action(
+        math::Vec2::new(480., 900.),
+        eui::UiInput {
+            window_focused: Some(true),
+            ..Default::default()
+        },
+        eui::SemanticsActionRequest { target: id, action },
+    );
+    frame
+        .actions
+        .iter()
+        .filter_map(|action| f.view.action(&mut f.ui, action))
+        .collect()
+}
+fn transmission_value(f: &mut Fixture, value: f64) {
+    let decisions = transmission_semantics(
+        f,
+        "ma-author-transmission-factor",
+        eui::SemanticsAction::SetValue(value.to_string()),
+    );
+    assert!(
+        !decisions.is_empty(),
+        "mounted InputNumber must emit actions"
+    );
+    assert!(decisions.iter().all(|d| *d == Decision::Updated));
+}
+fn transmission_apply(f: &mut Fixture) -> MaterialDefinitionApplyRequest {
+    let decisions = transmission_semantics(f, "ma-author-apply", eui::SemanticsAction::Activate);
+    assert_eq!(decisions.len(), 1);
+    let Decision::Apply(request) = decisions.into_iter().next().unwrap() else {
+        panic!("expected one complete Apply")
+    };
+    request
+}
+fn contains_thin_sheet_notice(widget: &dyn eui::Widget) -> bool {
+    if widget
+        .as_any()
+        .downcast_ref::<eui::Label>()
+        .is_some_and(|label| label.text().contains("当前预览尚不支持正值透射"))
+    {
+        assert!(
+            widget.preferred_size().x <= 200.,
+            "unsupported notice must fit a narrow Inspector without relying on label wrapping"
+        );
+        return true;
+    }
+    let mut found = false;
+    widget.visit_children(&mut |child| found |= contains_thin_sheet_notice(child));
+    found
+}
+#[test]
+fn transmission_mounted_100_updates_cancel_and_one_apply_preserve_complete_definition() {
+    let mut f = transmission_fixture(0.);
+    let before = f.author.clone();
+    let baseline = f.baseline.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    let control = f.view.control_id("ma-author-transmission-factor").unwrap();
+    assert!(contains_thin_sheet_notice(f.ui.runtime().scene().root()));
+    for index in 1..=100 {
+        let value = index as f64 / 101.;
+        transmission_value(&mut f, value);
+        let mut expected = accepted.clone();
+        expected.extensions.transmission.factor = value;
+        let full = f.view.definition_preview_candidate().unwrap();
+        assert_eq!(full.definition, expected);
+        assert_eq!(full.baseline, baseline);
+        assert_eq!(full.options_generation, f.options_generation);
+        assert!(full.source_key.is_none());
+        assert_eq!(full.kind, MaterialPreviewSourceKind::Draft);
+        assert_eq!(
+            f.view.preview_candidate().unwrap().kind,
+            MaterialPreviewSourceKind::Author
+        );
+        assert!(f.view.submitted.is_none(), "updates emit no Apply request");
+        assert_eq!(f.author, before);
+        assert!(Arc::ptr_eq(
+            &f.author.document.bytes,
+            &before.document.bytes
+        ));
+        assert_eq!(
+            f.view.control_id("ma-author-transmission-factor"),
+            Some(control)
+        );
+    }
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert!(f.view.draft.is_none());
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    assert_eq!(f.author, before);
+    transmission_value(&mut f, 0.123456789012345);
+    let request = transmission_apply(&mut f);
+    let mut expected = accepted;
+    expected.extensions.transmission.factor = 0.123456789012345;
+    assert_eq!(request.definition, expected);
+    assert_eq!(
+        request.definition.extensions.transmission.profile,
+        PbrTransmissionProfile::ThinSheet
+    );
+    assert_eq!(request.baseline, baseline);
+    assert!(
+        request
+            .definition
+            .textures
+            .iter()
+            .all(|binding| binding.existing_id.is_some())
+    );
+    let semantic = request
+        .semantic_request(SequenceIdGenerator::new(789456).generate())
+        .unwrap();
+    assert_eq!(semantic.operation.as_str(), "material.definition_set");
+    let SemanticValue::Object(definition) =
+        &semantic.arguments[&"material.definition".parse().unwrap()]
+    else {
+        panic!()
+    };
+    let SemanticValue::Object(extensions) = &definition[&"material.extensions".parse().unwrap()]
+    else {
+        panic!()
+    };
+    let SemanticValue::Object(transmission) =
+        &extensions[&"material.transmission".parse().unwrap()]
+    else {
+        panic!()
+    };
+    assert_eq!(
+        transmission[&"material.profile".parse().unwrap()],
+        SemanticValue::Text("thin_sheet".into())
+    );
+    assert_eq!(
+        transmission[&"material.factor".parse().unwrap()],
+        SemanticValue::Number(0.123456789012345)
+    );
+    assert_eq!(
+        f.author, before,
+        "frontend emits a request; it does not mutate author state or establish Host history behavior"
+    );
+}
+#[test]
+fn transmission_gui_clamps_but_typed_invalid_values_and_stale_readonly_actions_reject() {
+    let mut f = transmission_fixture(0.25);
+    let before = f.author.clone();
+    transmission_value(&mut f, 2.);
+    assert_eq!(
+        f.view
+            .draft
+            .as_ref()
+            .unwrap()
+            .extensions
+            .transmission
+            .factor,
+        1.,
+        "InputNumber follows its existing max clamp policy"
+    );
+    transmission_value(&mut f, -2.);
+    assert_eq!(
+        f.view
+            .draft
+            .as_ref()
+            .unwrap()
+            .extensions
+            .transmission
+            .factor,
+        0.,
+        "InputNumber follows its existing min clamp policy"
+    );
+    assert!(
+        transmission_semantics(
+            &mut f,
+            "ma-author-transmission-factor",
+            eui::SemanticsAction::SetValue("NaN".into())
+        )
+        .is_empty()
+    );
+    transmission_value(&mut f, 0.4);
+    let valid = f.view.draft.clone();
+    assert_eq!(
+        f.action(
+            "ma-author-transmission-factor",
+            UiActionKind::EditStarted,
+            UiActionValue::None
+        ),
+        Some(Decision::Updated)
+    );
+    for value in [-0.01, 1.01, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(
+            f.action(
+                "ma-author-transmission-factor",
+                UiActionKind::ValueChanged,
+                UiActionValue::Number(value)
+            ),
+            Some(Decision::Rejected)
+        );
+        assert_eq!(f.view.draft, valid);
+        let mut invalid = valid.clone().unwrap();
+        invalid.extensions.transmission.factor = value;
+        assert!(
+            invalid
+                .semantic_request(
+                    f.author.asset,
+                    f.author.document.revision,
+                    SequenceIdGenerator::new(123497).generate()
+                )
+                .is_err()
+        );
+    }
+    assert_eq!(
+        f.action(
+            "ma-author-transmission-factor",
+            UiActionKind::EditCancelled,
+            UiActionValue::None
+        ),
+        Some(Decision::Updated)
+    );
+    assert_eq!(f.view.draft, valid);
+    let old = f.view.control_id("ma-author-transmission-factor").unwrap();
+    f.baseline.lease.view_generation += 1;
+    f.sync();
+    assert!(f.view.draft.is_none());
+    assert_eq!(
+        f.view
+            .action(&mut f.ui, &UiAction::new(old, UiActionKind::EditStarted)),
+        Some(Decision::Rejected)
+    );
+    f.view
+        .sync(
+            &mut f.ui,
+            Some(MaterialDefinitionInspectorFrame {
+                base: MaterialInspectorFrame {
+                    project: f.author.project,
+                    asset: f.author.asset,
+                    project_revision: f.author.project_revision,
+                    author: Some(&f.author),
+                    writable: false,
+                    pending: false,
+                    error: None,
+                },
+                baseline: Some(&f.baseline),
+                source: None,
+                textures: &f.options,
+                options_generation: f.options_generation,
+            }),
+        )
+        .unwrap();
+    assert!(
+        transmission_semantics(
+            &mut f,
+            "ma-author-transmission-factor",
+            eui::SemanticsAction::SetValue("0.7".into())
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        f.action(
+            "ma-author-transmission-factor",
+            UiActionKind::EditStarted,
+            UiActionValue::None
+        ),
+        Some(Decision::Rejected)
+    );
+    assert_eq!(f.author, before);
+    eprintln!(
+        "transmission GUI InputNumber clamps finite values to [0,1]; typed/Domain invalid values reject; no Host history claim"
+    );
+}
+#[test]
+fn transmission_positive_author_survives_other_edits_and_zero_uses_domain_neutral_omission() {
+    let mut f = transmission_fixture(0.6);
+    let before = f.author.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    let decisions = transmission_semantics(
+        &mut f,
+        "ma-author-roughness",
+        eui::SemanticsAction::SetValue("0.375".into()),
+    );
+    assert!(!decisions.is_empty());
+    assert!(decisions.iter().all(|d| *d == Decision::Updated));
+    let mut expected = accepted.clone();
+    expected.base.roughness = 0.375;
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        expected
+    );
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    transmission_value(&mut f, 0.);
+    let request = transmission_apply(&mut f);
+    let mut neutral = accepted;
+    neutral.extensions.transmission.factor = 0.;
+    assert_eq!(request.definition, neutral);
+    assert!(
+        serde_json::to_value(request.definition.extensions)
+            .unwrap()
+            .get("transmission")
+            .is_none()
+    );
+    assert_eq!(f.author, before);
+}

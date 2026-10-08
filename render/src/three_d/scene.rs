@@ -1637,6 +1637,13 @@ impl CpuMaterial {
             return Ok(result);
         };
         document.validate()?;
+        if matches!(&document.model, MaterialModel::Pbr { extensions, .. }
+            if !extensions.transmission.is_neutral())
+        {
+            return Err(StaticRenderError::Unsupported(
+                "thin-sheet transmission is authored but not supported by this preview",
+            ));
+        }
         if document.requires_pbr_extensions() {
             return Err(StaticRenderError::Unsupported(
                 "PBR IOR/specular extensions require a supported rendering profile",
@@ -2513,6 +2520,18 @@ mod pbr_extension_tests {
         };
         *extensions = Default::default();
         assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.transmission.factor = 0.5;
+        assert!(matches!(
+            CpuMaterial::new(Some(version), Some(&material), &Empty),
+            Err(StaticRenderError::Unsupported(reason)) if reason.contains("thin-sheet transmission")
+        ));
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
         for (usage, color_space, channels) in [
             (
                 TextureUsage::SpecularWeight,

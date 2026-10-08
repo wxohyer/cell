@@ -290,7 +290,7 @@
       "codec_sources": [
         "three_d/src/asset/mod.rs"
       ],
-      "decode_policy": "decode_then_validate"
+      "decode_policy": "decode_then_validate; PBR extensions and transmission strictly map-only; transmission profile string-only; missing neutral fields default; unknown/duplicate/null/type/positional aliases rejected"
     },
     {
       "schema_id": "cell.texture",
@@ -663,7 +663,7 @@
       "codec_sources": [
         "three_d/src/asset/draft.rs"
       ],
-      "decode_policy": "decode_then_validate"
+      "decode_policy": "decode_then_validate; nested PBR extensions and transmission strictly map-only; transmission profile string-only; neutral defaults; aliases and unknown/duplicate/null/type rejected"
     },
     {
       "schema_id": "cell.prefab_import",

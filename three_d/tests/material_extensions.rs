@@ -129,8 +129,99 @@ fn extensions(m: &mut MaterialAsset) -> &mut PbrExtensions {
     };
     extensions
 }
+
+#[test]
+fn transmission_strict_wire_neutral_bytes_and_complete_import_roundtrip() {
+    let original = material(true);
+    let neutral = serde_json::to_value(&original.model).unwrap();
+    assert!(serde_json::from_str::<PbrTransmission>(r#"{"factor":0.2,"factor":0.3}"#).is_err());
+    assert!(
+        serde_json::from_str::<PbrTransmission>(
+            r#"{"profile":"thin_sheet","profile":"thin_sheet"}"#
+        )
+        .is_err()
+    );
+    assert_eq!(
+        serde_json::from_str::<PbrTransmission>(r#"{"profile":"thin\u005fsheet","factor":0.5}"#)
+            .unwrap()
+            .factor,
+        0.5
+    );
+    for block in [
+        serde_json::json!({}),
+        serde_json::json!({"profile":"thin_sheet"}),
+        serde_json::json!({"factor":0.}),
+        serde_json::json!({"profile":"thin_sheet","factor":0.}),
+    ] {
+        let mut value = neutral.clone();
+        value["value"]["extensions"] = serde_json::json!({"transmission":block});
+        let parsed: MaterialModel = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed, original.model);
+        assert_eq!(serde_json::to_value(parsed).unwrap(), neutral);
+    }
+    for block in [
+        serde_json::json!(null),
+        serde_json::json!(true),
+        serde_json::json!(["thin_sheet", 0.5]),
+        serde_json::json!({"factor":null}),
+        serde_json::json!({"factor":"0.5"}),
+        serde_json::json!({"profile":null}),
+        serde_json::json!({"profile":"volume"}),
+        serde_json::json!({"profile":1}),
+        serde_json::json!({"profile":[]}),
+        serde_json::json!({"profile":{"thin_sheet":null}}),
+        serde_json::json!({"factor":0.5,"extra":1}),
+    ] {
+        let mut value = neutral.clone();
+        value["value"]["extensions"] = serde_json::json!({"transmission":block});
+        assert!(serde_json::from_value::<MaterialModel>(value).is_err());
+    }
+    for factor in [0., f64::MIN_POSITIVE, 0.123456789012345, 1.] {
+        let mut changed = original.clone();
+        extensions(&mut changed).transmission.factor = factor;
+        changed.validate().unwrap();
+        let bytes = AssetDocument::new(AssetData::Material(changed.clone()))
+            .encode()
+            .unwrap();
+        assert_eq!(
+            AssetDocument::decode(&bytes).unwrap().data,
+            AssetData::Material(changed.clone())
+        );
+        let imported = draft(&changed);
+        assert_eq!(
+            ResourceImportDraft::decode(&imported.encode().unwrap()).unwrap(),
+            imported
+        );
+        assert_eq!(changed.textures, original.textures);
+    }
+    let mut external =
+        serde_json::to_value(AssetDocument::new(AssetData::Material(original.clone()))).unwrap();
+    external["data"]["value"]["model"]["value"]["extensions"] = serde_json::json!({
+        "transmission":{"profile":"thin_sheet","factor":0.5}
+    });
+    AssetDocument::decode(&serde_json::to_vec(&external).unwrap()).unwrap();
+    for factor in [-f64::MIN_POSITIVE, 1f64.next_up(), f64::NAN, f64::INFINITY] {
+        let mut invalid = original.clone();
+        extensions(&mut invalid).transmission.factor = factor;
+        assert!(invalid.validate().is_err());
+        assert!(
+            AssetDocument::new(AssetData::Material(invalid))
+                .encode()
+                .is_err()
+        );
+        // An external JSON producer must also be rejected by the real decoder,
+        // independently of our validating author encoder.
+        external["data"]["value"]["model"]["value"]["extensions"]["transmission"]["factor"] =
+            serde_json::json!(factor);
+        assert!(AssetDocument::decode(&serde_json::to_vec(&external).unwrap()).is_err());
+    }
+}
 #[test]
 fn strict_extension_wire_defaults_and_ranges() {
+    assert!(serde_json::from_str::<PbrExtensions>(r#"{"ior":1.5,"ior":1.5}"#).is_err());
+    assert!(
+        serde_json::from_str::<PbrExtensions>(r#"{"transmission":{},"transmission":{}}"#).is_err()
+    );
     let original = material(false);
     let neutral = serde_json::to_value(&original.model).unwrap();
     assert!(neutral["value"].get("extensions").is_none());
@@ -148,6 +239,8 @@ fn strict_extension_wire_defaults_and_ranges() {
     for invalid in [
         serde_json::json!(null),
         serde_json::json!(3),
+        serde_json::json!([]),
+        serde_json::json!([1.5, 1., [1., 1., 1.], {}]),
         serde_json::json!({"typo":1}),
         serde_json::json!({"ior":null}),
         serde_json::json!({"specular_color":[1,1]}),
@@ -283,6 +376,7 @@ fn base_edit_preserves_extensions_and_neutrality_uses_exact_equality() {
         ior: 0.,
         specular_weight: 0.25,
         specular_color: [2., 3., 4.],
+        transmission: Default::default(),
     };
     let before = m.clone();
     let mut base = m.model.base_parameters().unwrap();

@@ -314,6 +314,7 @@ fn extensions(request: &SemanticActionRequest) -> Result<PbrExtensions, ProjectC
         ior: number(&values[&name("ior")])?,
         specular_weight: number(&values[&name("specular_weight")])?,
         specular_color: vector(&values[&name("specular_color")])?,
+        transmission: Default::default(),
     };
     result.validate().map_err(super::asset_error)?;
     Ok(result)
@@ -328,6 +329,16 @@ fn extension_value(value: &PbrExtensions) -> SemanticValue {
         (
             name("specular_color"),
             SemanticValue::List(value.specular_color.map(SemanticValue::Number).to_vec()),
+        ),
+        (
+            name("transmission"),
+            SemanticValue::Object(std::collections::BTreeMap::from([
+                (name("profile"), SemanticValue::Text("thin_sheet".into())),
+                (
+                    name("factor"),
+                    SemanticValue::Number(value.transmission.factor),
+                ),
+            ])),
         ),
     ]))
 }
@@ -635,8 +646,14 @@ fn reduce(
             let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
                 unreachable!()
             };
-            let changed = *extensions != value;
-            *extensions = value;
+            // The legacy exact-three-key operation edits only those three
+            // fields. It must not erase newer author parameters.
+            let candidate = PbrExtensions {
+                transmission: extensions.transmission,
+                ..value
+            };
+            let changed = *extensions != candidate;
+            *extensions = candidate;
             changed
         }
         Edit::Texture(edit) => edit.apply(material, asset, context)?,

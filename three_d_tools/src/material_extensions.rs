@@ -93,6 +93,8 @@ pub(crate) fn pbr_extensions(raw: &Value) -> ImportResult<PbrExtensions> {
         ior: number(ior.and_then(|v| v.get("ior")), 1.5)?,
         specular_weight: number(specular.and_then(|v| v.get("specularFactor")), 1.)?,
         specular_color: array(specular.and_then(|v| v.get("specularColorFactor")), [1.; 3])?,
+        // KHR transmission/volume do not have the thin_sheet semantics.
+        transmission: PbrTransmission::NEUTRAL,
     };
     result.validate()?;
     Ok(result)

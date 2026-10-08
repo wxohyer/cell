@@ -2,19 +2,162 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+/// Author profile identity. Rendering support is an independent capability.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PbrTransmissionProfile {
+    #[default]
+    ThinSheet,
+}
+impl<'de> Deserialize<'de> for PbrTransmissionProfile {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProfileVisitor;
+        impl serde::de::Visitor<'_> for ProfileVisitor {
+            type Value = PbrTransmissionProfile;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("the transmission profile string thin_sheet")
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                match value {
+                    "thin_sheet" => Ok(PbrTransmissionProfile::ThinSheet),
+                    _ => Err(E::custom("unknown PBR transmission profile")),
+                }
+            }
+        }
+        // Derived unit enums also accept {"thin_sheet":null}. The author wire
+        // contract requires a string and must reject that map-shaped alias.
+        deserializer.deserialize_str(ProfileVisitor)
+    }
+}
+
+/// Scalar opaque/thin-sheet BSDF mixture; this is not alpha coverage or volume.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PbrTransmission {
+    pub profile: PbrTransmissionProfile,
+    pub factor: f64,
+}
+impl<'de> Deserialize<'de> for PbrTransmission {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Profile,
+            Factor,
+        }
+        struct TransmissionVisitor;
+        impl<'de> serde::de::Visitor<'de> for TransmissionVisitor {
+            type Value = PbrTransmission;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a PBR transmission object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let (mut profile, mut factor) = (None, None);
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::Profile => {
+                            if profile.is_some() {
+                                return Err(serde::de::Error::duplicate_field("profile"));
+                            }
+                            profile = Some(map.next_value()?);
+                        }
+                        Field::Factor => {
+                            if factor.is_some() {
+                                return Err(serde::de::Error::duplicate_field("factor"));
+                            }
+                            factor = Some(map.next_value()?);
+                        }
+                    }
+                }
+                Ok(PbrTransmission {
+                    profile: profile.unwrap_or_default(),
+                    factor: factor.unwrap_or(0.),
+                })
+            }
+        }
+        deserializer.deserialize_map(TransmissionVisitor)
+    }
+}
+impl PbrTransmission {
+    pub const NEUTRAL: Self = Self {
+        profile: PbrTransmissionProfile::ThinSheet,
+        factor: 0.,
+    };
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::NEUTRAL
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        require(unit(&[self.factor]), "PBR transmission factor range")
+    }
+}
+impl Default for PbrTransmission {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+
 /// Author-side optical parameters. Neutral values retain the original PBR wire shape.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct PbrExtensions {
     pub ior: f64,
     pub specular_weight: f64,
     pub specular_color: [f64; 3],
+    #[serde(default, skip_serializing_if = "PbrTransmission::is_neutral")]
+    pub transmission: PbrTransmission,
+}
+impl<'de> Deserialize<'de> for PbrExtensions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Clone, Copy, Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Ior,
+            SpecularWeight,
+            SpecularColor,
+            Transmission,
+        }
+        struct ExtensionsVisitor;
+        impl<'de> serde::de::Visitor<'de> for ExtensionsVisitor {
+            type Value = PbrExtensions;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a PBR extensions object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut value = PbrExtensions::NEUTRAL;
+                let mut seen = [false; 4];
+                while let Some(field) = map.next_key::<Field>()? {
+                    let (index, name) = match field {
+                        Field::Ior => (0, "ior"),
+                        Field::SpecularWeight => (1, "specular_weight"),
+                        Field::SpecularColor => (2, "specular_color"),
+                        Field::Transmission => (3, "transmission"),
+                    };
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Err(serde::de::Error::duplicate_field(name));
+                    }
+                    match field {
+                        Field::Ior => value.ior = map.next_value()?,
+                        Field::SpecularWeight => value.specular_weight = map.next_value()?,
+                        Field::SpecularColor => value.specular_color = map.next_value()?,
+                        Field::Transmission => value.transmission = map.next_value()?,
+                    }
+                }
+                Ok(value)
+            }
+        }
+        deserializer.deserialize_map(ExtensionsVisitor)
+    }
 }
 impl PbrExtensions {
     pub const NEUTRAL: Self = Self {
         ior: 1.5,
         specular_weight: 1.,
         specular_color: [1.; 3],
+        transmission: PbrTransmission::NEUTRAL,
     };
     pub fn is_neutral(&self) -> bool {
         *self == Self::NEUTRAL
@@ -28,7 +171,8 @@ impl PbrExtensions {
         require(
             finite(&self.specular_color) && self.specular_color.iter().all(|v| *v >= 0.),
             "PBR specular color range",
-        )
+        )?;
+        self.transmission.validate()
     }
 }
 impl Default for PbrExtensions {

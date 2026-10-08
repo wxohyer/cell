@@ -948,6 +948,7 @@ fn draft_cache_preserves_author_extensions_and_restores_saved_model() {
         ior: 0.,
         specular_weight: 0.2,
         specular_color: [2., 3., 4.],
+        ..Default::default()
     };
     let expected = *extensions;
     author.document.bytes = Arc::new(document.encode().unwrap());

@@ -1145,3 +1145,138 @@ GPU 已释放。**当前环境阻碍性能验收；Core 及其依赖切片不据
 `rt6/ior-specular-core/performance` 和 `performance-clean-v2`，布局与桥证据在 `rt8`。
 后续恢复应先检查 Git 状态、冻结源码与持续运行环境，再决定性能验收方案。
 正式 Host 接入和 RT6 其余能力、RT7–RT9 仍未完成；本检查点不宣称完整计划完成。
+
+## 2026-10-08 恢复推进：冻结配方与正式文档光追
+
+`45ab5103` 统一固定 Recipe 相机／追踪参数映射，按来源和 prepared 原点在 f64 中计算后
+一次窄化；CPU 十三项及 wasm 通过。`8dd83390` 复用冻结的完整授权资源集合，保持安装／
+取图的当前权限核对；相关七项 CPU 和默认 wasm 通过。
+
+工作树中的 ModelTrace 配置包装、App CPU 工厂、Controller 有界派生任务、Frontend
+Trace producer 和原 Recipe Document 已接到同一共享 Host 帧。光栅为默认，光追／暂停／
+继续／取消只改变临时视图状态；安装和取图核对原 Session、完整候选、作者基线与来源权限。
+所有保留配方页的 CPU 上界和 GPU 退休工作统一汇总。隐藏页只清理对应资产；新 cold
+回执等待 Busy 核实时先释放旧私有 phase，当前外部 O 变化重新准入而不重建 ready DTO。
+完成回执推进下一有限批次仅通知一次，完成／暂停／取消不持续制造空闲反馈。
+
+本轮独立证据分别为：Controller 最终十五项 CPU，10.90 秒；Document 九项 CPU，5.75 秒；
+Producer 七项 CPU，0.01 秒；Workbench 最终四项，10.59 秒；原 Host 准备五项，8.34 秒；
+默认 Recipe Workbench 最终三项，9.56 秒；同最终 Actor 的 App pathtrace wasm，22.86 秒。
+实际 M4 Metal Document 用例验证 513×512、2 SPP、262144 交互量子及批次回执驱动续跑，
+6.45 秒；该机制夹具不作为 DropMesh 画质对比或最终收敛图。
+
+最终 Native 二进制构建通过，13.65 秒；独立签名应用包、复制 QA 项目和来源清单在
+`/Volumes/App/codex/Cell-raytrace-qa/rt8/trace-recipe-native/native-03`。
+解锁后已运行该包窗口，真实出图、暂停／继续与取消通过，但暂停中的曝光草稿触发
+资格重试后停在等待状态。中间修复包验证曝光自动恢复、同 epoch／SPP 的显示变化、
+取消与确认保存。最终修复补齐健康／来源消失／终端错误／deferred 的期限消费，
+两项新增回归确认无新输入时自动派发新候选、同键零重建及恢复后 idle。
+最终包实际验证暂停 11 SPP 的曝光草稿自动显示、同 epoch／SPP、取消、确认保存；退出后
+重开同一项目保留曝光、默认光栅，光追重新出图后可返回光栅。截图由 CUA 在对话中显示，
+未声称导出截图文件、完成 64 SPP、驱动错误日志或性能验收。浏览器光追仍未验收。
+文档 530 项、依赖边界、空白和本切片格式检查通过；全库格式检查仍有未修改的
+`editor/scene/src/lib.rs` 排版差异，原始失败记录保留。
+
+### 当前 Core 候选与性能边界
+
+恢复后的完整 clean-v3 稳态矩阵为七组通过、一组不确定，原点值和区间上界门保持。
+随后仅将 BSDF 恒等 F90 缓存由 RGB 改为标量；独立正确性、实际作业和 473 对产物
+（含 Raw、样本、数值与重放）逐字节等价检查通过。短 Metal 跟踪观察到部分改善，
+不替代正式性能门。
+该标量候选的正式复验仅完成三配置，第三组记录到活跃编译后按规则整轮退出；其中已
+环境合格的 Compact4／CounterHash／m1 仍为不确定，不能只归为环境干扰。没有自动重试或
+放宽中位数 5%／p95 10% 的门；当前候选尚无整体性能通过结论。
+
+Core 及其依赖接入仍未提交。RT6 透射／介质／清漆／各向异性、RT7、完整 RT8 和 RT9
+继续分阶段实施；上述局部验收不代表完整计划完成。
+
+### RT6 薄壁透射的独立数学前置
+
+新增 `render/tests/pathtrace_thin_transmission_reference.rs`，只使用 std f64，不读取生产
+BSDF、LUT 或 shader。它固定未偏振标量薄片的两界面约定：先平均单界面 s／p Fresnel，
+再汇总内部反射；IOR 1.5 法向反射为 1/13、透过为 12/13。不同于单界面 4%／96%，
+也不将 glTF transmission 的基底混合自动解释为此薄片。
+
+九项 CPU 测试通过，覆盖双偏振稳定互补、IOR 0／1 和掠射极限、内部级数解析尾界、
+选定中性光滑 opaque 数学基线的凸组合守能／互易、tiny 正因子与非法数值；独立只读
+审查通过。这里的零因子逐位验证只针对数学 oracle，不证明当前生产 shader 等价；
+tiny f64 支持也不证明 GPU FTZ。作者字段、Command、玻璃着色、GPU、导入和实际画面
+尚未由该前置实现。生成物在 `rt6/transmission-reference`，不据九项通过宣称玻璃完成。
+该独立测试已提交为 `cc18a1f0`，不依赖当前未通过的 Core 性能候选。
+
+## 2026-10-09 薄片作者合同与正式无窗口前置
+
+T1 工作树新增 `PbrTransmissionProfile::ThinSheet` 与 f64 混合量，默认0，沿现完整
+Material Definition、Snapshot、正反 Diff、Undo／Redo 和保存重开。旧三字段高光命令
+只修改原字段并保留薄片块；不增加持久身份、纹理用途或格式代际，中性旧字节保持。
+严格负例修复 Serde 接受的枚举对象别名和参数位置数组，profile 只接字符串、参数块
+只接对象，重复／未知／null／错型拒绝。
+
+领域七项、Reducer 十五项、实际 Project 八项、Importer 十七项 CPU 通过；完整表单
+八项通过，10.58 秒，frontend wasm 1.85 秒。GLTF transmission／volume 仍保既有
+required 拒绝、optional loss，未自动解释为 Cell 薄片。两个 renderer 对正混合量明确
+Unsupported；零值维持 opaque 路径，新增 sampled 绑定对照验证能力拒绝先于资源回调。
+
+实际 Native 表单完成 Draft、取消、确认保存与同项目重开。初次窗口干扰期间出现其他
+Alpha 作者变化，该次保存没有作为“只改薄片”证据；在随后明确重开的基线上修改
+0.5→0.6，完整文件递归比较只混合量变化，纹理和其他当前字段保留，重开显示0.6。
+本阶段尚未实现薄片散射、阴影透过或玻璃图像。
+
+RT8 正式无窗口入口正在实现只读 CPU inspection，复用原 Session、Frozen Recipe 和
+Trace 工厂，输出新派生报告而不创建窗口或图像。完整 Job／PNG 组合随后接入。
+缓存的 settled 管理上界查询补计树节点、proof／Arc 控制及实际 mip 层；运行中 flight
+返回 Busy，不放宽缓存 payload 限额、不脱离计费 owner，也不将它声称为 RSS 或未来峰值。
+这些工作尚未完成完整 CLI／生产批量出图验收；Core 性能门仍保持未关闭。
+
+### 本轮独立提交与无窗口 PNG 功能验收
+
+`a1aec889` 提交 settled ResourceCache 的管理上界查询，包含两个可能留存的空树根和
+每层 mip 控制头；完整资源缓存二十七项、wasm 检查通过。`5f89206d` 提交薄片作者合同、
+表单及严格格式修复，包含渲染器明确拒绝，仍不代表 T2 透射渲染。
+
+正式 `cell_render_recipe --mode render` 已接共享 RenderJob、真实 tracked submit 与回执
+退休；保持原保存配方参数，不建窗口或依赖 Arena。固定存储块 PNG 输出先准入后分配，
+逐行／块取消，CRC／Adler／SHA 流式处理，无整张编码 PNG 副本。报告与检查模式使用
+不同格式，原 Session fresh 核实后先发布 PNG、最后发布完成标记，拒绝覆盖。
+
+十五项 CPU、默认编译和 wasm 窄门通过；Metal 功能用例实际运行两 ABI、16×16／2 SPP，
+完整目标一次通过，4.59 秒，包含真实待完成采样／回读取消与回读预算拒绝。独立冻结
+二进制又分别执行两 ABI，各 exit 0，重复输出目录 exit 1；PNG 为1132字节且两 ABI
+SHA一致，min／mean／max SPP 均为2、invalid为0、validation核实、pending frames为0。
+
+GPU01 的无灯黑环境夹具与 GPU02 的 f32 JSON 表示比较失败均保留原日志，未计通过。
+修正只在测试夹具／typed预期，不替换生产环境、不放宽渲染参数；最终测试源码使用
+独立版本目录冻结。上述小图只作机制验收，尚不构成 DropMesh 画质、性能或完整批量门。
+
+完整 CPU 管理元数据预算仍开放：公开 payload／直接布局／有限帧预算已经准入，
+DeviceBudget、FramePins、pool 注册与其他可数内部堆尚需正式 forecast。报告明确保留
+该限制，不用 sizeof 头或猜定额冒充整体512MiB验收；CLI与其 Core 依赖暂保持工作树。
+
+随后尾审补齐 GPU OOM／Internal 与 uncaptured 错误处理：固定512字节 UTF-8首条记录与
+原子标记，三类 scope 均核实，异常进入原作业取消／退休；未排空的原Job由 typed failure
+保活，重试只排空。注入分类回归和实际待完成作业退役通过，不冒充真实驱动OOM或设备丢失。
+
+最终再把已知 image／RGBA／PNG 共存量提前至 Instance 创建前准入，SPP>1计 first／final
+旧、新图像同时保留。实际 Command 保存的4096×4096合法配方在 GPU 启动数为0时拒绝，
+尺寸和历史保持；动态 capacity 复核仍保留。当前最终十七项CPU通过，6.10秒，Metal小目标
+一次通过，5.41秒；新冻结二进制 `c95302b2…` 两ABI实际出图／拒覆盖均成功，仍为16×16、
+2 SPP机制夹具。前述十五项／旧GPU与二进制记录保留为历史，不累计到当前通过数。
+
+`1b4fb1c1` 仅提交独立 WGSL 系数／四类采样概率 helper 和诊断测试，未被当前 opaque
+shader 包含，正透射能力仍拒绝。Naga 与六项独立 CPU 数学检查通过；实际 M4 诊断先
+发现近 IOR=1 的振幅消减精度问题，等价改写后又发现有效性／极大权重归一化异常。
+第一、二轮失败日志及第二轮原始回读保留；第三轮保持相同113行输入与固定误差门，
+一次 Metal 检查通过，0.55秒。独立 raw 复核确认105行有效光学系数、109行有效概率，
+最大绝对误差约1.74e-7、小系数最大相对误差约5.20e-7，低于原5e-5门。
+这只资格化冻结的 helper 样本，不证明全 f32／FTZ 域、实际薄片图像、MIS、跨设备或性能。
+RR、薄片 MIS 连接 anchor、几何资格与透明合成仍需逐项冻结，不据 helper 宣称玻璃完成。
+
+`9ccf5882` 提交 DeviceBudget／FramePins 的 CPU 管理布局查询与有条件预测，补计
+可能留存的空树根、Arc 对齐和实际退休 owner。真实 pin 树及强 lease 在锁外释放后才
+扣除退休量；缺少任一生命周期界限即返回 MissingBounds，不以当前值冒充未来许可。
+资源账本26项、SharedGpuPool调用方12项、FrameResource调用方8项以及默认 render wasm
+通过。链接该 Core 的既有正式 CLI 小 GPU 目标另一次通过，5.02秒；四个 Core 文件、
+八个 CLI 文件及二进制身份在运行前后复核一致。macOS 冷锁分配和平台运行时仍明确排除；
+普通 owner 析构尾是当前查询缺口，预测仅在调用方声明并遵守链界限时保守计入。
+Pool／注册表／PathTracer 的管理布局尚待接入。
+因此完整512 MiB CPU管理上界仍未关闭，CLI／Core 性能采用边界保持。

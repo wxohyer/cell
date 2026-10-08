@@ -1086,86 +1086,16 @@ pub fn camera(
     parameters: &RenderRecipeParameters,
     new_origin: [f64; 3],
 ) -> Result<TraceCamera, String> {
-    parameters.validate().map_err(str::to_owned)?;
-    let c = &parameters.camera;
-    let mut position = c.position;
-    let mut target = c.target;
-    for i in 0..3 {
-        if c.origin[i].to_bits() != new_origin[i].to_bits() {
-            let delta = c.origin[i] - new_origin[i];
-            position[i] = (position[i] as f64 + delta) as f32;
-            target[i] = (target[i] as f64 + delta) as f32;
-        }
-    }
-    if !position.iter().chain(&target).all(|v| v.is_finite()) || position == target {
-        return Err("snapshot camera cannot be represented in the prepared f32 frame".into());
-    }
-    Ok(TraceCamera {
-        position,
-        target,
-        up: c.up,
-        projection: match c.projection {
-            RecipeProjection::Perspective => TraceProjection::Perspective,
-            RecipeProjection::Orthographic { half_height } => {
-                TraceProjection::Orthographic { half_height }
-            }
-        },
-        fov_y: c.fov_y_degrees,
-        aspect_ratio: c.aspect_ratio,
-        near: c.near,
-        far: c.far,
-    })
+    render::pathtrace::recipe_input::camera_at(parameters, [0.; 3], new_origin)
 }
 pub fn trace_settings_at(
     parameters: &RenderRecipeParameters,
     new_origin: [f64; 3],
 ) -> Result<TraceSettings, String> {
-    let mut settings = trace_settings(parameters);
-    if let Some(catcher) = settings.shadow_catcher {
-        settings.shadow_catcher = Some(
-            catcher
-                .rebase(parameters.camera.origin[1] - new_origin[1])
-                .map_err(str::to_owned)?,
-        );
-    }
-    if let Some(dome) = settings.grounded_background {
-        settings.grounded_background = Some(
-            dome.rebase(std::array::from_fn(|i| {
-                parameters.camera.origin[i] - new_origin[i]
-            }))
-            .map_err(str::to_owned)?,
-        );
-    }
-    Ok(settings)
+    render::pathtrace::recipe_input::trace_settings_at(parameters, [0.; 3], new_origin)
 }
 pub fn trace_settings(parameters: &RenderRecipeParameters) -> TraceSettings {
-    let t = &parameters.trace;
-    TraceSettings {
-        mask_filter: t.mask_filter,
-        normal_filter: t.normal_filter,
-        sampling: t.sampling,
-        grounded_background: t.grounded_background,
-        shadow_catcher: t.shadow_catcher,
-        seed: t.seed,
-        max_bounces: t.max_bounces,
-        diffuse_bounces: t.diffuse_bounces,
-        glossy_bounces: t.glossy_bounces,
-        roulette_start: t.roulette_start,
-        environment_rotation: t.environment_rotation_radians,
-        environment_intensity: t.environment_intensity,
-        debug_mode: match t.diagnostic {
-            RecipeDiagnostic::Beauty => 0,
-            RecipeDiagnostic::Normals => 1,
-            RecipeDiagnostic::Depth => 2,
-        },
-        background_mode: match t.background {
-            RecipeBackground::Environment => 0,
-            RecipeBackground::White => 1,
-            RecipeBackground::Gray => 2,
-            RecipeBackground::Black => 3,
-            RecipeBackground::Transparent => 4,
-        },
-    }
+    render::pathtrace::recipe_input::map_trace_settings(&parameters.trace)
 }
 pub fn parameters(
     camera: TraceCamera,

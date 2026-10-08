@@ -11,6 +11,7 @@ pub mod normal_filter;
 mod pipelines;
 pub use pipelines::TracePipelinePoolStats;
 pub mod prepare;
+pub mod recipe_input;
 pub mod tracer;
 
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(

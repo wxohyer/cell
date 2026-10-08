@@ -52,9 +52,10 @@ retry_render_recipe_author默认转request；显式重新读取走独立retry意
 旧Host继续编译。Document不会将Material或旧Saved模型伪装成Recipe输入；读取失败/隐藏时资格清空，
 set_candidate只接受当前完整version/viewlease，不读Project、不改作者。
 
-当前Document不执行GPU预览：encode与gpu_frame_demand明确空；actual Model+Env冻结、许可/纹理闭包、
-Renderer安装/清除和正式App Inspector读写接线由后续Host阶段完成。Frontend注册与CPU paint并不代表
-Native/Web窗口验收或配方渲染已经消费全部字段。
+Document现在接入[Recipe光栅预览](render-recipe-preview.md)，复用现StaticSceneRenderer；
+Host提供原Session冻结的Model+Env输入与独立完整baseline，前端不新建授权或Project读写。
+已支持与未消费参数分别反馈，Renderer实际安装/清除由完整key过滤。CPU paint与离屏GPU不代表
+Native/Web窗口验收或配方已经消费全部字段。
 
 ## 验证
 

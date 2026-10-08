@@ -599,6 +599,21 @@ impl RenderRecipeInspector {
             }
             return None;
         };
+        // Opening/searching/closing a Select popup is presentation input, not a selection.
+        if SELECTS
+            .iter()
+            .any(|(field, _)| key == format!("rr-{field}"))
+            && (action.kind != UiActionKind::SelectionChanged
+                || !matches!(
+                    &action.value,
+                    UiActionValue::Selection {
+                        key: Some(UiSelectionKey::Text(_)),
+                        ..
+                    }
+                ))
+        {
+            return None;
+        }
         if !self.writable || self.blocked || self.submitted.is_some() {
             self.message = "配方只读或正在确认，输入已拒绝".into();
             self.sync_widgets(ui);

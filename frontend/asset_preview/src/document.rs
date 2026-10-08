@@ -101,7 +101,8 @@ impl PreviewDocument {
     }
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         match self {
-            Self::Asset(_) | Self::RenderRecipe(_) => {}
+            Self::Asset(_) => {}
+            Self::RenderRecipe(view) => view.encode(ui, frame),
             Self::Effect(view) => view.encode(ui, frame),
             Self::Material(view) => view.encode(ui, frame),
             Self::Model(view) => view.encode(ui, frame),
@@ -110,7 +111,8 @@ impl PreviewDocument {
     }
     pub fn suspend_gpu_preparation(&mut self) {
         match self {
-            Self::Asset(_) | Self::RenderRecipe(_) => {}
+            Self::Asset(_) => {}
+            Self::RenderRecipe(view) => view.suspend_gpu_preparation(),
             Self::Effect(view) => view.suspend_gpu_preparation(),
             Self::Material(view) => view.suspend_gpu_preparation(),
             Self::Model(view) => view.suspend_gpu_preparation(),
@@ -119,7 +121,8 @@ impl PreviewDocument {
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         match self {
-            Self::Asset(_) | Self::RenderRecipe(_) => Default::default(),
+            Self::Asset(_) => Default::default(),
+            Self::RenderRecipe(view) => view.gpu_frame_demand(),
             Self::Effect(view) => view.gpu_frame_demand(),
             Self::Material(view) => view.gpu_frame_demand(),
             Self::Model(view) => view.gpu_frame_demand(),
@@ -148,7 +151,8 @@ impl PreviewDocument {
     }
     pub fn feedback_pending(&self) -> bool {
         match self {
-            Self::Asset(_) | Self::RenderRecipe(_) => false,
+            Self::Asset(_) => false,
+            Self::RenderRecipe(v) => v.feedback_pending(),
             Self::Effect(v) => v.feedback_pending(),
             Self::Material(v) => v.feedback_pending(),
             Self::Model(v) => v.feedback_pending(),
@@ -182,7 +186,8 @@ impl PreviewDocument {
     }
     pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
         match self {
-            Self::Asset(_) | Self::RenderRecipe(_) => {}
+            Self::Asset(_) => {}
+            Self::RenderRecipe(v) => v.flush_feedback(ui),
             Self::Effect(v) => v.flush_feedback(ui),
             Self::Model(v) => v.flush_feedback(ui),
             Self::Material(v) => v.flush_feedback(ui),
@@ -231,5 +236,28 @@ mod tests {
             assert!(!view.is_playing());
         }
         assert!(PreviewDocument::create(EditorKind::Scene).is_none());
+    }
+    #[test]
+    fn recipe_facade_propagates_cpu_and_budget_demand_but_hidden_is_idle() {
+        let (_, mut doc) = PreviewDocument::create(EditorKind::RenderRecipe).unwrap();
+        let PreviewDocument::RenderRecipe(view) = &mut doc else {
+            unreachable!()
+        };
+        view.set_frame_demand_for_test(true, true, false);
+        assert!(doc.gpu_frame_demand().cpu_preparation_pending);
+        assert!(!doc.gpu_frame_demand().budget_deferred);
+        let PreviewDocument::RenderRecipe(view) = &mut doc else {
+            unreachable!()
+        };
+        view.set_frame_demand_for_test(true, false, true);
+        assert!(!doc.gpu_frame_demand().cpu_preparation_pending);
+        assert!(doc.gpu_frame_demand().budget_deferred);
+        let PreviewDocument::RenderRecipe(view) = &mut doc else {
+            unreachable!()
+        };
+        view.set_frame_demand_for_test(false, true, true);
+        let hidden = doc.gpu_frame_demand();
+        assert!(!hidden.cpu_preparation_pending);
+        assert!(!hidden.budget_deferred);
     }
 }

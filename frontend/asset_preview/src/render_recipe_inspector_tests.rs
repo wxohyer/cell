@@ -572,3 +572,47 @@ fn selections_and_author_option_changes_advance_candidate_generation() {
     assert!(f.view.draft.is_none());
     assert_ne!(f.view.preview_candidate().unwrap().generation, old);
 }
+
+#[test]
+fn opening_a_select_popup_does_not_report_invalid_selection_or_change_draft() {
+    let mut f = Fixture::new();
+    let before = f.author.clone();
+    let message = f.view.status_text().to_owned();
+    for field in [
+        "rr-source",
+        "rr-environment",
+        "rr-stage",
+        "rr-lighting",
+        "rr-projection",
+    ] {
+        assert_eq!(
+            f.action(field, UiActionKind::Activated, UiActionValue::None),
+            None
+        );
+        assert_eq!(
+            f.action(
+                field,
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    index: 0,
+                    key: None
+                }
+            ),
+            None
+        );
+    }
+    assert_eq!(f.view.status_text(), message);
+    assert!(f.view.draft.is_none());
+    assert_eq!(f.author, before);
+    assert_eq!(
+        f.action(
+            "rr-source",
+            UiActionKind::SelectionChanged,
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::Text("asset-999".into()))
+            }
+        ),
+        Some(RecipeInspectorDecision::Rejected)
+    );
+}

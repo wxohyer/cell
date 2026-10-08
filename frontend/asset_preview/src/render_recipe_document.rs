@@ -21,6 +21,23 @@ pub struct RenderRecipeDocument {
     active: bool,
     message: String,
     capability: String,
+    preview: crate::render_recipe_preview::RenderRecipePreview,
+    expected_candidate: Option<(
+        RecipeAuthorVersion,
+        RecipeViewLease,
+        u64,
+        RecipeCandidateKind,
+    )>,
+    preview_feedback_pending: bool,
+    baseline: Option<crate::render_recipe_data::RecipePreviewBaseline>,
+    #[cfg(test)]
+    demand_override: Option<eui_winit::FrameDemand>,
+    retired_candidate: Option<(
+        RecipeAuthorVersion,
+        RecipeViewLease,
+        u64,
+        RecipeCandidateKind,
+    )>,
 }
 impl RenderRecipeDocument {
     pub fn new() -> (WidgetRef, Self) {
@@ -55,6 +72,13 @@ impl RenderRecipeDocument {
                 active: false,
                 message: String::new(),
                 capability: String::new(),
+                preview: Default::default(),
+                expected_candidate: None,
+                preview_feedback_pending: false,
+                baseline: None,
+                #[cfg(test)]
+                demand_override: None,
+                retired_candidate: None,
             },
         )
     }
@@ -77,9 +101,19 @@ impl RenderRecipeDocument {
         self.active = active;
         if !active {
             self.identity = None;
+            self.expected_candidate = None;
+            self.preview.invalidate("配方视图已隐藏");
             return;
         }
         let _ = port.request_render_recipe_author(asset);
+        let baseline = port.render_recipe_preview_baseline(asset);
+        if self.baseline != baseline {
+            if let Some(stamp) = self.expected_candidate.take() {
+                self.retired_candidate = Some(stamp);
+            }
+            self.preview.invalidate("配方完整作者基线已改变");
+        }
+        self.baseline = baseline;
         match port.render_recipe_author_frame(asset) {
             Err(_) => {
                 self.identity = None;
@@ -94,6 +128,10 @@ impl RenderRecipeDocument {
                 if let Some(error) = f.error {
                     self.identity = None;
                     self.message = format!("配方暂不可用：{error}");
+                    if let Some(stamp) = self.expected_candidate.take() {
+                        self.retired_candidate = Some(stamp);
+                    }
+                    self.preview.invalidate(error);
                     self.refresh(ui);
                     return;
                 }
@@ -132,6 +170,30 @@ impl RenderRecipeDocument {
                 }
             }
         }
+        if self
+            .expected_candidate
+            .is_some_and(|(v, l, _, _)| self.identity != Some((v, l)))
+        {
+            self.expected_candidate = None;
+        }
+        if self.identity.is_none() || self.baseline.is_none() {
+            self.preview.invalidate("配方来源或完整作者资格已失效");
+        } else {
+            port.request_render_recipe_preview(asset);
+            if let Some(error) = port.render_recipe_preview_error(asset) {
+                self.preview.invalidate(error);
+                self.message = format!("配方预览不可用：{error}");
+            } else if let Some(data) = port.render_recipe_preview_data(asset) {
+                if self.preview_matches(&data) {
+                    self.capability = data.capability().text();
+                    self.preview.set_data(Some(data));
+                } else {
+                    self.preview.invalidate("配方预览版本或候选已过期");
+                }
+            } else {
+                self.preview.invalidate("正在准备模型与环境");
+            }
+        }
         self.refresh(ui);
     }
     /// Read-only derived feedback. A stale document never accepts another lease's candidate.
@@ -142,6 +204,25 @@ impl RenderRecipeDocument {
     ) -> bool {
         if !self.active || self.identity != Some((candidate.version, candidate.lease)) {
             return false;
+        }
+        let stamp = (
+            candidate.version,
+            candidate.lease,
+            candidate.generation,
+            candidate.kind,
+        );
+        if self.retired_candidate == Some(stamp) && candidate.kind != RecipeCandidateKind::Author {
+            return false;
+        }
+        if self.expected_candidate != Some(stamp) {
+            self.expected_candidate = Some(stamp);
+            if self
+                .preview
+                .key()
+                .is_some_and(|k| (k.version, k.lease, k.candidate_generation, k.kind) != stamp)
+            {
+                self.preview.invalidate("等待当前配方候选预览");
+            }
         }
         let source = match candidate.definition.source {
             cell_3d::render_recipe::RecipeSource::None => "来源未绑定",
@@ -165,6 +246,75 @@ impl RenderRecipeDocument {
         });
         self.refresh(ui);
         true
+    }
+    fn preview_matches(&self, data: &crate::render_recipe_data::RecipePreviewData) -> bool {
+        let k = data.key();
+        if self.identity != Some((k.version, k.lease))
+            || self.baseline.as_ref() != Some(&k.baseline)
+        {
+            return false;
+        }
+        self.expected_candidate
+            .map_or(k.kind == RecipeCandidateKind::Author, |stamp| {
+                stamp == (k.version, k.lease, k.candidate_generation, k.kind)
+            })
+    }
+    pub fn rendered_key(&self) -> Option<&crate::render_recipe_data::RecipePreviewKey> {
+        self.preview.rendered_key()
+    }
+    pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        if !self.active || self.identity.is_none() {
+            self.preview.invalidate("配方视图未获授权");
+        }
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(self.viewport, |w| w.bounds())
+            .unwrap_or_else(|| math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        if let Err(error) = self.preview.encode(frame, self.image, bounds) {
+            self.message = error;
+            self.preview_feedback_pending = true;
+        }
+    }
+    pub fn suspend_gpu_preparation(&mut self) {
+        self.preview.suspend_gpu_preparation();
+    }
+    #[cfg(test)]
+    pub(crate) fn set_frame_demand_for_test(
+        &mut self,
+        active: bool,
+        pending: bool,
+        deferred: bool,
+    ) {
+        self.active = active;
+        self.demand_override = Some(eui_winit::FrameDemand {
+            cpu_preparation_pending: pending,
+            budget_deferred: deferred,
+            ..Default::default()
+        });
+    }
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        if !self.active {
+            return Default::default();
+        }
+        #[cfg(test)]
+        if let Some(demand) = self.demand_override {
+            return demand;
+        }
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self.preview.cpu_preparation_pending(),
+            budget_deferred: self.preview.budget_deferred(),
+            ..Default::default()
+        }
+    }
+    pub fn feedback_pending(&self) -> bool {
+        self.preview_feedback_pending
+    }
+    pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
+        if self.preview_feedback_pending {
+            self.preview_feedback_pending = false;
+            self.refresh(ui);
+        }
     }
     pub fn action(
         &mut self,
@@ -212,6 +362,17 @@ mod tests {
         retries: usize,
     }
     impl PreviewProjectPort for Port {
+        fn render_recipe_preview_baseline(
+            &self,
+            _: AssetId,
+        ) -> Option<crate::render_recipe_data::RecipePreviewBaseline> {
+            Some(crate::render_recipe_data::RecipePreviewBaseline {
+                author_cursor: None,
+                saved_revision: self.author.saved_revision,
+                dirty: self.author.document.dirty,
+                content_hash: db::BlobId::for_bytes(&self.author.document.bytes),
+            })
+        }
         fn request_render_recipe_author(
             &mut self,
             _: AssetId,
@@ -432,6 +593,15 @@ mod tests {
         assert_eq!(port.retries, 1);
         assert_eq!(port.requests, before_requests + 1);
         assert!(view.author_identity().is_some());
+        // Same visible version/lease with changed true author baseline cannot reuse a Draft.
+        port.author.document.dirty = true;
+        port.author.document.bytes = std::sync::Arc::new(
+            cell_3d::render_recipe::RenderRecipeAsset::new()
+                .encode()
+                .unwrap(),
+        );
+        view.sync(&mut ui, &mut port, asset, true);
+        assert!(!view.set_candidate(&mut ui, &candidate));
         port.error = false;
         view.sync(&mut ui, &mut port, asset, true);
         view.sync(&mut ui, &mut port, asset, false);

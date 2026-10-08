@@ -38,6 +38,25 @@ pub trait PreviewProjectPort {
             "recipe author frame is unavailable",
         ))
     }
+    fn request_render_recipe_preview(&mut self, _asset: AssetId) -> bool {
+        false
+    }
+    /// Current authorized author/read-key baseline, never derived from last-good preview data.
+    fn render_recipe_preview_baseline(
+        &self,
+        _asset: AssetId,
+    ) -> Option<crate::render_recipe_data::RecipePreviewBaseline> {
+        None
+    }
+    fn render_recipe_preview_data(
+        &self,
+        _asset: AssetId,
+    ) -> Option<Arc<crate::render_recipe_data::RecipePreviewData>> {
+        None
+    }
+    fn render_recipe_preview_error(&self, _asset: AssetId) -> Option<&str> {
+        None
+    }
     fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview>;
     fn image_preview_error(&self, asset: AssetId) -> Option<&str>;
     fn request_model_preview(&mut self, asset: AssetId) -> bool;

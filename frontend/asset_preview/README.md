@@ -63,8 +63,10 @@ cancellation boundaries. Ordinary file images and RGBA8 retain their existing pa
 camera, environment strength/rotation, output and eight Stage/Studio presets while preserving
 all five shared settings groups. Its Frame comes from the Host's existing authorized session;
 read versions, permissions, source options and view leases retire stale Widget actions.
-`render_recipe_document` supplies independent chrome/source feedback. New PreviewProjectPort
-methods default to Unsupported; no Model/Material saved snapshot or GPU completion is fabricated.
+`render_recipe_document` supplies independent chrome/source feedback and the existing static-renderer
+[Recipe Raster preview](docs/render-recipe-preview.md). The Host supplies a frozen Model and prepared HDR
+source with a complete author/candidate/baseline key; no saved snapshot or GPU completion is fabricated.
+Unsupported Stage/Studio and trace-only settings have explicit capability feedback.
 [Recipe frontend contract](docs/render-recipe-authoring.md) describes the API, full candidate,
 receipt/cancellation and actual Host rendering/GUI acceptance still required.
 

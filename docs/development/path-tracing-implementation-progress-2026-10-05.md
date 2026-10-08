@@ -1030,3 +1030,36 @@ a3a60c1d/5cc13f09为HDR Trace输入及Texture独立根，fafd5bb5
 将解码共享给feature-off Raster；[环境证据](evidence/material-hdr-environment/README.md)。
 Trace8/Metal1与RootTexture2，新增Raster6/实际Browser6/Metal sky1分别通过；
 sky字节等价及scalar零重上传不能替代PBR IBL或正式Recipe环境视觉验收。
+
+## RT5 完整作者、写入结果与配方预览的后续边界
+
+以下为2026-10-08已提交边界；实验Host、正式App、CPU与实际GPU证据分开记录。
+
+| 提交 | 已完成边界 | 验证与范围 |
+| --- | --- | --- |
+| `4d769355` | 完整Material Author来源与原whole owner/key/lease资格 | 24项CPU、1项Apple M4／Metal；不把来源结构当当前UI授权 |
+| `b8a38e00` | 同Session/cache的FrozenRecipeInput及小参数派生 | 8项CPU、wasm编译；快速派生复用Model/HDR，不读正文或重解码 |
+| `7a5955c4` | 原prepared对象的不透明结果ticket及原writer恢复 | Native281通过／1项既有性能忽略、memory-first179通过、Chrome实际2项；重复运行不累计为新用例 |
+| `468c8985`、`4cf74e45` | Recipe光栅消费者与typed Busy资格 | 24项CPU、1项Metal；SPP／降噪仍仅保存，光栅不执行 |
+| `fccf688c` | 完整MaterialDefinition单Command/Transaction与可信新绑定身份 | 8项真实Project操作、13项归约；完整Diff、Undo/Redo与feature-off往返 |
+| `0a5f730a`、`37740eee` | 完整Inspector与晚到像素保留原Draft | 14项CPU及补充回归、wasm；像素缺失不阻作者编辑，Begin缺来源不能晚补资格 |
+| `cf0dd5ec`、`71d64695` | 真作者根Anchor及候选Texture封闭依赖 | 根2项、依赖4项真实Core用例；8MiB累计描述、64MiB聚合资源，provider目录克隆不作为RSS硬上限承诺 |
+| `27495552` | 原子材质槽更新与在途资源保活 | CPU8、wasm、独立Metal材质更新1项及旧GPU回归；本提交单独不代表App热路径已接通 |
+
+完整App Host和GUI接线仍在整合。只读审查发现旧Recipe跨Session迟到Applied会无条件
+清新Session投影，修复与真实双Session回归在后续App提交记录，不将原提交结果冒充该回归。
+Material完整Draft前端已实际走材质槽更新：100次标量变更不增加完整准备、draw检查、
+Model验证、几何或纹理fingerprint计数；这项离屏GPU证据待对应前端提交及App实际窗口复验。
+
+配方实窗同字节重开／曝光Draft／用户取消已见真实HDR材质球，取消与重开预览像素一致；
+此前整窗白屏没有在带日志重试中复现，根因未确定。详见
+[逐次实窗记录](evidence/render-recipe-author/README.md)，不把一次成功归因于新读取守卫。
+
+## RT6 IOR／specular与正式输入的当前状态
+
+`e961bc4c`提供独立f64代数参考，5项CPU通过；它不替代生产GGX／WGSL验收。
+GPU30材质记录、六个采样角色、两种ABI、稳定方向损失与数值／统计／性能验收仍在工作树。
+已定位近光滑掠射角时先将能量舍入为f32再相减造成相对精度损失；以LUT节点损失插值修复，
+保持同一物理档案和读取次数。普通项严格数值门槛与完整炉统计验收继续，统计超标不当作通过。
+共享CPU输入布局及可取消深复制开始从实验Host提取，新增3项和原实验2项CPU通过；
+正式Recipe光追生产器、批量缩略图与烘焙仍未据此完成。RT6其它子阶段及RT7–RT9继续。

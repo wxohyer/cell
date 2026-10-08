@@ -1021,7 +1021,10 @@ HDR来源、未知发布核实与Model/HDR实际预览继续接线，不称最�
 
 b4c1d0d0/dcaf3f83建立真正Project核实的封闭作者材质来源，private view不进Project IO，
 正确root＋伪Texture/暖cache仍拒绝；2 Core/1 compilefail/4 App/26 memory-runtime及wasm通过。
-完整Author预览来源与Host汇合、Texture Inspector继续；标量旧保存版路径未被当作完整纹理预览。
+4d769355完整Author前端来源、whole proof/key/lease、Draft Begin基线检查已实现；
+24唯一CPU／1唯一Metal、wasm与Native App兼容检查通过，真正Author纹理改变画面，Cancel逐字节恢复。
+[完整来源分层证据](evidence/material-author-preview/README.md)。Host实际读lane／完整来源汇合、
+Texture Inspector和未确认纹理Draft闭包继续；旧标量窗口验收不替代本来源的App验收。
 
 a3a60c1d/5cc13f09为HDR Trace输入及Texture独立根，fafd5bb5
 将解码共享给feature-off Raster；[环境证据](evidence/material-hdr-environment/README.md)。

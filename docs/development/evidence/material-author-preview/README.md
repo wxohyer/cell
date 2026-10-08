@@ -40,3 +40,28 @@ Native已补验：0.55→Draft0.12在固定viewport内改变142648像素，Cance
 截图`native-label-fixed-draft.png`、`native-label-fixed-cancel.png`及`native-label-fixed-proof.json`
 保留在上述目录。该二进制尚不含后来新增的original-writer恢复，不能代替其验收。
 浏览器交互、HDR材质／环境消费与正式Texture作者依赖覆盖仍在后续阶段。
+
+## 完整 Author 纹理来源前端
+
+`4d769355` 增加明确 Saved／Author 的渲染输入。Author 仅由正式
+`AuthorMaterialResourceSnapshot` 提供完整已确认作者闭包；私有视图不被标为保存版本。
+真实材质的 Alpha、双面和七种用途绑定使用该闭包；原 Saved 参数覆盖仍保留原边界。
+资格同时绑定完整 source key、整个 proof owner、资源 owner 及实时 session/view lease。
+即使 key 和 resources Arc 相同，替换整个 proof 仍需重新授权与资格建立。
+
+标量 Draft 要使用 Begin 时冻结的完整 key；当前 key 不能使旧 Draft 重新取得资格。
+来源错误显式清图，不回退 Saved；没有 scalar overlay 时也检查实时 lease。
+每帧只使用已解析 metadata 和 Arc，不读取、解析或 hash 作者全文。
+
+最终唯一覆盖为旧 Saved 相关 21 项 CPU 加新 Author 3 项，合计24；实际 Metal 门禁1项，
+重复复跑不累计。末次 CPU、Metal、wasm 与 Native App 兼容检查通过，8份源码 SHA 核实。
+原始日志和 source manifest 在
+`/Volumes/App/codex/Cell-raytrace-qa/rt5/material-author-preview-complete/`。
+
+Apple M4／Metal，192×192：Saved 橙纹理切换到真实 Author 浮动蓝纹理，6256个像素变化；
+Scalar Draft 变暗，Cancel 恢复 Author，原始 RGBA8 逐字节相同。错误整个 owner 或 lease
+注销旧图，GPU validation scope 无错误。PNG 和 RGBA8 都是显示变换后的结果，不是线性 HDR。
+这份夹具未隔离证明 Alpha 裁剪或双面背面视觉差异；它们进入既有材质／管线的源码链另核对。
+
+本段未接 App 新来源读 lane、真实 GUI Texture 编辑或未确认纹理 Draft 依赖，
+也没有新增 Web 运行验收。上述旧标量实窗记录不能替代完整 Author 纹理的 Host 验收。

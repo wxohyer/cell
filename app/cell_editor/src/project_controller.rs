@@ -3455,7 +3455,32 @@ impl ProjectController {
                 match result {
                     Ok(snapshot) => {
                         #[cfg(feature = "memory-authoring-test")]
+                        if let Some(scene_editor::SceneSourceProvenance::Author {
+                            author_cursor: Some(cursor),
+                            ..
+                        }) = snapshot.author_provenance()
+                        {
+                            match self.session.as_ref().unwrap().author_cursor() {
+                                Ok(Some(current)) if current == *cursor => {}
+                                Ok(_) => {
+                                    self.invalidate_scene_snapshot_only();
+                                    return outcome("场景作者读取游标已变化，正在重新读取…");
+                                }
+                                Err(error) => {
+                                    self.scene.error = Some(error.to_string());
+                                    return scene_port_outcome(error);
+                                }
+                            }
+                        }
+                        #[cfg(feature = "memory-authoring-test")]
                         if self.scene.session_edits
+                            && !matches!(
+                                snapshot.author_provenance(),
+                                Some(scene_editor::SceneSourceProvenance::Author {
+                                    author_cursor: Some(_),
+                                    ..
+                                })
+                            )
                             && self.scene.session_author_cursors.contains_key(&key.scene)
                             && self
                                 .scene

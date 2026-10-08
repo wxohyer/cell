@@ -809,3 +809,6 @@ Run 使用授权冻结依赖，播放与实际 Owner 绑定；停止/替换/实�
 内燃机时序/动画 marker 属于后续第三阶段，本轮未接入。
 
 Demo 用法、实际验收与尚未验证项见[音频第一、第二阶段验收](docs/audio-stage12-acceptance.md)。
+
+Scene 读取区分同发布版本的新作者回执与旧 Head；同路径 Session 复用不得改变请求访问模式。
+具体来源守卫、失败保留与验证范围见 [Scene 读取租约](docs/scene-read-leases.md)。

@@ -1963,7 +1963,7 @@ pub enum DesktopProjectOpenError {
     },
     #[error("canonical project path failed: {0}")]
     Canonicalize(#[from] std::io::Error),
-    #[error("project already has a read-only session and cannot be silently upgraded")]
+    #[error("existing session access mode does not match the requested access mode")]
     ExistingSessionReadOnly,
 }
 

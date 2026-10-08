@@ -6,6 +6,8 @@ mod entrypoints_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
 #[cfg(feature = "memory-authoring-test")]
+mod scene_source_lease_tests;
+#[cfg(feature = "memory-authoring-test")]
 #[path = "session_author_tests.rs"]
 mod session_author_tests;
 

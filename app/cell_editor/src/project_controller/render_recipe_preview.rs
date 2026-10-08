@@ -177,7 +177,12 @@ impl ProjectController {
         if self.active_document() != Some((asset, EditorKind::RenderRecipe)) {
             return RecipePreviewBaselineState::Unavailable;
         }
-        if self.tasks.is_pending() || self.external_command_pending {
+        if self.tasks.is_pending()
+            || self.external_command_pending
+            || self.recipe_previews.worker_pending()
+        {
+            // Its strict asynchronous reader owns this lane. Querying the same
+            // Session here can reject the worker before it returns its receipt.
             return RecipePreviewBaselineState::PendingBusy;
         }
         let live = match self.recipe_read_key(asset) {
@@ -924,3 +929,7 @@ mod controlled_busy_tests {
         }
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "render_recipe_preview_busy_tests.rs"]
+mod worker_busy_tests;

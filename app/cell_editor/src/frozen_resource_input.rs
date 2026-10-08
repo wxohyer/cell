@@ -43,7 +43,7 @@ impl<'a> FrozenResourceReader<'a> {
         }
         Self::build(input, session, root, false)
     }
-    fn build(
+    pub(crate) fn build(
         input: &'a FrozenRunInput,
         session: &'a dyn ProjectSessionQueryPort,
         root: FrozenAssetKey,
@@ -366,7 +366,7 @@ impl Default for MaterialReadLimits {
     }
 }
 impl MaterialReadLimits {
-    fn validate(self) -> Result<(), Error> {
+    pub(crate) fn validate(self) -> Result<(), Error> {
         let max = Self::default();
         if self.descriptor_bytes == 0
             || self.descriptor_bytes > max.descriptor_bytes

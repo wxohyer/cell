@@ -63,6 +63,10 @@ Logic 左侧的“图目录”列出内嵌定义的全部图与节点/连线数�
 
 ## 渲染配方作者编辑
 
+完整材质 Draft 的只读输入包装见
+[Material Draft 输入合同](docs/material-draft-input.md)：原会话与缓存归属、真实历史 pin、
+累计描述预算和零 IO 派生由封闭输入负责；窗口安装、迟到结果与当前权限仍由 Host 核实。
+
 文件菜单“创建渲染配方”通过正式 CreateAsset 创建 `.cellrenderrecipe` Custom资源，默认正文由
 已注册 RenderRecipeProjectAdapter 提供。打开后在右侧“渲染配方”编辑授权的保存版 Model、
 HDR环境候选及相机/输出/追踪参数。Model/环境列表按当前Principal与同PR授权读取，候选每类

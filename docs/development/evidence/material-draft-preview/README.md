@@ -86,3 +86,17 @@ Recipe首次读取出现8次Busy，显式重读又出现5次，随后图像恢�
 不能以材质链路成功关闭Recipe读取竞争。底部旧“应用后更新画面”提示及空Hierarchy已在此窗口发现，
 后续独立UI修正与新包复验另记。原始生成物见 `material-draft-host/native/` 的
 `source-freeze.json`、`native-proof.json`、九张截图及stdout/stderr日志。
+
+## 后续护读与布局包复验
+
+`0cc0938a`对自有Recipe worker护读，实际worker受控回归1项、原Workbench2项及wasm通过。
+`79a58917`根据Project页的实际区域显示浏览器，隐藏未使用层级栏；Project移到Primary的
+真实页面回归和Scene恢复通过，表单底部不再假称所有草稿都要Apply后才更新图像。
+
+Root随后运行新独立包SHA
+`af680ac402f98d5898f2d3d3dd44d99bcb0d616338845f6e437ffccfe31460e1`，构建18.74秒。
+直接打开保存后的Material，实际Mask／UV／双面图像显示，默认空Hierarchy消失、Project面板仍在；
+新底部提示在实际控件树和截图中可见。随后首次打开Recipe，未点击“重新读取”便显示HDR材质球。
+日志有76次正常present，没有panic／GPU validation／present错误，但仍有3次freeze-result Busy后恢复。
+这次成功没有将全部锁竞争或旧白屏归因闭合；其余前景查询继续检查。
+原包未覆盖；新证据在 `material-draft-host/native-02/` 的三图、源／二进制指纹、日志与proof。

@@ -1063,3 +1063,25 @@ GPU30材质记录、六个采样角色、两种ABI、稳定方向损失与数值
 保持同一物理档案和读取次数。普通项严格数值门槛与完整炉统计验收继续，统计超标不当作通过。
 共享CPU输入布局及可取消深复制开始从实验Host提取，新增3项和原实验2项CPU通过；
 正式Recipe光追生产器、批量缩略图与烘焙仍未据此完成。RT6其它子阶段及RT7–RT9继续。
+
+## RT5 完整 Draft 的正式窗口接线与收尾
+
+`b83c3f05`提交完整消费者，`f8879ff2`提交完整作者Host，`beae369e`提交真实Draft输入包装，
+`98c41a69`把新完整候选接到原Session单任务与实际文档。独立Host8项、UI9项与feature-off wasm通过；
+完成尾Busy与queued Apply互等的死锁由纯排空已完成回执修复，实际一次Apply回归通过。
+
+Apple M4 Native日志包已通过正常菜单/Inspector完成roughness Draft、非中性IOR明确拒绝、
+取消恢复、新RGBA8纹理精确pin、Mask／UV／双面、确认保存退出重开。
+参数草稿变化96,621像素、取消恢复差0、UV改变裁剪35,704像素。
+字段和真实图像重开保留，视口尺寸不同未称逐字节等价。
+生成物、统计方法与已知边界见[完整Draft证据](evidence/material-draft-preview/README.md)。
+
+Native中Recipe初次及重读遇到Busy后恢复；`0cc0938a`使自己worker运行期间前景baseline返回PendingBusy，
+实际worker32次查询零调用，完成后真实Ready和权限检查恢复；原两项Workbench及wasm通过。
+该修不增加重试、不以CPU声称白屏或全部竞争已解决。`79a58917`按真实Project栏位置打开Material，
+修正空Hierarchy和旧草稿提示，真实移位／Scene恢复回归通过；这两项新包实窗复验继续。
+
+RT6独立数值矩阵统一更高采样后通过，近镜实际Job及法线矩阵补验持续。
+单一活动lobe的f32归一化漏一个u24选择区间已由实际GPU发现并修复，原硬门保留。
+极掠射旧炉在新8-seed误差估计下仍有失败；原pooled误差可容纳，诊断采样有重尾，
+尚不能裁定生产bias或将其关闭。性能部分样本因shader变化作废，不混入最终性能统计。

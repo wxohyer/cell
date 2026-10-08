@@ -1302,3 +1302,26 @@ String 实际 capacity，不升级 Weak 或执行用户回调。两个表分别�
 外部 owner 等六项缺口恒保留，不给完整总额或未来许可。注册表九项、Pool调用方二十项、
 默认 render wasm 1.73秒通过；最终文档534项通过。两片独立审阅均未发现范围内剩余P1/P2。
 这些查询尚未组合成正式 CLI 的完整管理内存预测，也未改变 Core 性能采用结论。
+
+`c2d1fad6` 提供一服务的静态 typed 直接布局分项与原 device-lost factory 的实际闭包
+布局，保留其他生命周期缺口。submitted frame 门禁改为同一账本锁内计数，避免仅检查
+帧数时构建完整统计临时树；真实 submit 限制不变。注册表12项、账本28项、Pool20项及
+默认 render wasm 1.96秒通过，四条尚未接入的静态 API 警告按原日志保留。
+
+后续工作树中的固定 Pipeline 分项与 descriptor 数组通过显式 pathtrace 的三项CPU、
+Pool23项和 wasm 2.75秒。17项受保护源码摘要及文档原正文保持；真正工厂调用另由
+正式 render_recipe→Job 的16×16／2 SPP双ABI机制目标通过，5.08秒，PNG摘要一致、
+invalid为0、pending为0，实际linked binary前后身份核对一致。该切片仍随 Core 采用
+边界留在工作树，不据局部GPU验收宣称完整预算或性能通过。
+
+薄片几何前置仅新增测试与内部能力 helper。真实 canonical sealed decoder→既有复制→
+prepare／refit的五项CPU及相关14项refit通过；旧整体digest相等假设因完整SAH重排与
+refit保原拓扑不同而失败，按原始实例身份和静态内容／拓扑不变性核对后通过，失败原件保留。
+调用原 surface 的54行诊断在两ABI实际Metal运行通过，0.71秒；独立解析108个Pixel80，
+50个非风险行每ABI的固定2^-20门通过，法线raw bits跨ABI一致。极小面两风险行实际出现
+几何法线为0，不能纳入支持域；首次缺运行标签在设备初始化前失败，未计GPU数值失败。
+
+内部 CPU helper 的七项与 pathtrace wasm 2.61秒通过，检查有限单位轴平面、原始f64世界
+矩阵与packed字段，保持作者normal和合法作者值；正factor正式prepare仍明确Unsupported。
+helper尚未消费到生产散射、阴影／MIS、诊断或公开profile；本轮17条阶段性未使用警告保留。
+实际薄片光路、运行期数值失效反馈、正式图像与保存重开仍需后续原子接线和验收。

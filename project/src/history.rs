@@ -59,6 +59,11 @@ mod session_catalog;
 #[path = "session_edit.rs"]
 mod session_edit;
 #[cfg(feature = "memory-first-authoring")]
+#[path = "session_review.rs"]
+mod session_review;
+#[cfg(feature = "memory-first-authoring")]
+pub use session_review::ProjectPreparedSessionEdit;
+#[cfg(feature = "memory-first-authoring")]
 #[path = "session_objects.rs"]
 mod session_objects;
 #[cfg(feature = "memory-first-authoring")]
@@ -94,6 +99,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     state: ProjectResourceState,
     revision: ProjectRevision,
     state_epoch: u64,
+    #[cfg(feature = "memory-first-authoring")]
+    review_allocation_epoch: u64,
     entrypoint_policy_generation: u64,
     entrypoint_policies: std::collections::BTreeMap<String, ProjectEntrypointPolicy>,
     edit_session: ProjectEditSessionId,
@@ -199,6 +206,8 @@ where
             state,
             revision: ProjectRevision::INITIAL,
             state_epoch: 0,
+            #[cfg(feature = "memory-first-authoring")]
+            review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
             entrypoint_policies: Default::default(),
             edit_session: SystemIdGenerator.generate(),
@@ -252,6 +261,8 @@ where
             state: stored.state,
             revision: stored.revision,
             state_epoch: 0,
+            #[cfg(feature = "memory-first-authoring")]
+            review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
             entrypoint_policies: Default::default(),
             edit_session: SystemIdGenerator.generate(),

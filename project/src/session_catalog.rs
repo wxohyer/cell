@@ -228,6 +228,20 @@ pub(super) fn validate_catalog_transition(
                 (Some(_), None) => capability == "project.resource.delete",
                 _ => false,
             },
+            Op::SetWorkingCopy {
+                asset,
+                before: None,
+                after: Some(copy),
+            } if capability == "project.resource.create" => {
+                !before.catalog.assets.contains_key(asset)
+                    && after
+                        .catalog
+                        .assets
+                        .get(asset)
+                        .is_some_and(|record| record.current_revision.is_none())
+                    && copy.revision == 0
+                    && copy.dirty
+            }
             Op::SetWorkingCopy { .. } => structural,
             _ => false,
         };
@@ -236,7 +250,28 @@ pub(super) fn validate_catalog_transition(
         }
     }
     if !structural && before.working_copies != after.working_copies {
-        return Err(Error::Validation);
+        if capability != "project.resource.create"
+            || before
+                .working_copies
+                .iter()
+                .any(|(asset, old)| after.working_copies.get(asset) != Some(old))
+            || after
+                .working_copies
+                .iter()
+                .filter(|(asset, _)| !before.working_copies.contains_key(asset))
+                .any(|(asset, copy)| {
+                    before.catalog.assets.contains_key(asset)
+                        || !after
+                            .catalog
+                            .assets
+                            .get(asset)
+                            .is_some_and(|record| record.current_revision.is_none())
+                        || copy.revision != 0
+                        || !copy.dirty
+                })
+        {
+            return Err(Error::Validation);
+        }
     }
     if structural {
         for asset in before

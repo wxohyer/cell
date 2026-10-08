@@ -185,7 +185,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &mut self,
         request: &ProjectSessionEditRequest,
     ) -> ProjectSessionEditResult {
-        self.accept_in_session_with_plan(request, None).await
+        self.accept_in_session_with_plan(request, None, false, None)
+            .await
     }
 
     /// Install an opaque sealed import through the same author/history/recovery path.
@@ -200,15 +201,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             command: prepared.request.clone(),
             expected,
         };
-        self.accept_in_session_with_plan(&request, Some(prepared))
+        self.accept_in_session_with_plan(&request, Some(prepared), false, None)
             .await
     }
 
     #[cfg(feature = "memory-first-authoring")]
-    async fn accept_in_session_with_plan(
+    pub(super) async fn accept_in_session_with_plan(
         &mut self,
         request: &ProjectSessionEditRequest,
         mut prepared: Option<crate::PreparedProjectCommand<G>>,
+        reviewed_author: bool,
+        reviewed_bases: Option<BTreeMap<db::AssetId, crate::ProjectWorkingCopy>>,
     ) -> ProjectSessionEditResult {
         let command = &request.command;
         if let Some((previous, receipt)) = self.edit_receipts.get(&command.command_id) {
@@ -266,14 +269,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             );
         }
         if let Some(plan) = prepared.as_ref() {
-            if !matches!(command.command, ProjectCommand::ImportResourceGraph { .. })
-                || plan.import.is_none()
-            {
+            if if reviewed_author {
+                !super::session_review::supports(&command.command) || plan.import.is_some()
+            } else {
+                !matches!(command.command, ProjectCommand::ImportResourceGraph { .. })
+                    || plan.import.is_none()
+            } {
                 return self.edit_failure(
                     command,
                     ProjectCommandError::new(
                         ProjectErrorCode::InvalidRequest,
-                        "prepared session acceptance requires an opaque sealed import",
+                        "prepared session acceptance requires its original ordinary review or sealed import capability",
                     ),
                 );
             }
@@ -291,26 +297,47 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             if let Err(error) = self.authorize_change_set(&command.principal, &plan.change, false) {
                 return self.edit_failure(command, error);
             }
-            let import = plan.import.as_ref().expect("checked sealed import");
-            match self
-                .validate_import_seal(&import.seal, &command.principal, &import.context)
-                .await
-            {
-                Ok((head, blobs)) if head == plan.head && blobs == *plan.change.staged_objects => {}
-                Ok(_) => {
+            if reviewed_author {
+                let publisher = crate::publication::ProjectPublisher::new(
+                    crate::staging::BorrowedStorage(&self.storage),
+                );
+                if !matches!(publisher.head().await, Ok(Some(head)) if head == plan.head) {
                     return self.edit_failure(
                         command,
                         ProjectCommandError::new(
                             ProjectErrorCode::RevisionConflict,
-                            "reviewed import Head or sealed objects changed",
+                            "reviewed author Head changed",
                         ),
                     );
                 }
-                Err(error) => {
-                    return self.edit_failure(command, import_prepare::import_error(error));
+            } else {
+                let import = plan.import.as_ref().expect("checked sealed import");
+                match self
+                    .validate_import_seal(&import.seal, &command.principal, &import.context)
+                    .await
+                {
+                    Ok((head, blobs))
+                        if head == plan.head && blobs == *plan.change.staged_objects => {}
+                    Ok(_) => {
+                        return self.edit_failure(
+                            command,
+                            ProjectCommandError::new(
+                                ProjectErrorCode::RevisionConflict,
+                                "reviewed import Head or sealed objects changed",
+                            ),
+                        );
+                    }
+                    Err(error) => {
+                        return self.edit_failure(command, import_prepare::import_error(error));
+                    }
                 }
             }
         }
+        let reviewed_head = if reviewed_author {
+            prepared.as_ref().map(|plan| plan.head.clone())
+        } else {
+            None
+        };
         let Some(next_seq) = self.edit_seq.checked_add(1) else {
             return self.edit_failure(
                 command,
@@ -326,7 +353,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         });
         let mut nonundo_change = None;
         let (changes, recovery_frame) = match &command.command {
-            ProjectCommand::ApplySemanticAction { .. } => {
+            ProjectCommand::ApplySemanticAction { .. } if prepared.is_none() => {
                 let incremental = match self.prepare_incremental_edit(command).await {
                     Ok(change) => change,
                     Err(error) => return self.edit_failure(command, error),
@@ -565,6 +592,33 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 let no_history = matches!(command.command, ProjectCommand::CreateCheckpoint { .. });
                 let changes = change.forward_changes().to_vec();
                 let mut candidate = self.state.clone();
+                if let Some(bases) = &reviewed_bases {
+                    for (asset, base) in bases {
+                        let Some(actual) = candidate.working_copies.get_mut(asset) else {
+                            return self.edit_failure(
+                                command,
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::RevisionConflict,
+                                    "reviewed typed base missing",
+                                ),
+                            );
+                        };
+                        if actual.domain != base.domain
+                            || actual.revision != base.revision
+                            || actual.dirty != base.dirty
+                            || actual.bytes != base.bytes
+                        {
+                            return self.edit_failure(
+                                command,
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::RevisionConflict,
+                                    "reviewed typed before-body changed",
+                                ),
+                            );
+                        }
+                        actual.bytes = base.bytes.clone();
+                    }
+                }
                 let prepared = if no_history {
                     if let Err(error) = change.apply(&mut candidate) {
                         return self.edit_failure(command, operation_error(error));
@@ -576,16 +630,30 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         Err(error) => return self.edit_failure(command, history_error(error)),
                     }
                 };
+                if reviewed_author {
+                    if let Err(error) = self.check_review_body_budget(&candidate) {
+                        return self.edit_failure(command, error);
+                    }
+                }
                 if let Err(error) = candidate.validate() {
                     return self.edit_failure(command, operation_error(error));
                 }
-                let frame = PendingRecoveryFrame::from_author_transition(
-                    next_seq,
-                    command.command_id,
-                    &self.state,
-                    &candidate,
-                    change.operations(),
-                )
+                let frame = if reviewed_author && change.is_domain_delta() {
+                    PendingRecoveryFrame::from_domain_delta(
+                        next_seq,
+                        command.command_id,
+                        change.operations(),
+                        false,
+                    )
+                } else {
+                    PendingRecoveryFrame::from_author_transition(
+                        next_seq,
+                        command.command_id,
+                        &self.state,
+                        &candidate,
+                        change.operations(),
+                    )
+                }
                 .map(|frame| {
                     if no_history {
                         frame.with_checkpoint(&change)
@@ -614,6 +682,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         ),
                     );
                 }
+                if reviewed_author {
+                    let objects = change.new_objects();
+                    if let Err(error) = self
+                        .validate_candidate_relations(
+                            &command.principal,
+                            &candidate,
+                            &objects,
+                            &cell_storage::OperationContext::default(),
+                        )
+                        .await
+                    {
+                        return self.edit_failure(command, error);
+                    }
+                }
                 if let Err(error) = self.stage_accepted_objects(&change, &candidate).await {
                     return self.edit_failure(command, error);
                 }
@@ -624,6 +706,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     }
                     if let Err(error) = self.consume_import_seal(&import.seal, &command.principal) {
                         return self.edit_failure(command, import_prepare::import_error(error));
+                    }
+                }
+                if let Some(expected_head) = reviewed_head {
+                    let publisher = crate::publication::ProjectPublisher::new(
+                        crate::staging::BorrowedStorage(&self.storage),
+                    );
+                    if !matches!(publisher.head().await, Ok(Some(head)) if head == expected_head) {
+                        return self.edit_failure(
+                            command,
+                            ProjectCommandError::new(
+                                ProjectErrorCode::RevisionConflict,
+                                "Head changed before reviewed author installation",
+                            ),
+                        );
                     }
                 }
                 if self.published_state.is_none() {
@@ -772,7 +868,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     #[cfg(feature = "memory-first-authoring")]
-    async fn prepare_incremental_edit(
+    pub(super) async fn prepare_incremental_edit(
         &mut self,
         command: &ProjectCommandRequest,
     ) -> Result<Option<ProjectChangeSet>, ProjectCommandError> {
@@ -879,7 +975,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     #[cfg(feature = "memory-first-authoring")]
-    fn edit_failure(
+    pub(super) fn edit_failure(
         &self,
         request: &ProjectCommandRequest,
         error: ProjectCommandError,

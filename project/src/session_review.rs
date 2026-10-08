@@ -1,0 +1,351 @@
+//! Ordinary reviewed author commands, separate from durable and sealed-import plans.
+use super::*;
+use cell_storage::OperationContext;
+use db::ReversibleOperation;
+
+const MAX_REVIEW_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REVIEW_AUTHOR_BYTES: usize = 512 * 1024 * 1024;
+
+/// Immutable review material and its original candidate. Not Clone or serializable.
+/// Only Core can create this value; apply consumes it without rerunning a reducer.
+pub struct ProjectPreparedSessionEdit<G = SystemIdGenerator> {
+    project: db::ProjectId,
+    expected: ProjectEditCursor,
+    preview: crate::ProjectCommandPreview,
+    allocation_epoch: u64,
+    policy_generation: u64,
+    typed_bases: BTreeMap<db::AssetId, crate::ProjectWorkingCopy>,
+    prepared: crate::PreparedProjectCommand<G>,
+}
+
+impl<G> ProjectPreparedSessionEdit<G> {
+    pub fn project(&self) -> db::ProjectId {
+        self.project
+    }
+    pub fn expected_edit(&self) -> ProjectEditCursor {
+        self.expected
+    }
+    pub fn expected_published_revision(&self) -> ProjectRevision {
+        self.prepared.request.expected_revision
+    }
+    pub fn preview(&self) -> &crate::ProjectCommandPreview {
+        &self.preview
+    }
+    pub fn authorization_requirements(&self) -> &[crate::AuthorizationRequirement] {
+        self.prepared.authorization_requirements()
+    }
+    pub(crate) fn principal(&self) -> &PrincipalContext {
+        &self.prepared.request.principal
+    }
+}
+
+pub(super) fn supports(command: &ProjectCommand) -> bool {
+    matches!(command, ProjectCommand::ApplySemanticAction { .. })
+        || (super::session_catalog::accepts_catalog(command)
+            && !matches!(command, ProjectCommand::CreateCheckpoint { .. }))
+}
+
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub(super) fn check_review_body_budget(
+        &self,
+        state: &ProjectResourceState,
+    ) -> Result<(), ProjectCommandError> {
+        let mut total = 0usize;
+        for copy in state.working_copies.values().chain(
+            state
+                .tombstones
+                .iter()
+                .flat_map(|tombstone| tombstone.working_copies.values()),
+        ) {
+            let bound = copy.bytes.size_upper_bound();
+            if bound > MAX_REVIEW_DOCUMENT_BYTES {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "review author document exceeds 64 MiB before/after-body budget",
+                ));
+            }
+            total = total
+                .checked_add(bound)
+                .filter(|sum| *sum <= MAX_REVIEW_AUTHOR_BYTES)
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "review author working set exceeds 512 MiB before/after-body budget",
+                    )
+                })?;
+        }
+        Ok(())
+    }
+    /// Explicit review may materialize a cold projection, but never installs an
+    /// author body, changes history/cursors/IDs, stages objects or publishes Head.
+    pub async fn prepare_session_edit(
+        &self,
+        request: &ProjectSessionEditRequest,
+    ) -> Result<ProjectPreparedSessionEdit<G>, ProjectCommandError> {
+        let command = &request.command;
+        self.validate_request(command)?;
+        self.check_review_body_budget(&self.state)?;
+        if request.expected != self.edit_cursor() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "review cursor changed",
+            ));
+        }
+        if !supports(&command.command) || command.dry_run || command.merge_key.is_some() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "ordinary review requires an unmerged accepted author command; save/history/checkpoint/import have separate capabilities",
+            ));
+        }
+        if command.label.len() > 4096 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "review label exceeds recovery budget",
+            ));
+        }
+        if self.accepted_edit_ids.contains(&command.command_id) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "review command ID was already accepted; do not replan an unknown result",
+            ));
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let head = publisher
+            .head()
+            .await
+            .map_err(|e| persistence_error(e.into()))?
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::RecoveryRequired,
+                    "review requires managed Head",
+                )
+            })?;
+        if head.generation != self.revision.value() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Head changed before author review",
+            ));
+        }
+        // Cold typed initialization and reducer execution are isolated from the live
+        // session. The original allocator is cloned, never advanced by preparation.
+        let mut snapshot = ProjectResourceSession {
+            storage: crate::staging::BorrowedStorage(&self.storage),
+            ids: self.ids.clone(),
+            state: self.state.clone(),
+            revision: self.revision,
+            state_epoch: self.state_epoch,
+            review_allocation_epoch: self.review_allocation_epoch,
+            entrypoint_policy_generation: self.entrypoint_policy_generation,
+            entrypoint_policies: self.entrypoint_policies.clone(),
+            edit_session: self.edit_session,
+            edit_seq: self.edit_seq,
+            saved_through_seq: self.saved_through_seq,
+            published_state: self.published_state.clone(),
+            edit_receipts: Default::default(),
+            edit_receipt_order: Default::default(),
+            accepted_edit_ids: Default::default(),
+            recovery_log: None,
+            recovery_pending: Vec::new(),
+            recovery_disabled: false,
+            recovery_synced_seq: self.recovery_synced_seq,
+            recovery_restore_source: None,
+            history: self.history.clone(),
+            access_mode: self.access_mode,
+            recovery_required: self.recovery_required,
+            domain_adapters: self.domain_adapters.clone(),
+            last_publication: self.last_publication.clone(),
+            imports: Default::default(),
+        };
+        let incremental = snapshot.prepare_incremental_edit(command).await?;
+        let mut ids = snapshot.ids.clone();
+        let mut change = match incremental {
+            Some(change) => change,
+            None => snapshot.prepare_change_set(command, &mut ids).await?,
+        };
+        // A domain factory can allocate persistent inner identities. Freeze its
+        // initial body once; neither validation nor apply may recreate that body.
+        let typed_bases = change
+            .operations()
+            .iter()
+            .filter_map(|operation| {
+                if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, .. } = operation {
+                    snapshot
+                        .state
+                        .working_copies
+                        .get(asset)
+                        .cloned()
+                        .map(|copy| (*asset, copy))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let initial_assets = change.operations().iter().filter_map(|operation| {
+            if let crate::ProjectResourceOperation::SetAsset { id, before: None, after: Some(record) } = operation
+                && record.current_revision.is_none()
+                && !change.operations().iter().any(|op| matches!(op,
+                    crate::ProjectResourceOperation::SetWorkingCopy { asset, after: Some(_), .. } if asset == id))
+            { Some((*id, record.kind.clone())) } else { None }
+        }).collect::<Vec<_>>();
+        for (asset, kind) in initial_assets {
+            if let Some(adapter) = self
+                .domain_adapters
+                .iter()
+                .find(|adapter| adapter.supports(&kind))
+            {
+                let bytes = adapter.create_document(asset)?;
+                adapter.validate_document(&bytes)?;
+                change.append_review_initial_copy(
+                    &self.state.catalog,
+                    asset,
+                    crate::ProjectWorkingCopy {
+                        domain: adapter.domain().to_string(),
+                        revision: 0,
+                        bytes: bytes.into(),
+                        dirty: true,
+                    },
+                );
+            }
+        }
+        let change = snapshot.complete_domain_dependencies(&command.principal, change)?;
+        let change = snapshot
+            .complete_domain_relations(&command.principal, change, &OperationContext::default())
+            .await?;
+        snapshot.check_deleted_domain_references(&change).await?;
+        snapshot.authorize_change_set(&command.principal, &change, false)?;
+        snapshot.validate_change_documents(&change).await?;
+        if change.estimated_bytes() > self.history.limits().max_bytes() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "review exceeds history budget",
+            ));
+        }
+        let mut candidate = snapshot.state.clone();
+        snapshot
+            .history
+            .prepare_execute(&mut candidate, change.clone())
+            .map_err(history_error)?;
+        snapshot.check_review_body_budget(&candidate)?;
+        candidate.validate().map_err(operation_error)?;
+        snapshot.validate_entrypoint_transition(&snapshot.state, &candidate)?;
+        let seq = self.edit_seq.checked_add(1).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::RevisionOverflow,
+                "review sequence exhausted",
+            )
+        })?;
+        let frame = if change.is_domain_delta() {
+            crate::session_recovery::PendingRecoveryFrame::from_domain_delta(
+                seq,
+                command.command_id,
+                change.operations(),
+                false,
+            )
+        } else {
+            crate::session_recovery::PendingRecoveryFrame::from_author_transition(
+                seq,
+                command.command_id,
+                &snapshot.state,
+                &candidate,
+                change.operations(),
+            )
+        }
+        .map_err(|e| ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, e.to_string()))?;
+        let seed = self.published_state.is_none().then(|| {
+            let (undo, redo) = self.history.entries_for_backup();
+            (undo.to_vec(), redo.to_vec())
+        });
+        frame
+            .with_history_execute(&change)
+            .with_history_seed(seed)
+            .to_storage_frame()
+            .map_err(|e| {
+                ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, e.to_string())
+            })?;
+        if publisher
+            .head()
+            .await
+            .map_err(|e| persistence_error(e.into()))?
+            != Some(head.clone())
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Head changed during author review",
+            ));
+        }
+        let preview = crate::ProjectCommandPreview {
+            command_id: command.command_id,
+            expected_revision: command.expected_revision,
+            changes: change.forward_changes().to_vec(),
+            affected_assets: change.affected_assets.clone(),
+            semantic_mapping: change.semantic_mapping().to_vec(),
+            imported_assets: Default::default(),
+        };
+        Ok(ProjectPreparedSessionEdit {
+            project: self.state.catalog.project_id,
+            expected: request.expected,
+            preview,
+            allocation_epoch: self.review_allocation_epoch,
+            policy_generation: self.entrypoint_policy_generation,
+            typed_bases,
+            prepared: crate::PreparedProjectCommand {
+                request: command.clone(),
+                change,
+                next_ids: ids,
+                head,
+                state_epoch: self.state_epoch,
+                adapter_count: self.domain_adapters.len(),
+                import: None,
+            },
+        })
+    }
+
+    /// Consumes the exact reviewed candidate; no command preparation or ID allocation.
+    pub async fn apply_prepared_session_edit(
+        &mut self,
+        plan: ProjectPreparedSessionEdit<G>,
+    ) -> ProjectSessionEditResult {
+        let command = &plan.prepared.request;
+        if plan.project != self.state.catalog.project_id
+            || plan.expected != self.edit_cursor()
+            || plan.allocation_epoch != self.review_allocation_epoch
+            || plan.policy_generation != self.entrypoint_policy_generation
+            || plan.prepared.state_epoch != self.state_epoch
+            || plan.prepared.adapter_count != self.domain_adapters.len()
+        {
+            return self.edit_failure(command, ProjectCommandError::new(ProjectErrorCode::RevisionConflict,
+                "reviewed project/session/cursor, author state, policy, adapters or reserved IDs changed"));
+        }
+        if let Err(error) = self.validate_request(command) {
+            return self.edit_failure(command, error);
+        }
+        if let Err(error) = self.check_review_body_budget(&self.state) {
+            return self.edit_failure(command, error);
+        }
+        if let Err(error) =
+            self.authorize_change_set(&command.principal, &plan.prepared.change, false)
+        {
+            return self.edit_failure(command, error);
+        }
+        if let Err(error) = self.validate_change_documents(&plan.prepared.change).await {
+            return self.edit_failure(command, error);
+        }
+        let request = ProjectSessionEditRequest {
+            command: command.clone(),
+            expected: plan.expected,
+        };
+        self.accept_in_session_with_plan(
+            &request,
+            Some(plan.prepared),
+            true,
+            Some(plan.typed_bases),
+        )
+        .await
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "session_review_tests.rs"]
+mod tests;

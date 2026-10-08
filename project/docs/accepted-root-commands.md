@@ -39,6 +39,53 @@ durable `Applied` receipt; only an explicit or scheduled save publishes Head.
 
 ## Current accepted variants
 
+### Ordinary reviewed author commands
+
+With `memory-first-authoring`, Core exposes
+`prepare_session_edit(&ProjectSessionEditRequest)` and
+`apply_prepared_session_edit(ProjectPreparedSessionEdit)`. The Command Port exposes
+`prepare_session_edit(command_id, command, label, published_revision, edit_cursor)`
+and `apply_prepared_session_edit(plan)`. Native/Web bind their Principal and recheck
+write-lease health and external changes. Unimplemented providers return Unsupported.
+
+`ProjectPreparedSessionEdit<G = SystemIdGenerator>` has private fields and is neither
+Clone nor serializable. Its read-only `preview()`, `authorization_requirements()`,
+`project()`, `expected_edit()` and `expected_published_revision()` expose the complete
+actual changes, allocated identities, semantic mapping and permission requirements.
+The plan freezes the original Project/EditSession/cursor, Published revision,
+Principal, exact Head, author/adapter epoch, entrypoint-policy generation and ID
+reservation epoch. An unrelated save reservation cannot roll back the live allocator.
+
+Preparation executes reducers on an isolated author snapshot and cloned allocator.
+It validates documents, dependencies, relations, permissions, history and recovery
+budgets; it changes no live Root, cursor, history, IDs or Head and stages no objects.
+The explicit review checks complete before/after author-body metadata bounds:
+64 MiB per document and 512 MiB per working set, including retained tombstone copies.
+It checks these before cold encoding and after candidate transitions at both prepare
+and apply. Small typed deltas cannot bypass the complete-body budget. Domain source
+resolution retains its existing 16 MiB descriptor and 64 MiB cumulative read limits.
+Cold byte projection is permitted for explicit review. Domain-created initial bodies
+are frozen once in the new asset's working copy, with real WorkingCopyChanged diff,
+so apply and subsequent reads do not recreate persistent inner identities.
+
+Apply consumes that original candidate, not a serialized preview. It checks the
+original binding, current permissions, sources, exact old document values and Head
+again, stages bounded immutable objects, then uses the same acceptance/history/
+recovery kernel. It does not rerun action/catalog reducers or reallocate identities.
+Typed delta history/recovery is preserved; the GUI's ordinary hot `accept_session_edit`
+path is unchanged. New initial copies under create capability are restricted to new
+assets, revision zero and dirty state; existing author copies cannot be overwritten.
+
+Supported commands are ApplySemanticAction and ordinary accepted Catalog commands
+listed below. Save, Undo/Redo, checkpoints, external-manifest refresh and sealed
+ImportResourceGraph retain separate capabilities and return Unsupported here.
+Ordinary reviews cannot be passed to the sealed-import or durable apply interfaces.
+One consumed plan is one author transaction and returns the actual
+ProjectSessionEditResult; it is not a durable Applied receipt. Stale plans are rejected
+without rebasing or replanning. Unknown transport results require observation of the
+original authority/receipt; do not prepare a replacement or blindly retry. Late
+successful results remain owned by the original Project/EditSession.
+
 `session_is_fully_published(project, expected_edit)` is a memory-only trusted-host
 query. It checks complete Project and edit-session/cursor identity, no unpublished
 root or dirty working copy, exact saved-through sequence, and no active/unknown

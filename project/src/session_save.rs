@@ -181,6 +181,7 @@ impl FrozenSessionSave {
                 state: author.state,
                 revision: author.revision,
                 state_epoch: author.epoch,
+                review_allocation_epoch: 0,
                 entrypoint_policy_generation: author.policy_generation,
                 entrypoint_policies: author.policies,
                 edit_session: cursor.session,
@@ -620,7 +621,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         // prepare_commit_working_copy uses an AssetRevisionId and ChangeSetId per
         // dirty asset, then the combined candidate uses one ChangeSetId. Consume
         // them from the LIVE generator now; never install a worker's older clone.
+        let allocation_epoch = self.review_allocation_epoch.checked_add(1).ok_or_else(|| {
+            fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionOverflow,
+                    "review ID reservation epoch exhausted",
+                ),
+            )
+        })?;
         let ids = ReservedIds((0..dirty * 2 + 1).map(|_| self.ids.next_raw()).collect());
+        self.review_allocation_epoch = allocation_epoch;
         let author = FrozenAuthor {
             state: self.state.clone(),
             published: self

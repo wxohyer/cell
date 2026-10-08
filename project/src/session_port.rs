@@ -419,6 +419,40 @@ pub trait ProjectSessionCommandPort {
         })
     }
 
+    /// Prepare an ordinary author edit at the original published/cursor baseline.
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_edit(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _command: ProjectCommand,
+        _label: String,
+        _expected_published_revision: crate::ProjectRevision,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionEdit> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "prepare session edit",
+                "provider has no reviewed author protocol",
+            ))
+        })
+    }
+
+    /// Consume the original ordinary review; never route it through durable/sealed apply.
+    #[cfg(feature = "memory-first-authoring")]
+    fn apply_prepared_session_edit(
+        &self,
+        _plan: crate::ProjectPreparedSessionEdit,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "apply prepared session edit",
+                "provider has no reviewed author protocol",
+            ))
+        })
+    }
+
     /// Consume an opaque, reviewed sealed import without publishing other author edits.
     #[cfg(feature = "memory-first-authoring")]
     fn accept_prepared_session_edit(

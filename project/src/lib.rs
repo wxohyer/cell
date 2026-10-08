@@ -21,6 +21,8 @@ mod explorer_projection;
 mod external;
 mod external_plan;
 mod history;
+#[cfg(feature = "memory-first-authoring")]
+pub use history::ProjectPreparedSessionEdit;
 mod host;
 mod identity;
 mod import_graph;

@@ -611,6 +611,48 @@ impl ProjectChangeSet {
         self.operations.push(operation);
     }
 
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn append_review_initial_copy(
+        &mut self,
+        catalog: &db::ResourceCatalog,
+        asset: AssetId,
+        copy: ProjectWorkingCopy,
+    ) {
+        self.operations
+            .push(ProjectResourceOperation::SetWorkingCopy {
+                asset,
+                before: None,
+                after: Some(Box::new(copy)),
+            });
+        self.forward_changes
+            .push(ProjectChange::WorkingCopyChanged { asset, dirty: true });
+        self.reverse_changes.insert(
+            0,
+            ProjectChange::WorkingCopyChanged {
+                asset,
+                dirty: false,
+            },
+        );
+        self.forward_requirements
+            .extend(crate::authorization::requirements(
+                catalog,
+                self.operations(),
+                &self.capability,
+                false,
+            ));
+        self.reverse_requirements
+            .extend(crate::authorization::requirements(
+                catalog,
+                self.operations(),
+                &self.capability,
+                true,
+            ));
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self.reverse_requirements.sort();
+        self.reverse_requirements.dedup();
+    }
+
     pub fn operations(&self) -> &[ProjectResourceOperation] {
         self.operations.operations()
     }

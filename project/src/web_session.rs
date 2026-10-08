@@ -542,6 +542,60 @@ impl ProjectSessionCommandPort for WebProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_edit(
+        &self,
+        command_id: crate::ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionEdit> {
+        Box::pin(async move {
+            let resource = self.import_resource("prepare session edit", true)?;
+            let request = crate::ProjectSessionEditRequest {
+                command: ProjectCommandRequest {
+                    command_id,
+                    command,
+                    label,
+                    expected_revision: expected_published_revision,
+                    principal: self.principal.clone(),
+                    merge_key: None,
+                    dry_run: false,
+                },
+                expected: expected_edit,
+            };
+            resource
+                .prepare_session_edit(&request)
+                .await
+                .map_err(|error| {
+                    ProjectSessionPortError::from_command(
+                        "prepare session edit",
+                        error.code,
+                        error.message,
+                    )
+                })
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn apply_prepared_session_edit(
+        &self,
+        plan: crate::ProjectPreparedSessionEdit,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async move {
+            if plan.principal() != &self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply prepared session edit",
+                    "review principal differs from this provider",
+                ));
+            }
+            let mut resource = self.import_resource("apply prepared session edit", true)?;
+            Ok(resource.apply_prepared_session_edit(plan).await)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,
         command_id: crate::ProjectCommandId,

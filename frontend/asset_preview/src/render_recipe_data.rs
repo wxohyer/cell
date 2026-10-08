@@ -23,6 +23,13 @@ pub struct RecipePreviewBaseline {
     pub dirty: bool,
     pub content_hash: BlobId,
 }
+/// A transient read lock is not source revocation and never grants display authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecipePreviewBaselineState {
+    Ready(RecipePreviewBaseline),
+    PendingBusy,
+    Unavailable,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecipePreviewKey {
     pub baseline: RecipePreviewBaseline,

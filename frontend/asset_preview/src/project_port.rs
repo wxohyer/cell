@@ -48,6 +48,15 @@ pub trait PreviewProjectPort {
     ) -> Option<crate::render_recipe_data::RecipePreviewBaseline> {
         None
     }
+    fn render_recipe_preview_baseline_state(
+        &self,
+        asset: AssetId,
+    ) -> crate::render_recipe_data::RecipePreviewBaselineState {
+        use crate::render_recipe_data::RecipePreviewBaselineState as State;
+        self.render_recipe_preview_baseline(asset)
+            .map(State::Ready)
+            .unwrap_or(State::Unavailable)
+    }
     fn render_recipe_preview_data(
         &self,
         _asset: AssetId,

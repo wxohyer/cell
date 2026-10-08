@@ -30,6 +30,8 @@ pub struct RenderRecipeDocument {
     )>,
     preview_feedback_pending: bool,
     baseline: Option<crate::render_recipe_data::RecipePreviewBaseline>,
+    // Retained only to compare a future fresh Ready; never used by preview_matches.
+    comparison_baseline: Option<crate::render_recipe_data::RecipePreviewBaseline>,
     #[cfg(test)]
     demand_override: Option<eui_winit::FrameDemand>,
     retired_candidate: Option<(
@@ -76,6 +78,7 @@ impl RenderRecipeDocument {
                 expected_candidate: None,
                 preview_feedback_pending: false,
                 baseline: None,
+                comparison_baseline: None,
                 #[cfg(test)]
                 demand_override: None,
                 retired_candidate: None,
@@ -106,14 +109,39 @@ impl RenderRecipeDocument {
             return;
         }
         let _ = port.request_render_recipe_author(asset);
-        let baseline = port.render_recipe_preview_baseline(asset);
-        if self.baseline != baseline {
-            if let Some(stamp) = self.expected_candidate.take() {
-                self.retired_candidate = Some(stamp);
+        use crate::render_recipe_data::RecipePreviewBaselineState as BaselineState;
+        match port.render_recipe_preview_baseline_state(asset) {
+            BaselineState::PendingBusy => {
+                self.baseline = None;
+                self.identity = None;
+                self.preview.invalidate("正在等待配方读取锁");
+                self.message = "正在核对当前配方，请稍候…".into();
+                self.refresh(ui);
+                return;
             }
-            self.preview.invalidate("配方完整作者基线已改变");
+            BaselineState::Unavailable => {
+                self.baseline = None;
+                self.comparison_baseline = None;
+                self.identity = None;
+                if let Some(stamp) = self.expected_candidate.take() {
+                    self.retired_candidate = Some(stamp);
+                }
+                self.preview.invalidate("配方来源或完整作者资格已失效");
+                self.message = "配方预览资格不可用，等待重新读取".into();
+                self.refresh(ui);
+                return;
+            }
+            BaselineState::Ready(baseline) => {
+                if self.comparison_baseline.as_ref() != Some(&baseline) {
+                    if let Some(stamp) = self.expected_candidate.take() {
+                        self.retired_candidate = Some(stamp);
+                    }
+                    self.preview.invalidate("配方完整作者基线已改变");
+                }
+                self.comparison_baseline = Some(baseline.clone());
+                self.baseline = Some(baseline);
+            }
         }
-        self.baseline = baseline;
         match port.render_recipe_author_frame(asset) {
             Err(_) => {
                 self.identity = None;
@@ -360,6 +388,8 @@ mod tests {
         error: bool,
         requests: usize,
         retries: usize,
+        busy: bool,
+        unavailable: bool,
     }
     impl PreviewProjectPort for Port {
         fn render_recipe_preview_baseline(
@@ -372,6 +402,19 @@ mod tests {
                 dirty: self.author.document.dirty,
                 content_hash: db::BlobId::for_bytes(&self.author.document.bytes),
             })
+        }
+        fn render_recipe_preview_baseline_state(
+            &self,
+            asset: AssetId,
+        ) -> crate::render_recipe_data::RecipePreviewBaselineState {
+            use crate::render_recipe_data::RecipePreviewBaselineState as State;
+            if self.busy {
+                State::PendingBusy
+            } else if self.unavailable {
+                State::Unavailable
+            } else {
+                State::Ready(self.render_recipe_preview_baseline(asset).unwrap())
+            }
         }
         fn request_render_recipe_author(
             &mut self,
@@ -518,7 +561,7 @@ mod tests {
         let (_, mut view) = RenderRecipeDocument::new();
         view.sync(&mut ui, &mut p, asset, true);
         assert!(view.author_identity().is_none());
-        assert!(view.status_text().contains("尚未就绪"));
+        assert!(view.status_text().contains("不可用"));
     }
     #[test]
     fn document_candidate_feedback_binds_identity_and_retires_on_read_error_or_hide() {
@@ -545,6 +588,8 @@ mod tests {
             error: false,
             requests: 0,
             retries: 0,
+            busy: false,
+            unavailable: false,
         };
         let mut ui = DeclarativeUi::new_with_theme(
             "<VBox/>",
@@ -579,6 +624,35 @@ mod tests {
             ..candidate
         };
         assert!(!view.set_candidate(&mut ui, &wrong));
+        port.busy = true;
+        view.sync(&mut ui, &mut port, asset, true);
+        assert!(view.author_identity().is_none());
+        assert!(view.preview.key().is_none());
+        assert_eq!(
+            view.expected_candidate,
+            Some((
+                candidate.version,
+                candidate.lease,
+                candidate.generation,
+                candidate.kind
+            ))
+        );
+        assert!(!view.set_candidate(&mut ui, &candidate));
+        port.busy = false;
+        view.sync(&mut ui, &mut port, asset, true);
+        assert!(
+            view.set_candidate(&mut ui, &candidate),
+            "Busy recovery accepts the exact same desired Draft generation only after fresh Ready"
+        );
+        port.unavailable = true;
+        view.sync(&mut ui, &mut port, asset, true);
+        assert!(view.expected_candidate.is_none());
+        port.unavailable = false;
+        view.sync(&mut ui, &mut port, asset, true);
+        assert!(
+            !view.set_candidate(&mut ui, &candidate),
+            "true revocation retires the old Draft even when a later Ready looks equal"
+        );
         port.error = true;
         view.sync(&mut ui, &mut port, asset, true);
         assert!(view.author_identity().is_none());

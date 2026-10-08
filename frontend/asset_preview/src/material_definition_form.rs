@@ -1,0 +1,574 @@
+//! Bounded widget projection and typed Draft edits, without Project writes.
+use super::*;
+use scene_editor::MaterialTextureBindingEdit;
+
+pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
+    (
+        TextureUsage::BaseColor,
+        "base_color",
+        "基础颜色 · sRGB / RGBA",
+    ),
+    (
+        TextureUsage::MetallicRoughness,
+        "metallic_roughness",
+        "金属/粗糙度 · Linear / G粗糙B金属",
+    ),
+    (TextureUsage::Normal, "normal", "法线 · Linear / RGB +Y"),
+    (TextureUsage::Occlusion, "occlusion", "遮蔽 · Linear / R"),
+    (TextureUsage::Emissive, "emissive", "自发光 · sRGB / RGB"),
+    (
+        TextureUsage::SpecularWeight,
+        "specular_weight",
+        "高光权重 · Linear / A",
+    ),
+    (
+        TextureUsage::SpecularColor,
+        "specular_color",
+        "高光颜色 · sRGB / RGB",
+    ),
+];
+const EXT: [(&str, &str); 6] = [
+    ("ior", "折射率 IOR（0 或 ≥1）"),
+    ("specular-weight", "高光权重"),
+    ("specular-r", "高光颜色 R · Linear"),
+    ("specular-g", "高光颜色 G · Linear"),
+    ("specular-b", "高光颜色 B · Linear"),
+    ("cutoff", "Alpha 截断值"),
+];
+const UV: [(&str, &str); 6] = [
+    ("uv", "UV 通道（0–3）"),
+    ("offset-x", "偏移 U"),
+    ("offset-y", "偏移 V"),
+    ("scale-x", "缩放 U"),
+    ("scale-y", "缩放 V"),
+    ("rotation", "旋转（弧度）"),
+];
+const SELECTS: [(&str, &str); 6] = [
+    ("source", "纹理来源 / 精确版本"),
+    ("wrap-u", "U 寻址"),
+    ("wrap-v", "V 寻址"),
+    ("min", "缩小过滤"),
+    ("mag", "放大过滤"),
+    ("mip", "Mip 过滤"),
+];
+fn texture_name(role: &str, field: &str) -> String {
+    format!("ma-texture-{role}-{field}")
+}
+pub(super) fn control_names() -> Vec<String> {
+    let mut names = NUMBER_IDS.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    names.extend(EXT.iter().map(|(key, _)| format!("ma-author-{key}")));
+    names.extend(
+        [
+            "ma-author-alpha",
+            "ma-author-double-sided",
+            "ma-author-apply",
+            "ma-author-cancel",
+        ]
+        .map(str::to_string),
+    );
+    for (_, role, _) in ROLES {
+        names.extend(
+            UV.iter()
+                .chain(SELECTS.iter())
+                .map(|(key, _)| texture_name(role, key)),
+        );
+    }
+    names
+}
+fn form() -> String {
+    // Same base controls and f64 input behavior; one final Apply covers all fields.
+    let mut out = FORM
+        .split("<Label text=\"颜色为线性数值")
+        .next()
+        .expect("base form prefix")
+        .to_string();
+    for (key, label) in EXT {
+        out += &format!(
+            r##"<Label text="{label}"/><InputNumber id="ma-author-{key}" class="ma-author-number" slot-cross-align="stretch" format="#.###############" value="0" step="0.01"/>"##
+        );
+    }
+    out += r#"<Label text="透明方式"/><Select id="ma-author-alpha" width="200" height="28"/><Checkbox id="ma-author-double-sided" text="双面材质"/>"#;
+    for (_, role, label) in ROLES {
+        out += &format!(r#"<Label text="{label}" class="ma-author-field"/>"#);
+        for (field, label) in SELECTS {
+            out += &format!(
+                r#"<Label text="{label}" class="ma-author-caption"/><Select id="{}" width="200" height="28"/>"#,
+                texture_name(role, field)
+            );
+        }
+        for (field, label) in UV {
+            out += &format!(
+                r##"<Label text="{label}" class="ma-author-caption"/><InputNumber id="{}" class="ma-author-number" slot-cross-align="stretch" format="#.###############" value="0" step="0.01"/>"##,
+                texture_name(role, field)
+            );
+        }
+    }
+    out += r#"<Label text="颜色采用线性值；IOR、透明方式、双面与纹理草稿在应用后更新画面。" class="ma-author-caption"/><HBox padding="0" spacing="6"><Button id="ma-author-apply" text="应用材质" on-click="material-apply" slot-grow="1"/><Button id="ma-author-cancel" text="取消草稿" on-click="material-cancel" slot-grow="1"/></HBox></VBox>"#;
+    out
+}
+thread_local! {pub(super) static PARSED:ParsedTemplate=ParsedTemplate::parse("asset-preview","material-definition-form",1,&form(),INSPECTOR_STYLES).expect("valid complete Material form");}
+pub(super) fn same_nonbase(a: &MaterialDefinitionEdit, b: &MaterialDefinitionEdit) -> bool {
+    a.extensions == b.extensions
+        && a.alpha == b.alpha
+        && a.double_sided == b.double_sided
+        && a.textures == b.textures
+}
+pub(super) fn validate(edit: &MaterialDefinitionEdit) -> Result<(), ()> {
+    let mut material = MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: edit.base.base_color,
+            metallic: edit.base.metallic,
+            roughness: edit.base.roughness,
+            emissive: edit.base.emissive,
+            normal_scale: edit.base.normal_scale,
+            occlusion_strength: edit.base.occlusion_strength,
+            extensions: edit.extensions,
+        },
+        alpha: edit.alpha.clone(),
+        double_sided: edit.double_sided,
+        textures: vec![],
+    };
+    if edit.textures.len() > 7 {
+        return Err(());
+    }
+    for (index, binding) in edit.textures.iter().enumerate() {
+        material.textures.push(TextureBinding {
+            id: binding.existing_id.clone().unwrap_or_else(|| {
+                // These transient validation identities never enter commands.
+                // Avoid collision with any legitimate source-assigned LocalId.
+                (0..=7)
+                    .map(|suffix| {
+                        LocalId::new(format!("draft-{index}-{suffix}"))
+                            .expect("bounded temporary identity")
+                    })
+                    .find(|id| {
+                        !edit
+                            .textures
+                            .iter()
+                            .any(|binding| binding.existing_id.as_ref() == Some(id))
+                    })
+                    .expect("seven bindings cannot occupy eight candidates")
+            }),
+            texture: binding.texture,
+            usage: binding.usage,
+            color_space: binding.color_space,
+            channels: binding.channels,
+            uv_set: binding.uv_set,
+            transform: binding.transform,
+            sampler: binding.sampler,
+        });
+    }
+    material.validate().map_err(|_| ())
+}
+fn field(key: &str) -> Option<(TextureUsage, &str)> {
+    for (usage, role, _) in ROLES {
+        if let Some(field) = key.strip_prefix(&format!("ma-texture-{role}-")) {
+            return Some((usage, field));
+        }
+    }
+    None
+}
+pub(super) fn is_number(key: &str) -> bool {
+    NUMBER_IDS.contains(&key)
+        || EXT
+            .iter()
+            .any(|(name, _)| key == format!("ma-author-{name}"))
+        || field(key).is_some_and(|(_, field)| UV.iter().any(|(key, _)| *key == field))
+}
+pub(super) fn is_select(key: &str) -> bool {
+    key == "ma-author-alpha"
+        || field(key).is_some_and(|(_, field)| SELECTS.iter().any(|(key, _)| *key == field))
+}
+fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
+    if let Some(index) = NUMBER_IDS.iter().position(|candidate| *candidate == key) {
+        return Some(base_values(&edit.base)[index]);
+    }
+    Some(match key {
+        "ma-author-ior" => edit.extensions.ior,
+        "ma-author-specular-weight" => edit.extensions.specular_weight,
+        "ma-author-specular-r" => edit.extensions.specular_color[0],
+        "ma-author-specular-g" => edit.extensions.specular_color[1],
+        "ma-author-specular-b" => edit.extensions.specular_color[2],
+        "ma-author-cutoff" => match edit.alpha {
+            AlphaMode::Mask { cutoff } => cutoff,
+            _ => 0.5,
+        },
+        _ => {
+            let (usage, field) = field(key)?;
+            let binding = edit
+                .textures
+                .iter()
+                .find(|binding| binding.usage == usage)?;
+            match field {
+                "uv" => binding.uv_set as f64,
+                "offset-x" => binding.transform.offset[0],
+                "offset-y" => binding.transform.offset[1],
+                "scale-x" => binding.transform.scale[0],
+                "scale-y" => binding.transform.scale[1],
+                "rotation" => binding.transform.rotation,
+                _ => return None,
+            }
+        }
+    })
+}
+pub(super) fn number_enabled(edit: &MaterialDefinitionEdit, key: &str) -> bool {
+    number(edit, key).is_some()
+        && (key != "ma-author-cutoff" || matches!(edit.alpha, AlphaMode::Mask { .. }))
+}
+fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Result<(), ()> {
+    if !value.is_finite() {
+        return Err(());
+    }
+    if let Some(index) = NUMBER_IDS.iter().position(|candidate| *candidate == key) {
+        let mut values = base_values(&edit.base);
+        values[index] = value;
+        edit.base = model(values);
+        return Ok(());
+    }
+    match key {
+        "ma-author-ior" => edit.extensions.ior = value,
+        "ma-author-specular-weight" => edit.extensions.specular_weight = value,
+        "ma-author-specular-r" => edit.extensions.specular_color[0] = value,
+        "ma-author-specular-g" => edit.extensions.specular_color[1] = value,
+        "ma-author-specular-b" => edit.extensions.specular_color[2] = value,
+        "ma-author-cutoff" => match &mut edit.alpha {
+            AlphaMode::Mask { cutoff } => *cutoff = value,
+            _ => return Err(()),
+        },
+        _ => {
+            let (usage, field) = field(key).ok_or(())?;
+            let binding = edit
+                .textures
+                .iter_mut()
+                .find(|binding| binding.usage == usage)
+                .ok_or(())?;
+            match field {
+                "uv" => {
+                    if !(0.0..=3.0).contains(&value) || value.fract() != 0.0 {
+                        return Err(());
+                    }
+                    binding.uv_set = value as u8;
+                }
+                "offset-x" => binding.transform.offset[0] = value,
+                "offset-y" => binding.transform.offset[1] = value,
+                "scale-x" => binding.transform.scale[0] = value,
+                "scale-y" => binding.transform.scale[1] = value,
+                "rotation" => binding.transform.rotation = value,
+                _ => return Err(()),
+            }
+        }
+    }
+    Ok(())
+}
+fn wrap(value: WrapMode) -> &'static str {
+    match value {
+        WrapMode::Repeat => "repeat",
+        WrapMode::ClampToEdge => "clamp",
+        WrapMode::MirroredRepeat => "mirror",
+    }
+}
+fn parse_wrap(value: &str) -> Result<WrapMode, ()> {
+    match value {
+        "repeat" => Ok(WrapMode::Repeat),
+        "clamp" => Ok(WrapMode::ClampToEdge),
+        "mirror" => Ok(WrapMode::MirroredRepeat),
+        _ => Err(()),
+    }
+}
+fn filter(value: FilterMode) -> &'static str {
+    match value {
+        FilterMode::Linear => "linear",
+        FilterMode::Nearest => "nearest",
+    }
+}
+fn parse_filter(value: &str) -> Result<FilterMode, ()> {
+    match value {
+        "linear" => Ok(FilterMode::Linear),
+        "nearest" => Ok(FilterMode::Nearest),
+        _ => Err(()),
+    }
+}
+fn options(
+    edit: &MaterialDefinitionEdit,
+    key: &str,
+    textures: &[MaterialTextureOption],
+) -> (Vec<eui::SelectOption>, String, bool) {
+    let items = |values: &[(&str, &str)]| {
+        values
+            .iter()
+            .map(|(key, label)| eui::SelectOption::new(*key, *label))
+            .collect()
+    };
+    if key == "ma-author-alpha" {
+        return (
+            items(&[("opaque", "不透明"), ("mask", "截断"), ("blend", "混合")]),
+            match edit.alpha {
+                AlphaMode::Opaque => "opaque",
+                AlphaMode::Mask { .. } => "mask",
+                AlphaMode::Blend => "blend",
+            }
+            .into(),
+            true,
+        );
+    }
+    let Some((usage, field)) = field(key) else {
+        return (vec![], String::new(), false);
+    };
+    let binding = edit.textures.iter().find(|binding| binding.usage == usage);
+    if field == "source" {
+        let mut options = vec![eui::SelectOption::new("none", "无贴图")];
+        options.extend(textures.iter().enumerate().map(|(i, texture)| {
+            eui::SelectOption::new(
+                format!("texture-{i}"),
+                format!(
+                    "{} · {}",
+                    texture.label,
+                    texture
+                        .reference
+                        .revision
+                        .map(|pin| format!("固定 {pin}"))
+                        .unwrap_or_else(|| "浮动".into())
+                ),
+            )
+        }));
+        let selected = binding
+            .map(|binding| {
+                textures
+                    .iter()
+                    .position(|texture| texture.reference == binding.texture)
+                    .map(|i| format!("texture-{i}"))
+                    .unwrap_or_else(|| {
+                        options.push(eui::SelectOption::new(
+                            "unavailable",
+                            "当前引用不可用（保留）",
+                        ));
+                        "unavailable".into()
+                    })
+            })
+            .unwrap_or_else(|| "none".into());
+        return (options, selected, true);
+    }
+    let Some(binding) = binding else {
+        return (vec![], String::new(), false);
+    };
+    match field {
+        "wrap-u" | "wrap-v" => (
+            items(&[
+                ("repeat", "重复"),
+                ("clamp", "夹紧边缘"),
+                ("mirror", "镜像重复"),
+            ]),
+            wrap(if field == "wrap-u" {
+                binding.sampler.wrap_u
+            } else {
+                binding.sampler.wrap_v
+            })
+            .into(),
+            true,
+        ),
+        "min" | "mag" => (
+            items(&[("linear", "线性"), ("nearest", "最近邻")]),
+            filter(if field == "min" {
+                binding.sampler.min
+            } else {
+                binding.sampler.mag
+            })
+            .into(),
+            true,
+        ),
+        "mip" => (
+            items(&[
+                ("none", "无 Mip"),
+                ("linear", "线性"),
+                ("nearest", "最近邻"),
+            ]),
+            binding.sampler.mip.map(filter).unwrap_or("none").into(),
+            true,
+        ),
+        _ => (vec![], String::new(), false),
+    }
+}
+fn fresh(reference: AssetRef, usage: TextureUsage) -> MaterialTextureBindingEdit {
+    let (color_space, channels) = match usage {
+        TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
+        TextureUsage::MetallicRoughness => (
+            ColorSpace::Linear,
+            TextureChannels::RoughnessGreenMetallicBlue,
+        ),
+        TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
+        TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
+        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
+        TextureUsage::SpecularColor | TextureUsage::Emissive => {
+            (ColorSpace::Srgb, TextureChannels::Rgb)
+        }
+        TextureUsage::MatCap => unreachable!(),
+    };
+    MaterialTextureBindingEdit {
+        existing_id: None,
+        texture: reference,
+        usage,
+        color_space,
+        channels,
+        uv_set: 0,
+        transform: TextureTransform {
+            offset: [0.; 2],
+            scale: [1.; 2],
+            rotation: 0.,
+        },
+        sampler: Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: None,
+        },
+    }
+}
+pub(super) fn edit(
+    edit: &mut MaterialDefinitionEdit,
+    key: &str,
+    action: &UiAction,
+    textures: &[MaterialTextureOption],
+) -> Result<(), ()> {
+    if is_number(key) {
+        if !matches!(
+            action.kind,
+            UiActionKind::ValueChanged | UiActionKind::EditConfirmed
+        ) {
+            return Err(());
+        }
+        let UiActionValue::Number(value) = action.value else {
+            return Err(());
+        };
+        return set_number(edit, key, value);
+    }
+    if key == "ma-author-double-sided" {
+        if action.kind != UiActionKind::ValueChanged {
+            return Err(());
+        }
+        let UiActionValue::Bool(value) = action.value else {
+            return Err(());
+        };
+        edit.double_sided = value;
+        return Ok(());
+    }
+    let UiActionValue::Selection {
+        key: Some(eui::UiSelectionKey::Text(value)),
+        ..
+    } = &action.value
+    else {
+        return Err(());
+    };
+    if action.kind != UiActionKind::SelectionChanged {
+        return Err(());
+    }
+    if key == "ma-author-alpha" {
+        edit.alpha = match value.as_str() {
+            "opaque" => AlphaMode::Opaque,
+            "blend" => AlphaMode::Blend,
+            "mask" => AlphaMode::Mask {
+                cutoff: match edit.alpha {
+                    AlphaMode::Mask { cutoff } => cutoff,
+                    _ => 0.5,
+                },
+            },
+            _ => return Err(()),
+        };
+        return Ok(());
+    }
+    let (usage, field) = field(key).ok_or(())?;
+    if field == "source" {
+        if value == "none" {
+            edit.textures.retain(|binding| binding.usage != usage);
+            return Ok(());
+        }
+        let index = value
+            .strip_prefix("texture-")
+            .and_then(|value| value.parse::<usize>().ok())
+            .ok_or(())?;
+        let reference = textures.get(index).ok_or(())?.reference;
+        if let Some(binding) = edit
+            .textures
+            .iter_mut()
+            .find(|binding| binding.usage == usage)
+        {
+            binding.texture = reference;
+        } else {
+            edit.textures.push(fresh(reference, usage));
+        }
+        return Ok(());
+    }
+    let binding = edit
+        .textures
+        .iter_mut()
+        .find(|binding| binding.usage == usage)
+        .ok_or(())?;
+    match field {
+        "wrap-u" => binding.sampler.wrap_u = parse_wrap(value)?,
+        "wrap-v" => binding.sampler.wrap_v = parse_wrap(value)?,
+        "min" => binding.sampler.min = parse_filter(value)?,
+        "mag" => binding.sampler.mag = parse_filter(value)?,
+        "mip" => {
+            binding.sampler.mip = if value == "none" {
+                None
+            } else {
+                Some(parse_filter(value)?)
+            }
+        }
+        _ => return Err(()),
+    }
+    Ok(())
+}
+pub(super) fn sync_widgets(
+    ui: &mut DeclarativeUi,
+    ids: &BTreeMap<String, WidgetId>,
+    edit: &MaterialDefinitionEdit,
+    textures: &[MaterialTextureOption],
+    enabled: bool,
+    has_draft: bool,
+    segment: Option<&str>,
+) {
+    for (key, id) in ids {
+        if is_number(key) {
+            let value = number(edit, key);
+            let allowed = value.is_some()
+                && (key != "ma-author-cutoff" || matches!(edit.alpha, AlphaMode::Mask { .. }));
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |w| {
+                    let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+                    input.set_enabled(enabled && allowed);
+                    if segment != Some(key.as_str()) {
+                        input.set_value(value.unwrap_or(0.));
+                    }
+                });
+        } else if is_select(key) {
+            let (options, value, allowed) = options(edit, key, textures);
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |w| {
+                    let select = w.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                    select.set_option_items(options);
+                    select.set_value(Some(&value));
+                    select.set_enabled(enabled && allowed);
+                });
+        } else if key == "ma-author-double-sided" {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |w| {
+                    let checkbox = w.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+                    checkbox.set_checked(edit.double_sided);
+                    checkbox.set_enabled(enabled);
+                });
+        } else {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Button>()
+                        .unwrap()
+                        .set_enabled(enabled && (key != "ma-author-cancel" || has_draft))
+                });
+        }
+    }
+}

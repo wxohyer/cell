@@ -23,6 +23,13 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, WidgetId,
 };
 use scene_editor::ThreeDResourceAdapter;
+#[path = "material_definition_inspector.rs"]
+mod definition;
+pub use definition::{
+    DEFINITION_INSPECTOR_TEMPLATE, MaterialDefinitionApplyRequest, MaterialDefinitionBaseline,
+    MaterialDefinitionInspector, MaterialDefinitionInspectorDecision,
+    MaterialDefinitionInspectorFrame, MaterialTextureOption,
+};
 
 pub const INSPECTOR_TEMPLATE: &str = r#"<Tab key="material" title="材质属性"><ScrollView horizontal-scroll="false" padding="0"><VBox padding="12" spacing="8"><Label text="基础 PBR 参数"/><Label id="ma-author-status" class="ma-author-caption" text="正在读取作者状态…"/><VBox id="ma-author-rows" padding="0" spacing="0" slot-cross-align="stretch"/></VBox></ScrollView></Tab>"#;
 pub const INSPECTOR_STYLES: &str = r#"
@@ -157,6 +164,9 @@ pub enum MaterialSubmissionResult {
     Applied,
     NoChange,
     Rejected(String),
+    /// Host could not establish the outcome. Keep the exact submitted request
+    /// locked until the original Session resolves it; never turn it into Draft.
+    Unknown(String),
 }
 
 type RowKey = FieldRowKey<MaterialAuthorVersion>;
@@ -175,6 +185,7 @@ pub struct MaterialInspector {
     draft: Option<[f64; 11]>,
     segment: Option<(usize, f64)>,
     submitted: Option<MaterialApplyRequest>,
+    submission_unknown: bool,
     feedback: Option<(MaterialAuthorVersion, String)>,
     writable: bool,
     blocked: bool,
@@ -205,6 +216,7 @@ impl MaterialInspector {
             draft: None,
             segment: None,
             submitted: None,
+            submission_unknown: false,
             feedback: None,
             writable: false,
             blocked: true,
@@ -255,6 +267,9 @@ impl MaterialInspector {
     /// Device-independent cancellation of only the unsubmitted form Draft.
     /// A previously emitted Apply remains owned and drained by the Host.
     pub fn cancel_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
+        if self.submitted.is_some() {
+            return false;
+        }
         let changed = self.draft.take().is_some() || self.segment.is_some();
         self.segment = None;
         if !changed {
@@ -352,8 +367,15 @@ impl MaterialInspector {
             self.preview_generation = self.preview_generation.wrapping_add(1);
             self.draft = None;
             self.segment = None;
-            self.submitted = None;
-            self.feedback = None;
+            let same_scope = self
+                .accepted
+                .zip(accepted)
+                .is_some_and(|((a, _), (b, _))| a.project == b.project && a.asset == b.asset);
+            if !same_scope || !self.submission_unknown {
+                self.submitted = None;
+                self.submission_unknown = false;
+                self.feedback = None;
+            }
             self.generation = self.generation.wrapping_add(1);
         } else if self.blocked != (blocked || self.awaiting_author) {
             self.preview_generation = self.preview_generation.wrapping_add(1);
@@ -418,7 +440,13 @@ impl MaterialInspector {
                 }
             }
         }
-        if self.submitted.is_some() {
+        if self.submitted.is_some() && self.submission_unknown {
+            message = self
+                .feedback
+                .as_ref()
+                .map(|(_, message)| message.clone())
+                .unwrap_or_else(|| "材质确认结果未知，等待原会话核实；请勿重试".into());
+        } else if self.submitted.is_some() {
             message = "正在等待材质参数确认".into();
         } else if let Some((version, feedback)) = &self.feedback
             && self.accepted.map(|v| v.0) == Some(*version)
@@ -593,8 +621,20 @@ impl MaterialInspector {
         if self.submitted.as_ref().map(|r| r.version) != Some(version) {
             return false;
         }
+        if let MaterialSubmissionResult::Unknown(error) = &result {
+            self.submission_unknown = true;
+            self.message = format!("材质确认结果未知，等待原会话核实；请勿重试：{error}");
+            self.feedback = Some((version, self.message.clone()));
+            return true;
+        }
+        self.submission_unknown = false;
         let submitted = self.submitted.take().unwrap();
         self.preview_generation = self.preview_generation.wrapping_add(1);
+        if self.accepted.map(|(current, _)| current) != Some(version) {
+            self.feedback = None;
+            self.message = "原材质操作已有确定结果；当前作者基线已改变".into();
+            return false;
+        }
         self.message = match result {
             MaterialSubmissionResult::Applied => {
                 self.awaiting_author = true;
@@ -604,6 +644,9 @@ impl MaterialInspector {
             MaterialSubmissionResult::Rejected(error) => {
                 self.draft = Some(base_values(&submitted.parameters));
                 format!("材质修改未被接受：{error}")
+            }
+            MaterialSubmissionResult::Unknown(_) => {
+                unreachable!("handled without retiring submission")
             }
         };
         self.feedback = Some((version, self.message.clone()));

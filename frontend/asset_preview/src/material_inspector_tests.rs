@@ -3,6 +3,37 @@ use cell_3d::asset::{AlphaMode, MaterialAsset};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectWorkingCopy};
 
+#[test]
+fn unknown_submission_stays_locked_until_original_host_resolves_it() {
+    let mut fixture = Fixture::new();
+    fixture.change("ma-author-metallic", 0.8);
+    let submitted = fixture.apply();
+    assert!(fixture.view.complete(
+        submitted.version,
+        MaterialSubmissionResult::Unknown("receipt unavailable".into())
+    ));
+    fixture.sync(true, false);
+    assert_eq!(fixture.view.submitted.as_ref(), Some(&submitted));
+    assert!(fixture.view.status_text().contains("结果未知"));
+    assert!(!fixture.view.cancel_draft(&mut fixture.ui));
+    let apply = fixture.id("ma-author-apply");
+    let cancel = fixture.id("ma-author-cancel");
+    for id in [apply, cancel] {
+        assert_eq!(
+            fixture.action(id, UiActionKind::Activated, UiActionValue::None),
+            Some(MaterialInspectorDecision::Rejected)
+        );
+        assert_eq!(fixture.view.submitted.as_ref(), Some(&submitted));
+    }
+    assert!(
+        fixture
+            .view
+            .complete(submitted.version, MaterialSubmissionResult::Applied)
+    );
+    assert!(fixture.view.submitted.is_none());
+    assert!(fixture.view.awaiting_author);
+}
+
 struct Fixture {
     ui: DeclarativeUi,
     view: MaterialInspector,

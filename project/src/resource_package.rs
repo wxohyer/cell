@@ -772,6 +772,26 @@ pub async fn import_resource_package(
     expected_revision: ProjectRevision,
     context: OperationContext,
 ) -> Result<ProjectCommandResult, ProjectSessionPortError> {
+    let (_, prepared) =
+        prepare_resource_package_import(session, bytes, destination, expected_revision, context)
+            .await?;
+    // Preserve the explicit Published entrypoint. A dispatched transport error
+    // can have an unknown outcome; the retained run must not be cancelled here.
+    session.apply_prepared(prepared).await
+}
+
+/// Decode, validate and stage one package, returning the original sealed plan.
+/// Preparation does not accept an author edit or publish Head. Callers select
+/// apply_prepared or accept_prepared_session_edit with their frozen baseline.
+/// The run permits cleanup of a typed rejection; a dispatched transport error
+/// must retain it for reconciliation rather than cancellation or blind retry.
+pub async fn prepare_resource_package_import(
+    session: &dyn ProjectSessionPort,
+    bytes: &[u8],
+    destination: ProjectEntryRef,
+    expected_revision: ProjectRevision,
+    context: OperationContext,
+) -> Result<(ImportRun, ProjectPreparedCommand), ProjectSessionPortError> {
     check(&context, bytes.len() as u64)?;
     let (package, objects) = decode(bytes)?;
     let snapshot = session.current_explorer_snapshot()?;
@@ -932,7 +952,7 @@ pub async fn import_resource_package(
     }
     .await;
     match prepared {
-        Ok(prepared) => session.apply_prepared(prepared).await,
+        Ok(prepared) => Ok((run, prepared)),
         Err(error) => {
             if let Err(cleanup) = session
                 .cancel_import(&run, OperationContext::default())

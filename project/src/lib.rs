@@ -50,7 +50,7 @@ pub mod session_autosave;
 pub mod session_recovery;
 pub use resource_package::{
     RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
-    import_resource_package, validate_resource_package,
+    import_resource_package, prepare_resource_package_import, validate_resource_package,
 };
 pub mod retention;
 mod revision;

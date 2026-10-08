@@ -11,8 +11,10 @@
   Domain Adapter 可通过 `packages_with_referenced_assets` 声明关联产物的归属记录；
   `resource_package_companions` 按已授权的目录关系反向发现这些记录，并以固定点展开其
   正向依赖。单独导出模型也携带来源记录与关联动画；项目层不识别具体领域格式名称。
-- `import_resource_package` 在解压和验证后，通过已有 begin/stage/seal/prepare/apply
-  导入协议发布。全部资源及生成目录是一笔事务，可一次 Undo/Redo。
+- `prepare_resource_package_import` 解压、验证并暂存资源，返回原 `ImportRun` 和不可改写的
+  `ProjectPreparedCommand`，准备本身不接受作者修改、不发布 Head、不推进作者游标或历史。
+- `import_resource_package` 复用同一准备入口，通过已有 apply 协议显式发布；内存作者调用方
+  使用 `accept_prepared_session_edit` 接受原计划。全部资源及生成目录是一笔事务，可一次 Undo/Redo。
 - Host 负责本机文件选择、保存和浏览器下载。GUI、CLI、Agent 传相同 bytes、目的目录和
   expected revision，不能直接写项目目录。包导入失败不回退到普通文件复制。
 - Cell Editor 在改变项目之前先完整校验包及当前领域正文，以冻结 revision 提交一次资源图。
@@ -25,6 +27,25 @@ Content 路径；已有资源不覆盖。Session 为所有候选分配新资产�
 `duplicate_document_with_sources`，来源仍经过统一受授权读取，并纳入 apply 时的权限复验。
 包提供的
 依赖不是权威，规范正文会再次经过领域引用、权限、关系和保存校验。
+
+## 密封计划与未保存作者状态
+
+内存作者调用方在准备前捕获原 Session 的完整编辑游标，并保留原 provider、项目身份和
+发布版本。准备结果的 Preview、导入身份和计划来自同一次 sealed graph，不能在确认后
+重新生成计划、替换身份，或将普通 durable command 伪装为密封导入。
+
+`accept_prepared_session_edit` 复核原游标后返回真实 `ProjectSessionEditResult`；
+成功只增加一次会话作者事务，Head 和发布版本保持不变，其他文档的 dirty 正文与保存
+版本不变。Undo/Redo 复用已经分配的目的身份；之后由显式保存发布，再按正式入口重开。
+Prepared 阶段不推进作者历史，不要求先 SaveAll，也不清空其它未发布修改。
+
+准备失败沿原入口清理暂存。收到明确的未接受状态时，调用方可用返回的原 `ImportRun`
+清理暂存；派发后发生 transport/provider 错误可能是未知写结果，必须保留 run 和原来源
+用于核对，不自动 cancel、不重试、不把 Accepted 冒充 Applied。现有 Published wrapper
+继续保持显式发布语义，不作为未发布作者状态的绕过路径。
+
+本接口复用现有资源包格式、预算、授权、依赖和 CAS 规则，没有第二套资源或连接权威。
+它不提供普通作者命令的 reviewed-author prepare/apply；该协议仍需单独实现。
 
 Image、Audio、Font、Binary 和 `gaussian-splat` 是明确的原始字节资源，沿现有 content-only
 发布路径整体复制，不创建领域 WorkingCopy，也不改变资源打开方式。`.ksplat` 与 `.ply`、
@@ -67,4 +88,8 @@ Undo 内存记账；默认项目历史预算为 64 MiB，超过预算的单次�
 辅助块、新身份、单次撤销/重做、保存重开、8 MiB 原始高斯源及损坏包不改变项目。
 `cargo test --locked --offline -p cell_project --test package_history` 验证同资产旧 pin、
 当前保存版本、未保存作者镜像三者独立，源项目/摘要证明与一次导入、Undo/Redo 和重开。
+`cargo test --locked -p cell_project --features memory-first-authoring --test resource_package_session`
+验证准备不变更权威、原 Preview/命令/目的身份、其他 dirty 正文保留、一次历史、Undo/Redo、
+显式保存重开，以及旧作者游标拒绝后较新编辑不丢失。测试遵守标准 `TMPDIR`，本机 Codex
+门禁将其设置在统一生成物目录，CI 不要求存在本机绝对路径。
 主编辑器和 Web 还需验证实际选择、下载/保存与右键入口；编译不代表交互验收。

@@ -22,6 +22,9 @@ ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Rev
 `memory-first-authoring` 的现有 Command 接受范围、CAS 对象暂存、冻结项目保存、
 Undo/recovery 与尚未覆盖入口见[AcceptedRoot 命令与恢复 API](docs/accepted-root-commands.md)。
 
+资源包可先取得原密封计划，再选择显式发布或按冻结作者游标接受；准备不隐式保存其它
+dirty 正文。身份、清理和未知结果合同见[可移植资源包](docs/resource-package.md)。
+
 ## 多 Blob 导入
 
 [有界资源导入暂存](docs/import-staging.md)记录显式暂存、封存、取消、预算与保留根。

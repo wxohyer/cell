@@ -5,7 +5,7 @@ use cell_3d::asset::{
     AlphaMode, AssetRef, ColorSpace, LocalId, MaterialAsset, Sampler, TextureBinding,
     TextureChannels, TextureTransform, TextureUsage,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) const OPERATION: &str = "material.definition_set";
 pub(super) const ARGUMENT: &str = "material.definition";
@@ -168,6 +168,71 @@ impl MaterialDefinitionEdit {
         Ok(result)
     }
 
+    /// Pure typed validation shared by Commands and disposable Draft previews.
+    /// No serialization, Project reads, persistent identity allocation or body mutation.
+    pub fn validate_against_material(
+        &self,
+        baseline: &MaterialAsset,
+    ) -> Result<(), ProjectCommandError> {
+        if self.textures.len() > 7 {
+            return Err(budget_error());
+        }
+        if !matches!(baseline.model, MaterialModel::Pbr { .. }) {
+            return Err(invalid("complete material editing requires PBR"));
+        }
+        let (mut last_index, mut saw_new) = (None, false);
+        let mut candidate = baseline.clone();
+        candidate
+            .model
+            .apply_base_parameters(self.base)
+            .map_err(super::super::asset_error)?;
+        let MaterialModel::Pbr { extensions, .. } = &mut candidate.model else {
+            unreachable!()
+        };
+        *extensions = self.extensions;
+        candidate.alpha = self.alpha.clone();
+        candidate.double_sided = self.double_sided;
+        candidate.textures.clear();
+        for (ordinal, binding) in self.textures.iter().enumerate() {
+            let id = if let Some(id) = &binding.existing_id {
+                let index = baseline
+                    .textures
+                    .iter()
+                    .position(|old| &old.id == id)
+                    .ok_or_else(|| {
+                        invalid("retained texture identity is absent from author baseline")
+                    })?;
+                if saw_new
+                    || last_index.is_some_and(|previous| index <= previous)
+                    || baseline.textures[index].usage != binding.usage
+                {
+                    return Err(invalid(
+                        "retained bindings must preserve usage and relative order; new bindings append",
+                    ));
+                }
+                last_index = Some(index);
+                id.clone()
+            } else {
+                saw_new = true;
+                // Validation-only slots never leave this function or enter a Command.
+                (0..=7)
+                    .map(|suffix| {
+                        LocalId::new(format!("validation-{ordinal}-{suffix}"))
+                            .expect("bounded constant identity")
+                    })
+                    .find(|id| {
+                        !self
+                            .textures
+                            .iter()
+                            .any(|item| item.existing_id.as_ref() == Some(id))
+                    })
+                    .expect("seven bindings cannot occupy eight candidates")
+            };
+            candidate.textures.push(binding.binding(id));
+        }
+        candidate.validate().map_err(super::super::asset_error)
+    }
+
     pub(super) fn apply(
         self,
         material: &mut MaterialAsset,
@@ -296,8 +361,6 @@ pub(super) fn parse(
         return Err(budget_error());
     }
     let mut result = Vec::with_capacity(bindings.len());
-    let (mut last_index, mut saw_new) = (None, false);
-    let mut usages = BTreeSet::new();
     for value in bindings {
         let fields = textures::object(
             value,
@@ -321,29 +384,6 @@ pub(super) fn parse(
         let mut nonidentity = fields.clone();
         nonidentity.remove(&name("id"));
         let (_, fields) = textures::fields(&SemanticValue::Object(nonidentity), false)?;
-        if !usages.insert(fields.usage) {
-            return Err(invalid("duplicate material texture usage"));
-        }
-        if let Some(id) = &existing_id {
-            let index = material
-                .textures
-                .iter()
-                .position(|binding| &binding.id == id)
-                .ok_or_else(|| {
-                    invalid("retained texture identity is absent from author baseline")
-                })?;
-            if saw_new
-                || last_index.is_some_and(|previous| index <= previous)
-                || material.textures[index].usage != fields.usage
-            {
-                return Err(invalid(
-                    "retained bindings must preserve usage and relative order; new bindings append",
-                ));
-            }
-            last_index = Some(index);
-        } else {
-            saw_new = true;
-        }
         result.push(MaterialTextureBindingEdit {
             existing_id,
             texture: fields.texture,
@@ -355,11 +395,13 @@ pub(super) fn parse(
             sampler: fields.sampler,
         });
     }
-    Ok(MaterialDefinitionEdit {
+    let result = MaterialDefinitionEdit {
         base,
         extensions,
         alpha,
         double_sided,
         textures: result,
-    })
+    };
+    result.validate_against_material(material)?;
+    Ok(result)
 }

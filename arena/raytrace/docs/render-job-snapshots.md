@@ -86,5 +86,5 @@ RT3b及更早快照明确拒绝；重新导出必须来自当前完整请求，�
 ## 纹理质量限定
 
 GLB receipt仅接受`512/1024/2048/0`；回放将真实档位传给载入请求，不回退512。
-`gltf-prep-v2`使用用途正确box并计算完整mip预算；旧profile或工具摘要改变均明确拒绝。
+当前`gltf-prep-v4`包含IOR／Specular扩展原始JSON校验、精确因子／TextureInfo恢复、8bit缩图准入与完整mip预算；旧profile或工具摘要改变均明确拒绝。
 从512切到更高档重新读取原始GLB；不能扩大已缩小的Frozen字节。

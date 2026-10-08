@@ -396,11 +396,12 @@ Native的纹理质量可选512／1K／2K／原始尺寸，CLI用`--texture-edge 
 档位变化从原始文件重新准备，保持已应用视角；取消／失败恢复旧档位与来源。源相机按原始摘要、
 scene/node、pose和projection重新限定，否则保持pose并标记Custom。
 
-颜色先解sRGB再面积box，编码回sRGB；normal／MR／occlusion和alpha线性box。共享图按用途
+颜色（含specular color）先解sRGB再面积box，编码回sRGB；normal／MR／occlusion、specular weight和alpha线性box。共享图按用途
 逐槽重绑，保留TextureInfo、transform、sampler和材质因子。未缩小PNG／JPEG保留编码，WebP转PNG。
 完整用途链计入既有6Mi转换预算，HDR仍由正式8Mi共同上限校验；超额拒绝，不自动降档。
 正式导入器的缺省minFilter为linear／mip=None，不强制给作者采样器开启mip。
-转换profile升级后旧GLB配方拒绝。
+转换profile为`gltf-prep-v4;usage-box=linear-color-data-ior-specular;raw-pbr=strict-f64;resize=rgba8-only`前缀；
+IOR／Specular extension因子和TextureInfo保留，旧GLB配方严格拒绝。
 
 [实际四档Metal配方重放与Rover结果](../../docs/development/evidence/pathtrace-rt3d-2026-10-06/README.md)
 包含Node／controller回归；复杂Rover仅512通过预算，1K／2K／原始尺寸明确拒绝。

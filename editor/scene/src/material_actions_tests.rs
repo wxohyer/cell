@@ -17,6 +17,87 @@ use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
 use std::collections::BTreeMap;
 
+#[test]
+fn complete_definition_schema_preflight_is_bounded_before_source_requests() {
+    let asset = asset();
+    let document = material();
+    let AssetData::Material(material) = &document.data else {
+        panic!()
+    };
+    let edit = MaterialDefinitionEdit::from_material(material).unwrap();
+    let request = edit
+        .semantic_request(asset, 4, SequenceIdGenerator::new(182937).generate())
+        .unwrap();
+    let parsed = definition::parse(material, &request).unwrap();
+    assert_eq!(parsed, edit);
+    assert_eq!(
+        apply(asset, &document.encode().unwrap(), 4, &request)
+            .unwrap_err()
+            .code,
+        ProjectErrorCode::InvalidRequest
+    );
+    for case in 0..7 {
+        let mut bad = request.clone();
+        let SemanticValue::Object(fields) =
+            bad.arguments.get_mut(&name(definition::ARGUMENT)).unwrap()
+        else {
+            panic!()
+        };
+        match case {
+            0 => {
+                fields.insert(name("extra"), SemanticValue::Null);
+            }
+            1 => {
+                fields.insert(name("double_sided"), SemanticValue::Integer(1));
+            }
+            2 => {
+                let SemanticValue::Object(alpha) = fields.get_mut(&name("alpha")).unwrap() else {
+                    panic!()
+                };
+                alpha.insert(name("cutoff"), SemanticValue::Number(f64::NAN));
+            }
+            3 => {
+                let SemanticValue::Object(ext) = fields.get_mut(&name("extensions")).unwrap()
+                else {
+                    panic!()
+                };
+                ext.insert(name("ior"), SemanticValue::Number(0.5));
+            }
+            4 => {
+                let SemanticValue::List(textures) = fields.get_mut(&name("textures")).unwrap()
+                else {
+                    panic!()
+                };
+                let first = textures[0].clone();
+                textures.extend(std::iter::repeat_n(first, 7));
+            }
+            5 => {
+                fields.insert(
+                    name("extra"),
+                    SemanticValue::List(vec![SemanticValue::Null; 513]),
+                );
+            }
+            6 => {
+                fields.insert(
+                    name("extra"),
+                    SemanticValue::List(vec![SemanticValue::Number(1.); 129]),
+                );
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            source_requirements(
+                asset,
+                &document.encode().unwrap(),
+                &bad,
+                &Default::default()
+            )
+            .is_err(),
+            "case {case}"
+        );
+    }
+}
+
 fn material() -> AssetDocument {
     let mut ids = SequenceIdGenerator::new(80214);
     AssetDocument::new(AssetData::Material(MaterialAsset {
@@ -139,7 +220,7 @@ fn six_parameters_preserve_complete_bindings_and_generate_reversible_complete_di
             .unwrap()
             .affordances
             .len(),
-        3
+        4
     );
     assert!(
         view.nodes
@@ -276,7 +357,7 @@ fn full_identity_author_revision_model_budget_and_noop_are_enforced() {
             .unwrap()
             .operations
             .len(),
-        5
+        6
     );
 }
 
@@ -387,7 +468,7 @@ fn texture_schema_keeps_complete_utf8_identity_order_and_actual_binding_values()
     );
     assert!(root.properties.contains_key(&name("material.textures")));
     let schema = schema();
-    assert_eq!(schema.operations.len(), 5);
+    assert_eq!(schema.operations.len(), 6);
     assert!(schema.operations.iter().all(
         |op| op.action.reversible && op.action.permission == Some(name("project.domain.edit"))
     ));

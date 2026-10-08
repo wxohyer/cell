@@ -15,6 +15,7 @@ use db::{AssetId, AssetKind};
 mod discovery;
 #[path = "material_actions.rs"]
 mod material_actions;
+pub use material_actions::{MaterialDefinitionEdit, MaterialTextureBindingEdit};
 
 #[derive(Default)]
 pub struct ThreeDResourceAdapter;

@@ -24,6 +24,7 @@ pub use render_recipe_adapter::{
 
 mod resource_adapter;
 pub use resource_adapter::ThreeDResourceAdapter;
+pub use resource_adapter::{MaterialDefinitionEdit, MaterialTextureBindingEdit};
 mod import_record_adapter;
 pub use import_record_adapter::ImportRecordAdapter;
 mod hdr_import;

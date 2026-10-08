@@ -117,7 +117,7 @@ UI 下拉选项必须来自当前授权 Catalog，不接受路径、名称、Wid
 
 操作登记在 `ThreeDResourceAdapter::operation_schema`，domain 保持 `cell.resource3d`，
 权限沿用 `project.domain.edit`，risk=Reversible，reversible=true。
-下表五项后端已实现；基础参数 Inspector 已接线，IOR/Specular 数值与纹理表单仍待后续 GUI 接入。
+下表六项后端已实现；基础参数 Inspector 已接线，完整表单的 GUI 验收单独记录。
 
 | operation | target kind | 必填参数 | 原子语义 |
 | --- | --- | --- | --- |
@@ -126,6 +126,17 @@ UI 下拉选项必须来自当前授权 Catalog，不接受路径、名称、Wid
 | `material.texture_binding_add` | resource3d.document | `material.binding: Object` | 新增一个完整绑定；usage 和 LocalId 均不可冲突；追加到现有顺序 |
 | `material.texture_binding_set` | material.texture_binding | `material.binding: Object` | 以完整绑定替换该目标的参数；id/usage 必须与现有目标一致；保留原数组位置 |
 | `material.texture_binding_remove` | material.texture_binding | 无 | 删除一个存在的完整目标；移除引用和依赖，保留其它绑定顺序 |
+| `material.definition_set` | resource3d.document | `material.definition: Object` | 一次确认 base、extensions、Alpha、双面与完整七用途绑定候选；无变化不产生事务 |
+
+完整定义 Command 使用 `scene_editor::MaterialDefinitionEdit`，不引入新持久格式。
+`material.definition` 恰好含 `material.base/extensions/alpha/double_sided/textures`；base 与 extensions
+沿用上述完整字段。alpha 恰好含 `material.mode` 与 `material.cutoff`：opaque/blend 的 cutoff
+必须为 null，mask 为有限 [0,1]。textures 含至多七个完整绑定，其 `material.id` 为原 LocalId 或
+显式 null；非空 ID 必须存在于当前作者基线，保持用途与相对顺序，新项只追加。新增 ID 由 Project
+nonce、Project/Material/提交版本及用途共同派生；调用方不能通过指定 ID 恢复退休绑定。
+完整请求受 16 KiB、512 节点、7 层、128 数字预算限制；旧操作预算保持。全部 refs 在 prepare
+期间通过正式 Project 授权来源读取，再由 reducer 核实，最终定义共享 MaterialAsset 校验与
+完整正反 Diff／Undo／Redo。取消 prepare、无变化、非法身份／角色／pin 均不新增作者事务。
 
 `material.parameters` 必须恰好包含 `material.base_color`、`material.metallic`、`material.roughness`、
 `material.emissive`、`material.normal_scale`、`material.occlusion_strength` 六个带命名空间的键。
@@ -143,7 +154,7 @@ linear RGB，允许大于 1。操作不为缺键补默认，不接受 null、错
 
 绑定对象严格包含第3.2节字段，包括显式可空值；add 唯一排除 id，set 必含 id。
 set 可更换 Texture、pin、UV、transform、sampler，
-不能顺带更改角色或 LocalId；角色迁移不在首批单绑定操作内。批量纹理操作后续使用一次正式复合候选，不能逐槽提交冒充原子操作。
+不能顺带更改角色或 LocalId；角色迁移不在单绑定操作内。完整批量修改使用 `material.definition_set`，不能逐槽提交冒充原子操作。
 
 当前作者结构没有单独 `enabled`。首批“移除/关闭贴图”是 remove，“启用/添加贴图”是有完整合法参数的 add；
 不能用只存在于 UI 缓存的旧配置恢复绑定。Undo 可恢复删除前配置。需要持久 disabled 并保留配置时，

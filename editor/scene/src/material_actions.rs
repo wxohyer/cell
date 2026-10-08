@@ -9,8 +9,11 @@ use cell_project::{
 use cell_semantics::*;
 use db::AssetId;
 
+#[path = "material_definition_actions.rs"]
+mod definition;
 #[path = "material_texture_actions.rs"]
 mod textures;
+pub use definition::{MaterialDefinitionEdit, MaterialTextureBindingEdit};
 
 const OPERATION: &str = "material.pbr_parameters_set";
 const PARAMETER: &str = "material.parameters";
@@ -134,6 +137,13 @@ pub(super) fn schema() -> ProjectDomainSchema {
                 .unwrap_or_default(),
         ));
     }
+    operations.push(cell_project::domain_operation(
+        definition::OPERATION,
+        &["resource3d.document"],
+        "Set a complete PBR definition atomically, preserving retained binding identities and order",
+        vec![cell_project::domain_parameter(definition::ARGUMENT, Some(SemanticValueKind::Object), true,
+            "Complete base, extensions, alpha, double_sided and at most seven texture binding candidates; null id allocates a fresh Project identity")],
+    ));
     ProjectDomainSchema {
         schema_version: SEMANTIC_SCHEMA_VERSION,
         domain: name("cell.resource3d"),
@@ -147,7 +157,13 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
             "material action accepts at most one complete argument",
         ));
     }
-    let mut stack = Vec::with_capacity(128);
+    let (max_nodes, max_depth, max_numbers) = if request.operation.as_str() == definition::OPERATION
+    {
+        (512, 7, 128)
+    } else {
+        (128, 4, 32)
+    };
+    let mut stack = Vec::with_capacity(max_nodes);
     stack.extend(request.arguments.values().map(|v| (v, 1)));
     let (mut nodes, mut numbers) = (0, 0);
     let mut strings = 0;
@@ -156,7 +172,7 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
     }
     while let Some((value, depth)) = stack.pop() {
         nodes += 1;
-        if nodes > 128 || depth > 4 {
+        if nodes > max_nodes || depth > max_depth {
             return Err(error(
                 ProjectErrorCode::BudgetExceeded,
                 "material argument layout budget",
@@ -164,7 +180,7 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
         }
         match value {
             SemanticValue::Object(values) => {
-                if values.len() > 128 - nodes - stack.len() {
+                if values.len() > max_nodes - nodes - stack.len() {
                     return Err(error(
                         ProjectErrorCode::BudgetExceeded,
                         "material object budget",
@@ -176,7 +192,7 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
                 stack.extend(values.values().map(|v| (v, depth + 1)));
             }
             SemanticValue::List(values) => {
-                if values.len() > 128 - nodes - stack.len() {
+                if values.len() > max_nodes - nodes - stack.len() {
                     return Err(error(
                         ProjectErrorCode::BudgetExceeded,
                         "material list budget",
@@ -193,7 +209,7 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
             }
             _ => {}
         }
-        if numbers > 32 {
+        if numbers > max_numbers {
             return Err(error(
                 ProjectErrorCode::BudgetExceeded,
                 "material numeric budget",
@@ -390,15 +406,18 @@ pub(super) fn snapshot(
     put(
         "material.alpha",
         serde_json::to_value(&material.alpha).map_err(|e| invalid(e.to_string()))?,
-        false,
+        pbr,
     )?;
     // The ordered complete values include LocalId, exact AssetRef, usage, color/channels,
     // UV transform and sampler. No author state is omitted from the comparison.
     put(
         "material.textures",
         serde_json::to_value(&material.textures).map_err(|e| invalid(e.to_string()))?,
-        false,
+        pbr,
     )?;
+    if let Some(property) = root.properties.get_mut(&name("material.double_sided")) {
+        property.mutable = pbr;
+    }
     // Discovery exposes effective defaults even when canonical neutral storage omits the block.
     // A parameter edit then changes one complete property, not its descriptor topology.
     if let MaterialModel::Pbr { extensions, .. } = &material.model {
@@ -419,6 +438,7 @@ enum Edit {
     Parameters(PbrBaseParameters),
     Extensions(PbrExtensions),
     Texture(textures::Edit),
+    Definition(MaterialDefinitionEdit),
 }
 fn parsed(
     asset: AssetId,
@@ -428,7 +448,12 @@ fn parsed(
 ) -> Result<(AssetDocument, Edit), ProjectCommandError> {
     if !matches!(
         request.operation.as_str(),
-        OPERATION | EXTENSIONS_OPERATION | textures::ADD | textures::SET | textures::REMOVE
+        OPERATION
+            | EXTENSIONS_OPERATION
+            | textures::ADD
+            | textures::SET
+            | textures::REMOVE
+            | definition::OPERATION
     ) {
         return Err(error(
             ProjectErrorCode::Unsupported,
@@ -451,7 +476,7 @@ fn parsed(
     }
     if matches!(
         request.operation.as_str(),
-        OPERATION | EXTENSIONS_OPERATION | textures::ADD
+        OPERATION | EXTENSIONS_OPERATION | textures::ADD | definition::OPERATION
     ) && request.target != root_ref(asset)
     {
         return Err(error(
@@ -477,6 +502,8 @@ fn parsed(
         Edit::Parameters(parameters(request)?)
     } else if request.operation.as_str() == EXTENSIONS_OPERATION {
         Edit::Extensions(extensions(request)?)
+    } else if request.operation.as_str() == definition::OPERATION {
+        Edit::Definition(definition::parse(material, request)?)
     } else {
         Edit::Texture(textures::parse(asset, material, request)?)
     };
@@ -493,6 +520,11 @@ fn references_after(document: &AssetDocument, edit: &Edit) -> Vec<cell_3d::asset
             .map(|binding| binding.texture)
             .collect(),
         Edit::Texture(edit) => edit.references(material),
+        Edit::Definition(edit) => edit
+            .textures
+            .iter()
+            .map(|binding| binding.texture)
+            .collect(),
     }
 }
 pub(super) fn source_requirements(
@@ -521,7 +553,10 @@ pub(super) fn relations(
     )
 }
 pub(super) fn allocates_identity(request: &SemanticActionRequest) -> bool {
-    request.operation.as_str() == textures::ADD
+    matches!(
+        request.operation.as_str(),
+        textures::ADD | definition::OPERATION
+    )
 }
 
 /// Source-free pure parameter reducer retained for existing direct consumers.
@@ -605,6 +640,7 @@ fn reduce(
             changed
         }
         Edit::Texture(edit) => edit.apply(material, asset, context)?,
+        Edit::Definition(edit) => edit.apply(material, asset, context)?,
     };
     material.validate().map_err(super::asset_error)?;
     if !changed {

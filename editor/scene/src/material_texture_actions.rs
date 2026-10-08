@@ -19,13 +19,13 @@ pub(super) const ARGUMENT: &str = "material.binding";
 
 #[derive(Clone)]
 pub(super) struct BindingFields {
-    texture: AssetRef,
-    usage: TextureUsage,
-    color_space: ColorSpace,
-    channels: TextureChannels,
-    uv_set: u8,
-    transform: TextureTransform,
-    sampler: Sampler,
+    pub(super) texture: AssetRef,
+    pub(super) usage: TextureUsage,
+    pub(super) color_space: ColorSpace,
+    pub(super) channels: TextureChannels,
+    pub(super) uv_set: u8,
+    pub(super) transform: TextureTransform,
+    pub(super) sampler: Sampler,
 }
 impl BindingFields {
     fn with_id(self, id: LocalId) -> TextureBinding {
@@ -110,7 +110,7 @@ impl Edit {
         }
     }
 }
-fn object<'a>(
+pub(super) fn object<'a>(
     value: &'a SemanticValue,
     keys: &[&str],
 ) -> Result<&'a BTreeMap<SemanticName, SemanticValue>, ProjectCommandError> {
@@ -124,7 +124,7 @@ fn object<'a>(
     }
     Ok(value)
 }
-fn text(value: &SemanticValue, maximum: usize) -> Result<&str, ProjectCommandError> {
+pub(super) fn text(value: &SemanticValue, maximum: usize) -> Result<&str, ProjectCommandError> {
     match value {
         SemanticValue::Text(value)
             if !value.is_empty()
@@ -142,7 +142,7 @@ fn enumeration<T: serde::de::DeserializeOwned>(
     serde_json::from_value(serde_json::Value::String(text(value, 64)?.into()))
         .map_err(|_| invalid("unknown material binding enum"))
 }
-fn fields(
+pub(super) fn fields(
     value: &SemanticValue,
     with_id: bool,
 ) -> Result<(Option<LocalId>, BindingFields), ProjectCommandError> {

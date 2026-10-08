@@ -908,6 +908,13 @@ fn project_texture_actions_use_saved_sources_complete_diffs_and_persistent_serve
 
 #[test]
 fn project_texture_sources_require_asset_view_actual_texture_body_and_exact_owned_pin() {
+    exercise_texture_source_permissions(false);
+}
+#[test]
+fn definition_sources_require_asset_view_actual_texture_body_and_exact_owned_pin() {
+    exercise_texture_source_permissions(true);
+}
+fn exercise_texture_source_permissions(aggregate: bool) {
     use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
     use cell_project::{
         ProjectCommandRequest, ProjectResourceSession, ProjectResourceState, ProjectWorkingCopy,
@@ -1101,12 +1108,26 @@ fn project_texture_sources_require_asset_view_actual_texture_body_and_exact_owne
                 dry_run: false,
                 command: ProjectCommand::ApplySemanticAction {
                     asset: material,
-                    request: texture_request(
-                        material,
-                        7,
-                        "add",
-                        &binding(reference, TextureUsage::BaseColor),
-                    ),
+                    request: if aggregate {
+                        let AssetData::Material(baseline) = doc().data else {
+                            unreachable!()
+                        };
+                        let mut edit =
+                            scene_editor::MaterialDefinitionEdit::from_material(&baseline).unwrap();
+                        let mut new_binding = scene_editor::MaterialTextureBindingEdit::from(
+                            &binding(reference, TextureUsage::BaseColor),
+                        );
+                        new_binding.existing_id = None;
+                        edit.textures.push(new_binding);
+                        edit.semantic_request(material, 7, ids.generate()).unwrap()
+                    } else {
+                        texture_request(
+                            material,
+                            7,
+                            "add",
+                            &binding(reference, TextureUsage::BaseColor),
+                        )
+                    },
                 },
             };
             let before = session.state().clone();
@@ -1142,6 +1163,9 @@ fn project_texture_sources_require_asset_view_actual_texture_body_and_exact_owne
         }
     });
 }
+
+#[path = "support/material_definition_actions.rs"]
+mod definition_actions;
 
 #[test]
 fn extension_operation_preserves_all_seven_authorized_pins_through_save_and_reopen() {

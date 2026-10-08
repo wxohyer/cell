@@ -68,7 +68,14 @@ Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only �
 [作者合同](../../docs/architecture/material-authoring-actions.md)记录已实现操作与后续 Inspector／HDR 范围；
 [无窗口项目证据](../../docs/development/evidence/material-pbr-author-actions/README.md)不代表 GUI 或画面验收。
 
+`material.definition_set` 通过 `MaterialDefinitionEdit` 一次确认完整 PBR 基础参数、扩展、
+Alpha、双面与至多七个完整纹理绑定。DTO 是 Command 输入，不是新持久格式。保留绑定必须保留
+真实 LocalId、用途与相对顺序；新增项显式 `existing_id = None`，由 Project nonce 与用途派生
+不同的新 ID。删除后重新添加不复用身份。全部来源仍做授权与精确 pin 校验，无变化不产生事务。
+该操作独立使用 16 KiB／512 节点／7 层／128 数字预算；原基础、扩展及逐纹理 API 与预算保留。
+
 ## RenderRecipe 作者入口
+
 
 `RenderRecipeProjectAdapter` 提供独立 Custom(`cell.render_recipe`) 作者合同和
 `prepare_render_recipe_action`，沿现有 Session/Command 编辑完整 source、environment、camera

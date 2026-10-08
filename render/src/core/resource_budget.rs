@@ -15,6 +15,13 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
+mod cpu_metadata;
+pub use cpu_metadata::{
+    CpuMetadataCoverageGaps, CpuMetadataFootprint, CpuMetadataForecast,
+    CpuMetadataForecastCoverage, CpuMetadataWorkloadLimits, DeviceBudgetCpuMetadata,
+    FramePinsCpuMetadata, RetiringFrameCpuMetadata,
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PhysicalKey {
     pub digest: [u8; 32],
@@ -177,6 +184,8 @@ struct State {
     physical: BTreeMap<PhysicalKey, PhysicalRecord>,
     consumers: BTreeMap<ConsumerId, ConsumerRecord>,
     frames: BTreeMap<SubmissionId, FrameRecord>,
+    cpu_retiring: RetiringFrameCpuMetadata,
+    cpu_metadata_overflow: bool,
 }
 struct PhysicalRecord {
     serial: u64,
@@ -257,6 +266,55 @@ struct FrameRecord {
     resources: BTreeMap<(ConsumerId, PhysicalKey), ResourceLease>,
     physical: BTreeMap<PhysicalKey, PhysicalLease>,
 }
+enum RetiredFramePayload {
+    One(FrameRecord),
+    Many(BTreeMap<SubmissionId, FrameRecord>),
+}
+/// Real moved pin owners stay outside the ledger lock. Metadata is not released
+/// until the trees and their strong leases have actually finished dropping.
+struct RetiredFramePins {
+    payload: Option<RetiredFramePayload>,
+    inner: Arc<Ledger>,
+    charge: Option<RetiringFrameCpuMetadata>,
+}
+impl RetiredFramePins {
+    fn new(inner: Arc<Ledger>, state: &mut State, payload: RetiredFramePayload) -> Self {
+        let charge = cpu_metadata::retirement_charge(&payload)
+            .ok()
+            .filter(|charge| {
+                if let Some(total) = state.cpu_retiring.checked_add(*charge) {
+                    state.cpu_retiring = total;
+                    true
+                } else {
+                    false
+                }
+            });
+        if charge.is_none() {
+            // Accounting overflow must not stop original receipt cleanup or
+            // change GPU admission; queries fail explicitly instead of undercounting.
+            state.cpu_metadata_overflow = true;
+        }
+        Self {
+            payload: Some(payload),
+            inner,
+            charge,
+        }
+    }
+}
+impl Drop for RetiredFramePins {
+    fn drop(&mut self) {
+        // Resource destructors can re-enter the same ledger. Never hold its lock here.
+        drop(self.payload.take());
+        if let Some(charge) = self.charge.take() {
+            let mut state = lock(&self.inner.state);
+            if let Some(total) = state.cpu_retiring.checked_sub(charge) {
+                state.cpu_retiring = total;
+            } else {
+                state.cpu_metadata_overflow = true;
+            }
+        }
+    }
+}
 /// Dropping this handle intentionally does not release submitted pins. The host binds complete()
 /// to this submission's real GPU completion, or invalidates after confirmed terminal device loss.
 #[derive(Clone)]
@@ -303,6 +361,8 @@ impl DeviceBudget {
                     physical: BTreeMap::new(),
                     consumers: BTreeMap::new(),
                     frames: BTreeMap::new(),
+                    cpu_retiring: RetiringFrameCpuMetadata::default(),
+                    cpu_metadata_overflow: false,
                 }),
             }),
         }
@@ -501,12 +561,17 @@ impl DeviceBudget {
     /// Only for confirmed terminal device loss/destruction. Business/pool leases remain charged
     /// until released. Submitted pins may retire because that device can no longer execute them.
     pub fn invalidate(&self) {
-        let frames = {
+        let retired = {
             let mut state = lock(&self.inner.state);
             state.valid = false;
-            std::mem::take(&mut state.frames)
+            let frames = std::mem::take(&mut state.frames);
+            RetiredFramePins::new(
+                self.inner.clone(),
+                &mut state,
+                RetiredFramePayload::Many(frames),
+            )
         };
-        drop(frames);
+        drop(retired);
     }
 }
 
@@ -814,10 +879,19 @@ impl FrameSubmission {
         Arc::ptr_eq(&self.inner, &budget.inner)
     }
     pub fn complete(self) -> bool {
-        let frame = lock(&self.inner.state).frames.remove(&self.id);
-        let completed = frame.is_some();
-        drop(frame);
+        let retired = self.take_retired();
+        let completed = retired.is_some();
+        drop(retired);
         completed
+    }
+    fn take_retired(self) -> Option<RetiredFramePins> {
+        let mut state = lock(&self.inner.state);
+        let frame = state.frames.remove(&self.id)?;
+        Some(RetiredFramePins::new(
+            self.inner.clone(),
+            &mut state,
+            RetiredFramePayload::One(frame),
+        ))
     }
 }
 

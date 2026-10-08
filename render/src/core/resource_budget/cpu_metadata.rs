@@ -1,0 +1,431 @@
+//! CPU layouts owned by the existing resource ledger, not a second admission budget.
+//! Tree nodes are conservative locked-Rust B=6 bounds; opaque backend, platform
+//! synchronization/runtime and allocator internals, and resource payloads are excluded.
+//! Queries create no containers/payloads; a cold platform mutex may allocate internally.
+use super::*;
+use std::{
+    alloc::Layout,
+    mem::{align_of, size_of},
+    sync::atomic::AtomicUsize,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CpuMetadataFootprint {
+    /// Direct value layout; omit when already included in a parent value.
+    pub inline_bytes: u64,
+    pub owned_heap_upper_bytes: u64,
+    /// Real retiring owners, or the forecast's bounded transient coexistence.
+    pub transient_upper_bytes: u64,
+}
+impl CpuMetadataFootprint {
+    pub fn total_upper_bytes(self) -> Result<u64> {
+        add(
+            add(self.inline_bytes, self.owned_heap_upper_bytes)?,
+            self.transient_upper_bytes,
+        )
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RetiringFrameCpuMetadata {
+    pub batches: usize,
+    pub frames: usize,
+    pub resource_pins: usize,
+    pub physical_pins: usize,
+    /// Includes actual guard value, moved trees and conservative referent Arc layouts.
+    pub upper_bytes: u64,
+}
+impl RetiringFrameCpuMetadata {
+    pub(super) fn checked_add(self, rhs: Self) -> Option<Self> {
+        Some(Self {
+            batches: self.batches.checked_add(rhs.batches)?,
+            frames: self.frames.checked_add(rhs.frames)?,
+            resource_pins: self.resource_pins.checked_add(rhs.resource_pins)?,
+            physical_pins: self.physical_pins.checked_add(rhs.physical_pins)?,
+            upper_bytes: self.upper_bytes.checked_add(rhs.upper_bytes)?,
+        })
+    }
+    pub(super) fn checked_sub(self, rhs: Self) -> Option<Self> {
+        Some(Self {
+            batches: self.batches.checked_sub(rhs.batches)?,
+            frames: self.frames.checked_sub(rhs.frames)?,
+            resource_pins: self.resource_pins.checked_sub(rhs.resource_pins)?,
+            physical_pins: self.physical_pins.checked_sub(rhs.physical_pins)?,
+            upper_bytes: self.upper_bytes.checked_sub(rhs.upper_bytes)?,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CpuMetadataCoverageGaps {
+    pub unsubmitted_frames: bool,
+    pub external_weak_consumer_owners: bool,
+    pub ordinary_owner_drop_chains: bool,
+    pub retiring_frames: bool,
+    pub retiring_batches: bool,
+}
+impl CpuMetadataCoverageGaps {
+    pub fn any(self) -> bool {
+        self.unsubmitted_frames
+            || self.external_weak_consumer_owners
+            || self.ordinary_owner_drop_chains
+            || self.retiring_frames
+            || self.retiring_batches
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceBudgetCpuMetadata {
+    pub generation: u64,
+    pub valid: bool,
+    pub physical_records: usize,
+    pub consumers: usize,
+    pub consumer_members: usize,
+    pub submitted_frames: usize,
+    pub submitted_resource_pins: usize,
+    pub submitted_physical_pins: usize,
+    pub retiring: RetiringFrameCpuMetadata,
+    pub footprint: CpuMetadataFootprint,
+    /// Registered live owners plus explicit retiring frames only. Caller pins,
+    /// external weak-only owners and concurrent ordinary destructor tails are gaps.
+    pub coverage_gaps: CpuMetadataCoverageGaps,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePinsCpuMetadata {
+    pub generation: u64,
+    pub resource_pins: usize,
+    pub physical_pins: usize,
+    /// The two trees and this value only; referenced allocations belong to the ledger.
+    pub footprint: CpuMetadataFootprint,
+}
+/// Prospective maxima, not a snapshot of current resource counts. The caller
+/// must enforce every declared limit before allocating. Existing GPU admission
+/// does not enforce the optional open/retiring/weak-owner lifetime bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CpuMetadataWorkloadLimits {
+    pub max_physical_records: usize,
+    pub max_consumers: usize,
+    pub max_members_per_consumer: usize,
+    pub max_submitted_frames: usize,
+    pub max_resource_pins_per_frame: usize,
+    pub max_physical_pins_per_frame: usize,
+    pub max_unsubmitted_frames: Option<usize>,
+    pub max_external_weak_consumer_owners: Option<usize>,
+    /// Concurrent ordinary owner-drop chains, through the Arc deallocation tail.
+    pub max_ordinary_owner_drop_chains: Option<usize>,
+    pub max_retiring_frames: Option<usize>,
+    pub max_retiring_batches: Option<usize>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CpuMetadataForecastCoverage {
+    MissingBounds(CpuMetadataCoverageGaps),
+    /// Conditional layout bound for the declared workload, not an admission lease
+    /// and not coverage of pools, registry, PathTracer, payloads, platform
+    /// synchronization/runtime internals or opaque backend.
+    CallerBounded,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CpuMetadataForecast {
+    /// None whenever a required lifetime/concurrency bound is missing.
+    pub footprint: Option<CpuMetadataFootprint>,
+    pub coverage: CpuMetadataForecastCoverage,
+}
+fn add(a: u64, b: u64) -> Result<u64> {
+    a.checked_add(b).ok_or(ResourceBudgetError::Overflow)
+}
+fn mul(a: u64, b: usize) -> Result<u64> {
+    a.checked_mul(u64::try_from(b).map_err(|_| ResourceBudgetError::Overflow)?)
+        .ok_or(ResourceBudgetError::Overflow)
+}
+fn count_add(a: usize, b: usize) -> Result<usize> {
+    a.checked_add(b).ok_or(ResourceBudgetError::Overflow)
+}
+fn direct<T>() -> u64 {
+    size_of::<T>() as u64
+}
+fn arc_layout<T>() -> Result<u64> {
+    let (layout, _) = Layout::new::<[AtomicUsize; 2]>()
+        .extend(Layout::new::<T>())
+        .map_err(|_| ResourceBudgetError::Overflow)?;
+    Ok(layout.pad_to_align().size() as u64)
+}
+// Same conservative locked-Rust B=6 node envelope as the tracing input model;
+// kept private here, without an optional core -> pathtrace dependency.
+fn tree_node<K, V>() -> Result<u64> {
+    let alignment = align_of::<K>()
+        .max(align_of::<V>())
+        .max(align_of::<usize>()) as u64;
+    let slots = mul(add(direct::<K>(), direct::<V>())?, 11)?;
+    add(
+        add(slots, add(mul(direct::<usize>(), 13)?, 4)?)?,
+        mul(alignment, 8)?,
+    )
+}
+fn tree<K, V>(entries: usize) -> Result<u64> {
+    mul(tree_node::<K, V>()?, count_add(entries, 1)?)
+}
+fn pin_trees(resources: usize, physical: usize) -> Result<u64> {
+    add(
+        tree::<(ConsumerId, PhysicalKey), ResourceLease>(resources)?,
+        tree::<PhysicalKey, PhysicalLease>(physical)?,
+    )
+}
+fn retired_referents(resources: usize, physical: usize) -> Result<u64> {
+    let per_resource = add(
+        add(
+            arc_layout::<ConsumerBinding>()?,
+            arc_layout::<ConsumerOwner>()?,
+        )?,
+        arc_layout::<PhysicalAllocation>()?,
+    )?;
+    add(
+        mul(per_resource, resources)?,
+        mul(arc_layout::<PhysicalAllocation>()?, physical)?,
+    )
+}
+fn live_ledger_heap(
+    physical: usize,
+    consumers: usize,
+    members: usize,
+    frames: usize,
+    member_trees: u64,
+    frame_trees: u64,
+) -> Result<u64> {
+    let values = [
+        arc_layout::<Ledger>()?,
+        tree::<PhysicalKey, PhysicalRecord>(physical)?,
+        tree::<ConsumerId, ConsumerRecord>(consumers)?,
+        tree::<SubmissionId, FrameRecord>(frames)?,
+        member_trees,
+        frame_trees,
+        mul(arc_layout::<PhysicalAllocation>()?, physical)?,
+        mul(arc_layout::<ConsumerOwner>()?, consumers)?,
+        mul(arc_layout::<ConsumerBinding>()?, members)?,
+    ];
+    values.into_iter().try_fold(0, add)
+}
+impl DeviceBudget {
+    /// No temporary trees, Vecs, Arc upgrades or GPU/driver queries. This is an
+    /// accounting-owner observation, never future free CPU allowance. Platform
+    /// synchronization may initialize private storage on the first lock; that
+    /// runtime allocation is outside the managed layout scope.
+    pub fn cpu_metadata(&self) -> Result<DeviceBudgetCpuMetadata> {
+        let state = lock(&self.inner.state);
+        if state.cpu_metadata_overflow {
+            return Err(ResourceBudgetError::Overflow);
+        }
+        let mut members = 0;
+        let mut member_trees = 0;
+        for c in state.consumers.values() {
+            members = count_add(members, c.members.len())?;
+            member_trees = add(
+                member_trees,
+                tree::<PhysicalKey, Weak<ConsumerBinding>>(c.members.len())?,
+            )?;
+        }
+        let mut resources = 0;
+        let mut physical = 0;
+        let mut frame_trees = 0;
+        for f in state.frames.values() {
+            resources = count_add(resources, f.resources.len())?;
+            physical = count_add(physical, f.physical.len())?;
+            frame_trees = add(frame_trees, pin_trees(f.resources.len(), f.physical.len())?)?;
+        }
+        let footprint = CpuMetadataFootprint {
+            inline_bytes: direct::<DeviceBudget>(),
+            owned_heap_upper_bytes: live_ledger_heap(
+                state.physical.len(),
+                state.consumers.len(),
+                members,
+                state.frames.len(),
+                member_trees,
+                frame_trees,
+            )?,
+            transient_upper_bytes: state.cpu_retiring.upper_bytes,
+        };
+        footprint.total_upper_bytes()?;
+        Ok(DeviceBudgetCpuMetadata {
+            generation: self.generation(),
+            valid: state.valid,
+            physical_records: state.physical.len(),
+            consumers: state.consumers.len(),
+            consumer_members: members,
+            submitted_frames: state.frames.len(),
+            submitted_resource_pins: resources,
+            submitted_physical_pins: physical,
+            retiring: state.cpu_retiring,
+            footprint,
+            coverage_gaps: CpuMetadataCoverageGaps {
+                unsubmitted_frames: true,
+                external_weak_consumer_owners: true,
+                ordinary_owner_drop_chains: true,
+                ..Default::default()
+            },
+        })
+    }
+    /// Pure prospective layout for this ledger plus explicitly bounded caller
+    /// frame/weak lifetimes. Bounds are promises the caller must enforce; this
+    /// method neither reserves CPU bytes nor changes GPU admission limits.
+    pub fn forecast_cpu_metadata(
+        limits: DeviceBudgetLimits,
+        w: CpuMetadataWorkloadLimits,
+    ) -> Result<CpuMetadataForecast> {
+        if w.max_physical_records > limits.max_resources
+            || w.max_consumers > limits.max_consumers
+            || w.max_members_per_consumer > w.max_physical_records
+            || w.max_submitted_frames > limits.max_inflight_frames
+            || count_add(w.max_resource_pins_per_frame, w.max_physical_pins_per_frame)?
+                > limits.max_frame_pins
+        {
+            return Err(ResourceBudgetError::LimitExceeded(
+                "CPU metadata workload exceeds declared device bounds",
+            ));
+        }
+        if (w.max_resource_pins_per_frame > 0
+            && (w.max_consumers == 0 || w.max_members_per_consumer == 0))
+            || (w.max_physical_pins_per_frame > 0 && w.max_physical_records == 0)
+        {
+            return Err(ResourceBudgetError::LimitExceeded(
+                "CPU metadata pin bounds lack referenced owners",
+            ));
+        }
+        let gaps = CpuMetadataCoverageGaps {
+            unsubmitted_frames: w.max_unsubmitted_frames.is_none(),
+            external_weak_consumer_owners: w.max_external_weak_consumer_owners.is_none(),
+            ordinary_owner_drop_chains: w.max_ordinary_owner_drop_chains.is_none(),
+            retiring_frames: w.max_retiring_frames.is_none(),
+            retiring_batches: w.max_retiring_batches.is_none(),
+        };
+        if gaps.any() {
+            return Ok(CpuMetadataForecast {
+                footprint: None,
+                coverage: CpuMetadataForecastCoverage::MissingBounds(gaps),
+            });
+        }
+        let (open, weak, drop_chains, retired, batches) = (
+            w.max_unsubmitted_frames.unwrap(),
+            w.max_external_weak_consumer_owners.unwrap(),
+            w.max_ordinary_owner_drop_chains.unwrap(),
+            w.max_retiring_frames.unwrap(),
+            w.max_retiring_batches.unwrap(),
+        );
+        if retired > 0 && batches == 0 {
+            return Err(ResourceBudgetError::LimitExceeded(
+                "CPU metadata retiring frames require an owner batch",
+            ));
+        }
+        let members = w
+            .max_consumers
+            .checked_mul(w.max_members_per_consumer)
+            .ok_or(ResourceBudgetError::Overflow)?;
+        let each_pin_tree =
+            pin_trees(w.max_resource_pins_per_frame, w.max_physical_pins_per_frame)?;
+        let owned = live_ledger_heap(
+            w.max_physical_records,
+            w.max_consumers,
+            members,
+            w.max_submitted_frames,
+            mul(
+                tree::<PhysicalKey, Weak<ConsumerBinding>>(w.max_members_per_consumer)?,
+                w.max_consumers,
+            )?,
+            mul(each_pin_tree, w.max_submitted_frames)?,
+        )?;
+        let open_upper = mul(add(direct::<FramePins>(), each_pin_tree)?, open)?;
+        // Each batch may be an invalidation map; summing (n+1) roots across
+        // batches equals a conservative single tree(retired)+extra empty roots.
+        let retired_outer = if batches == 0 {
+            0
+        } else {
+            mul(
+                tree_node::<SubmissionId, FrameRecord>()?,
+                count_add(retired, batches)?,
+            )?
+        };
+        let retired_upper = add(
+            add(mul(direct::<RetiredFramePins>(), batches)?, retired_outer)?,
+            mul(
+                add(
+                    each_pin_tree,
+                    retired_referents(
+                        w.max_resource_pins_per_frame,
+                        w.max_physical_pins_per_frame,
+                    )?,
+                )?,
+                retired,
+            )?,
+        )?;
+        let footprint = CpuMetadataFootprint {
+            inline_bytes: direct::<DeviceBudget>(),
+            owned_heap_upper_bytes: add(owned, mul(arc_layout::<ConsumerOwner>()?, weak)?)?,
+            transient_upper_bytes: add(
+                add(open_upper, retired_upper)?,
+                mul(retired_referents(1, 0)?, drop_chains)?,
+            )?,
+        };
+        footprint.total_upper_bytes()?;
+        Ok(CpuMetadataForecast {
+            footprint: Some(footprint),
+            coverage: CpuMetadataForecastCoverage::CallerBounded,
+        })
+    }
+}
+impl FramePins {
+    /// Direct owner only. The shared ledger allocation and referenced resources
+    /// are excluded; after submit the moved trees belong to the ledger query.
+    pub fn cpu_metadata(&self) -> Result<FramePinsCpuMetadata> {
+        Ok(FramePinsCpuMetadata {
+            generation: self.generation(),
+            resource_pins: self.resources.len(),
+            physical_pins: self.physical.len(),
+            footprint: Self::forecast_cpu_metadata(self.resources.len(), self.physical.len())?,
+        })
+    }
+    pub fn forecast_cpu_metadata(
+        resource_pins: usize,
+        physical_pins: usize,
+    ) -> Result<CpuMetadataFootprint> {
+        count_add(resource_pins, physical_pins)?;
+        let footprint = CpuMetadataFootprint {
+            inline_bytes: direct::<FramePins>(),
+            owned_heap_upper_bytes: pin_trees(resource_pins, physical_pins)?,
+            transient_upper_bytes: 0,
+        };
+        footprint.total_upper_bytes()?;
+        Ok(footprint)
+    }
+}
+pub(super) fn retirement_charge(payload: &RetiredFramePayload) -> Result<RetiringFrameCpuMetadata> {
+    let mut result = RetiringFrameCpuMetadata {
+        batches: 1,
+        upper_bytes: direct::<RetiredFramePins>(),
+        ..Default::default()
+    };
+    let mut add_frame = |f: &FrameRecord| -> Result<()> {
+        result.frames = count_add(result.frames, 1)?;
+        result.resource_pins = count_add(result.resource_pins, f.resources.len())?;
+        result.physical_pins = count_add(result.physical_pins, f.physical.len())?;
+        result.upper_bytes = add(
+            result.upper_bytes,
+            add(
+                pin_trees(f.resources.len(), f.physical.len())?,
+                retired_referents(f.resources.len(), f.physical.len())?,
+            )?,
+        )?;
+        Ok(())
+    };
+    match payload {
+        RetiredFramePayload::One(frame) => add_frame(frame)?,
+        RetiredFramePayload::Many(frames) => {
+            for frame in frames.values() {
+                add_frame(frame)?;
+            }
+            result.upper_bytes = add(
+                result.upper_bytes,
+                tree::<SubmissionId, FrameRecord>(frames.len())?,
+            )?;
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+#[path = "cpu_metadata_tests.rs"]
+mod tests;

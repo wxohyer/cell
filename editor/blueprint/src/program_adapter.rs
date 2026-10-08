@@ -3,6 +3,8 @@ use crate::*;
 use cell_project::*;
 use cell_semantics::*;
 use db::AssetId;
+#[path = "incremental_adapter.rs"]
+pub(crate) mod incremental;
 fn fail(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
@@ -250,11 +252,9 @@ pub fn empty(asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
         host_event: Some("blueprint.ready".into()),
         entry: Some(entry),
     });
-    body.definition.graphs[0].data.nodes.push(NodeData::new(
-        entry,
-        NodeTemplate::BeginPlay,
-        [0., 0.],
-    ));
+    body.definition.graphs[0]
+        .data
+        .push_node(NodeData::new(entry, NodeTemplate::BeginPlay), [0., 0.]);
     body.definition.handlers.push(EventHandlerDeclaration {
         id: ids.derive("behavior/ready-handler"),
         event,

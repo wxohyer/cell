@@ -23,7 +23,7 @@ fn add(
     g: GraphId,
     t: T,
 ) -> AuthorNodeId {
-    let node = NodeData::new(ids.generate(), t, [0., 0.]);
+    let node = NodeData::new(ids.generate(), t);
     let id = node.id;
     def.graphs
         .iter_mut()
@@ -1170,7 +1170,7 @@ fn incomplete_program_is_saveable_but_not_executable() {
     );
     let document = AuthorProgramFixture {
         slot_id: cell_id::SystemIdGenerator.generate(),
-        schema_version: 1,
+        schema_version: program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
         behavior: EmbeddedBehavior {
             definition: def.clone(),
             slot: BehaviorSlot::default(),
@@ -1201,6 +1201,8 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
     let eb = ids.generate();
     for (id, g) in [(ea, a), (eb, b)] {
         def.interfaces.push(InterfaceDeclaration {
+            purity: Default::default(),
+            visibility: Default::default(),
             id,
             name: id.to_string(),
             kind: InterfaceKind::Function,
@@ -1275,7 +1277,7 @@ fn host_catalog_is_typed_and_dynamic_geometry_scales_to_actual_ports() {
     .unwrap();
     let node = &def.graph(g).unwrap().nodes[0];
     assert_eq!(node.dynamic_pins.len(), 24);
-    assert!(node.size[1] >= 70. + 24. * 26.);
+    assert!(def.graph(g).unwrap().node_presentation(node).size[1] >= 70. + 24. * 26.);
     assert!(
         compile(&def, owner, CompileModuleKind::Ui)
             .unwrap_err()
@@ -1311,6 +1313,8 @@ fn function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_
     let output_a = ids.generate();
     let output_b = ids.generate();
     def.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "function".into(),
         kind: InterfaceKind::Function,
@@ -1466,7 +1470,7 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
     let program = BlueprintProgramDocument {
         format_generation: "cell-baseline-1".into(),
         schema_id: "cell.blueprint_program".into(),
-        schema_version: 1,
+        schema_version: program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
         attachment: BehaviorAttachment {
             slot_id: ids.generate(),
             source: BehaviorSource::Inline { definition: def },
@@ -1507,6 +1511,8 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
     let out_ids: [PortId; 3] = [ids.generate(), ids.generate(), ids.generate()];
     let names = ["translation", "rotation_euler_degrees", "scale"];
     def.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "query".into(),
         kind: InterfaceKind::Function,
@@ -1626,7 +1632,7 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
     );
 }
 #[test]
-fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped_geometry() {
+fn maximum_interface_signature_supports_both_256_port_groups_independently_of_geometry() {
     let (mut ids, mut def, _) = fixture();
     let callee = ids.generate();
     let caller = ids.generate();
@@ -1649,6 +1655,8 @@ fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped
             .collect()
     };
     def.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "large".into(),
         kind: InterfaceKind::Function,
@@ -1670,9 +1678,17 @@ fn maximum_interface_signature_supports_both_256_port_groups_and_rejects_clipped
     let data = def.graph(caller).unwrap();
     assert_eq!(data.nodes[0].dynamic_pins.len(), 514);
     assert_eq!(data.nodes[0].pins.len(), 514);
-    let mut bad = data.nodes[0].clone();
-    bad.size[1] = 152.;
-    assert!(bad.validate().is_err());
+    let id = data.nodes[0].id;
+    let mut layout = data.node_presentation(&data.nodes[0]);
+    assert!(layout.size[1] >= 70. + 257. * 26.);
+    layout.size[1] = 152.;
+    let mut small = data.clone();
+    small.presentation.nodes.insert(id, layout);
+    small.nodes[0].validate().unwrap();
+    small.validate(Default::default()).unwrap();
+    small.presentation.nodes.get_mut(&id).unwrap().size[1] = f32::NAN;
+    small.nodes[0].validate().unwrap();
+    assert!(small.validate(Default::default()).is_err());
 }
 #[test]
 fn nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow_typed_binding_override()
@@ -1708,7 +1724,7 @@ fn nullable_handle_resource_defaults_roundtrip_without_minting_objects_and_allow
         def.validate(Default::default()).unwrap();
         let document = AuthorProgramFixture {
             slot_id: cell_id::SystemIdGenerator.generate(),
-            schema_version: 1,
+            schema_version: program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             behavior: EmbeddedBehavior {
                 definition: def.clone(),
                 slot: BehaviorSlot::default(),
@@ -1788,6 +1804,8 @@ fn copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_ne
             .collect()
     };
     def.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "large".into(),
         kind: InterfaceKind::Function,
@@ -1826,7 +1844,7 @@ fn copied_maximum_signature_remaps_port_text_and_symbols_then_reopens_without_ne
     }
     let doc = AuthorProgramFixture {
         slot_id: cell_id::SystemIdGenerator.generate(),
-        schema_version: 1,
+        schema_version: program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
         behavior: EmbeddedBehavior {
             definition: copied.definition,
             slot: BehaviorSlot::default(),
@@ -1995,6 +2013,7 @@ fn direct_event_output_fixture() -> (
         }
     }
     data.nodes.retain(|node| node.id != parameter);
+    data.presentation.nodes.remove(&parameter);
 
     def.validate(Default::default()).unwrap();
     (ids, def, owner, graph, port, variable)

@@ -617,6 +617,21 @@ impl ProjectController {
         );
         self.blueprint_author.read_retry_requested =
             retryable && self.blueprint_author.read_retries < 3;
+        // A validated owner can have no inline author canvas. Keep its diagnostic
+        // so the surface can offer creation or Library navigation without a graph.
+        // Explicit graph requests and provider/authorization errors still fail.
+        if error.code() == ProjectSessionErrorCode::Unsupported
+            && error.operation() == "owner graph projection"
+            && key.3.is_none()
+            && self.current_project_id() == Some(key.0)
+            && matches!(
+                self.active_document(),
+                Some((asset, EditorKind::Ui | EditorKind::Scene | EditorKind::Prefab))
+                    if asset == key.1
+            )
+        {
+            return outcome(error.to_string());
+        }
         // A read failure is not a rejected author command. Keep the last body
         // and its submitted pose until a matching authoritative delivery arrives.
         scene_port_outcome(error)
@@ -1492,22 +1507,21 @@ fn project_moved_blueprint(
         }
         let mut only_positions = after_data.clone();
         let mut expected = BTreeMap::new();
-        for ((old, new), without_positions) in before_data
-            .nodes
-            .iter()
-            .zip(&after_data.nodes)
-            .zip(&mut only_positions.nodes)
-        {
+        for (old, new) in before_data.nodes.iter().zip(&after_data.nodes) {
             if old.id != new.id {
                 return None;
             }
-            without_positions.position = old.position;
-            let mut axes = Coordinates::default();
-            if old.position[0] != new.position[0] {
-                axes.x = Some((old.position[0], new.position[0]));
+            let old_position = before_data.node_presentation(old).position;
+            let new_position = after_data.node_presentation(new).position;
+            if let Some(presentation) = only_positions.presentation.nodes.get_mut(&old.id) {
+                presentation.position = old_position;
             }
-            if old.position[1] != new.position[1] {
-                axes.y = Some((old.position[1], new.position[1]));
+            let mut axes = Coordinates::default();
+            if old_position[0] != new_position[0] {
+                axes.x = Some((old_position[0], new_position[0]));
+            }
+            if old_position[1] != new_position[1] {
+                axes.y = Some((old_position[1], new_position[1]));
             }
             if axes.x.is_some() || axes.y.is_some() {
                 expected.insert(old.id, axes);

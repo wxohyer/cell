@@ -354,16 +354,23 @@ pub fn node_signature(
             {
                 return Err(missing());
             }
-            result.push(exec());
+            let pure_call = node.template == NodeTemplate::CallFunction
+                && export.kind == InterfaceKind::Function
+                && export.purity == FunctionPurity::Pure;
+            if !pure_call {
+                result.push(exec());
+            }
             if node.template == NodeTemplate::Return {
                 result.extend(ports(&export.outputs, PinDirection::Input));
             } else {
                 result.extend(ports(&export.inputs, PinDirection::Input));
-                result.push(then(if node.template == NodeTemplate::CallTask {
-                    "completed"
-                } else {
-                    "then"
-                }));
+                if !pure_call {
+                    result.push(then(if node.template == NodeTemplate::CallTask {
+                        "completed"
+                    } else {
+                        "then"
+                    }));
+                }
                 result.extend(ports(&export.outputs, PinDirection::Output));
             }
         }

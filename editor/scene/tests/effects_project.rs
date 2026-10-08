@@ -184,12 +184,15 @@ fn effects_candidate_scene_command_history_copy_and_reopen() {
                 .decode(&before.document.bytes)
                 .unwrap()
                 .schema_version,
-            1
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
         );
         let current = SceneProjectAdapter::new()
             .decode(&author(&s, scene).await.document.bytes)
             .unwrap();
-        assert_eq!(current.schema_version, 1);
+        assert_eq!(
+            current.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         assert_eq!(current.entities.len(), 0);
         let head: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join(".cell/HEAD.json")).unwrap()).unwrap();

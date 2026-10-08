@@ -10,6 +10,68 @@ use std::collections::BTreeMap;
 
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn navigation_read_retries_only_busy_and_keeps_the_successful_result() {
+    let mut attempts = 0;
+    let result = pollster::block_on(navigation_read(|| {
+        attempts += 1;
+        std::future::ready(if attempts < 3 {
+            Err(cell_project::ProjectSessionPortError::new(
+                cell_project::ProjectSessionErrorCode::Busy,
+                "navigation metadata",
+                "recovery owns the session",
+            ))
+        } else {
+            Ok(42)
+        })
+    }));
+    assert_eq!(result.unwrap(), 42);
+    assert_eq!(attempts, 3);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn navigation_read_has_a_finite_busy_budget_and_never_retries_denied_reads() {
+    for (code, expected_attempts) in [
+        (cell_project::ProjectSessionErrorCode::Busy, 9),
+        (cell_project::ProjectSessionErrorCode::PermissionDenied, 1),
+        (cell_project::ProjectSessionErrorCode::RevisionConflict, 1),
+    ] {
+        let mut attempts = 0;
+        let result = pollster::block_on(navigation_read::<(), _, _>(|| {
+            attempts += 1;
+            std::future::ready(Err(cell_project::ProjectSessionPortError::new(
+                code,
+                "navigation metadata",
+                "read refused",
+            )))
+        }));
+        assert!(result.is_err());
+        assert_eq!(attempts, expected_attempts, "{code:?}");
+    }
+}
+
+#[test]
+fn navigation_source_lease_requires_the_original_handle_and_generation() {
+    let (_temporary, app, _parent) = fixture();
+    let (_foreign_temporary, foreign, _foreign_parent) = fixture();
+    let (source, _, generation) = app.project_controller.application_run_source().unwrap();
+    let (foreign_source, _, _) = foreign.project_controller.application_run_source().unwrap();
+    assert!(
+        app.project_controller
+            .application_source_is_current(&source, generation)
+    );
+    assert!(
+        !app.project_controller
+            .application_source_is_current(&source, generation + 1)
+    );
+    assert!(
+        !app.project_controller
+            .application_source_is_current(&foreign_source, generation)
+    );
+}
+
 fn author(app: &CellEditor) -> (BlueprintDefinition, u64, bool) {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     (
@@ -298,6 +360,7 @@ fn blueprint_reference_navigation_rejects_a_read_completed_after_owner_changed()
     let foreign = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
     let selected = reference(&mut app, parent, target);
     let original = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let (source, published, generation) = app.project_controller.application_run_source().unwrap();
     open(&mut app, target);
     let target_snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
     let loaded = Loaded {
@@ -318,13 +381,13 @@ fn blueprint_reference_navigation_rejects_a_read_completed_after_owner_changed()
     open(&mut app, foreign);
     let before = author(&app);
     let serial = app.blueprint_navigation.serial;
-    let generation = app.project_controller.application_session_generation();
     app.blueprint_navigation.origin = Some((
         original.project,
         parent,
         original.document_revision,
         selected,
     ));
+    app.blueprint_navigation.read_source = Some((source, published, original.graph));
     app.blueprint_navigation
         .tasks
         .dispatch(move || async move { (serial, generation, Ok(loaded)) })
@@ -413,4 +476,69 @@ fn blueprint_reference_navigation_repeated_request_preserves_the_first_read_leas
     assert!(app.blueprint_navigation.origin.is_none());
     open(&mut app, parent);
     assert_eq!(author(&app), before);
+}
+
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navigating() {
+    let (_temporary, mut app, parent) = fixture();
+    let target = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    let selected = reference(&mut app, parent, target);
+    open(&mut app, target);
+    let target_snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+    open(&mut app, parent);
+    select(&mut app, selected);
+    app.project_controller
+        .enable_blueprint_session_edits_for_test();
+    let original = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let (source, published, generation) = app.project_controller.application_run_source().unwrap();
+    edit(
+        &mut app,
+        BlueprintEditKind::SetProperty {
+            node: selected,
+            name: "blueprint.title".into(),
+            value: V::Text("Changed while navigation was reading".into()),
+        },
+    );
+    let updated = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(updated.project_revision, published);
+    assert_eq!(updated.graph, original.graph);
+    assert_eq!(updated.document_revision, original.document_revision + 1);
+    let before = author(&app);
+    let history = app.project_controller.history_state_for_test();
+    let serial = app.blueprint_navigation.serial;
+    app.blueprint_navigation.origin = Some((
+        original.project,
+        parent,
+        original.document_revision,
+        selected,
+    ));
+    app.blueprint_navigation.read_source = Some((source, published, original.graph));
+    let loaded = Loaded {
+        level: Level {
+            project: original.project,
+            asset: target,
+            graph: target_snapshot.graph,
+            label: "Target".into(),
+        },
+        pin: None,
+        definition: target_snapshot
+            .author_definition
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .clone(),
+    };
+    app.blueprint_navigation
+        .tasks
+        .dispatch(move || async move { (serial, generation, Ok(loaded)) })
+        .unwrap();
+    wait_navigation(&mut app);
+    assert_eq!(
+        app.project_controller.active_document(),
+        Some((parent, EditorKind::Blueprint))
+    );
+    assert_eq!(author(&app), before);
+    assert_eq!(app.project_controller.history_state_for_test(), history);
+    assert!(app.blueprint_navigation.read_source.is_none());
 }

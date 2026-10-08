@@ -57,7 +57,7 @@ impl Fixture {
             AssetRecord {
                 id: asset,
                 kind: AssetKind::Blueprint,
-                path: AssetPath::new("Blueprints/Main.blueprint").unwrap(),
+                path: AssetPath::new("Blueprints/Main.bp").unwrap(),
                 display_name: "Main".into(),
                 tags: BTreeSet::new(),
                 current_revision: None,
@@ -107,7 +107,8 @@ impl Fixture {
                         BlueprintProjectAdapter::new()
                             .encode(&blueprint_editor::BlueprintEditor::new())
                             .unwrap(),
-                    ),
+                    )
+                    .into(),
                 },
             );
         }
@@ -264,7 +265,7 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
         fixture
             .execute(ProjectCommand::RenameEntry {
                 target: ProjectEntryRef::Asset { id: fixture.asset },
-                name: "Gameplay.blueprint".into(),
+                name: "Gameplay.bp".into(),
             })
             .await;
         let move_node = fixture.semantic_request(
@@ -299,7 +300,7 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             fixture.session.state().catalog.assets[&fixture.asset]
                 .path
                 .as_str(),
-            "Blueprints/Main.blueprint"
+            "Blueprints/Main.bp"
         );
         fixture.execute(ProjectCommand::Redo).await;
         fixture.execute(ProjectCommand::Redo).await;
@@ -307,7 +308,7 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             fixture.session.state().catalog.assets[&fixture.asset]
                 .path
                 .as_str(),
-            "Blueprints/Gameplay.blueprint"
+            "Blueprints/Gameplay.bp"
         );
 
         fixture
@@ -318,9 +319,7 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
             .await;
         assert!(!fixture.session.state().working_copies[&fixture.asset].dirty);
         let saved_bytes = &fixture.session.state().working_copies[&fixture.asset].bytes;
-        let source_path: VirtualPath = "project://Content/Blueprints/Gameplay.blueprint"
-            .parse()
-            .unwrap();
+        let source_path: VirtualPath = "project://Content/Blueprints/Gameplay.bp".parse().unwrap();
         assert_eq!(
             fixture
                 .session
@@ -547,9 +546,7 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
             message: "Save pasted graph".into(),
         })
         .await;
-        let source_path: VirtualPath = "project://Content/Blueprints/Main.blueprint"
-            .parse()
-            .unwrap();
+        let source_path: VirtualPath = "project://Content/Blueprints/Main.bp".parse().unwrap();
         assert_eq!(
             f.session
                 .storage()
@@ -839,19 +836,125 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let state_before = f.session.state().clone();
         let query = ProjectDomainQuery::new(f.asset);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
+        let expected_actions = [
+            ("blueprint.node_create", "blueprint.graph"),
+            ("blueprint.nodes_move", "blueprint.graph"),
+            ("blueprint.nodes_delete", "blueprint.graph"),
+            ("blueprint.nodes_duplicate", "blueprint.graph"),
+            ("blueprint.fragment_paste", "blueprint.graph"),
+            ("blueprint.organize", "blueprint.graph"),
+            ("blueprint.node_move", "blueprint.node"),
+            ("blueprint.node_clone", "blueprint.node"),
+            ("blueprint.property_set", "blueprint.node"),
+            ("blueprint.node_delete", "blueprint.node"),
+            ("blueprint.pin_connect", "blueprint.pin"),
+            ("blueprint.pin_disconnect", "blueprint.pin"),
+            ("behavior.function_extract", "blueprint.graph"),
+        ];
+        let actual_blueprint: Vec<_> = before
+            .schema
+            .operations
+            .iter()
+            .map(|operation| operation.action.operation.as_str())
+            .filter(|operation| operation.starts_with("blueprint."))
+            .collect();
+        let actual_names: BTreeSet<_> = actual_blueprint.iter().copied().collect();
+        let expected_names: BTreeSet<_> = expected_actions
+            .iter()
+            .map(|(operation, _)| *operation)
+            .filter(|operation| operation.starts_with("blueprint."))
+            .collect();
         assert_eq!(
-            before
+            actual_blueprint.len(),
+            actual_names.len(),
+            "duplicate Blueprint discovery operation"
+        );
+        assert_eq!(
+            actual_names, expected_names,
+            "only current dispatchable Blueprint operations are discoverable"
+        );
+        for (operation, kind) in expected_actions {
+            let matches: Vec<_> = before
                 .schema
                 .operations
                 .iter()
-                .filter(|operation| operation
+                .filter(|candidate| candidate.action.operation.as_str() == operation)
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "missing or duplicate dispatchable operation {operation}"
+            );
+            let descriptor = matches[0];
+            assert_eq!(
+                descriptor.target_kinds,
+                BTreeSet::from([name(kind)]),
+                "target contract for {operation}"
+            );
+            assert_eq!(
+                descriptor
                     .action
-                    .operation
-                    .as_str()
-                    .starts_with("blueprint."))
-                .count(),
-            11
-        );
+                    .permission
+                    .as_ref()
+                    .map(|permission| permission.as_str()),
+                Some("project.domain.edit"),
+                "edit authorization for {operation}"
+            );
+            assert!(
+                descriptor.action.reversible,
+                "history contract for {operation}"
+            );
+        }
+        for (operation, expected_parameters) in [
+            (
+                "blueprint.organize",
+                vec![(
+                    "blueprint.organization",
+                    cell_semantics::SemanticValueKind::Text,
+                )],
+            ),
+            (
+                "behavior.function_extract",
+                vec![
+                    ("behavior.nodes", cell_semantics::SemanticValueKind::List),
+                    ("behavior.name", cell_semantics::SemanticValueKind::Text),
+                    ("behavior.task", cell_semantics::SemanticValueKind::Bool),
+                    ("behavior.pure", cell_semantics::SemanticValueKind::Bool),
+                ],
+            ),
+        ] {
+            let descriptor = &before
+                .schema
+                .operations
+                .iter()
+                .find(|candidate| candidate.action.operation.as_str() == operation)
+                .unwrap()
+                .action;
+            assert_eq!(descriptor.risk, cell_semantics::ActionRisk::Reversible);
+            let actual: BTreeMap<_, _> = descriptor
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name.as_str(),
+                        (parameter.schema.kind.clone(), parameter.schema.required),
+                    )
+                })
+                .collect();
+            let expected: BTreeMap<_, _> = expected_parameters
+                .into_iter()
+                .map(|(parameter, kind)| (parameter, (Some(kind), true)))
+                .collect();
+            assert_eq!(
+                descriptor.parameters.len(),
+                actual.len(),
+                "duplicate parameter for {operation}"
+            );
+            assert_eq!(
+                actual, expected,
+                "typed required parameters for {operation}"
+            );
+        }
         assert!(
             before
                 .schema
@@ -1252,7 +1355,7 @@ fn empty_project_directly_creates_its_first_current_program() {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
             },
-            name: "Main.blueprint".into(),
+            name: "Main.bp".into(),
             kind: AssetKind::Blueprint,
         })
         .await;
@@ -1301,7 +1404,7 @@ fn empty_project_directly_creates_its_first_current_program() {
             .read(&path, &OperationContext::default())
             .unwrap();
         let adapter = BlueprintProjectAdapter::new();
-        assert_eq!(adapter.fixture_decode(&bytes).unwrap().schema_version, 1);
+        assert_eq!(adapter.fixture_decode(&bytes).unwrap().schema_version, 2);
     });
 }
 
@@ -1315,7 +1418,7 @@ fn program_symbol_selection_uses_one_project_transaction_and_preserves_diff_hist
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
             },
-            name: "Program.blueprint".into(),
+            name: "Program.bp".into(),
             kind: AssetKind::Blueprint,
         })
         .await;
@@ -1504,7 +1607,7 @@ fn nullable_reference_types_are_discoverable_and_create_through_project_command_
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
             },
-            name: "References.blueprint".into(),
+            name: "References.bp".into(),
             kind: AssetKind::Blueprint,
         })
         .await;
@@ -1632,7 +1735,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
     };
     pollster::block_on(async {
         let mut f = Fixture::configured_mode(true, true, true).await;
-        for filename in ["Engine.blueprint", "Control.blueprint"] {
+        for filename in ["Engine.bp", "Control.bp"] {
             f.execute(ProjectCommand::CreateAsset {
                 parent: ProjectEntryRef::Project {
                     id: f.session.state().catalog.project_id,
@@ -1648,7 +1751,7 @@ fn public_import_formal_commands_verify_dirty_author_signature_keep_history_and_
             .catalog
             .assets
             .iter()
-            .find(|(_, a)| a.path.as_str().ends_with("Engine.blueprint"))
+            .find(|(_, a)| a.path.as_str().ends_with("Engine.bp"))
             .unwrap()
             .0;
         let caller = *f
@@ -1937,7 +2040,7 @@ fn property_interfaces_generate_canonical_ports_only_by_explicit_creation_or_rep
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
             },
-            name: "Properties.blueprint".into(),
+            name: "Properties.bp".into(),
             kind: AssetKind::Blueprint,
         })
         .await;
@@ -2195,7 +2298,7 @@ fn reuse_type_and_local_author_commands_share_one_history_and_save_reopen() {
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
             },
-            name: "Reuse.blueprint".into(),
+            name: "Reuse.bp".into(),
             kind: AssetKind::Blueprint,
         })
         .await;
@@ -2538,7 +2641,7 @@ fn deleting_real_default_ready_is_one_history_step_and_survives_undo_redo_save_r
             parent: ProjectEntryRef::Project {
                 id: f.session.state().catalog.project_id,
             },
-            name: "Ready.blueprint".into(),
+            name: "Ready.bp".into(),
             kind: AssetKind::Blueprint,
         })
         .await;

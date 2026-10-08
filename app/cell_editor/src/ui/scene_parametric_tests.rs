@@ -241,7 +241,10 @@ fn parametric_menu_all_twelve_create_one_transaction_and_reopen_without_models()
         );
     }
     let snapshot = f.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(snapshot.scene.schema_version, 1);
+    assert_eq!(
+        snapshot.scene.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
     assert_eq!(snapshot.projection.draws.len(), 8);
     assert_eq!(snapshot.projection.lines.len(), 4);
     assert!(snapshot.resources.models.is_empty());

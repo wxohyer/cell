@@ -51,6 +51,17 @@
 
 Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)。
 
+## 作者结构验证与 Runtime 字体边界
+
+[`UiDocument::validate_authoring`](src/declarative/builder.rs) 供领域 Adapter 校验作者候选，
+复用正常构建器的结构、source-key、节点/深度预算、factory、style 与 binding 检查，并返回
+明确诊断。它只返回验证结果，不交付可供 Runtime 使用的临时 Widget 树。
+
+内部复用私有 font measurement context，在作用域内使用无字体 database 的临时 atlas；
+构造控件时不初始化平台字体、不解析字体轮廓，也不进行真实 glyph 测量。派生几何被丢弃，
+不成为作者事实。现有 RAII context 在嵌套和 panic 时恢复外层状态，没有公开的 global bypass 开关。
+正常 `UiDocument::build`、Runtime/Scene 字体上下文与真实文本测量路径保持不变。
+
 ## 设计边界
 
 - 布局容器只负责测量和放置；背景、描边和阴影由 Frame 组合提供。

@@ -238,8 +238,14 @@ fn decode_prefab(bytes: &[u8]) -> PrefabDocument {
 }
 
 fn assert_scene_identity(before: &SceneDocument, after: &SceneDocument) {
-    assert_eq!(before.schema_version, 1);
-    assert_eq!(after.schema_version, 1);
+    assert_eq!(
+        before.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
+    assert_eq!(
+        after.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
     // Include full entity/component records, so IDs, ownership, order, and Transform
     // values are all preserved independently for the saved and dirty images.
     assert_eq!(after.name, before.name);
@@ -249,8 +255,14 @@ fn assert_scene_identity(before: &SceneDocument, after: &SceneDocument) {
 }
 
 fn assert_prefab_identity(before: &PrefabDocument, after: &PrefabDocument) {
-    assert_eq!(before.schema_version, 1);
-    assert_eq!(after.schema_version, 1);
+    assert_eq!(
+        before.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
+    assert_eq!(
+        after.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
     assert_eq!(after.format_generation, before.format_generation);
     assert_eq!(after.schema_id, before.schema_id);
     assert_eq!(after.root, before.root);
@@ -263,7 +275,10 @@ fn translation_x(bytes: &[u8], domain: &str) -> f64 {
     } else {
         decode_prefab(bytes).scene
     };
-    assert_eq!(scene.schema_version, 1);
+    assert_eq!(
+        scene.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
     scene.transform(scene.roots[0]).unwrap().translation[0]
 }
 

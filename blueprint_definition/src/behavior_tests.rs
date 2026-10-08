@@ -6,7 +6,7 @@ fn all_behavior_identities_and_literal_references_remap_deterministically() {
     let mut ids = SequenceIdGenerator::new(120_000);
     let mut definition = BlueprintDefinition::new(ids.generate());
     let graph = ids.generate();
-    let node = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
+    let node = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
     let entry = node.id;
     let pin = node.pins[0];
     definition.graphs.push(GraphDefinition {
@@ -14,6 +14,7 @@ fn all_behavior_identities_and_literal_references_remap_deterministically() {
         id: graph,
         name: "main".into(),
         data: GraphData {
+            presentation: Default::default(),
             nodes: vec![node],
             connections: vec![],
         },
@@ -52,6 +53,8 @@ fn all_behavior_identities_and_literal_references_remap_deterministically() {
     });
     let export = ids.generate();
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Object".into(),
         kind: InterfaceKind::Property,
@@ -183,6 +186,8 @@ fn dangling_interface_handler_and_wrong_binding_categories_never_pass_structure_
     });
     assert!(definition.validate(Default::default()).is_ok());
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: ids.generate(),
         name: "missing".into(),
         kind: InterfaceKind::Property,

@@ -393,6 +393,7 @@ fn attached_fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNo
                 id: ids.generate(),
                 name: "main".into(),
                 data: GraphData {
+                    presentation: Default::default(),
                     nodes: vec![],
                     connections: vec![],
                 },
@@ -406,6 +407,8 @@ fn attached_fixture() -> (crate::UiProjectAdapter, AssetId, LayoutDocument, UiNo
             events: vec![],
             imports: vec![],
             interfaces: vec![InterfaceDeclaration {
+                purity: Default::default(),
+                visibility: Default::default(),
                 id: ids.generate(),
                 name: "greeting".into(),
                 kind: InterfaceKind::Property,
@@ -510,7 +513,10 @@ fn sparse_font_and_batch_properties_preserve_entire_behavior_image() {
         )
         .unwrap();
     let after = adapter.decode_layout(&edited.bytes).unwrap();
-    assert_eq!(after.schema_version, 1);
+    assert_eq!(
+        after.schema_version,
+        crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+    );
     assert_eq!(behavior_bytes(&after), before);
     let stats = adapter.font_edit_stats();
     assert_eq!(stats.sparse_edits, 1);
@@ -1086,7 +1092,10 @@ fn getter_reuses_exact_existing_binding_and_source_without_duplicate_reference()
         &behavior.definition.graphs[0].data.nodes[..]
     );
     assert_eq!(data.nodes.len(), 3);
-    assert_eq!(data.nodes[2].position, [520., -80.]);
+    assert_eq!(
+        data.node_presentation(&data.nodes[2]).position,
+        [520., -80.]
+    );
     assert_eq!(data.connections.len(), 2);
     assert_eq!(
         data.connections[0],

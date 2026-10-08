@@ -525,7 +525,10 @@ fn instance_overrides(
 fn current_scene_and_prefab_material_actions_work_without_format_conversion() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        assert_eq!(f.document().await.schema_version, 1);
+        assert_eq!(
+            f.document().await.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         f.set(f.direct.clone(), SceneMaterialValue::Material(f.pin()))
             .await;
         assert_eq!(

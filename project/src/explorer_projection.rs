@@ -409,7 +409,7 @@ mod tests {
             AssetRecord {
                 id: asset,
                 kind: AssetKind::Blueprint,
-                path: AssetPath::new("Blueprints/Player.blueprint").unwrap(),
+                path: AssetPath::new("Blueprints/Player.bp").unwrap(),
                 display_name: "Player".into(),
                 tags: Default::default(),
                 current_revision: None,

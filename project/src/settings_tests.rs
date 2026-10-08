@@ -21,7 +21,7 @@ impl<S: AsyncStorage> Fixture<S> {
         let blueprint = ids.generate();
         let image = ids.generate();
         for (asset, kind, name) in [
-            (blueprint, AssetKind::Blueprint, "main.blueprint"),
+            (blueprint, AssetKind::Blueprint, "main.bp"),
             (image, AssetKind::Image, "icon.png"),
         ] {
             let now = chrono::Utc::now();

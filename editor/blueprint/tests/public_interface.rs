@@ -27,6 +27,8 @@ fn fixture() -> (
     });
     let export = ids.generate();
     target.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Phase".into(),
         kind: InterfaceKind::Property,
@@ -64,12 +66,13 @@ fn fixture() -> (
     let catalog = [((resource, qualified), signature.clone())].into();
     let mut caller = BlueprintDefinition::new(ids.generate());
     let graph = ids.generate();
-    let entry = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
+    let entry = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
     caller.graphs.push(GraphDefinition {
         locals: Vec::new(),
         id: graph,
         name: "main".into(),
         data: GraphData {
+            presentation: Default::default(),
             nodes: vec![entry],
             connections: vec![],
         },
@@ -95,11 +98,10 @@ fn public_import_compilation_requires_exact_frozen_catalog_and_full_port_source_
     let graph = caller.graphs[0].id;
     let mut ids = SequenceIdGenerator::new(7_100_000);
     let node = ids.generate();
-    caller.graphs[0].data.nodes.push(NodeData::new(
-        node,
-        NodeTemplate::GetPublicProperty,
-        [0., 0.],
-    ));
+    caller.graphs[0]
+        .data
+        .nodes
+        .push(NodeData::new(node, NodeTemplate::GetPublicProperty));
     author_signature::configure_node(
         &mut caller,
         graph,
@@ -111,7 +113,7 @@ fn public_import_compilation_requires_exact_frozen_catalog_and_full_port_source_
         &[],
     )
     .unwrap();
-    let self_node = NodeData::new(ids.generate(), NodeTemplate::SelfValue, [0., 0.]);
+    let self_node = NodeData::new(ids.generate(), NodeTemplate::SelfValue);
     let self_id = self_node.id;
     let self_pin = self_node.pins[0];
     let target_pin = caller.graphs[0]
@@ -195,11 +197,10 @@ fn copied_foreign_ports_match_copied_export_and_nodes_keep_their_own_persistent_
     let mut ids = SequenceIdGenerator::new(7_200_000);
     let graph = caller.graphs[0].id;
     let node = ids.generate();
-    caller.graphs[0].data.nodes.push(NodeData::new(
-        node,
-        NodeTemplate::GetPublicProperty,
-        [0., 0.],
-    ));
+    caller.graphs[0]
+        .data
+        .nodes
+        .push(NodeData::new(node, NodeTemplate::GetPublicProperty));
     author_signature::configure_node(
         &mut caller,
         graph,
@@ -325,11 +326,10 @@ fn import_recreation_never_reuses_identity_and_refresh_rebinds_all_unconnected_u
     let graph = definition.graphs[0].id;
     for _ in 0..2 {
         let node = ids.generate();
-        definition.graphs[0].data.nodes.push(NodeData::new(
-            node,
-            NodeTemplate::GetPublicProperty,
-            [0., 0.],
-        ));
+        definition.graphs[0]
+            .data
+            .nodes
+            .push(NodeData::new(node, NodeTemplate::GetPublicProperty));
         author_signature::configure_node(
             &mut definition,
             graph,
@@ -447,7 +447,7 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
     let b = ids.generate();
     let ga = ids.generate();
     let gb = ids.generate();
-    let mut call = NodeData::new(ids.generate(), NodeTemplate::CallFunction, [0., 0.]);
+    let mut call = NodeData::new(ids.generate(), NodeTemplate::CallFunction);
     call.property = NodeProperty::Export(Some(b));
     d.graphs = vec![
         GraphDefinition {
@@ -455,6 +455,7 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
             id: ga,
             name: "A".into(),
             data: GraphData {
+                presentation: Default::default(),
                 nodes: vec![call],
                 connections: vec![],
             },
@@ -464,13 +465,16 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
             id: gb,
             name: "B".into(),
             data: GraphData {
-                nodes: vec![NodeData::new(ids.generate(), NodeTemplate::Yield, [0., 0.])],
+                presentation: Default::default(),
+                nodes: vec![NodeData::new(ids.generate(), NodeTemplate::Yield)],
                 connections: vec![],
             },
         },
     ];
     for (id, graph, name) in [(a, ga, "A"), (b, gb, "B")] {
         d.interfaces.push(InterfaceDeclaration {
+            purity: Default::default(),
+            visibility: Default::default(),
             id,
             name: name.into(),
             kind: InterfaceKind::Function,
@@ -488,7 +492,7 @@ fn public_sync_signature_rejects_transitive_yield_and_structural_host_boundary()
         export: a,
     };
     assert!(public_interface_signature(&d, q).is_err());
-    let mut structural = NodeData::new(ids.generate(), NodeTemplate::HostCommand, [0., 0.]);
+    let mut structural = NodeData::new(ids.generate(), NodeTemplate::HostCommand);
     structural.property = NodeProperty::HostCall(HostCallProperty {
         operation: Some(HostOperation::UiClose),
         version: 1,
@@ -507,15 +511,16 @@ fn destroy_prefab_typed_spec_is_discoverable_and_compiles() {
     };
     let graph = ids.generate();
     let mut d = BlueprintDefinition::new(owner.definition);
-    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
-    let self_node = NodeData::new(ids.generate(), NodeTemplate::OwnerValue, [10., 0.]);
-    let node = NodeData::new(ids.generate(), NodeTemplate::HostCommand, [20., 0.]);
+    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+    let self_node = NodeData::new(ids.generate(), NodeTemplate::OwnerValue);
+    let node = NodeData::new(ids.generate(), NodeTemplate::HostCommand);
     let node_id = node.id;
     d.graphs.push(GraphDefinition {
         locals: Vec::new(),
         id: graph,
         name: "Destroy child".into(),
         data: GraphData {
+            presentation: Default::default(),
             nodes: vec![begin.clone(), self_node.clone(), node],
             connections: vec![],
         },
@@ -576,6 +581,8 @@ fn destroy_prefab_typed_spec_is_discoverable_and_compiles() {
 
     let export = ids.generate();
     d.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Destroy".into(),
         kind: InterfaceKind::Command,
@@ -600,7 +607,7 @@ fn destroy_prefab_typed_spec_is_discoverable_and_compiles() {
     );
     let doc = AuthorProgramFixture {
         slot_id: cell_id::SystemIdGenerator.generate(),
-        schema_version: 1,
+        schema_version: program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
         behavior: EmbeddedBehavior::<cell_project::ProjectDomainAssetReference, NoLocalTarget> {
             definition: d,
             slot: BehaviorSlot::default(),

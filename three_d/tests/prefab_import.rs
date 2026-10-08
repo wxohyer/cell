@@ -20,9 +20,9 @@ const ROOT: &str = "sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b";
 const TRANSFORM: &str = "scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c";
 const RENDERER: &str = "scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1";
 
-// Fixed v1 bytes retain the existing prefab-v1 fixture's root/Transform and add the
+// Fixed v2 bytes retain the existing prefab-v2 fixture's root/Transform and add the
 // namespace-derived MeshRenderer. This expectation does not call the ID derivation code.
-const RESOLVED_V1: &str = r#"{"format_generation":"cell-baseline-1","schema_id":"cell.prefab","schema_version":1,"root":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","scene":{"format_generation":"cell-baseline-1","schema_id":"cell.scene","schema_version":1,"name":"Prefab","roots":["sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b"],"entities":{"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b":{"id":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","name":"Prefab","active":true,"parent":null,"children":[],"components":["scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1"],"prefab_source":null}},"components":{"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c":{"id":"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"transform","translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}},"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1":{"id":"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"mesh_renderer","model":"asset:00000000-0000-0000-0000-000000000002","cast_shadows":true,"receive_shadows":true}}}}}"#;
+const RESOLVED_V2: &str = r#"{"format_generation":"cell-baseline-1","schema_id":"cell.prefab","schema_version":2,"root":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","scene":{"format_generation":"cell-baseline-1","schema_id":"cell.scene","schema_version":2,"name":"Prefab","roots":["sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b"],"entities":{"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b":{"id":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","name":"Prefab","active":true,"parent":null,"children":[],"components":["scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1"],"prefab_source":null}},"components":{"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c":{"id":"scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"transform","translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}},"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1":{"id":"scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1","entity":"sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b","kind":{"component":"mesh_renderer","model":"asset:00000000-0000-0000-0000-000000000002","cast_shadows":true,"receive_shadows":true}}}}}"#;
 
 fn asset(value: &str) -> AssetId {
     value.parse().unwrap()
@@ -44,7 +44,7 @@ fn components(prefab: &PrefabDocument) -> BTreeSet<SceneComponentId> {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
+fn draft_roundtrip_resolves_to_fixed_formal_prefab_v2_bytes() {
     assert_eq!(PREFAB_MODEL_BINDING, "model");
     let draft = PrefabImportDraft::new("Prefab");
     let compact = br#"{"format_generation":"cell-baseline-1","schema_id":"cell.prefab_import","schema_version":1,"name":"Prefab"}"#;
@@ -63,7 +63,7 @@ fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
         .unwrap();
     prefab.validate().unwrap();
     let bytes = serde_json::to_vec(&prefab).unwrap();
-    assert_eq!(bytes, RESOLVED_V1.as_bytes());
+    assert_eq!(bytes, RESOLVED_V2.as_bytes());
     let reopened: PrefabDocument = serde_json::from_slice(&bytes).unwrap();
     reopened.validate().unwrap();
     assert_eq!(reopened, prefab);
@@ -98,7 +98,7 @@ fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
         .retain(|id| id != &renderer);
     assert_eq!(
         serde_json::to_string(&original_shell).unwrap(),
-        include_str!("fixtures/prefab-v1.json").trim()
+        include_str!("fixtures/prefab-v2.json").trim()
     );
 }
 

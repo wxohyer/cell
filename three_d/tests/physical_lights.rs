@@ -452,7 +452,7 @@ fn current_header_cannot_wrap_retired_generic_or_unitless_scene_light_tags() {
     ] {
         let mut wrapped: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(wrapped["format_generation"], "cell-baseline-1");
-        assert_eq!(wrapped["schema_version"], 1);
+        assert_eq!(wrapped["schema_version"], 2);
         wrapped["components"][component.to_string()]["kind"] = old_kind.clone();
         assert!(
             serde_json::from_slice::<SceneDocument>(&serde_json::to_vec(&wrapped).unwrap())

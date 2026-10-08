@@ -276,7 +276,7 @@ mod tests {
 /// A library owns code and abstract binding contracts, never a host object tree or Slot.
 pub const FORMAT_GENERATION: &str = "cell-baseline-1";
 pub const BLUEPRINT_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_library";
-pub const BLUEPRINT_LIBRARY_SCHEMA_VERSION: u32 = 1;
+pub const BLUEPRINT_LIBRARY_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, bound(deserialize = "R:Deserialize<'de>"))]

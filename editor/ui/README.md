@@ -1,12 +1,18 @@
 # ui_editor
 
 `ui_editor` 是平台无关的 UI 作者文档与 Project Adapter。当前唯一正文采用完整资源组合结构：
-必填 `format_generation = "cell-baseline-1"`、`schema_id = "cell.ui"`、`schema_version = 1`。
-缺失标识、错误领域、旧版本及未知字段均拒绝；旧项目重新创建，不提供格式升级或转换。
+必填 `format_generation = "cell-baseline-1"`、`schema_id = "cell.ui"`、`schema_version = 2`。
+正常 codec 拒绝缺失标识、错误领域、旧版本及未知字段，不进行隐式转换。
+显式格式迁移生成当前候选，与正常读取分离；格式契约见
+[当前格式基线](../../docs/architecture/format-baseline.md)。
 
 `UiProjectAdapter::new/default` 新建当前格式，`encode_layout/decode_layout` 使用同一严格编码。
 JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点顺序与持久身份在重编码后保持。
 编码后的实际字节仍须满足预算。XML/CSS 属于 EUI 构建协议，不属于旧作者文档兼容入口。
+
+作者 codec 的构建校验调用 EUI 正式 `UiDocument::validate_authoring`：保留结构、预算、
+style/binding 与 factory 诊断，但不加载运行字体或测量真实 glyph。此验证不产生作者几何或
+可用于 Runtime 的树；UI 预览/运行仍使用正常真实字体构建路径。
 
 ## 作者结构与布局
 
@@ -58,6 +64,30 @@ Shared 图/变量编辑进入真实 Library，Slot 编辑写宿主；`behavior.e
 密码值事件保留作者输入端口，但运行安全宿主尚未接通，能力查询明确标记不可运行。
 能力查询描述当前支持事件，不发布旧 schema/epoch 或迁移入口。
 
+## Memory-first 会话与 Inline typed shell
+
+真实 Cargo feature `memory-first-authoring` 转发
+`blueprint_editor/memory-first-authoring` 和 `cell_project/memory-first-authoring`。
+组合根须启用 `ui_editor/memory-first-authoring`，不能仅启用 generic dependency 后以测试 wrapper
+替代宿主 feature。ProjectSession 接受未保存编辑、Undo/Redo 和恢复；保存是独立的正式发布。
+UI 和 GUI 不建立另一份作者正文或历史。
+
+[UiProjectAdapter](src/project_adapter.rs) 的 `open_working_state` 将 Inline 根附件接入
+[blueprint_incremental](src/blueprint_incremental.rs)，复用
+[EmbeddedBlueprintHost](../blueprint/src/embedded_incremental_adapter.rs)。typed shell 是冻结的宿主
+结构和 wire image；定义的 accepted overlays 由 ProjectSession working state 唯一持有。
+附件路径、slot 身份、bindings 与完整资源引用冻结，冷打开校验宿主及引用，引用授权仍由 Project 负责。
+
+受支持的 Blueprint scalar、move、member delta 校验完整 owner/definition/graph/node scope、
+声明类型及引用不变性；warm 编辑和 Undo/Redo 不做整宿主 codec/snapshot。
+Shared、无 Inline 附件及其他宿主修改走既有完整 Adapter 路径，不声称所有 UI 编辑均为增量。
+字节正文读取、保存或完整 fallback 才 materialize 当前定义与宿主结构，保留所有 Widget、CSS、
+公开 Slot、资源实例与 settings。
+
+当前 generic cold opener 仍有一次 `encode_with_definitions`，用于 canonical 字节预算上界；
+这是明确的冷路径成本，不属于 warm 零 codec 承诺。不得将当前实现描述成任何情况下都只在保存时编码。
+会话边界见 [Memory-first 作者状态决策](../../docs/adr/0030-memory-first-editor-authoring.md)。
+
 ## 复制、身份与验收
 
 `LayoutFragment` 唯一当前 wire 同样使用 generation，`schema_id = "cell.ui.fragment"`，版本 1，
@@ -69,6 +99,7 @@ revision 映射明确拒绝，不降级为浮动版本。
 ```bash
 python3 scripts/check_environment.py
 cargo test --locked -p ui_editor
+cargo test --locked -p ui_editor --all-targets --no-fail-fast --features memory-first-authoring
 cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 ```
 

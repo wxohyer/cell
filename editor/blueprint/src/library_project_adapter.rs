@@ -228,6 +228,24 @@ impl Default for BlueprintLibraryProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(crate::program_adapter::incremental::LIBRARY_SCHEMA)
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        self.validate_document(bytes)?;
+        crate::program_adapter::incremental::open_library(
+            asset,
+            bytes,
+            self.referenced_assets(bytes)?,
+        )
+    }
     fn query_source_requirements(
         &self,
         _asset: AssetId,
@@ -331,7 +349,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         library_document::encode_library(&BlueprintLibraryDocument {
             format_generation: blueprint_definition::FORMAT_GENERATION.into(),
             schema_id: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_ID.into(),
-            schema_version: 1,
+            schema_version: blueprint_definition::BLUEPRINT_LIBRARY_SCHEMA_VERSION,
             definition,
             requirements: LibraryRequirements {
                 host_kind: LibraryHostKind::Utility,

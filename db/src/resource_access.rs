@@ -411,7 +411,7 @@ mod tests {
             let asset = authorized
                 .create_asset(
                     AssetKind::Blueprint,
-                    AssetPath::new("lessons/a.blueprint").unwrap(),
+                    AssetPath::new("lessons/a.bp").unwrap(),
                     "A",
                 )
                 .await
@@ -442,7 +442,7 @@ mod tests {
             let asset = repository
                 .create_asset(
                     AssetKind::Blueprint,
-                    AssetPath::new("lessons/a.blueprint").unwrap(),
+                    AssetPath::new("lessons/a.bp").unwrap(),
                     "A",
                 )
                 .await

@@ -167,6 +167,19 @@ impl BlueprintProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(crate::program_adapter::incremental::PROGRAM_SCHEMA)
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        crate::program_adapter::incremental::open_program(asset, bytes)
+    }
     fn domain(&self) -> SemanticName {
         semantic_name("cell.blueprint")
     }
@@ -421,6 +434,7 @@ pub fn apply_semantic_request_for_graph(
     }
     let correct_target = match request.operation.as_str() {
         "blueprint.node_create"
+        | "blueprint.organize"
         | "blueprint.nodes_move"
         | "blueprint.nodes_delete"
         | "blueprint.nodes_duplicate"
@@ -455,6 +469,14 @@ fn apply_scoped_reducer(
     request: &SemanticActionRequest,
 ) -> Result<(), ProjectCommandError> {
     match request.operation.as_str() {
+        "blueprint.organize" => {
+            let json = argument_text(request, "blueprint.organization")?;
+            if json.len() > 1024 * 1024 {
+                return Err(invalid_request("organization request exceeds budget"));
+            }
+            let operation = serde_json::from_str(json).map_err(adapter_error)?;
+            crate::organization::apply_organization(editor, &operation).map_err(invalid_request)?;
+        }
         "blueprint.node_create" => {
             let kind = argument_text(request, "blueprint.node_kind")?;
             let kind = SemanticName::new(kind).map_err(adapter_error)?;
@@ -462,9 +484,24 @@ fn apply_scoped_reducer(
                 .find_kind(&kind)
                 .ok_or_else(|| invalid_request(format!("unknown Blueprint node kind {kind}")))?
                 .template;
-            let x = argument_number(request, "blueprint.position_x")? as f32;
-            let y = argument_number(request, "blueprint.position_y")? as f32;
-            editor.add_node(template, Vec2::new(x, y));
+            let x = request
+                .arguments
+                .get(&semantic_name("blueprint.position_x"));
+            let y = request
+                .arguments
+                .get(&semantic_name("blueprint.position_y"));
+            let position = match (x, y) {
+                (None, None) => None,
+                (Some(_), Some(_)) => Some(Vec2::new(
+                    argument_number(request, "blueprint.position_x")? as f32,
+                    argument_number(request, "blueprint.position_y")? as f32,
+                )),
+                _ => return Err(invalid_request("supply both layout coordinates or neither")),
+            };
+            let id = editor.add_node(template, position.unwrap_or(Vec2::ZERO));
+            if position.is_none() {
+                editor.presentation.nodes.remove(&id);
+            }
         }
         "blueprint.node_move" => {
             let node = target_node(request)?;
@@ -521,11 +558,8 @@ fn apply_scoped_reducer(
                 crate::fragment::validate_coordinate(*y)?;
                 updates.insert(id, Vec2::new(*x as f32, *y as f32));
             }
-            for node in &mut editor.nodes {
-                if let Some(position) = updates.get(&node.id) {
-                    node.position = *position;
-                }
-            }
+            let positions: Vec<_> = updates.into_iter().collect();
+            crate::organization::apply_member_move(editor, &positions).map_err(invalid_request)?;
         }
         "blueprint.nodes_delete" => {
             let nodes = argument_nodes(editor, request)?;

@@ -9,7 +9,7 @@ cell_id::define_id!(pub struct SceneEntityId("sceneentity"));
 cell_id::define_id!(pub struct SceneComponentId("scenecomponent"));
 cell_id::define_id!(pub struct PrefabInstanceId("prefabinstance"));
 
-pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDocument {
@@ -935,6 +935,57 @@ mod tests {
     use cell_id::SequenceIdGenerator;
 
     use super::*;
+
+    #[test]
+    fn schema_two_requires_exact_header_and_rejects_schema_one_without_mutation() {
+        let scene = SceneDocument::new("Schema boundary");
+        let bytes = serde_json::to_vec(&scene).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(original["schema_version"], 2);
+        assert_eq!(original["format_generation"], "cell-baseline-1");
+        assert_eq!(
+            serde_json::from_slice::<SceneDocument>(&bytes).unwrap(),
+            scene
+        );
+        for field in ["format_generation", "schema_id", "schema_version"] {
+            let mut missing = original.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                serde_json::from_value::<SceneDocument>(missing).is_err(),
+                "missing {field}"
+            );
+        }
+        for version in [0, 1, 3, u32::MAX] {
+            let mut invalid = original.clone();
+            invalid["schema_version"] = version.into();
+            assert!(serde_json::from_value::<SceneDocument>(invalid).is_err());
+            let mut typed = scene.clone();
+            typed.schema_version = version;
+            assert_eq!(
+                typed.validate(),
+                Err(SceneDocumentError::UnsupportedSchema(version))
+            );
+            assert_eq!(
+                typed.validate_metadata(),
+                Err(SceneDocumentError::UnsupportedSchema(version))
+            );
+            assert!(serde_json::to_vec(&typed).is_err());
+        }
+        for (field, wrong) in [
+            ("format_generation", serde_json::json!("cell-baseline-2")),
+            ("schema_id", serde_json::json!("cell.prefab")),
+            ("schema_version", serde_json::Value::Null),
+            ("schema_epoch", serde_json::json!(2)),
+        ] {
+            let mut invalid = original.clone();
+            invalid[field] = wrong;
+            assert!(
+                serde_json::from_value::<SceneDocument>(invalid).is_err(),
+                "invalid {field}"
+            );
+        }
+        assert_eq!(serde_json::to_vec(&scene).unwrap(), bytes);
+    }
 
     #[test]
     fn hierarchy_components_and_prefab_ids_are_stable() {

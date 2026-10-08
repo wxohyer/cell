@@ -23,6 +23,9 @@ fn configure_node_in_candidate(
     next.property = property;
     let expected = blueprint_definition::node_signature(definition, graph, &next, &signatures)
         .map_err(|e| failure(e.to_string()))?;
+    if next.property == original.property && expected == original.dynamic_pins {
+        return Ok(());
+    }
     // A parameterless start uses its current static pin inventory.
     if original.template == NodeTemplate::BeginPlay
         && original.dynamic_pins.is_empty()
@@ -70,9 +73,7 @@ fn configure_node_in_candidate(
                 .filter(|p| p.direction == PinDirection::Output)
                 .count(),
         );
-    next.size[1] = next.size[1]
-        .max(next.template.default_size_array()[1])
-        .max(70. + rows as f32 * 26.);
+    let minimum_height = next.template.default_size_array()[1].max(70. + rows as f32 * 26.);
     next.validate().map_err(|e| failure(e.to_string()))?;
     let data = &mut definition
         .graphs
@@ -80,6 +81,12 @@ fn configure_node_in_candidate(
         .find(|g| g.id == graph)
         .unwrap()
         .data;
+    let appearance = data
+        .presentation
+        .nodes
+        .entry(node)
+        .or_insert_with(|| NodePresentation::for_node(&next, [0., 0.]));
+    appearance.size[1] = appearance.size[1].max(minimum_height);
     *data.nodes.iter_mut().find(|n| n.id == node).unwrap() = next;
     Ok(())
 }
@@ -122,6 +129,7 @@ pub fn apply_typed_node_property(
         .and_then(|g| g.nodes.iter().find(|n| n.id == node))
         .ok_or_else(|| failure("node missing"))?;
     let editor = BlueprintEditor::from_graph_data(&GraphData {
+        presentation: Default::default(),
         nodes: vec![current.clone()],
         connections: Vec::new(),
     })

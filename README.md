@@ -66,7 +66,7 @@ cargo test --locked --workspace --all-targets
 | `arena/` | 实验、原型和回归验证程序 |
 
 `db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
-当前文件采用 `cell-baseline-1`，各格式版本统一为 1，旧项目与旧文件不再兼容。项目级文档位于 `docs/`。
+当前文件采用 `cell-baseline-1`。Blueprint Program/Library、UI、Scene/Prefab 作者信封使用 schema 2，其他格式版本以机器登记为准。旧作者文件通过显式迁移生成候选，正常 codec 不兼容旧版本。项目级文档位于 `docs/`。
 
 ## 文档导航
 

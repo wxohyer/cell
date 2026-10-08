@@ -3,6 +3,7 @@ use crate::*;
 use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
 use cell_semantics::*;
+use std::sync::OnceLock;
 fn name(value: &str) -> SemanticName {
     value.parse().unwrap()
 }
@@ -25,12 +26,31 @@ pub fn local_ref(
     )
 }
 pub fn schema() -> ProjectDomainSchema {
-    let mut schema = crate::behavior::behavior_operation_schema_base();
-    schema.operations.retain(|op| {
-        op.action.operation.as_str() == "behavior.variable_create"
-            || op.action.operation.as_str() == "behavior.variable_set"
-            || op.action.operation.as_str() == "behavior.variable_delete"
-    });
+    schema_ref().clone()
+}
+pub(crate) fn schema_ref() -> &'static ProjectDomainSchema {
+    static SCHEMA: OnceLock<ProjectDomainSchema> = OnceLock::new();
+    SCHEMA.get_or_init(build_schema)
+}
+fn build_schema() -> ProjectDomainSchema {
+    let base = crate::behavior::behavior_operation_schema_base_ref();
+    let mut schema = ProjectDomainSchema {
+        schema_version: base.schema_version,
+        domain: base.domain.clone(),
+        operations: base
+            .operations
+            .iter()
+            .filter(|op| {
+                matches!(
+                    op.action.operation.as_str(),
+                    "behavior.variable_create"
+                        | "behavior.variable_set"
+                        | "behavior.variable_delete"
+                )
+            })
+            .cloned()
+            .collect(),
+    };
     for op in &mut schema.operations {
         let create = op.action.operation.as_str().ends_with("create");
         op.action.operation = name(&op.action.operation.as_str().replace("variable_", "local_"));
@@ -50,7 +70,7 @@ pub fn append_snapshot(
     document: CellId,
     definition: &BlueprintDefinition,
 ) -> Result<(), ProjectCommandError> {
-    let ops = schema().operations;
+    let ops = &schema_ref().operations;
     for graph in &definition.graphs {
         let parent = graph_semantic_ref(
             document,

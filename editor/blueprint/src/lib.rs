@@ -5,6 +5,19 @@
 //! front-ends can share exactly the same editor behaviour.
 
 pub mod author_commands;
+pub mod extraction;
+pub mod organization;
+pub mod presentation_migration;
+pub use program_adapter::incremental::{
+    BlueprintIncrementalTarget, project_incremental_targets, project_working_definition_for,
+};
+pub use program_adapter::incremental::{
+    BlueprintWorkingDefinition, BlueprintWorkingGraph, project_working_definition,
+    project_working_graph,
+};
+pub use program_adapter::incremental::{
+    EmbeddedBlueprintHost, open_embedded_blueprint_working_state,
+};
 pub mod author_signature;
 pub mod behavior;
 mod fragment;
@@ -39,6 +52,10 @@ pub use blueprint_definition::{
     DefinitionLimits, GraphAddress, GraphData, GraphDefinition, GraphId, GraphTarget, NodeData,
     PinDataType,
 };
+pub use blueprint_definition::{
+    CollapsedGroup, CommentBox, GraphPresentation, NodePresentation, PresentationId, WireRoute,
+};
+pub use blueprint_definition::{FunctionPurity, InterfaceVisibility};
 
 pub use graph_address::{
     graph_semantic_ref, node_semantic_ref, parse_graph_target, parse_node_target, parse_pin_target,

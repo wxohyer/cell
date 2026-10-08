@@ -549,6 +549,17 @@ impl ProjectController {
     pub(crate) fn application_session_generation(&self) -> u64 {
         self.session_binding_generation
     }
+    pub(crate) fn application_source_is_current(
+        &self,
+        source: &ProjectSessionHandle,
+        generation: u64,
+    ) -> bool {
+        self.session_binding_generation == generation
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, source))
+    }
     /// Typed install preflight over the already open unique session.
     pub(crate) fn application_run_install_source(
         &self,
@@ -2346,12 +2357,9 @@ impl ProjectController {
         };
         let parent_key = entry_key(&parent);
         let (stem, extension, kind, label) = match template {
-            ProjectAssetTemplate::Blueprint => (
-                "New Blueprint",
-                ".blueprint",
-                AssetKind::Blueprint,
-                "创建蓝图",
-            ),
+            ProjectAssetTemplate::Blueprint => {
+                ("New Blueprint", ".bp", AssetKind::Blueprint, "创建蓝图")
+            }
             ProjectAssetTemplate::Ui => {
                 ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
             }

@@ -10,6 +10,15 @@ use crate::{BlueprintEditor, BlueprintNodeRegistry, BlueprintPinId, NodeId, Node
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlueprintEditKind {
+    Organize {
+        operation: crate::organization::OrganizationOperation,
+    },
+    ExtractFunction {
+        nodes: Vec<NodeId>,
+        name: String,
+        task: bool,
+        pure: bool,
+    },
     Create {
         template: NodeTemplate,
         position: Vec2,
@@ -112,6 +121,32 @@ impl BlueprintAuthorPlan {
         let graph_ref = || crate::graph_semantic_ref(asset.into_raw(), graph);
         let mut arguments = BTreeMap::new();
         let (target, operation, label) = match kind {
+            BlueprintEditKind::Organize { operation } => {
+                let value = serde_json::to_string(&operation)
+                    .map_err(|_| invalid("invalid organization operation"))?;
+                arguments.insert(name("blueprint.organization"), SemanticValue::Text(value));
+                (graph_ref(), "blueprint.organize", "整理蓝图")
+            }
+            BlueprintEditKind::ExtractFunction {
+                nodes,
+                name: label,
+                task,
+                pure,
+            } => {
+                arguments.insert(
+                    name("behavior.nodes"),
+                    SemanticValue::List(
+                        nodes
+                            .into_iter()
+                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
+                            .collect(),
+                    ),
+                );
+                arguments.insert(name("behavior.name"), SemanticValue::Text(label));
+                arguments.insert(name("behavior.task"), SemanticValue::Bool(task));
+                arguments.insert(name("behavior.pure"), SemanticValue::Bool(pure));
+                (graph_ref(), "behavior.function_extract", "提取蓝图函数")
+            }
             BlueprintEditKind::Create { template, position } => {
                 if !position_valid(position) || document.nodes.len() >= 4096 {
                     return Err(invalid("节点位置无效或已超过节点预算"));

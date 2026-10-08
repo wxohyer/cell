@@ -183,7 +183,10 @@ async fn author(session: &DesktopProjectSession, scene: AssetId) -> ProjectAutho
 fn twelve_presets_command_history_copy_and_saved_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
-        assert_eq!(f.document().await.schema_version, 1);
+        assert_eq!(
+            f.document().await.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         let mut entities = Vec::new();
         for kind in ParametricMeshKind::ALL {
             let result = f
@@ -512,7 +515,7 @@ fn generated_surface_declares_material_pin_without_fake_model() {
     use cell_project::ProjectDomainAdapter;
     let mut ids = SequenceIdGenerator::new(8_790_000);
     let mut scene = SceneDocument::new("surface");
-    scene.schema_version = 1;
+    scene.schema_version = cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION;
     let entity = scene.create_entity(&mut ids, None, "Plane").unwrap();
     let material = ids.generate();
     let revision = ids.generate();
@@ -590,7 +593,10 @@ fn current_discovery_and_complete_component_owner_are_enforced() {
             .iter()
             .any(|op| op.operation.as_str() == "scene.parametric_mesh_create")
     }));
-    assert_eq!(scene.schema_version, 1);
+    assert_eq!(
+        scene.schema_version,
+        cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+    );
     let component = scene
         .add_component(
             &mut ids,

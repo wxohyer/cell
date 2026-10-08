@@ -34,7 +34,7 @@ fn project_fixture() -> (tempfile::TempDir, std::path::PathBuf) {
     assert_eq!(repository.catalog().project_id, project);
     pollster::block_on(repository.create_asset(
         AssetKind::Blueprint,
-        AssetPath::new("Blueprints/Player.blueprint").unwrap(),
+        AssetPath::new("Blueprints/Player.bp").unwrap(),
         "Player",
     ))
     .unwrap();

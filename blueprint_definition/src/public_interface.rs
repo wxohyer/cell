@@ -189,6 +189,11 @@ pub fn public_interface_signature(
         .iter()
         .find(|e| e.id == qualified.export)
         .ok_or_else(|| invalid("public export missing"))?;
+    if export.visibility != InterfaceVisibility::Public {
+        return Err(invalid(
+            "private interface cannot be imported across definitions",
+        ));
+    }
     let inputs = if export.kind == InterfaceKind::Event {
         let event = definition
             .events

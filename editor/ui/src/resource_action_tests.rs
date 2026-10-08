@@ -68,7 +68,10 @@ fn current_font_and_batch_keep_typed_resource_slots_and_attachment_without_cache
     let after = adapter.decode_layout(&result.bytes).unwrap();
     assert_eq!(after.attachment, doc.attachment);
     assert_eq!(after.nodes[&anchor], doc.nodes[&anchor]);
-    assert_eq!(after.schema_version, 1);
+    assert_eq!(
+        after.schema_version,
+        crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+    );
     assert_eq!(adapter.font_edit_stats().sparse_edits, 1);
     assert_eq!(after.nodes[&label_id].attributes["font-size"], "19");
     let json: serde_json::Value = serde_json::from_slice(&result.bytes).unwrap();
@@ -206,6 +209,8 @@ fn constructor_struct_copy_uses_library_declaration_namespace_not_ui_endpoint() 
         default: value.clone(),
     });
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Settings".into(),
         kind: InterfaceKind::Property,

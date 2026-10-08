@@ -3,7 +3,7 @@ use crate::*;
 use cell_project::{ProjectCommandError, ProjectDomainAssetReference, ProjectErrorCode};
 use serde::{Deserialize, Serialize};
 pub const BLUEPRINT_PROGRAM_SCHEMA_ID: &str = "cell.blueprint_program";
-pub const BLUEPRINT_PROGRAM_SCHEMA_VERSION: u32 = 1;
+pub const BLUEPRINT_PROGRAM_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -141,7 +141,7 @@ fn every_resource_command_is_reversible_and_preserves_asset_identity() {
         fixture
             .execute(ProjectCommand::CreateAsset {
                 parent: scratch,
-                name: "Player.blueprint".into(),
+                name: "Player.bp".into(),
                 kind: AssetKind::Blueprint,
             })
             .await;
@@ -149,14 +149,14 @@ fn every_resource_command_is_reversible_and_preserves_asset_identity() {
             .session
             .state()
             .catalog
-            .asset_by_path(&AssetPath::new("Scratch/Player.blueprint").unwrap())
+            .asset_by_path(&AssetPath::new("Scratch/Player.bp").unwrap())
             .unwrap()
             .id;
 
         fixture
             .execute(ProjectCommand::RenameEntry {
                 target: ProjectEntryRef::Asset { id: asset },
-                name: "Hero.blueprint".into(),
+                name: "Hero.bp".into(),
             })
             .await;
         fixture
@@ -169,7 +169,7 @@ fn every_resource_command_is_reversible_and_preserves_asset_identity() {
             .await;
         assert_eq!(
             fixture.session.state().catalog.assets[&asset].path.as_str(),
-            "Blueprints/Hero.blueprint"
+            "Blueprints/Hero.bp"
         );
 
         fixture
@@ -185,7 +185,7 @@ fn every_resource_command_is_reversible_and_preserves_asset_identity() {
                 .session
                 .state()
                 .catalog
-                .asset_by_path(&AssetPath::new("Blueprints/Hero Copy.blueprint").unwrap())
+                .asset_by_path(&AssetPath::new("Blueprints/Hero Copy.bp").unwrap())
                 .is_some()
         );
 
@@ -255,7 +255,7 @@ fn folder_changes_are_atomic_and_dependency_impact_blocks_unsafe_delete() {
         fixture
             .execute(ProjectCommand::CreateAsset {
                 parent: root.clone(),
-                name: "Source.blueprint".into(),
+                name: "Source.bp".into(),
                 kind: AssetKind::Blueprint,
             })
             .await;
@@ -270,7 +270,7 @@ fn folder_changes_are_atomic_and_dependency_impact_blocks_unsafe_delete() {
             .session
             .state()
             .catalog
-            .asset_by_path(&AssetPath::new("Source.blueprint").unwrap())
+            .asset_by_path(&AssetPath::new("Source.bp").unwrap())
             .unwrap()
             .id;
         fixture

@@ -53,6 +53,8 @@ fn shared_children_fixture_with_output(
     });
     let export = ids.generate();
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "InitialAndMountCount".into(),
         kind: InterfaceKind::Property,
@@ -110,7 +112,7 @@ fn shared_children_fixture_with_output(
     let library = BlueprintLibraryDocument {
         format_generation: "cell-baseline-1".into(),
         schema_id: "cell.blueprint_library".into(),
-        schema_version: 1,
+        schema_version: 2,
         definition: definition.clone(),
         requirements: LibraryRequirements::<ProjectDomainAssetReference> {
             host_kind: LibraryHostKind::Ui,
@@ -682,7 +684,7 @@ pub(super) fn node(
         .unwrap()
         .data
         .nodes
-        .push(NodeData::new(id, kind, [0., 0.]));
+        .push(NodeData::new(id, kind));
     if kind.has_dynamic_signature() {
         author_signature::configure_node(
             def,
@@ -912,6 +914,8 @@ fn engine(
             .into_iter()
             .collect::<Vec<_>>();
         def.interfaces.push(InterfaceDeclaration {
+            purity: Default::default(),
+            visibility: Default::default(),
             id: export,
             name: name.into(),
             kind: if name == "Phase" {
@@ -1061,6 +1065,8 @@ fn panel(
     ]);
     let target_export = ids.generate();
     def.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: target_export,
         name: "TargetEngine".into(),
         kind: InterfaceKind::Property,

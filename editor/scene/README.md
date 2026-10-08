@@ -2,8 +2,9 @@
 
 `scene_editor` 拥有 Scene/Prefab 的项目 Adapter、语义发现、Command 和资源读取。
 `SceneProjectAdapter::new()` 与 `PrefabProjectAdapter::new()` 使用当前完整格式：
-必填 `format_generation = cell-baseline-1`、独立 `schema_id`、`schema_version = 1`。
-不存在旧格式读取、能力版本门禁、文档转换或项目领域迁移入口。
+必填 `format_generation = cell-baseline-1`、独立 `schema_id`、`schema_version = 2`。
+正常 codec 拒绝旧版本，不进行隐式转换；显式格式迁移与正常编辑/读取分离。
+格式契约见 [当前格式基线](../../docs/architecture/format-baseline.md)。
 作者 JSON 使用两空格缩进；紧凑与格式化编码在相同当前合同下具有相同语义和身份。
 
 权威文档、稳定 ID、层级、组件、Transform 和纯校验由
@@ -60,6 +61,42 @@ Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioS
 同时建立 Prefab 和来源记录。未知发布结果保留暂存清理句柄并查询回执，不能盲目重试。
 普通导入、资源包导入与复制均沿 Native/Web Storage Port 的同一作品规则执行。
 
+## Memory-first 会话与 Inline typed shell
+
+真实 Cargo feature `memory-first-authoring` 转发
+`blueprint_editor/memory-first-authoring` 和 `cell_project/memory-first-authoring`。
+组合根须启用 `scene_editor/memory-first-authoring`。Accepted 作者修改与正式发布分离，
+ProjectSession 唯一拥有作者状态、edit cursor、Undo/Redo、保存和恢复；没有 GUI 作者 shadow。
+
+[SceneProjectAdapter](src/project_adapter.rs) 与 [PrefabProjectAdapter](src/prefab.rs) 的
+`open_working_state` 通过 [blueprint_incremental](src/blueprint_incremental.rs) 复用
+[EmbeddedBlueprintHost](../blueprint/src/embedded_incremental_adapter.rs)。冻结的 typed shell 保留
+完整宿主和 wire image；Scene 的 `/attachment`、Prefab 的 `/scene/attachment` 路径、slot、
+bindings 与完整资源引用不能由增量 delta 改写。宿主/引用完整校验在冷打开完成，引用授权由 Project 负责。
+
+受支持的 Blueprint scalar、move、member delta 校验完整语义 scope、声明类型及引用不变性；
+warm 编辑及 Undo/Redo 不做整宿主 codec/snapshot。Shared、无 Inline 附件或其他宿主修改保留
+完整 Adapter fallback，不丢失已接受的 pending 修改。字节读取、保存及完整 fallback 可以 materialize
+当前宿主，保持所有 Entity、Component、Transform、settings 与附件身份。
+
+当前 generic cold opener 仍有一次 `encode_with_definitions`，用于 canonical 字节预算上界；
+不将这次冷编码计入 warm 零 codec 承诺，也不声称结构编辑或所有读取都无需完整编码。
+
+### 正式 Scene session planner
+
+[editing](src/editing.rs) 的 `prepare_scene_session_edit` 与原 `prepare_scene_edit` 共用同一领域
+operation mapper。新入口读取当前 accepted author document，保留调用方的 published revision，
+并在异步读取及返回时校验精确 `ProjectEditCursor`；返回 `Option<ProjectCommand>`，自身不修改
+作者状态、历史或发布 Head。调用方经正式 `accept_session_edit` 在相同 baseline 接受命令。
+
+结构修改允许受控完整 materialization/Adapter fallback，不强制保存，不复制 App 领域语义，
+不丢弃 pending Blueprint 编辑。`SceneEditRequest::Save` 不进入此 planner；保存使用独立的
+`save_all_session_edits` lane。`created_scene_entities_from_changes` 从 accepted changes 提取新建
+实体供选择，不伪造具有耐久发布含义的 `Applied` 回执。
+
+契约与回归导航：[Memory-first 决策](../../docs/adr/0030-memory-first-editor-authoring.md)、
+[结构会话回归](tests/session_structural_editing.rs)、[领域 inventory/history 回归](tests/project_session.rs)。
+
 ## 导航与验证
 
 - [场景编辑与自包含 GLB 接入](docs/scene-editing.md)
@@ -71,6 +108,7 @@ Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioS
 
 ```bash
 cargo test --locked -p scene_editor
+cargo test --locked -p scene_editor --all-targets --no-fail-fast --features memory-first-authoring
 cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 ```
 

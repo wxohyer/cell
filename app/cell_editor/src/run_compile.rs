@@ -444,6 +444,8 @@ mod tests {
             .unwrap()
             .interfaces
             .push(blueprint_editor::InterfaceDeclaration {
+                purity: Default::default(),
+                visibility: Default::default(),
                 id: ids.generate(),
                 name: "Local object function".into(),
                 kind: blueprint_editor::InterfaceKind::Function,

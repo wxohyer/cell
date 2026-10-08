@@ -53,7 +53,7 @@ fn main_event_graph_keeps_handlers_together_and_callable_scope_separate() {
         name: "Click".into(),
         parameters: Vec::new(),
     });
-    let node = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
+    let node = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
     definition.handlers.push(EventHandlerDeclaration {
         id: ids.generate(),
         event,
@@ -70,6 +70,8 @@ fn main_event_graph_keeps_handlers_together_and_callable_scope_separate() {
     definition.handlers.clear();
     definition.main_event_graph = Some(main);
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: ids.generate(),
         name: "Fn".into(),
         kind: InterfaceKind::Function,
@@ -114,8 +116,9 @@ fn graph_paths_are_typed_canonical_and_reject_unqualified_addresses() {
 #[test]
 fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() {
     let mut ids = SequenceIdGenerator::new(81000);
-    let node = NodeData::new(ids.generate(), NodeTemplate::FormatText, [0., 0.]);
+    let node = NodeData::new(ids.generate(), NodeTemplate::FormatText);
     let graph = GraphData {
+        presentation: Default::default(),
         nodes: vec![node],
         connections: vec![],
     };
@@ -148,8 +151,7 @@ fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() 
         definition.validate(DefinitionLimits::default()),
         Err(DefinitionError::DuplicateIdentity)
     );
-    definition.graphs[1].data.nodes[0] =
-        NodeData::new(ids.generate(), NodeTemplate::FormatText, [0., 0.]);
+    definition.graphs[1].data.nodes[0] = NodeData::new(ids.generate(), NodeTemplate::FormatText);
     assert!(definition.validate(DefinitionLimits::default()).is_ok());
     assert_eq!(
         definition.validate(DefinitionLimits {
@@ -176,8 +178,8 @@ fn pure_definition_enforces_global_persistent_identity_and_cumulative_budgets() 
 #[test]
 fn missing_duplicate_and_mistyped_connections_are_rejected_without_executable_validation() {
     let mut ids = SequenceIdGenerator::new(82000);
-    let from = NodeData::new(ids.generate(), NodeTemplate::Float, [0., 0.]);
-    let to = NodeData::new(ids.generate(), NodeTemplate::Add, [300., 0.]);
+    let from = NodeData::new(ids.generate(), NodeTemplate::Float);
+    let to = NodeData::new(ids.generate(), NodeTemplate::Add);
     let edge = ConnectionData {
         from_node: from.id,
         from_pin: from.pins[0],
@@ -185,6 +187,7 @@ fn missing_duplicate_and_mistyped_connections_are_rejected_without_executable_va
         to_pin: to.pins[0],
     };
     let mut graph = GraphData {
+        presentation: Default::default(),
         nodes: vec![from, to],
         connections: vec![edge.clone()],
     };

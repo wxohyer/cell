@@ -204,15 +204,9 @@ fn validate_build(
     let styles = eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
     let mut pending = parts;
     while let Some(part) = pending.pop() {
-        let built = part
-            .document
-            .build(&styles, registry)
+        part.document
+            .validate_authoring(&styles, registry)
             .map_err(adapter_error)?;
-        if !built.style_diagnostics().is_empty() || !built.binding_diagnostics().is_empty() {
-            return Err(adapter_failure(
-                "UI document has unresolved style or binding diagnostics",
-            ));
-        }
     }
     Ok(())
 }

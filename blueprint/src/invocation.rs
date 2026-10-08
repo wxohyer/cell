@@ -3,7 +3,7 @@ mod collections;
 use crate::execution::{RunBudget, value_bytes};
 use crate::program::*;
 use crate::{ExecutionContext, Executor, Graph, Node, NodeId, NodeKind, Value, ValueType};
-use blueprint_definition::{GraphId, PortId};
+use blueprint_definition::{FunctionPurity, GraphId, PortId};
 use cell_id::IdGeneratorExt;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -997,10 +997,28 @@ impl ProgramInvocation {
         let epoch = host.state_epoch(&self.scope);
         if self.host_epoch != Some(epoch) {
             self.invalidate();
+            // A data-demand call is provisional. Restart its caller's demand, including
+            // already-read arguments, rather than returning a mixture of state epochs.
+            let pending_pure = self.frames.iter().position(|frame| {
+                frame.return_evaluation.as_ref().is_some_and(|evaluation| {
+                    matches!(
+                        evaluation.node.kind,
+                        NodeKind::CallFunction {
+                            purity: FunctionPurity::Pure,
+                            ..
+                        }
+                    )
+                })
+            });
+            let restart = pending_pure.and_then(|index| {
+                let evaluation = self.frames[index].return_evaluation.clone();
+                self.frames.truncate(index);
+                evaluation
+            });
             // A yielded pure/input evaluation is not a committed effect. Its already-read
             // stateful dependencies must be refreshed when the model epoch changed.
             if let Some(frame) = self.frames.last_mut() {
-                if let Some(root) = frame.eval.first().cloned() {
+                if let Some(root) = frame.eval.first().cloned().or(restart) {
                     frame.eval.clear();
                     frame.result = None;
                     frame.eval.push(Evaluation::new(
@@ -1062,6 +1080,9 @@ impl ProgramInvocation {
         };
         if frame.eval.is_empty() {
             if let Some(id) = frame.next.take() {
+                // State-reading data (including pure user calls) is shared only within
+                // this demand phase, never across subsequent execution-flow visits.
+                frame.cache.clear();
                 let source = frame
                     .graph
                     .nodes
@@ -1234,6 +1255,32 @@ impl ProgramInvocation {
     ) -> Result<(), String> {
         let index = self.frames.len() - 1;
         let node = &evaluation.node;
+        let pure_context = self.frames.iter().any(|frame| matches!(frame.entry_key,
+            Some(EntryKey::Function(id)) if self.program.function_purity(id) == FunctionPurity::Pure));
+        if pure_context
+            && (node.kind.has_external_effect()
+                || node.kind.can_suspend()
+                || matches!(
+                    node.kind,
+                    NodeKind::CallFunction {
+                        purity: FunctionPurity::Impure,
+                        ..
+                    }
+                )
+                || matches!(
+                    node.kind,
+                    NodeKind::ForEach {
+                        body: EntryKey::Task(_),
+                        ..
+                    }
+                )
+                || matches!(node.kind, NodeKind::ForEach { body: EntryKey::Function(id), .. }
+                if self.program.function_purity(id) != FunctionPurity::Pure))
+        {
+            return Err(
+                "pure function cannot produce external effects, suspend or call impure code".into(),
+            );
+        }
         self.last_source = self
             .program
             .sources
@@ -1851,6 +1898,7 @@ impl ProgramInvocation {
                 );
                 frame.next = evaluation.node.execution_outputs.get(next).cloned();
             } else {
+                frame.context.outputs.extend(values);
                 frame
                     .context
                     .outputs
@@ -1921,7 +1969,7 @@ impl ProgramInvocation {
                 .frames
                 .last_mut()
                 .ok_or("call parent frame is missing")?;
-            if evaluation.node.kind.is_effect() {
+            if evaluation.flow && evaluation.node.kind.is_effect() {
                 parent.latest_outputs = values.clone();
                 parent.effects.insert(
                     evaluation.node.id.clone(),
@@ -1941,11 +1989,15 @@ impl ProgramInvocation {
                         },
                     )
                     .cloned();
+                self.invalidate();
             } else {
-                let value = output.values().next().cloned().unwrap_or(frame.last_value);
-                parent.result = Some(value);
+                // Preserve the requested pin and all sibling outputs from this one call.
+                // finish_evaluation also handles a data-entry root without a waiting parent.
+                for value in values.values() {
+                    self.budget.retain(value_bytes(value))?;
+                }
+                self.finish_evaluation(evaluation, values, "then")?;
             }
-            self.invalidate();
             if let Some((id, graph, node, ordinal)) = cursor_info {
                 let cursor = self.make_debug_cursor(
                     id,

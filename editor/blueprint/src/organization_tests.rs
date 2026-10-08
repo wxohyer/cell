@@ -1,0 +1,343 @@
+use super::*;
+use crate::{NodeData, NodeTemplate};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+fn fixture() -> (GraphData, Vec<NodeId>, PresentationId) {
+    let mut ids = SequenceIdGenerator::new(781);
+    let mut graph = GraphData::default();
+    let nodes: Vec<_> = (0..3).map(|_| ids.generate::<NodeId>()).collect();
+    for (i, id) in nodes.iter().enumerate() {
+        graph.nodes.push(NodeData::new(*id, NodeTemplate::Float));
+        graph.presentation.nodes.insert(
+            *id,
+            NodePresentation {
+                position: [i as f32 * 300., i as f32 * 50.],
+                size: [100., 100.],
+            },
+        );
+    }
+    (graph, nodes, ids.generate())
+}
+#[test]
+fn align_and_distribute_touch_only_geometry_and_keep_endpoints() {
+    let (mut graph, nodes, _) = fixture();
+    let logic = graph.nodes.clone();
+    let next = reduce_organization(
+        &graph,
+        &OrganizationOperation::Align {
+            nodes: nodes.clone(),
+            alignment: Alignment::Bottom,
+        },
+    )
+    .unwrap();
+    assert!(next.nodes.values().all(|n| n.position[1] == 100.));
+    graph
+        .presentation
+        .nodes
+        .get_mut(&nodes[1])
+        .unwrap()
+        .position[0] = 200.;
+    let next = reduce_organization(
+        &graph,
+        &OrganizationOperation::Distribute {
+            nodes: nodes.clone(),
+            axis: OrganizationAxis::Horizontal,
+        },
+    )
+    .unwrap();
+    assert_eq!(next.nodes[&nodes[1]].position[0], 300.);
+    assert_eq!(next.nodes[&nodes[0]], graph.presentation.nodes[&nodes[0]]);
+    assert_eq!(next.nodes[&nodes[2]], graph.presentation.nodes[&nodes[2]]);
+    assert_eq!(graph.nodes, logic);
+    assert!(graph.connections.is_empty());
+}
+#[test]
+fn collapse_expand_preserve_real_nodes_and_nested_group_identity() {
+    let (mut graph, nodes, id) = fixture();
+    let group = CollapsedGroup {
+        id,
+        title: "inner".into(),
+        members: nodes[..2].to_vec(),
+        parent: None,
+        position: [0., 0.],
+        size: [240., 100.],
+    };
+    graph.presentation =
+        reduce_organization(&graph, &OrganizationOperation::Collapse { group }).unwrap();
+    let outer = new_presentation_id();
+    let group = CollapsedGroup {
+        id: outer,
+        title: "outer".into(),
+        members: nodes.clone(),
+        parent: None,
+        position: [0., 0.],
+        size: [240., 100.],
+    };
+    graph.presentation =
+        reduce_organization(&graph, &OrganizationOperation::Collapse { group }).unwrap();
+    assert_eq!(graph.presentation.groups[&id].parent, Some(outer));
+    graph.presentation =
+        reduce_organization(&graph, &OrganizationOperation::Expand { id: outer }).unwrap();
+    assert_eq!(graph.presentation.groups[&id].parent, None);
+    assert_eq!(graph.nodes.len(), 3);
+}
+#[test]
+fn invalid_selection_and_nonfinite_comment_are_atomic() {
+    let (graph, nodes, id) = fixture();
+    let before = graph.clone();
+    assert!(
+        reduce_organization(
+            &graph,
+            &OrganizationOperation::Align {
+                nodes: vec![nodes[0], nodes[0]],
+                alignment: Alignment::Left
+            }
+        )
+        .is_err()
+    );
+    let comment = CommentBox {
+        id,
+        title: "note".into(),
+        position: [f32::NAN, 0.],
+        size: [100., 100.],
+        color: [0.2, 0.3, 0.5, 1.],
+        members: nodes,
+    };
+    assert!(reduce_organization(&graph, &OrganizationOperation::PutComment { comment }).is_err());
+    assert_eq!(graph, before);
+}
+#[test]
+fn operation_roundtrip_rejects_unknown_fields() {
+    let (_, nodes, _) = fixture();
+    let operation = OrganizationOperation::Align {
+        nodes,
+        alignment: Alignment::Top,
+    };
+    assert_eq!(
+        OrganizationOperation::from_semantic_value(&operation.to_semantic_value().unwrap())
+            .unwrap(),
+        operation
+    );
+    assert!(
+        OrganizationOperation::from_semantic_value(&cell_semantics::SemanticValue::Text(
+            "{\"op\":\"expand\",\"extra\":true}".into()
+        ))
+        .is_err()
+    );
+}
+#[test]
+fn routes_require_actual_connections_and_reject_duplicates_atomically() {
+    let mut editor = crate::BlueprintEditor::new();
+    let from = editor.add_node(NodeTemplate::Float, math::Vec2::ZERO);
+    let to = editor.add_node(NodeTemplate::Add, math::Vec2::new(300., 100.));
+    editor.connect(from, 0, to, 0).unwrap();
+    let mut graph = editor.to_graph_data().unwrap();
+    let edge = graph.connections[0].clone();
+    let route = WireRoute {
+        id: new_presentation_id(),
+        connection: edge.clone(),
+        points: vec![[200., 200.]],
+        name: Some("result".into()),
+    };
+    graph.presentation = reduce_organization(
+        &graph,
+        &OrganizationOperation::PutRoute {
+            route: route.clone(),
+        },
+    )
+    .unwrap();
+    let original = graph.clone();
+    let mut duplicate = route.clone();
+    duplicate.id = new_presentation_id();
+    assert!(
+        reduce_organization(
+            &graph,
+            &OrganizationOperation::PutRoute { route: duplicate }
+        )
+        .is_err()
+    );
+    let mut missing = route;
+    missing.connection.to_node = from;
+    assert!(
+        reduce_organization(&graph, &OrganizationOperation::PutRoute { route: missing }).is_err()
+    );
+    assert_eq!(graph, original);
+    assert_eq!(graph.connections, vec![edge]);
+}
+#[test]
+fn malformed_group_parent_and_partial_peer_overlap_are_atomic() {
+    let (mut graph, nodes, id) = fixture();
+    let group = CollapsedGroup {
+        id,
+        title: "first".into(),
+        members: nodes[..2].to_vec(),
+        parent: None,
+        position: [0., 0.],
+        size: [240., 100.],
+    };
+    graph.presentation =
+        reduce_organization(&graph, &OrganizationOperation::Collapse { group }).unwrap();
+    let before = graph.clone();
+    let overlapping = CollapsedGroup {
+        id: new_presentation_id(),
+        title: "partial".into(),
+        members: nodes[1..].to_vec(),
+        parent: None,
+        position: [0., 0.],
+        size: [240., 100.],
+    };
+    assert!(
+        reduce_organization(
+            &graph,
+            &OrganizationOperation::Collapse { group: overlapping }
+        )
+        .is_err()
+    );
+    let mut cyclic = graph.presentation.groups[&id].clone();
+    cyclic.parent = Some(id);
+    assert!(
+        reduce_organization(&graph, &OrganizationOperation::Collapse { group: cyclic }).is_err()
+    );
+    assert_eq!(graph, before);
+}
+#[test]
+fn owner_wrapper_updates_geometry_only_after_complete_validation() {
+    let mut editor = crate::BlueprintEditor::new();
+    let a = editor.add_node(NodeTemplate::Float, math::Vec2::new(40., 0.));
+    let b = editor.add_node(NodeTemplate::Float, math::Vec2::new(400., 200.));
+    let before = editor.to_graph_data().unwrap();
+    assert!(
+        apply_organization(
+            &mut editor,
+            &OrganizationOperation::Align {
+                nodes: vec![a, a],
+                alignment: Alignment::Left
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(editor.to_graph_data().unwrap(), before);
+    apply_organization(
+        &mut editor,
+        &OrganizationOperation::Align {
+            nodes: vec![a, b],
+            alignment: Alignment::Left,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        editor.node(a).unwrap().position.x,
+        editor.node(b).unwrap().position.x
+    );
+    assert_eq!(editor.to_graph_data().unwrap().nodes, before.nodes);
+}
+
+#[test]
+fn auto_arrange_is_deterministic_selection_scoped_and_logic_preserving() {
+    let (graph, nodes, _) = fixture();
+    let operation = OrganizationOperation::AutoArrange {
+        nodes: vec![],
+        axis: OrganizationAxis::Horizontal,
+        spacing: [100., 60.],
+    };
+    let a = reduce_organization(&graph, &operation).unwrap();
+    let b = reduce_organization(&graph, &operation).unwrap();
+    assert_eq!(a, b);
+    assert_eq!(graph.nodes.len(), 3);
+    assert_eq!(
+        a.nodes[&nodes[0]].position[0],
+        a.nodes[&nodes[1]].position[0]
+    );
+    let selected = reduce_organization(
+        &graph,
+        &OrganizationOperation::AutoArrange {
+            nodes: nodes[..2].to_vec(),
+            axis: OrganizationAxis::Horizontal,
+            spacing: [100., 60.],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        selected.nodes[&nodes[2]],
+        graph.presentation.nodes[&nodes[2]]
+    );
+}
+
+#[test]
+fn member_move_translates_nested_cards_and_keeps_real_connections() {
+    let mut editor = crate::BlueprintEditor::new();
+    let a = editor.add_node(NodeTemplate::Float, math::Vec2::new(40., 80.));
+    let b = editor.add_node(NodeTemplate::Add, math::Vec2::new(420., 240.));
+    editor.connect(a, 0, b, 0).unwrap();
+    let id = new_presentation_id();
+    apply_organization(
+        &mut editor,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id,
+                title: "unit".into(),
+                members: vec![a, b],
+                parent: None,
+                position: [40., 80.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    let before = editor.to_graph_data().unwrap();
+    apply_member_move(
+        &mut editor,
+        &[
+            (a, math::Vec2::new(70., 100.)),
+            (b, math::Vec2::new(450., 260.)),
+        ],
+    )
+    .unwrap();
+    assert_eq!(editor.presentation.groups[&id].position, [70., 100.]);
+    assert_eq!(editor.to_graph_data().unwrap().nodes, before.nodes);
+    assert_eq!(
+        editor.to_graph_data().unwrap().connections,
+        before.connections
+    );
+}
+
+#[test]
+fn comment_member_movement_is_explicit_and_atomic() {
+    let (mut graph, nodes, id) = fixture();
+    graph.presentation.comments.insert(
+        id,
+        CommentBox {
+            id,
+            title: "note".into(),
+            position: [0., 0.],
+            size: [300., 400.],
+            color: [0.2, 0.4, 0.5, 0.2],
+            members: vec![nodes[0]],
+        },
+    );
+    let frame = reduce_organization(
+        &graph,
+        &OrganizationOperation::TranslateComment {
+            id,
+            delta: [30., 20.],
+            move_members: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(frame.nodes, graph.presentation.nodes);
+    assert_eq!(frame.comments[&id].position, [30., 20.]);
+    let members = reduce_organization(
+        &graph,
+        &OrganizationOperation::TranslateComment {
+            id,
+            delta: [30., 20.],
+            move_members: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(members.nodes[&nodes[0]].position, [30., 20.]);
+    assert_eq!(
+        members.nodes[&nodes[1]],
+        graph.presentation.nodes[&nodes[1]]
+    );
+}

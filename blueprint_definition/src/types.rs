@@ -2,6 +2,40 @@ use crate::{BindingId, EventId, ExportId, HostOperation, PortId, VariableId};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
+/// Purity describes observable effects, not the presence of internal control flow.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FunctionPurity {
+    Pure,
+    #[default]
+    Impure,
+}
+
+/// Definitions have no inheritance; visibility has exactly these two scopes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceVisibility {
+    #[default]
+    Public,
+    Private,
+}
+
+impl NodeTemplate {
+    pub fn has_external_effect(self) -> bool {
+        matches!(
+            self,
+            Self::SetVariable
+                | Self::PrintString
+                | Self::EmitEvent
+                | Self::HostCommand
+                | Self::HostTask
+                | Self::PublicCall
+                | Self::SetPublicProperty
+                | Self::SubscribePublicSignal
+        )
+    }
+}
+
 static BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "then",
     "",

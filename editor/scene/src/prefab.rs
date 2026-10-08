@@ -126,6 +126,19 @@ impl PrefabProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(crate::blueprint_incremental::PREFAB_EMBEDDED_BLUEPRINT_SCHEMA)
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        crate::blueprint_incremental::open_prefab(asset, bytes, self.decode(bytes)?)
+    }
     fn validates_relations(&self) -> bool {
         true
     }

@@ -177,7 +177,7 @@ fn prefab_keeps_embedded_blueprint_namespace_but_translates_host_paths() {
     let prefab = PrefabDocument {
         format_generation: cell_3d::FORMAT_GENERATION.into(),
         schema_id: "cell.prefab".into(),
-        schema_version: 1,
+        schema_version: 2,
         root: entity,
         scene,
     };
@@ -226,7 +226,7 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
             let document = PrefabDocument {
                 format_generation: cell_3d::FORMAT_GENERATION.into(),
                 schema_id: "cell.prefab".into(),
-                schema_version: 1,
+                schema_version: 2,
                 root: entity,
                 scene: scene.clone(),
             };
@@ -346,7 +346,8 @@ fn host_namespace_or_payload_mismatch_cannot_be_saved() {
             id: graph,
             name: "Ready".into(),
             data: GraphData {
-                nodes: vec![NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.])],
+                presentation: Default::default(),
+                nodes: vec![NodeData::new(entry, NodeTemplate::BeginPlay)],
                 connections: Vec::new(),
             },
         });

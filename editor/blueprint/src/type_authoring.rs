@@ -4,6 +4,7 @@ use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
 use cell_project::*;
 use cell_semantics::*;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 fn name(s: &str) -> SemanticName {
     s.parse().unwrap()
 }
@@ -31,8 +32,18 @@ fn parameter(
     }
 }
 pub fn schema() -> ProjectDomainSchema {
-    let mut schema = crate::behavior::behavior_operation_schema_base();
-    schema.operations.clear();
+    schema_ref().clone()
+}
+pub(crate) fn schema_ref() -> &'static ProjectDomainSchema {
+    static SCHEMA: OnceLock<ProjectDomainSchema> = OnceLock::new();
+    SCHEMA.get_or_init(build_schema)
+}
+fn build_schema() -> ProjectDomainSchema {
+    let mut schema = ProjectDomainSchema {
+        schema_version: SEMANTIC_SCHEMA_VERSION,
+        domain: name("cell.blueprint"),
+        operations: Vec::with_capacity(3),
+    };
     for (op, target) in [
         ("behavior.type_create", "blueprint.definition"),
         ("behavior.type_set", "blueprint.type"),
@@ -89,7 +100,7 @@ pub fn append_snapshot(
     document: CellId,
     definition: &BlueprintDefinition,
 ) -> Result<(), ProjectCommandError> {
-    let ops = schema().operations;
+    let ops = &schema_ref().operations;
     let parent = crate::behavior::definition_ref(document, definition.id);
     if let Some(root) = snapshot.nodes.iter_mut().find(|n| n.reference == parent) {
         root.affordances.extend(

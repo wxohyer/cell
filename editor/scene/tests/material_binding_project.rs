@@ -701,8 +701,14 @@ fn current_saved_and_dirty_images_reopen_with_the_same_local_ids() {
         let saved_prefab = PrefabProjectAdapter::new()
             .decode(&f.saved(f.identity.prefab))
             .unwrap();
-        assert_eq!(saved_scene.schema_version, 1);
-        assert_eq!(saved_prefab.schema_version, 1);
+        assert_eq!(
+            saved_scene.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            saved_prefab.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         assert_ne!(saved_scene.name, draft_scene.name);
         assert_eq!(saved_scene.entities, draft_scene.entities);
         assert_eq!(saved_scene.components, draft_scene.components);
@@ -1328,7 +1334,7 @@ fn shared_bindings_require_unique_descriptors_without_merging_distinct_material_
     let first_pin = ids.generate();
     let second_pin = ids.generate();
     let mut scene = SceneDocument::new("Shared descriptor budget");
-    scene.schema_version = 1;
+    scene.schema_version = cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION;
     let entity = scene
         .create_entity(&mut ids, None, "Shared renderers")
         .unwrap();

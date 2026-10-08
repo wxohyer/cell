@@ -25,7 +25,7 @@ use eui::layout::{AnchorSlot, LayoutError, LayoutLength, LinearSlot, OverlaySlot
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+pub const LAYOUT_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 pub const UI_FORMAT_GENERATION: &str = "cell-baseline-1";
 pub const UI_SCHEMA_ID: &str = "cell.ui";
 
@@ -1452,14 +1452,14 @@ mod tests {
         let decoded = LayoutDocument::decode(&bytes, &registry, LayoutBudget::default()).unwrap();
         assert_eq!(decoded, document);
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["schema_version"], 2);
         for node in value["nodes"].as_array().unwrap() {
             assert!(node.get("position").is_none());
             assert!(node.get("size").is_none());
             assert!(node.get("slot").is_none());
             assert!(node.get("parent").is_none());
         }
-        for version in [2, 3, 4, 5] {
+        for version in [0, 1, 3, 4, 5, u32::MAX] {
             let mut value = value.clone();
             value["schema_version"] = version.into();
             assert!(
@@ -1474,9 +1474,72 @@ mod tests {
     }
 
     #[test]
+    fn schema_two_requires_exact_metadata_without_defaults() {
+        let (document, registry, _, _) = fixture();
+        let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        for field in ["format_generation", "schema_id", "schema_version"] {
+            let mut missing = original.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                LayoutDocument::decode(
+                    &serde_json::to_vec(&missing).unwrap(),
+                    &registry,
+                    LayoutBudget::default()
+                )
+                .is_err(),
+                "missing {field}"
+            );
+        }
+        for (field, wrong) in [
+            ("format_generation", serde_json::json!("cell-baseline-2")),
+            ("schema_id", serde_json::json!("cell.scene")),
+            ("schema_version", serde_json::Value::Null),
+            ("schema_epoch", serde_json::json!(2)),
+        ] {
+            let mut invalid = original.clone();
+            invalid[field] = wrong;
+            assert!(
+                LayoutDocument::decode(
+                    &serde_json::to_vec(&invalid).unwrap(),
+                    &registry,
+                    LayoutBudget::default()
+                )
+                .is_err(),
+                "invalid {field}"
+            );
+        }
+        assert_eq!(
+            document.encode(&registry, LayoutBudget::default()).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn explicit_schema_one_migration_returns_a_separate_valid_schema_two_candidate() {
+        let (document, registry, _, _) = fixture();
+        let current = document.encode(&registry, LayoutBudget::default()).unwrap();
+        let mut old: serde_json::Value = serde_json::from_slice(&current).unwrap();
+        old["schema_version"] = 1.into();
+        let original = serde_json::to_vec(&old).unwrap();
+        let backup = original.clone();
+        assert!(LayoutDocument::decode(&original, &registry, LayoutBudget::default()).is_err());
+        let candidate =
+            blueprint_editor::presentation_migration::migrate_node_presentation(&original).unwrap();
+        assert_eq!(original, backup);
+        let reopened =
+            LayoutDocument::decode(&candidate, &registry, LayoutBudget::default()).unwrap();
+        assert_eq!(reopened, document);
+        assert_eq!(
+            reopened.encode(&registry, LayoutBudget::default()).unwrap(),
+            current
+        );
+    }
+
+    #[test]
     fn pretty_codec_keeps_compact_input_semantics_and_checks_formatted_output_budget() {
         let (mut document, registry, group, leaf) = fixture();
-        for schema_version in [1] {
+        for schema_version in [LAYOUT_DOCUMENT_SCHEMA_VERSION] {
             document.schema_version = schema_version;
             let bytes = document.encode(&registry, LayoutBudget::default()).unwrap();
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

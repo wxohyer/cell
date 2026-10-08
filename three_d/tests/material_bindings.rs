@@ -110,11 +110,11 @@ fn invalid_binding(scene: &SceneDocument) {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 fn current_defaults_and_fixed_bytes_preserve_identity_and_omit_empty_fields() {
-    assert_eq!(SCENE_DOCUMENT_SCHEMA_VERSION, 1);
-    assert_eq!(SceneDocument::new("New").schema_version, 1);
+    assert_eq!(SCENE_DOCUMENT_SCHEMA_VERSION, 2);
+    assert_eq!(SceneDocument::new("New").schema_version, 2);
     for bytes in [
-        include_str!("fixtures/scene-v1.json").trim(),
-        include_str!("fixtures/prefab-v1.json").trim(),
+        include_str!("fixtures/scene-v2.json").trim(),
+        include_str!("fixtures/prefab-v2.json").trim(),
     ] {
         if bytes.contains("cell.prefab") {
             let document: PrefabDocument = serde_json::from_str(bytes).unwrap();

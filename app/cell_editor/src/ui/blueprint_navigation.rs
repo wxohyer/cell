@@ -19,6 +19,11 @@ pub(super) struct Navigation {
     serial: u64,
     pub(super) tasks: ProjectTaskHost<(u64, u64, Result<Loaded, String>)>,
     origin: Option<(db::ProjectId, db::AssetId, u64, blueprint_editor::NodeId)>,
+    read_source: Option<(
+        cell_project::ProjectSessionHandle,
+        cell_project::ProjectRevision,
+        GraphTarget,
+    )>,
     selecting: Option<Level>,
 }
 pub(super) struct Loaded {
@@ -36,6 +41,17 @@ fn key(level: &Level, serial: u64) -> String {
         "{serial}:{}:{}:{:?}",
         level.project, level.asset, level.graph
     )
+}
+// Called only inside ProjectTaskHost: Native waits on its worker, Web awaits a timer.
+// A successful stage is retained; permissions/conflicts are never retried.
+async fn navigation_read<T, F, Fut>(read: F) -> Result<T, String>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, cell_project::ProjectSessionPortError>>,
+{
+    crate::run_input::read_with_backoff(&cell_storage::OperationContext::default(), read)
+        .await
+        .map_err(|error| error.to_string())
 }
 impl CellEditor {
     pub(super) fn advance_blueprint_navigation(&mut self) {
@@ -135,6 +151,7 @@ impl CellEditor {
         {
             self.blueprint_navigation.levels.clear();
             self.blueprint_navigation.origin = None;
+            self.blueprint_navigation.read_source = None;
             self.blueprint_navigation.selecting = None;
             self.blueprint_navigation.serial += 1;
         }
@@ -194,6 +211,7 @@ impl CellEditor {
                 }
                 nav.serial += 1;
                 nav.origin = None;
+                nav.read_source = None;
                 nav.levels.truncate(index + 1);
                 nav.selecting = Some(level.clone());
                 self.cancel_blueprint_navigation_drafts();
@@ -327,11 +345,12 @@ impl CellEditor {
         nav.serial += 1;
         let serial = nav.serial;
         nav.origin = Some((project, owner, owner_revision, selected));
+        nav.read_source = Some((session.clone(), revision, snapshot.graph));
         nav.tasks
             .dispatch(move || async move {
                 let result = async {
-                    let own = session
-                        .read_author_document(
+                    let own = navigation_read(|| {
+                        session.read_author_document(
                             ProjectAuthorDocumentRequest {
                                 project,
                                 asset: owner,
@@ -340,10 +359,11 @@ impl CellEditor {
                             },
                             Default::default(),
                         )
-                        .await
-                        .map_err(|e| e.to_string())?;
+                    })
+                    .await?;
                     if own.project != project
                         || own.asset != owner
+                        || own.project_revision != revision
                         || own.document.revision != owner_revision
                     {
                         return Err("来源作者版本已改变".into());
@@ -358,16 +378,16 @@ impl CellEditor {
                         .get(&binding)
                         .ok_or("资源绑定尚未配置")?
                         .clone();
-                    let metadata = session
-                        .read_asset_metadata(project, reference.asset, revision)
-                        .await
-                        .map_err(|e| e.to_string())?;
+                    let metadata = navigation_read(|| {
+                        session.read_asset_metadata(project, reference.asset, revision)
+                    })
+                    .await?;
                     if metadata.asset != reference.asset {
                         return Err("目标资源身份不匹配".into());
                     }
                     let target = if let Some(pin) = reference.pinned_revision {
-                        let read = session
-                            .read_saved_author_document(
+                        let read = navigation_read(|| {
+                            session.read_saved_author_document(
                                 ProjectSavedAuthorDocumentRequest {
                                     project,
                                     asset: reference.asset,
@@ -377,8 +397,8 @@ impl CellEditor {
                                 },
                                 Default::default(),
                             )
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        })
+                        .await?;
                         if read.asset != reference.asset
                             || read.project != project
                             || read.revision != pin
@@ -387,8 +407,8 @@ impl CellEditor {
                         }
                         (read.kind, read.bytes)
                     } else {
-                        let read = session
-                            .read_author_document(
+                        let read = navigation_read(|| {
+                            session.read_author_document(
                                 ProjectAuthorDocumentRequest {
                                     project,
                                     asset: reference.asset,
@@ -397,8 +417,14 @@ impl CellEditor {
                                 },
                                 Default::default(),
                             )
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        })
+                        .await?;
+                        if read.project != project
+                            || read.asset != reference.asset
+                            || read.project_revision != revision
+                        {
+                            return Err("目标作者身份或发布版本已改变".into());
+                        }
                         (metadata.kind.clone(), read.document.bytes.as_ref().clone())
                     };
                     let mut code_asset = reference.asset;
@@ -413,18 +439,21 @@ impl CellEditor {
                                 resource,
                                 definition: expected,
                             } => {
-                                let entry = session
-                                    .read_asset_metadata(project, resource.asset, revision)
-                                    .await
-                                    .map_err(|e| e.to_string())?;
+                                let entry = navigation_read(|| {
+                                    session.read_asset_metadata(project, resource.asset, revision)
+                                })
+                                .await?;
+                                if entry.asset != resource.asset {
+                                    return Err("共享代码来源身份不匹配".into());
+                                }
                                 if entry.kind
                                     != blueprint_editor::library_document::library_asset_kind()
                                 {
                                     return Err("共享代码来源不是蓝图库".into());
                                 }
                                 let bytes = if let Some(pin) = resource.pinned_revision {
-                                    session
-                                        .read_saved_author_document(
+                                    navigation_read(|| {
+                                        session.read_saved_author_document(
                                             ProjectSavedAuthorDocumentRequest {
                                                 project,
                                                 asset: resource.asset,
@@ -434,12 +463,12 @@ impl CellEditor {
                                             },
                                             Default::default(),
                                         )
-                                        .await
-                                        .map_err(|e| e.to_string())?
-                                        .bytes
+                                    })
+                                    .await?
+                                    .bytes
                                 } else {
-                                    session
-                                        .read_author_document(
+                                    navigation_read(|| {
+                                        session.read_author_document(
                                             ProjectAuthorDocumentRequest {
                                                 project,
                                                 asset: resource.asset,
@@ -448,12 +477,12 @@ impl CellEditor {
                                             },
                                             Default::default(),
                                         )
-                                        .await
-                                        .map_err(|e| e.to_string())?
-                                        .document
-                                        .bytes
-                                        .as_ref()
-                                        .clone()
+                                    })
+                                    .await?
+                                    .document
+                                    .bytes
+                                    .as_ref()
+                                    .clone()
                                 };
                                 let library =
                                     blueprint_editor::library_document::decode_library(&bytes)
@@ -523,6 +552,7 @@ impl CellEditor {
             })
             .map_err(|e| {
                 self.blueprint_navigation.origin = None;
+                self.blueprint_navigation.read_source = None;
                 e.to_string()
             })?;
         Ok(())
@@ -530,7 +560,18 @@ impl CellEditor {
     pub(super) fn poll_blueprint_reference_navigation(&mut self) {
         if let Some(Ok((serial, generation, result))) = self.blueprint_navigation.tasks.poll() {
             let valid = serial == self.blueprint_navigation.serial
-                && generation == self.project_controller.application_session_generation()
+                && self.blueprint_navigation.read_source.as_ref().is_some_and(
+                    |(source, published, graph)| {
+                        self.project_controller
+                            .application_source_is_current(source, generation)
+                            && self.project_controller.blueprint_snapshot().is_some_and(
+                                |snapshot| {
+                                    snapshot.project_revision == *published
+                                        && snapshot.graph == *graph
+                                },
+                            )
+                    },
+                )
                 && self.blueprint_navigation.origin.is_some_and(
                     |(project, asset, revision, node)| {
                         self.project_controller
@@ -547,10 +588,12 @@ impl CellEditor {
             if !valid {
                 if serial == self.blueprint_navigation.serial {
                     self.blueprint_navigation.origin = None;
+                    self.blueprint_navigation.read_source = None;
                 }
                 return;
             }
             self.blueprint_navigation.origin = None;
+            self.blueprint_navigation.read_source = None;
             match result {
                 Ok(loaded) if loaded.pin.is_none() => {
                     self.cancel_blueprint_navigation_drafts();

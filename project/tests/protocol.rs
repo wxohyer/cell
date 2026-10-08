@@ -45,7 +45,7 @@ fn command_and_snapshot_json_roundtrip() {
                     path: AssetPath::new("Blueprints").unwrap(),
                 }),
                 display_name: "Main".into(),
-                relative_path: Some(AssetPath::new("Blueprints/Main.blueprint").unwrap()),
+                relative_path: Some(AssetPath::new("Blueprints/Main.bp").unwrap()),
                 kind: ProjectEntryKind::Asset {
                     asset_kind: AssetKind::Blueprint,
                 },

@@ -30,12 +30,30 @@ fn current_compact_and_pretty_roundtrip_keep_identity_and_reject_all_old_generat
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(value["format_generation"], "cell-baseline-1");
     assert_eq!(value["schema_id"], "cell.ui");
-    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["schema_version"], 2);
     let compact = serde_json::to_vec(&value).unwrap();
     let reopened = adapter.decode_layout(&compact).unwrap();
     assert_eq!(reopened, document);
     assert_eq!(adapter.encode_layout(&reopened).unwrap(), bytes);
     assert_eq!(reopened.nodes[&child].text, "保存");
+    for version in [0, 1, 3, u32::MAX] {
+        let mut invalid = value.clone();
+        invalid["schema_version"] = version.into();
+        assert!(
+            adapter
+                .decode_layout(&serde_json::to_vec(&invalid).unwrap())
+                .is_err()
+        );
+    }
+    for field in ["format_generation", "schema_id", "schema_version"] {
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(
+            adapter
+                .decode_layout(&serde_json::to_vec(&missing).unwrap())
+                .is_err()
+        );
+    }
     for version in 1..=5 {
         let mut old = value.clone();
         old.as_object_mut().unwrap().remove("format_generation");
@@ -67,6 +85,25 @@ fn current_compact_and_pretty_roundtrip_keep_identity_and_reject_all_old_generat
             .is_err()
     );
 }
+#[test]
+fn explicit_migration_returns_schema_two_ui_and_preserves_original_input() {
+    let (adapter, document, child) = fixture();
+    let current = adapter.encode_layout(&document).unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_slice(&current).unwrap();
+    legacy["schema_version"] = 1.into();
+    let original = serde_json::to_vec(&legacy).unwrap();
+    let backup = original.clone();
+    assert!(adapter.decode_layout(&original).is_err());
+    let candidate =
+        blueprint_editor::presentation_migration::migrate_node_presentation(&original).unwrap();
+    assert_eq!(original, backup);
+    let reopened = adapter.decode_layout(&candidate).unwrap();
+    assert_eq!(reopened, document);
+    assert_eq!(reopened.schema_version, 2);
+    assert_eq!(reopened.nodes[&child].text, "保存");
+    assert_eq!(adapter.encode_layout(&reopened).unwrap(), current);
+}
+
 #[test]
 fn deletion_branch_reopen_and_copy_never_reuse_persistent_identity() {
     let (adapter, mut document, first) = fixture();

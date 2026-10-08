@@ -1,0 +1,2069 @@
+//! Indexed, structurally shared author bodies. The byte projection is owned by Project.
+//! Topology-preserving node/declaration fields and sparse member moves use this reducer.
+use crate::*;
+use cell_project::{
+    ProjectCommandError, ProjectDomainAssetReference, ProjectDomainDeltaResult,
+    ProjectDomainWorkingState, ProjectErrorCode,
+};
+use cell_semantics::{
+    SemanticActionRequest, SemanticChange, SemanticDiff, SemanticRef, SemanticValue,
+};
+use db::AssetId;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::Arc};
+
+pub(crate) const PROGRAM_SCHEMA: &str = "cell.blueprint.program-working.v2";
+pub(crate) const LIBRARY_SCHEMA: &str = "cell.blueprint.library-working.v2";
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+const MAX_DELTA_BYTES: usize = 64 * 1024;
+const MAX_DIFF_BYTES: usize = 128 * 1024;
+const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
+const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
+#[path = "embedded_incremental_adapter.rs"]
+mod embedded;
+pub use embedded::{
+    EmbeddedBlueprintHost, open_embedded_blueprint_working_state, validate_embedded_blueprint_delta,
+};
+
+fn invalid(message: impl Into<String>) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
+}
+fn json<T: Serialize>(value: &T) -> Result<serde_json::Value, ProjectCommandError> {
+    serde_json::to_value(value).map_err(|error| invalid(error.to_string()))
+}
+fn json_len<T: Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value)
+        .expect("validated node data")
+        .len()
+}
+fn name(value: &str) -> cell_semantics::SemanticName {
+    value.parse().expect("built-in name")
+}
+
+enum Document {
+    Program(BlueprintProgramDocument),
+    Library(library_document::LibraryDocument),
+    Definition(BlueprintDefinition),
+}
+impl Document {
+    fn definition(&self) -> &BlueprintDefinition {
+        match self {
+            Self::Program(document) => document
+                .attachment
+                .inline_definition()
+                .expect("inline author body"),
+            Self::Library(document) => &document.definition,
+            Self::Definition(definition) => definition,
+        }
+    }
+    fn with_definition(&self, edit: impl FnOnce(&mut BlueprintDefinition)) -> Vec<u8> {
+        match self {
+            Self::Program(document) => {
+                let mut document = document.clone();
+                let BehaviorSource::Inline { definition } = &mut document.attachment.source else {
+                    unreachable!()
+                };
+                edit(definition);
+                serde_json::to_vec_pretty(&document).expect("validated program body")
+            }
+            Self::Library(document) => {
+                let mut document = document.clone();
+                edit(&mut document.definition);
+                serde_json::to_vec_pretty(&document).expect("validated Library body")
+            }
+            Self::Definition(definition) => {
+                let mut definition = definition.clone();
+                edit(&mut definition);
+                serde_json::to_vec_pretty(&definition).expect("validated embedded definition")
+            }
+        }
+    }
+}
+
+struct Base {
+    asset: AssetId,
+    document: Document,
+    original: Vec<u8>,
+    index: BTreeMap<SemanticRef, (u32, usize, usize)>,
+    locations: Vec<(usize, usize)>,
+    graph_offsets: Vec<u32>,
+    references: Vec<ProjectDomainAssetReference>,
+    nodes: Vec<Arc<NodeData>>,
+    registry: BlueprintNodeRegistry,
+}
+
+#[derive(Clone)]
+struct NodeImage {
+    node: Arc<NodeData>,
+    presentation: Option<NodePresentation>,
+}
+impl PartialEq for NodeImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.presentation == other.presentation
+            && (Arc::ptr_eq(&self.node, &other.node) || self.node == other.node)
+    }
+}
+
+/// Fixed-depth radix tree: each update shares every untouched subtree and copies
+/// at most 33 small branches. Work does not grow with graph size or edit count.
+#[derive(Clone, Default)]
+struct Branch {
+    children: [Option<Arc<Branch>>; 2],
+    value: Option<Arc<NodeImage>>,
+}
+fn get(root: &Option<Arc<Branch>>, key: u32, depth: u32) -> Option<&NodeImage> {
+    let branch = root.as_ref()?;
+    if depth == 32 {
+        return branch.value.as_deref();
+    }
+    get(
+        &branch.children[((key >> (31 - depth)) & 1) as usize],
+        key,
+        depth + 1,
+    )
+}
+fn set(
+    root: &Option<Arc<Branch>>,
+    key: u32,
+    value: Option<Arc<NodeImage>>,
+    depth: u32,
+) -> Option<Arc<Branch>> {
+    let mut branch = root
+        .as_ref()
+        .map_or_else(Branch::default, |branch| (**branch).clone());
+    if depth == 32 {
+        branch.value = value;
+    } else {
+        let side = ((key >> (31 - depth)) & 1) as usize;
+        branch.children[side] = set(&branch.children[side], key, value, depth + 1);
+    }
+    (branch.value.is_some() || branch.children.iter().any(Option::is_some))
+        .then(|| Arc::new(branch))
+}
+fn visit(
+    root: &Option<Arc<Branch>>,
+    key: u32,
+    depth: u32,
+    apply: &mut impl FnMut(u32, &NodeImage),
+) {
+    let Some(branch) = root else {
+        return;
+    };
+    if depth == 32 {
+        if let Some(value) = &branch.value {
+            apply(key, value);
+        }
+    } else {
+        visit(&branch.children[0], key << 1, depth + 1, apply);
+        visit(&branch.children[1], (key << 1) | 1, depth + 1, apply);
+    }
+}
+
+#[derive(Clone)]
+struct Working {
+    base: Arc<Base>,
+    overlay: Option<Arc<Branch>>,
+    schema: &'static str,
+    text_bytes: usize,
+    encoded_upper_bound: usize,
+    variables: Arc<Vec<VariableDeclaration>>,
+    interfaces: Arc<Vec<InterfaceDeclaration>>,
+    groups: Arc<Vec<Arc<BTreeMap<PresentationId, CollapsedGroup>>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "field", deny_unknown_fields)]
+enum FieldDelta {
+    Title {
+        before: String,
+        after: String,
+    },
+    Enabled {
+        before: bool,
+        after: bool,
+    },
+    Property {
+        before: NodeProperty,
+        after: NodeProperty,
+    },
+    Presentation {
+        before: Option<NodePresentation>,
+        after: Option<NodePresentation>,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodeDelta {
+    schema_version: u32,
+    asset: AssetId,
+    target: SemanticRef,
+    edit: FieldDelta,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveDelta {
+    target: SemanticRef,
+    before: Option<NodePresentation>,
+    after: NodePresentation,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveBatch {
+    schema_version: u32,
+    asset: AssetId,
+    graph: SemanticRef,
+    moves: Vec<MoveDelta>,
+    #[serde(default)]
+    groups: Vec<GroupMoveDelta>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupMoveDelta {
+    id: PresentationId,
+    before: CollapsedGroup,
+    after: CollapsedGroup,
+}
+
+#[derive(Serialize)]
+struct GroupMoveImage<'a> {
+    id: PresentationId,
+    group: &'a CollapsedGroup,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+enum MemberFields {
+    Variable {
+        name: String,
+        data_type: PinType,
+        default: Option<AuthorValue>,
+    },
+    Interface {
+        name: String,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberDelta {
+    schema_version: u32,
+    asset: AssetId,
+    target: SemanticRef,
+    member: String,
+    before: MemberFields,
+    after: MemberFields,
+}
+
+fn scalar(property: &NodeProperty) -> bool {
+    matches!(
+        property,
+        NodeProperty::Float(_)
+            | NodeProperty::Integer(_)
+            | NodeProperty::Text(_)
+            | NodeProperty::Object(_)
+            | NodeProperty::Boolean(_)
+            | NodeProperty::Color(_)
+            | NodeProperty::Vector(_)
+            | NodeProperty::Duration(_)
+    )
+}
+fn node_text(node: &NodeData) -> usize {
+    node.title.len()
+        + node
+            .dynamic_pins
+            .iter()
+            .map(|pin| pin.id.len() + pin.label.len())
+            .sum::<usize>()
+        + match &node.property {
+            NodeProperty::Text(text) | NodeProperty::Object(text) => text.len(),
+            NodeProperty::PrintString(settings) => settings.text.len() + settings.key.len(),
+            _ => 0,
+        }
+}
+
+pub(crate) fn open_program(
+    asset: AssetId,
+    bytes: &[u8],
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    count_decode();
+    let document = decode_program(bytes)?;
+    if document.attachment.inline_definition().is_none() {
+        return Ok(None);
+    }
+    let mut references: Vec<_> = document
+        .attachment
+        .slot
+        .resources
+        .values()
+        .cloned()
+        .collect();
+    references.extend(public_interface::definition_referenced_assets(
+        document.attachment.inline_definition().unwrap(),
+    ));
+    open(
+        asset,
+        bytes,
+        Document::Program(document),
+        references,
+        PROGRAM_SCHEMA,
+    )
+    .map(Some)
+}
+pub(crate) fn open_library(
+    asset: AssetId,
+    bytes: &[u8],
+    references: Vec<ProjectDomainAssetReference>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    count_decode();
+    let document = library_document::decode_library(bytes)?;
+    open(
+        asset,
+        bytes,
+        Document::Library(document),
+        references,
+        LIBRARY_SCHEMA,
+    )
+    .map(Some)
+}
+fn open(
+    asset: AssetId,
+    bytes: &[u8],
+    document: Document,
+    references: Vec<ProjectDomainAssetReference>,
+    schema: &'static str,
+) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+    let definition = document.definition();
+    let mut index = BTreeMap::new();
+    let mut locations = Vec::new();
+    let mut graph_offsets = Vec::new();
+    let mut nodes = Vec::new();
+    let mut text_bytes = 0;
+    for (graph_index, graph) in definition.graphs.iter().enumerate() {
+        graph_offsets.push(locations.len() as u32);
+        text_bytes += graph.name.len();
+        let target = GraphTarget::Definition {
+            definition: definition.id,
+            graph: graph.id,
+        };
+        for (node_index, node) in graph.data.nodes.iter().enumerate() {
+            text_bytes += node_text(node);
+            let key = locations.len() as u32;
+            index.insert(
+                node_semantic_ref(asset.into_raw(), target, node.id),
+                (key, graph_index, node_index),
+            );
+            locations.push((graph_index, node_index));
+            nodes.push(Arc::new(node.clone()));
+        }
+    }
+    // Pretty-print expansion is measured once at the cold boundary. Subsequent
+    // constant-shape field substitutions adjust their exact serialized length.
+    count_encode();
+    let canonical = document.with_definition(|_| {});
+    if canonical.len() > MAX_BODY_BYTES {
+        return Err(invalid("typed document exceeds byte budget"));
+    }
+    Ok(Arc::new(Working {
+        groups: Arc::new(
+            document
+                .definition()
+                .graphs
+                .iter()
+                .map(|graph| Arc::new(graph.data.presentation.groups.clone()))
+                .collect(),
+        ),
+        variables: Arc::new(document.definition().variables.clone()),
+        interfaces: Arc::new(document.definition().interfaces.clone()),
+        encoded_upper_bound: canonical.len(),
+        text_bytes,
+        schema,
+        overlay: None,
+        base: Arc::new(Base {
+            asset,
+            document,
+            original: bytes.to_vec(),
+            index,
+            locations,
+            graph_offsets,
+            references,
+            nodes,
+            registry: BlueprintNodeRegistry::new(),
+        }),
+    }))
+}
+
+impl Working {
+    fn base_image(&self, graph: usize, node_index: usize) -> NodeImage {
+        let data = &self.base.document.definition().graphs[graph].data;
+        let node = &data.nodes[node_index];
+        NodeImage {
+            node: self.base.nodes[(self.base.graph_offsets[graph] as usize) + node_index].clone(),
+            presentation: data.presentation.nodes.get(&node.id).cloned(),
+        }
+    }
+    fn image(&self, target: &SemanticRef) -> Result<(u32, NodeImage), ProjectCommandError> {
+        let &(key, graph, node) = self
+            .base
+            .index
+            .get(target)
+            .ok_or_else(|| invalid("complete owning node identity missing"))?;
+        Ok((
+            key,
+            get(&self.overlay, key, 0)
+                .cloned()
+                .unwrap_or_else(|| self.base_image(graph, node)),
+        ))
+    }
+    fn editor(&self, image: &NodeImage) -> BlueprintEditor {
+        let node = &image.node;
+        let presentation = image
+            .presentation
+            .clone()
+            .unwrap_or_else(|| NodePresentation::for_node(node, [0., 0.]));
+        BlueprintEditor::from_document_parts(
+            CanvasView::default(),
+            vec![BlueprintNode {
+                id: node.id,
+                template: node.template,
+                title: node.title.clone(),
+                enabled: node.enabled,
+                property: node.property.clone(),
+                format_text_arguments: node.format_text_arguments,
+                pin_ids: node.pins.clone(),
+                dynamic_pins: node.dynamic_pins.clone(),
+                position: math::Vec2::new(presentation.position[0], presentation.position[1]),
+                size: math::Vec2::new(presentation.size[0], presentation.size[1]),
+            }],
+            Vec::new(),
+        )
+    }
+    fn apply(&self, delta: &NodeDelta, reverse: bool) -> Result<Self, ProjectCommandError> {
+        if delta.schema_version != 1
+            || delta.asset != self.base.asset
+            || json_len(delta) > MAX_DELTA_BYTES
+        {
+            return Err(invalid("incremental delta identity or budget differs"));
+        }
+        let (key, mut image) = self.image(&delta.target)?;
+        let old = image.clone();
+        macro_rules! assign {
+            ($actual:expr, $before:expr, $after:expr) => {{
+                let (expected, replacement) = if reverse {
+                    ($after, $before)
+                } else {
+                    ($before, $after)
+                };
+                if &$actual != expected {
+                    return Err(invalid("incremental delta old value differs"));
+                }
+                $actual = replacement.clone();
+            }};
+        }
+        match &delta.edit {
+            FieldDelta::Title { before, after } => {
+                assign!(Arc::make_mut(&mut image.node).title, before, after)
+            }
+            FieldDelta::Enabled { before, after } => {
+                assign!(Arc::make_mut(&mut image.node).enabled, before, after)
+            }
+            FieldDelta::Property { before, after } => {
+                if !scalar(before)
+                    || !scalar(after)
+                    || std::mem::discriminant(before) != std::mem::discriminant(after)
+                {
+                    return Err(invalid(
+                        "incremental scalar cannot change a signature or declaration",
+                    ));
+                }
+                assign!(Arc::make_mut(&mut image.node).property, before, after);
+                if let NodeProperty::Color(values) = &image.node.property {
+                    if values.iter().any(|value| !(0. ..=1.).contains(value)) {
+                        return Err(invalid("color outside allowed range"));
+                    }
+                }
+            }
+            FieldDelta::Presentation { before, after } => {
+                let expected_size = before
+                    .clone()
+                    .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]))
+                    .size;
+                if after
+                    .as_ref()
+                    .is_none_or(|presentation| presentation.size != expected_size)
+                {
+                    return Err(invalid("node move must retain the exact presentation size"));
+                }
+                assign!(image.presentation, before, after);
+                if let Some(presentation) = &image.presentation {
+                    if presentation
+                        .position
+                        .iter()
+                        .chain(&presentation.size)
+                        .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
+                        || presentation.size.iter().any(|value| *value <= 0.)
+                    {
+                        return Err(invalid("invalid incremental node presentation"));
+                    }
+                }
+            }
+        }
+        image
+            .node
+            .validate()
+            .map_err(|error| invalid(error.to_string()))?;
+        let text_bytes = self
+            .text_bytes
+            .checked_sub(node_text(&old.node))
+            .and_then(|bytes| bytes.checked_add(node_text(&image.node)))
+            .filter(|bytes| *bytes <= DefinitionLimits::default().text_bytes)
+            .ok_or_else(|| invalid("incremental text budget exceeded"))?;
+        let node_changed = !Arc::ptr_eq(&old.node, &image.node);
+        let old_len = if node_changed { json_len(&old.node) } else { 0 }
+            + old.presentation.as_ref().map_or(0, json_len);
+        let new_len = if node_changed {
+            json_len(&image.node)
+        } else {
+            0
+        } + image.presentation.as_ref().map_or(0, json_len);
+        // An absent presentation entry needs its key and pretty-print whitespace.
+        // Charge a conservative fixed allowance, refundable when Undo removes it.
+        let extra = usize::from(old.presentation.is_none() && image.presentation.is_some()) * 1024;
+        let refund = usize::from(old.presentation.is_some() && image.presentation.is_none()) * 1024;
+        let encoded_upper_bound = self
+            .encoded_upper_bound
+            .checked_sub(old_len)
+            .and_then(|bytes| bytes.checked_add(new_len))
+            .and_then(|bytes| bytes.checked_add(extra))
+            .and_then(|bytes| bytes.checked_sub(refund))
+            .filter(|bytes| *bytes <= MAX_BODY_BYTES)
+            .ok_or_else(|| invalid("incremental document byte budget exceeded"))?;
+        let (_, graph, node) = self.base.index[&delta.target];
+        let value = (image != self.base_image(graph, node)).then(|| Arc::new(image));
+        Ok(Self {
+            base: self.base.clone(),
+            overlay: set(&self.overlay, key, value, 0),
+            schema: self.schema,
+            text_bytes,
+            encoded_upper_bound,
+            variables: self.variables.clone(),
+            interfaces: self.interfaces.clone(),
+            groups: self.groups.clone(),
+        })
+    }
+}
+
+impl Working {
+    fn apply_moves(&self, batch: &MoveBatch, reverse: bool) -> Result<Self, ProjectCommandError> {
+        let (owner, graph) = parse_graph_target(&batch.graph)
+            .ok_or_else(|| invalid("complete move graph required"))?;
+        let GraphTarget::Definition {
+            definition,
+            graph: graph_id,
+        } = graph;
+        if batch.schema_version != 1
+            || batch.asset != self.base.asset
+            || owner != self.base.asset.into_raw()
+            || definition != self.base.document.definition().id
+            || !self
+                .base
+                .document
+                .definition()
+                .graphs
+                .iter()
+                .any(|candidate| candidate.id == graph_id)
+            || batch.moves.is_empty()
+            || batch.moves.len() > DefinitionLimits::default().nodes
+            || json_len(batch) > MAX_MOVE_DELTA_BYTES
+        {
+            return Err(invalid("move batch identity or budget differs"));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut state = self.clone();
+        for movement in &batch.moves {
+            let (target_owner, target_graph, node) = parse_node_target(&movement.target)
+                .ok_or_else(|| invalid("complete paired node reference required"))?;
+            if target_owner != owner || target_graph != graph || !seen.insert(node) {
+                return Err(invalid("move batch contains a foreign or repeated node"));
+            }
+            state = state.apply(
+                &NodeDelta {
+                    schema_version: 1,
+                    asset: batch.asset,
+                    target: movement.target.clone(),
+                    edit: FieldDelta::Presentation {
+                        before: movement.before.clone(),
+                        after: Some(movement.after.clone()),
+                    },
+                },
+                reverse,
+            )?;
+        }
+        let graph_index = self
+            .base
+            .document
+            .definition()
+            .graphs
+            .iter()
+            .position(|candidate| candidate.id == graph_id)
+            .expect("checked graph");
+        // Validate against the original forward calculation even on Undo. A
+        // rounded f32 card position cannot be inverted exactly by subtraction.
+        let mut original = if reverse { state.clone() } else { self.clone() };
+        let mut groups_seen = std::collections::BTreeSet::new();
+        for movement in &batch.groups {
+            if !groups_seen.insert(movement.id) {
+                return Err(invalid("move batch repeats a group"));
+            }
+            let mut unchanged = movement.before.clone();
+            unchanged.position = movement.after.position;
+            if unchanged != movement.after
+                || movement
+                    .after
+                    .position
+                    .iter()
+                    .chain(&movement.before.position)
+                    .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
+                || movement
+                    .before
+                    .members
+                    .iter()
+                    .any(|member| !seen.contains(member))
+            {
+                return Err(invalid("member move may only translate its complete group"));
+            }
+            let before = if reverse {
+                &movement.after
+            } else {
+                &movement.before
+            };
+            if state.groups[graph_index].get(&movement.id) != Some(before) {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "group presentation changed before the move",
+                ));
+            }
+            if reverse {
+                Arc::make_mut(&mut Arc::make_mut(&mut original.groups)[graph_index])
+                    .insert(movement.id, movement.before.clone());
+            }
+        }
+        let expected_groups = original.planned_group_moves(graph_index, &batch.moves, false)?;
+        if expected_groups.len() != batch.groups.len() {
+            return Err(invalid(
+                "move batch omits or adds a group presentation change",
+            ));
+        }
+        for movement in &batch.groups {
+            let expected = expected_groups
+                .iter()
+                .find(|expected| expected.id == movement.id)
+                .ok_or_else(|| invalid("move batch contains an unrelated group change"))?;
+            if movement.before != expected.before || movement.after != expected.after {
+                return Err(invalid(
+                    "group presentation does not match its members' translation",
+                ));
+            }
+            let (before, after) = if reverse {
+                (&movement.after, &movement.before)
+            } else {
+                (&movement.before, &movement.after)
+            };
+            state.encoded_upper_bound = state
+                .encoded_upper_bound
+                .checked_sub(json_len(before))
+                .and_then(|bytes| bytes.checked_add(json_len(after)))
+                .filter(|bytes| *bytes <= MAX_BODY_BYTES)
+                .ok_or_else(|| invalid("group translation exceeds document budget"))?;
+            Arc::make_mut(&mut Arc::make_mut(&mut state.groups)[graph_index])
+                .insert(movement.id, after.clone());
+        }
+        Ok(state)
+    }
+
+    /// The same sparse official reducer determines cards during preparation and
+    /// replay. Untrusted recovery payloads cannot omit or invent card movement.
+    fn planned_group_moves(
+        &self,
+        graph_index: usize,
+        moves: &[MoveDelta],
+        reverse: bool,
+    ) -> Result<Vec<GroupMoveDelta>, ProjectCommandError> {
+        let lease = BlueprintWorkingGraph {
+            state: Arc::new(self.clone()),
+            graph_index,
+        };
+        let mut sparse = BlueprintEditor::new();
+        let mut positions = Vec::with_capacity(moves.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for movement in moves {
+            let (_, _, node) = parse_node_target(&movement.target)
+                .ok_or_else(|| invalid("complete paired node reference required"))?;
+            let view = lease
+                .node_view(node)
+                .ok_or_else(|| invalid("move node missing"))?;
+            let current = lease
+                .node_presentation(node)
+                .ok_or_else(|| invalid("move presentation missing"))?
+                .into_owned();
+            let replacement = if reverse {
+                movement.before.clone().unwrap_or_else(|| {
+                    NodePresentation::for_node(lease.node(node).expect("checked node"), [0., 0.])
+                })
+            } else {
+                movement.after.clone()
+            };
+            sparse.nodes.push(view);
+            sparse.presentation.nodes.insert(node, current);
+            positions.push((
+                node,
+                math::Vec2::new(replacement.position[0], replacement.position[1]),
+            ));
+            seen.insert(node);
+        }
+        for (id, group) in self.groups[graph_index].iter() {
+            if !group.members.is_empty() && group.members.iter().all(|member| seen.contains(member))
+            {
+                sparse.presentation.groups.insert(*id, group.clone());
+            }
+        }
+        let candidate_groups: std::collections::BTreeSet<_> =
+            sparse.presentation.groups.keys().copied().collect();
+        // An untouched outer parent is detached only in this temporary graph.
+        for group in sparse.presentation.groups.values_mut() {
+            if group
+                .parent
+                .is_some_and(|parent| !candidate_groups.contains(&parent))
+            {
+                group.parent = None;
+            }
+        }
+        organization::apply_member_move(&mut sparse, &positions).map_err(invalid)?;
+        let mut changes = Vec::new();
+        for (id, mut after) in sparse.presentation.groups {
+            let before = &self.groups[graph_index][&id];
+            after.parent = before.parent;
+            // Retain unchanged whole-group images too: they prove that replay
+            // did not omit a card at a floating-point rounding boundary.
+            changes.push(GroupMoveDelta {
+                id,
+                before: before.clone(),
+                after,
+            });
+        }
+        Ok(changes)
+    }
+
+    fn prepare_moves(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDomainDeltaResult, ProjectCommandError> {
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "move author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("move owner or dry-run differs"));
+        }
+        let (owner, graph, targets, points) = if request.operation.as_str() == "blueprint.node_move"
+        {
+            let (owner, graph, _) = parse_node_target(&request.target)
+                .ok_or_else(|| invalid("complete node target required"))?;
+            let number = |key| -> Result<f64, ProjectCommandError> {
+                match crate::project_adapter::argument(request, key)? {
+                    SemanticValue::Number(value) => Ok(*value),
+                    _ => Err(invalid("node position must be a number")),
+                }
+            };
+            (
+                owner,
+                graph,
+                vec![request.target.clone()],
+                vec![[
+                    number("blueprint.position_x")?,
+                    number("blueprint.position_y")?,
+                ]],
+            )
+        } else {
+            let (owner, graph) = parse_graph_target(&request.target)
+                .ok_or_else(|| invalid("complete graph target required"))?;
+            let (SemanticValue::List(nodes), SemanticValue::List(positions)) = (
+                crate::project_adapter::argument(request, "blueprint.nodes")?,
+                crate::project_adapter::argument(request, "blueprint.positions")?,
+            ) else {
+                return Err(invalid("move nodes and positions must be lists"));
+            };
+            if nodes.is_empty()
+                || nodes.len() > DefinitionLimits::default().nodes
+                || nodes.len() != positions.len()
+            {
+                return Err(invalid(
+                    "move batch needs exactly one position for each node",
+                ));
+            }
+            let targets = nodes
+                .iter()
+                .map(|value| match value {
+                    SemanticValue::Reference(reference) => Ok((**reference).clone()),
+                    _ => Err(invalid("paired node must be a complete reference")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let points = positions
+                .iter()
+                .map(|value| match value {
+                    SemanticValue::List(values) => match values.as_slice() {
+                        [SemanticValue::Number(x), SemanticValue::Number(y)] => Ok([*x, *y]),
+                        _ => Err(invalid("paired position must be [x,y]")),
+                    },
+                    _ => Err(invalid("paired position must be [x,y]")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (owner, graph, targets, points)
+        };
+        if owner != asset.into_raw() {
+            return Err(invalid("move graph belongs to another document"));
+        }
+        fn scope(
+            value: &SemanticValue,
+            owner: cell_id::CellId,
+            graph: GraphTarget,
+            depth: usize,
+            count: &mut usize,
+        ) -> Result<(), ProjectCommandError> {
+            *count += 1;
+            if depth > 64 || *count > 32768 {
+                return Err(invalid("move argument scope budget exceeded"));
+            }
+            match value {
+                SemanticValue::Reference(reference) => {
+                    let target = parse_graph_target(reference)
+                        .or_else(|| {
+                            parse_node_target(reference).map(|(owner, graph, _)| (owner, graph))
+                        })
+                        .or_else(|| {
+                            parse_pin_target(reference).map(|(owner, graph, _, _)| (owner, graph))
+                        });
+                    if target != Some((owner, graph)) {
+                        return Err(invalid(
+                            "move argument reference belongs to another graph or document",
+                        ));
+                    }
+                }
+                SemanticValue::List(values) => {
+                    for value in values {
+                        scope(value, owner, graph, depth + 1, count)?;
+                    }
+                }
+                SemanticValue::Object(values) => {
+                    for value in values.values() {
+                        scope(value, owner, graph, depth + 1, count)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+        let mut count = 0;
+        for value in request.arguments.values() {
+            scope(value, owner, graph, 0, &mut count)?;
+        }
+        let mut moves = Vec::with_capacity(targets.len());
+        let mut diff = SemanticDiff::default();
+        let mut reverse_diff = SemanticDiff::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for (target, point) in targets.into_iter().zip(points) {
+            let (target_owner, target_graph, node) = parse_node_target(&target)
+                .ok_or_else(|| invalid("complete paired node target required"))?;
+            if target_owner != owner || target_graph != graph || !seen.insert(node) {
+                return Err(invalid("move contains a foreign or repeated node"));
+            }
+            if point
+                .iter()
+                .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
+            {
+                return Err(invalid("node position exceeds finite coordinate budget"));
+            }
+            let (_, image) = self.image(&target)?;
+            let appearance = image
+                .presentation
+                .clone()
+                .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]));
+            let after = NodePresentation {
+                position: [point[0] as f32, point[1] as f32],
+                size: appearance.size,
+            };
+            for (key, before, after) in [
+                (
+                    "blueprint.position_x",
+                    appearance.position[0],
+                    after.position[0],
+                ),
+                (
+                    "blueprint.position_y",
+                    appearance.position[1],
+                    after.position[1],
+                ),
+            ] {
+                if before != after {
+                    let change = |before, after| SemanticChange::PropertyChanged {
+                        target: target.clone(),
+                        property: name(key),
+                        before: Some(SemanticValue::Number(f64::from(before))),
+                        after: Some(SemanticValue::Number(f64::from(after))),
+                    };
+                    diff.changes.push(change(before, after));
+                    reverse_diff.changes.push(change(after, before));
+                }
+            }
+            if image.presentation.as_ref() != Some(&after) {
+                let before = SemanticValue::Text(
+                    serde_json::to_string(&image.presentation).expect("typed presentation"),
+                );
+                let after_value = SemanticValue::Text(
+                    serde_json::to_string(&Some(&after)).expect("typed presentation"),
+                );
+                let change = |before, after| SemanticChange::PropertyChanged {
+                    target: target.clone(),
+                    property: name("behavior.node_presentation"),
+                    before: Some(before),
+                    after: Some(after),
+                };
+                diff.changes
+                    .push(change(before.clone(), after_value.clone()));
+                reverse_diff.changes.push(change(after_value, before));
+            }
+            moves.push(MoveDelta {
+                target,
+                before: image.presentation,
+                after,
+            });
+        }
+        let GraphTarget::Definition {
+            graph: graph_id, ..
+        } = graph;
+        let graph_index = self
+            .base
+            .document
+            .definition()
+            .graphs
+            .iter()
+            .position(|candidate| candidate.id == graph_id)
+            .ok_or_else(|| invalid("move graph missing"))?;
+        let groups = self.planned_group_moves(graph_index, &moves, false)?;
+        for movement in &groups {
+            if movement.before == movement.after {
+                continue;
+            }
+            let id = movement.id;
+            let before_value = SemanticValue::Text(
+                serde_json::to_string(&GroupMoveImage {
+                    id,
+                    group: &movement.before,
+                })
+                .expect("typed group presentation"),
+            );
+            let after_value = SemanticValue::Text(
+                serde_json::to_string(&GroupMoveImage {
+                    id,
+                    group: &movement.after,
+                })
+                .expect("typed group presentation"),
+            );
+            let change = |before, after| SemanticChange::PropertyChanged {
+                target: graph_semantic_ref(owner, graph),
+                property: name("behavior.group_presentation"),
+                before: Some(before),
+                after: Some(after),
+            };
+            diff.changes
+                .push(change(before_value.clone(), after_value.clone()));
+            reverse_diff.changes.push(change(after_value, before_value));
+        }
+        let batch = MoveBatch {
+            schema_version: 1,
+            asset,
+            graph: graph_semantic_ref(owner, graph),
+            moves,
+            groups,
+        };
+        if json_len(&batch) > MAX_MOVE_DELTA_BYTES
+            || json_len(&diff) + json_len(&reverse_diff) > MAX_MOVE_DIFF_BYTES
+        {
+            return Err(invalid("move batch delta/diff budget exceeded"));
+        }
+        self.apply_moves(&batch, false)?;
+        Ok(ProjectDomainDeltaResult {
+            delta: json(&batch)?,
+            diff,
+            reverse_diff,
+        })
+    }
+}
+
+impl Working {
+    fn apply_member(
+        &self,
+        delta: &MemberDelta,
+        reverse: bool,
+    ) -> Result<Self, ProjectCommandError> {
+        if delta.schema_version != 1
+            || delta.asset != self.base.asset
+            || json_len(delta) > MAX_DELTA_BYTES
+        {
+            return Err(invalid("member delta identity or budget differs"));
+        }
+        let (before, after) = if reverse {
+            (&delta.after, &delta.before)
+        } else {
+            (&delta.before, &delta.after)
+        };
+        let mut state = self.clone();
+        let (old_size, new_size) = match (delta.member.as_str(), before, after) {
+            (
+                "variables",
+                MemberFields::Variable {
+                    name: before_name,
+                    data_type: before_type,
+                    default: before_default,
+                },
+                MemberFields::Variable {
+                    name: after_name,
+                    data_type: after_type,
+                    default: after_default,
+                },
+            ) => {
+                if before_type != after_type || before_default.is_some() != after_default.is_some()
+                {
+                    return Err(invalid("member delta cannot change type or default shape"));
+                }
+                let index = self
+                    .variables
+                    .iter()
+                    .position(|variable| {
+                        behavior::member_ref(
+                            self.base.asset.into_raw(),
+                            self.base.document.definition().id,
+                            "variables",
+                            variable.id,
+                        ) == delta.target
+                    })
+                    .ok_or_else(|| invalid("complete owning variable reference required"))?;
+                let variable = &self.variables[index];
+                if &variable.name != before_name
+                    || &variable.data_type != before_type
+                    || before_default
+                        .as_ref()
+                        .is_some_and(|value| value != &variable.default)
+                {
+                    return Err(invalid("variable delta old value differs"));
+                }
+                if after_name.trim().is_empty() || after_name.len() > 1024 {
+                    return Err(invalid("invalid variable name"));
+                }
+                if let Some(value) = after_default {
+                    if !matches!(
+                        value,
+                        AuthorValue::Integer(_)
+                            | AuthorValue::Number(_)
+                            | AuthorValue::Boolean(_)
+                            | AuthorValue::String(_)
+                            | AuthorValue::Text(_)
+                            | AuthorValue::Name(_)
+                            | AuthorValue::Color(_)
+                            | AuthorValue::Vector(_)
+                    ) || std::mem::discriminant(value)
+                        != std::mem::discriminant(&variable.default)
+                    {
+                        return Err(invalid(
+                            "variable initial change requires the same scalar kind",
+                        ));
+                    }
+                    value
+                        .validate_type(variable.data_type)
+                        .map_err(|error| invalid(error.to_string()))?;
+                }
+                let old_size = json_len(before_name) + before_default.as_ref().map_or(0, json_len);
+                let new_size = json_len(after_name) + after_default.as_ref().map_or(0, json_len);
+                let variable = &mut Arc::make_mut(&mut state.variables)[index];
+                variable.name.clone_from(after_name);
+                if let Some(value) = after_default {
+                    variable.default.clone_from(value);
+                }
+                (old_size, new_size)
+            }
+            (
+                "interfaces",
+                MemberFields::Interface { name: before_name },
+                MemberFields::Interface { name: after_name },
+            ) => {
+                let index = self
+                    .interfaces
+                    .iter()
+                    .position(|interface| {
+                        behavior::member_ref(
+                            self.base.asset.into_raw(),
+                            self.base.document.definition().id,
+                            "interfaces",
+                            interface.id,
+                        ) == delta.target
+                    })
+                    .ok_or_else(|| invalid("complete owning interface reference required"))?;
+                if &self.interfaces[index].name != before_name {
+                    return Err(invalid("interface delta old value differs"));
+                }
+                if after_name.trim().is_empty() || after_name.len() > 1024 {
+                    return Err(invalid("invalid interface name"));
+                }
+                Arc::make_mut(&mut state.interfaces)[index]
+                    .name
+                    .clone_from(after_name);
+                (json_len(before_name), json_len(after_name))
+            }
+            _ => return Err(invalid("member delta target/field kind differs")),
+        };
+        state.encoded_upper_bound = self
+            .encoded_upper_bound
+            .checked_sub(old_size)
+            .and_then(|bytes| bytes.checked_add(new_size))
+            .filter(|bytes| *bytes <= MAX_BODY_BYTES)
+            .ok_or_else(|| invalid("member document budget exceeded"))?;
+        Ok(state)
+    }
+
+    fn prepare_member(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "member author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("member owner or dry-run differs"));
+        }
+        let text = |key: &str| -> Result<Option<&str>, ProjectCommandError> {
+            request
+                .arguments
+                .get(&name(key))
+                .map(|value| match value {
+                    SemanticValue::Text(value) => Ok(value.as_str()),
+                    _ => Err(invalid("member field must be text")),
+                })
+                .transpose()
+        };
+        let mut diff = SemanticDiff::default();
+        let mut reverse_diff = SemanticDiff::default();
+        let mut field = |property: &str, before: serde_json::Value, after: serde_json::Value| {
+            if before != after {
+                let change = |before, after| SemanticChange::PropertyChanged {
+                    target: request.target.clone(),
+                    property: name(property),
+                    before: Some(SemanticValue::Text(
+                        serde_json::to_string(&before).expect("typed member field"),
+                    )),
+                    after: Some(SemanticValue::Text(
+                        serde_json::to_string(&after).expect("typed member field"),
+                    )),
+                };
+                diff.changes.push(change(before.clone(), after.clone()));
+                reverse_diff.changes.push(change(after, before));
+            }
+        };
+        let (member, before, after) = if request.operation.as_str() == "behavior.variable_set" {
+            let variable = self
+                .variables
+                .iter()
+                .find(|variable| {
+                    behavior::member_ref(
+                        asset.into_raw(),
+                        self.base.document.definition().id,
+                        "variables",
+                        variable.id,
+                    ) == request.target
+                })
+                .ok_or_else(|| invalid("complete owning variable target required"))?;
+            if let Some(value) = request.arguments.get(&name("behavior.type")) {
+                if public_interface::parse_pin_type_semantic(value)? != variable.data_type {
+                    return Ok(None);
+                }
+            }
+            let next_default = request
+                .arguments
+                .get(&name("behavior.value"))
+                .map(behavior::parse_author_value)
+                .transpose()?
+                .unwrap_or_else(|| variable.default.clone());
+            let changed_default = next_default != variable.default;
+            if changed_default
+                && (!matches!(
+                    &next_default,
+                    AuthorValue::Integer(_)
+                        | AuthorValue::Number(_)
+                        | AuthorValue::Boolean(_)
+                        | AuthorValue::String(_)
+                        | AuthorValue::Text(_)
+                        | AuthorValue::Name(_)
+                        | AuthorValue::Color(_)
+                        | AuthorValue::Vector(_)
+                ) || std::mem::discriminant(&next_default)
+                    != std::mem::discriminant(&variable.default))
+            {
+                return Ok(None);
+            }
+            let next_name = text("behavior.name")?.unwrap_or(&variable.name).to_owned();
+            field(
+                "behavior.variable_name",
+                json(&variable.name)?,
+                json(&next_name)?,
+            );
+            if changed_default {
+                field(
+                    "behavior.variable_default",
+                    json(&variable.default)?,
+                    json(&next_default)?,
+                );
+            }
+            (
+                "variables",
+                MemberFields::Variable {
+                    name: variable.name.clone(),
+                    data_type: variable.data_type,
+                    default: changed_default.then(|| variable.default.clone()),
+                },
+                MemberFields::Variable {
+                    name: next_name,
+                    data_type: variable.data_type,
+                    default: changed_default.then_some(next_default),
+                },
+            )
+        } else {
+            let interface = self
+                .interfaces
+                .iter()
+                .find(|interface| {
+                    behavior::member_ref(
+                        asset.into_raw(),
+                        self.base.document.definition().id,
+                        "interfaces",
+                        interface.id,
+                    ) == request.target
+                })
+                .ok_or_else(|| invalid("complete owning interface target required"))?;
+            if let Some(kind) = text("behavior.kind")? {
+                let expected = match interface.kind {
+                    InterfaceKind::Property => "property",
+                    InterfaceKind::Command => "command",
+                    InterfaceKind::Event => "event",
+                    InterfaceKind::Function => "function",
+                    InterfaceKind::Task => "task",
+                };
+                if kind != expected {
+                    return Ok(None);
+                }
+            }
+            if let Some(value) = request.arguments.get(&name("behavior.pure")) {
+                let SemanticValue::Bool(value) = value else {
+                    return Err(invalid("boolean purity required"));
+                };
+                if interface.kind != InterfaceKind::Function
+                    || *value != (interface.purity == blueprint_definition::FunctionPurity::Pure)
+                {
+                    return Ok(None);
+                }
+            }
+            if let Some(value) = text("behavior.visibility")? {
+                let expected =
+                    if interface.visibility == blueprint_definition::InterfaceVisibility::Public {
+                        "public"
+                    } else {
+                        "private"
+                    };
+                if value != expected {
+                    return Ok(None);
+                }
+            }
+            for (key, ports) in [
+                ("behavior.inputs", interface.inputs.as_slice()),
+                ("behavior.outputs", interface.outputs.as_slice()),
+            ] {
+                if let Some(value) = request.arguments.get(&name(key)) {
+                    let SemanticValue::List(values) = value else {
+                        return Err(invalid("ports must be a list"));
+                    };
+                    if values.len() != ports.len() || values.len() > 256 {
+                        return Ok(None);
+                    }
+                    let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+                        &request.target.identity
+                    else {
+                        return Err(invalid("complete interface target required"));
+                    };
+                    for (value, port) in values.iter().zip(ports) {
+                        let SemanticValue::Object(fields) = value else {
+                            return Err(invalid("port must be an object"));
+                        };
+                        if fields.keys().any(|key| {
+                            !matches!(
+                                key.as_str(),
+                                "behavior.name" | "behavior.type" | "behavior.port"
+                            )
+                        }) {
+                            return Err(invalid("unknown port field"));
+                        }
+                        let expected = SemanticRef::document_path(
+                            name("blueprint.interface_port"),
+                            *document,
+                            cell_semantics::SemanticPath::new(format!(
+                                "{}/ports/{}",
+                                path.as_str(),
+                                port.id
+                            ))
+                            .expect("typed port path"),
+                        );
+                        if fields.get(&name("behavior.port"))
+                            != Some(&SemanticValue::Reference(Box::new(expected)))
+                            || fields.get(&name("behavior.name"))
+                                != Some(&SemanticValue::Text(port.name.clone()))
+                            || fields
+                                .get(&name("behavior.type"))
+                                .map(public_interface::parse_pin_type_semantic)
+                                .transpose()?
+                                != Some(port.data_type)
+                        {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+            for (key, expected) in [
+                (
+                    "behavior.graph",
+                    interface.graph.map(|graph| {
+                        graph_semantic_ref(
+                            asset.into_raw(),
+                            GraphTarget::Definition {
+                                definition: self.base.document.definition().id,
+                                graph,
+                            },
+                        )
+                    }),
+                ),
+                (
+                    "behavior.variable",
+                    interface.variable.map(|id| {
+                        behavior::member_ref(
+                            asset.into_raw(),
+                            self.base.document.definition().id,
+                            "variables",
+                            id,
+                        )
+                    }),
+                ),
+                (
+                    "behavior.event",
+                    interface.event.map(|id| {
+                        behavior::member_ref(
+                            asset.into_raw(),
+                            self.base.document.definition().id,
+                            "events",
+                            id,
+                        )
+                    }),
+                ),
+            ] {
+                if let Some(value) = request.arguments.get(&name(key)) {
+                    let expected = expected
+                        .map(|reference| SemanticValue::Reference(Box::new(reference)))
+                        .unwrap_or(SemanticValue::Null);
+                    if value != &expected {
+                        return Ok(None);
+                    }
+                }
+            }
+            if request.arguments.contains_key(&name("behavior.mode")) {
+                return Ok(None);
+            }
+            let next_name = text("behavior.name")?.unwrap_or(&interface.name).to_owned();
+            field(
+                "behavior.interface_name",
+                json(&interface.name)?,
+                json(&next_name)?,
+            );
+            (
+                "interfaces",
+                MemberFields::Interface {
+                    name: interface.name.clone(),
+                },
+                MemberFields::Interface { name: next_name },
+            )
+        };
+        let delta = MemberDelta {
+            schema_version: 1,
+            asset,
+            target: request.target.clone(),
+            member: member.into(),
+            before,
+            after,
+        };
+        if json_len(&delta) > MAX_DELTA_BYTES
+            || json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES
+        {
+            return Ok(None);
+        }
+        self.apply_member(&delta, false)?;
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff,
+            reverse_diff,
+        }))
+    }
+}
+
+impl ProjectDomainWorkingState for Working {
+    fn schema(&self) -> &str {
+        self.schema
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        self.encoded_upper_bound
+    }
+    fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+        &self.base.references
+    }
+    fn prepare_action(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if matches!(
+            request.operation.as_str(),
+            "behavior.variable_set" | "behavior.interface_set"
+        ) {
+            return self.prepare_member(asset, revision, request);
+        }
+        if matches!(
+            request.operation.as_str(),
+            "blueprint.node_move" | "blueprint.nodes_move"
+        ) {
+            return self.prepare_moves(asset, revision, request).map(Some);
+        }
+        if !matches!(
+            request.operation.as_str(),
+            "blueprint.property_set" | "blueprint.node_move"
+        ) {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "incremental author revision changed",
+            ));
+        }
+        if asset != self.base.asset || request.dry_run {
+            return Err(invalid("incremental action owner or dry-run differs"));
+        }
+        let (_, before) = self.image(&request.target)?;
+        let (_, target, id) = parse_node_target(&request.target)
+            .ok_or_else(|| invalid("complete node target required"))?;
+        let property = if request.operation.as_str() == "blueprint.property_set" {
+            let SemanticValue::Text(property) =
+                crate::project_adapter::argument(request, "blueprint.property_name")?
+            else {
+                return Err(invalid("property name must be text"));
+            };
+            if !matches!(
+                property.as_str(),
+                "blueprint.title" | "blueprint.enabled" | "blueprint.value"
+            ) || (property == "blueprint.value"
+                && (!scalar(&before.node.property)
+                    || before.node.template.requires_definition_context()))
+            {
+                return Ok(None);
+            }
+            Some(property.as_str())
+        } else {
+            None
+        };
+        // Large touched nodes use the full adapter rather than unbounded scalar receipts.
+        if json_len(&before.node) > MAX_DELTA_BYTES / 4 {
+            return Ok(None);
+        }
+        let registry = &self.base.registry;
+        let mut editor = self.editor(&before);
+        let mut old_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision,
+            &editor,
+            &registry,
+        )
+        .node_family_snapshot(id)
+        .expect("indexed node");
+        crate::apply_semantic_request_for_graph(
+            &mut editor,
+            &registry,
+            asset.into_raw(),
+            target,
+            request,
+        )?;
+        let edited = editor.node(id).expect("scalar reducer retains node");
+        let edit = match property {
+            Some("blueprint.title") => FieldDelta::Title {
+                before: before.node.title.clone(),
+                after: edited.title.clone(),
+            },
+            Some("blueprint.enabled") => FieldDelta::Enabled {
+                before: before.node.enabled,
+                after: edited.enabled,
+            },
+            Some(_) => FieldDelta::Property {
+                before: before.node.property.clone(),
+                after: edited.property.clone(),
+            },
+            None => FieldDelta::Presentation {
+                before: before.presentation.clone(),
+                after: Some(NodePresentation {
+                    position: [edited.position.x, edited.position.y],
+                    size: [edited.size.x, edited.size.y],
+                }),
+            },
+        };
+        let delta = NodeDelta {
+            schema_version: 1,
+            asset,
+            target: request.target.clone(),
+            edit,
+        };
+        if json_len(&delta) > MAX_DELTA_BYTES {
+            return Ok(None);
+        }
+        // Prepare validates the exact reversible payload before any Project mutation.
+        self.apply(&delta, false)?;
+        let mut new_snapshot = BlueprintSemanticAdapter::new_for_graph(
+            asset.into_raw(),
+            target,
+            revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("author revision exhausted"))?,
+            &editor,
+            &registry,
+        )
+        .node_family_snapshot(id)
+        .expect("scalar reducer retains node");
+        for node in old_snapshot.nodes.iter_mut().chain(&mut new_snapshot.nodes) {
+            behavior::normalize_graph_node(node);
+        }
+        let mut diff = cell_semantics::diff_complete_snapshots(&old_snapshot, &new_snapshot)
+            .map_err(|error| invalid(error.to_string()))?;
+        let mut reverse_diff =
+            cell_semantics::diff_complete_snapshots(&new_snapshot, &old_snapshot)
+                .map_err(|error| invalid(error.to_string()))?;
+        let (field, old, new) = match &delta.edit {
+            FieldDelta::Title { before, after } => {
+                ("behavior.node_title", json(before)?, json(after)?)
+            }
+            FieldDelta::Enabled { before, after } => {
+                ("behavior.node_enabled", json(before)?, json(after)?)
+            }
+            FieldDelta::Property { before, after } => {
+                ("behavior.node_property", json(before)?, json(after)?)
+            }
+            FieldDelta::Presentation { before, after } => {
+                ("behavior.node_presentation", json(before)?, json(after)?)
+            }
+        };
+        if old != new {
+            let change = |before, after| SemanticChange::PropertyChanged {
+                target: request.target.clone(),
+                property: name(field),
+                before: Some(SemanticValue::Text(
+                    serde_json::to_string(&before).expect("typed field"),
+                )),
+                after: Some(SemanticValue::Text(
+                    serde_json::to_string(&after).expect("typed field"),
+                )),
+            };
+            diff.changes.insert(0, change(old.clone(), new.clone()));
+            reverse_diff.changes.insert(0, change(new, old));
+        }
+        if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
+            return Ok(None);
+        }
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff,
+            reverse_diff,
+        }))
+    }
+    fn transition(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        if delta.get("member").is_some() {
+            if json_len(delta) > MAX_DELTA_BYTES {
+                return Err(invalid("member delta exceeds budget"));
+            }
+            let member = serde_json::from_value(delta.clone())
+                .map_err(|error| invalid(error.to_string()))?;
+            return self
+                .apply_member(&member, reverse)
+                .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>);
+        }
+        if delta.get("moves").is_some() {
+            if json_len(delta) > MAX_MOVE_DELTA_BYTES {
+                return Err(invalid("move batch exceeds budget"));
+            }
+            let batch = serde_json::from_value(delta.clone())
+                .map_err(|error| invalid(error.to_string()))?;
+            return self
+                .apply_moves(&batch, reverse)
+                .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>);
+        }
+        if json_len(delta) > MAX_DELTA_BYTES {
+            return Err(invalid("incremental delta exceeds budget"));
+        }
+        let delta =
+            serde_json::from_value(delta.clone()).map_err(|error| invalid(error.to_string()))?;
+        self.apply(&delta, reverse)
+            .map(|state| Arc::new(state) as Arc<dyn ProjectDomainWorkingState>)
+    }
+    fn encode(&self) -> Vec<u8> {
+        if self.overlay.is_none()
+            && self
+                .groups
+                .iter()
+                .zip(&self.base.document.definition().graphs)
+                .all(|(groups, graph)| groups.as_ref() == &graph.data.presentation.groups)
+            && self.variables.as_ref() == &self.base.document.definition().variables
+            && self.interfaces.as_ref() == &self.base.document.definition().interfaces
+        {
+            return self.base.original.clone();
+        }
+        count_encode();
+        self.base.document.with_definition(|definition| {
+            definition.variables = self.variables.as_ref().clone();
+            definition.interfaces = self.interfaces.as_ref().clone();
+            for (graph, groups) in definition.graphs.iter_mut().zip(self.groups.iter()) {
+                graph.data.presentation.groups = groups.as_ref().clone();
+            }
+            visit(&self.overlay, 0, 0, &mut |key, image| {
+                let (graph, node) = self.base.locations[key as usize];
+                let data = &mut definition.graphs[graph].data;
+                data.nodes[node] = image.node.as_ref().clone();
+                match &image.presentation {
+                    Some(presentation) => {
+                        data.presentation
+                            .nodes
+                            .insert(image.node.id, presentation.clone());
+                    }
+                    None => {
+                        data.presentation.nodes.remove(&image.node.id);
+                    }
+                }
+            });
+        })
+    }
+}
+
+/// An immutable lease on the current typed definition. Clone only shares roots.
+/// Graph nodes are read through the lease, including every accepted scalar delta.
+#[derive(Clone)]
+pub struct BlueprintWorkingDefinition {
+    state: Arc<Working>,
+}
+
+/// Current graph projection without a byte image or an owned full graph clone.
+#[derive(Clone)]
+pub struct BlueprintWorkingGraph {
+    state: Arc<Working>,
+    graph_index: usize,
+}
+
+pub fn project_working_definition(
+    bytes: &cell_project::ProjectDocumentBytes,
+) -> Option<BlueprintWorkingDefinition> {
+    let any = bytes.working_state()?.as_any()?;
+    if let Some(state) = any.downcast_ref::<Working>() {
+        return Some(BlueprintWorkingDefinition {
+            state: Arc::new(state.clone()),
+        });
+    }
+    let embedded = any.downcast_ref::<embedded::EmbeddedWorking>()?;
+    (embedded.definitions.len() == 1).then(|| BlueprintWorkingDefinition {
+        state: embedded
+            .definitions
+            .values()
+            .next()
+            .expect("one definition")
+            .clone(),
+    })
+}
+
+pub fn project_working_definition_for(
+    bytes: &cell_project::ProjectDocumentBytes,
+    definition: DefinitionId,
+) -> Option<BlueprintWorkingDefinition> {
+    if let Some(lease) = project_working_definition(bytes).filter(|lease| lease.id() == definition)
+    {
+        return Some(lease);
+    }
+    let embedded = bytes
+        .working_state()?
+        .as_any()?
+        .downcast_ref::<embedded::EmbeddedWorking>()?;
+    Some(BlueprintWorkingDefinition {
+        state: embedded.definitions.get(&definition)?.clone(),
+    })
+}
+
+pub fn project_working_graph(
+    bytes: &cell_project::ProjectDocumentBytes,
+    target: GraphTarget,
+) -> Option<BlueprintWorkingGraph> {
+    let GraphTarget::Definition { definition, .. } = target;
+    project_working_definition_for(bytes, definition)?.graph(target)
+}
+
+impl BlueprintWorkingDefinition {
+    pub fn asset(&self) -> AssetId {
+        self.state.base.asset
+    }
+    pub fn id(&self) -> DefinitionId {
+        self.state.base.document.definition().id
+    }
+    pub fn main_graph(&self) -> Option<GraphId> {
+        match &self.state.base.document {
+            Document::Program(document) => Some(document.main_graph),
+            Document::Library(_) | Document::Definition(_) => None,
+        }
+    }
+    pub fn graph(&self, target: GraphTarget) -> Option<BlueprintWorkingGraph> {
+        let GraphTarget::Definition { definition, graph } = target;
+        if definition != self.id() {
+            return None;
+        }
+        let graph_index = self
+            .state
+            .base
+            .document
+            .definition()
+            .graphs
+            .iter()
+            .position(|candidate| candidate.id == graph)?;
+        Some(BlueprintWorkingGraph {
+            state: self.state.clone(),
+            graph_index,
+        })
+    }
+    pub fn graph_targets(&self) -> impl Iterator<Item = GraphTarget> + '_ {
+        self.state
+            .base
+            .document
+            .definition()
+            .graphs
+            .iter()
+            .map(|graph| GraphTarget::Definition {
+                definition: self.id(),
+                graph: graph.id,
+            })
+    }
+    pub fn variables(&self) -> &[VariableDeclaration] {
+        self.state.variables.as_ref()
+    }
+    pub fn interfaces(&self) -> &[InterfaceDeclaration] {
+        self.state.interfaces.as_ref()
+    }
+    pub fn bindings(&self) -> &[BindingDeclaration] {
+        &self.state.base.document.definition().bindings
+    }
+    pub fn events(&self) -> &[EventDeclaration] {
+        &self.state.base.document.definition().events
+    }
+    /// Explicit full typed snapshot for compilation/export. This clones the
+    /// complete definition; warm projection delivery should use graph leases.
+    pub fn materialize(&self) -> BlueprintDefinition {
+        let mut definition = self.state.base.document.definition().clone();
+        definition.variables = self.state.variables.as_ref().clone();
+        definition.interfaces = self.state.interfaces.as_ref().clone();
+        for (graph, groups) in definition.graphs.iter_mut().zip(self.state.groups.iter()) {
+            graph.data.presentation.groups = groups.as_ref().clone();
+        }
+        visit(&self.state.overlay, 0, 0, &mut |key, image| {
+            let (graph, node) = self.state.base.locations[key as usize];
+            let data = &mut definition.graphs[graph].data;
+            data.nodes[node] = image.node.as_ref().clone();
+            match &image.presentation {
+                Some(presentation) => {
+                    data.presentation
+                        .nodes
+                        .insert(image.node.id, presentation.clone());
+                }
+                None => {
+                    data.presentation.nodes.remove(&image.node.id);
+                }
+            }
+        });
+        definition
+    }
+}
+
+impl BlueprintWorkingGraph {
+    fn data(&self) -> &GraphData {
+        &self.state.base.document.definition().graphs[self.graph_index].data
+    }
+    pub fn target(&self) -> GraphTarget {
+        let definition = self.state.base.document.definition();
+        GraphTarget::Definition {
+            definition: definition.id,
+            graph: definition.graphs[self.graph_index].id,
+        }
+    }
+    pub fn asset(&self) -> AssetId {
+        self.state.base.asset
+    }
+    pub fn name(&self) -> &str {
+        &self.state.base.document.definition().graphs[self.graph_index].name
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = &NodeData> {
+        self.data().nodes.iter().enumerate().map(|(index, node)| {
+            get(
+                &self.state.overlay,
+                self.state.base.graph_offsets[self.graph_index] + index as u32,
+                0,
+            )
+            .map_or(node, |image| image.node.as_ref())
+        })
+    }
+    pub fn node(&self, id: NodeId) -> Option<&NodeData> {
+        let reference = node_semantic_ref(self.asset().into_raw(), self.target(), id);
+        let &(key, graph, node) = self.state.base.index.get(&reference)?;
+        Some(
+            get(&self.state.overlay, key, 0).map_or(
+                &self.state.base.document.definition().graphs[graph]
+                    .data
+                    .nodes[node],
+                |image| image.node.as_ref(),
+            ),
+        )
+    }
+    pub fn node_presentation(&self, id: NodeId) -> Option<std::borrow::Cow<'_, NodePresentation>> {
+        let reference = node_semantic_ref(self.asset().into_raw(), self.target(), id);
+        let &(key, _, _) = self.state.base.index.get(&reference)?;
+        let presentation = match get(&self.state.overlay, key, 0) {
+            Some(image) => image.presentation.as_ref(),
+            None => self.data().presentation.nodes.get(&id),
+        };
+        Some(presentation.map_or_else(
+            || {
+                std::borrow::Cow::Owned(NodePresentation::for_node(
+                    self.node(id).expect("indexed node"),
+                    [0., 0.],
+                ))
+            },
+            std::borrow::Cow::Borrowed,
+        ))
+    }
+    pub fn node_view(&self, id: NodeId) -> Option<BlueprintNode> {
+        let node = self.node(id)?;
+        let appearance = self.node_presentation(id)?;
+        Some(BlueprintNode {
+            id,
+            template: node.template,
+            title: node.title.clone(),
+            enabled: node.enabled,
+            property: node.property.clone(),
+            format_text_arguments: node.format_text_arguments,
+            pin_ids: node.pins.clone(),
+            dynamic_pins: node.dynamic_pins.clone(),
+            position: math::Vec2::new(appearance.position[0], appearance.position[1]),
+            size: math::Vec2::new(appearance.size[0], appearance.size[1]),
+        })
+    }
+    pub fn connections(&self) -> &[ConnectionData] {
+        &self.data().connections
+    }
+    pub fn comments(&self) -> &BTreeMap<blueprint_definition::PresentationId, CommentBox> {
+        &self.data().presentation.comments
+    }
+    pub fn groups(&self) -> &BTreeMap<blueprint_definition::PresentationId, CollapsedGroup> {
+        self.state.groups[self.graph_index].as_ref()
+    }
+    pub fn routes(&self) -> &BTreeMap<blueprint_definition::PresentationId, WireRoute> {
+        &self.data().presentation.routes
+    }
+    pub fn locals(&self) -> &[LocalVariableDeclaration] {
+        &self.state.base.document.definition().graphs[self.graph_index].locals
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum BlueprintIncrementalTarget {
+    Node {
+        graph: GraphTarget,
+        node: NodeId,
+    },
+    Variable {
+        definition: DefinitionId,
+        variable: VariableId,
+    },
+    Interface {
+        definition: DefinitionId,
+        interface: ExportId,
+    },
+}
+
+/// Discover the actual persistent node/member footprint in an Accepted receipt.
+/// None means a structural/byte-adapter receipt requiring an explicit read.
+/// GUI delivery must still match the receipt cursor and owning project/asset.
+pub fn project_incremental_targets(
+    changes: &[cell_project::ProjectChange],
+    asset: AssetId,
+) -> Option<Vec<BlueprintIncrementalTarget>> {
+    let mut targets = std::collections::BTreeSet::new();
+    let mut semantic = false;
+    for change in changes {
+        match change {
+            cell_project::ProjectChange::WorkingCopyChanged { asset: owner, .. }
+                if *owner == asset => {}
+            cell_project::ProjectChange::Semantic {
+                asset: owner, diff, ..
+            } if *owner == asset => {
+                semantic = true;
+                for change in &diff.changes {
+                    if let SemanticChange::PropertyChanged {
+                        target, property, ..
+                    } = change
+                    {
+                        if matches!(
+                            property.as_str(),
+                            "behavior.node_title"
+                                | "behavior.node_enabled"
+                                | "behavior.node_property"
+                                | "behavior.node_presentation"
+                        ) {
+                            let (owner, graph, node) = parse_node_target(target)?;
+                            if owner != asset.into_raw() {
+                                return None;
+                            }
+                            targets.insert(BlueprintIncrementalTarget::Node { graph, node });
+                        } else if matches!(
+                            property.as_str(),
+                            "behavior.variable_name"
+                                | "behavior.variable_default"
+                                | "behavior.interface_name"
+                        ) {
+                            let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+                                &target.identity
+                            else {
+                                return None;
+                            };
+                            if *document != asset.into_raw() {
+                                return None;
+                            }
+                            let parts = path.as_str().split('/').collect::<Vec<_>>();
+                            let ["behavior", definition, collection, id] = parts.as_slice() else {
+                                return None;
+                            };
+                            let definition = definition.parse::<DefinitionId>().ok()?;
+                            let member = match (property.as_str(), *collection) {
+                                (
+                                    "behavior.variable_name" | "behavior.variable_default",
+                                    "variables",
+                                ) => {
+                                    let variable = id.parse::<VariableId>().ok()?;
+                                    if behavior::member_ref(
+                                        *document,
+                                        definition,
+                                        "variables",
+                                        variable,
+                                    ) != *target
+                                    {
+                                        return None;
+                                    }
+                                    BlueprintIncrementalTarget::Variable {
+                                        definition,
+                                        variable,
+                                    }
+                                }
+                                ("behavior.interface_name", "interfaces") => {
+                                    let interface = id.parse::<ExportId>().ok()?;
+                                    if behavior::member_ref(
+                                        *document,
+                                        definition,
+                                        "interfaces",
+                                        interface,
+                                    ) != *target
+                                    {
+                                        return None;
+                                    }
+                                    BlueprintIncrementalTarget::Interface {
+                                        definition,
+                                        interface,
+                                    }
+                                }
+                                _ => return None,
+                            };
+                            targets.insert(member);
+                        } else if !property.as_str().starts_with("blueprint.") {
+                            return None;
+                        } else if parse_node_target(target)
+                            .map(|(owner, _, _)| owner)
+                            .or_else(|| parse_pin_target(target).map(|(owner, _, _, _)| owner))
+                            != Some(asset.into_raw())
+                        {
+                            return None;
+                        }
+                    } else if let SemanticChange::NodeUpdated { before, after } = change {
+                        if before.reference != after.reference
+                            || parse_node_target(&before.reference)
+                                .map(|(owner, _, _)| owner)
+                                .or_else(|| {
+                                    parse_pin_target(&before.reference)
+                                        .map(|(owner, _, _, _)| owner)
+                                })
+                                != Some(asset.into_raw())
+                        {
+                            return None;
+                        }
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    (semantic && !targets.is_empty()).then(|| targets.into_iter().collect())
+}
+
+#[cfg(test)]
+thread_local! { static COUNTS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) }; }
+fn count_decode() {
+    #[cfg(test)]
+    COUNTS.with(|counts| {
+        let (decode, encode) = counts.get();
+        counts.set((decode + 1, encode));
+    });
+}
+fn count_encode() {
+    #[cfg(test)]
+    COUNTS.with(|counts| {
+        let (decode, encode) = counts.get();
+        counts.set((decode, encode + 1));
+    });
+}
+#[cfg(test)]
+#[path = "incremental_adapter_tests.rs"]
+mod tests;

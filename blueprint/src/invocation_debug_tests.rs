@@ -175,6 +175,7 @@ fn calls_fixture() -> (CompiledProgram, EntryKey) {
     root.add_node(Node::new(
         "call",
         NodeKind::CallFunction {
+            purity: Default::default(),
             export,
             inputs: Default::default(),
             outputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),

@@ -2,7 +2,7 @@
 
 `cell_3d` 拥有平台无关的三维作者数据、确定性派生与纯校验。所有 Cell 自有三维描述
 以当前完整结构为唯一基线：必填 `format_generation: "cell-baseline-1"`、明确格式身份及
-`schema_version: 1`。缺基线、错误身份或其他版本会被拒绝，不存在旧正文转换入口。
+资源描述使用 `schema_version: 1`，Scene/Prefab 作者信封使用 schema 2。缺基线、错误身份或非当前版本会被拒绝；正常 codec 不隐式转换旧正文。
 
 `SceneDocument::new` / `PrefabDocument::new` 直接创建完整当前格式。Scene 包含稳定 Entity、
 Component 和 Prefab instance ID，唯一 Transform、层级、真实资源引用、稳定材质绑定、
@@ -96,3 +96,6 @@ voices 上限/溢出策略与淡入淡出均有有限值和范围校验。姿态
 同实体最多一个 AudioListener；Scene 的 `main_audio_listener` 只存 Listener Component ID，
 Prefab 不可拥有主监听器。删除组件/实体清除主引用，复制与资源包重映射完整身份。
 设备、解码 PCM、播放游标和句柄不写入文档。
+
+Scene 与 Prefab 作者信封当前使用 schema 2；其他三维格式仍按其正式版本常量读取。
+版本登记与显式迁移合同见[格式基线](../docs/architecture/format-baseline.md)。

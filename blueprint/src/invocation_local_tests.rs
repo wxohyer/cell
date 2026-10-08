@@ -38,6 +38,7 @@ fn recursive_local_fixture() -> (CompiledProgram, EntryKey, PortId, PortId, Loca
     graph.add_node(Node::new(
         "call",
         NodeKind::CallFunction {
+            purity: Default::default(),
             export,
             inputs: BTreeMap::from([(n.to_string(), ValueType::Int)]),
             outputs: BTreeMap::from([(out.to_string(), ValueType::Int)]),

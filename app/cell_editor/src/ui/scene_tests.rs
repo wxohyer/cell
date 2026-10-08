@@ -1291,10 +1291,29 @@ fn scene_basic_duplicate_keyboard_uses_real_input_config_and_one_transaction() {
 #[test]
 fn scene_basic_duplicate_bound_targets_are_disabled_with_reason_without_history() {
     let mut f = Fixture::new("SceneDuplicateBindingGate");
+    let before_logic = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    let before_logic_revision = revision(&f.app);
+    let before_logic_history = f.app.project_controller.history_state_for_test().undo_len;
     f.app
         .set_spatial_author_surface(crate::spatial_author_document::SceneAuthorSurface::Logic)
         .unwrap();
     settle(&mut f.app, None);
+    assert!(f.app.project_controller.blueprint_snapshot().is_none());
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().scene,
+        before_logic
+    );
+    assert_eq!(revision(&f.app), before_logic_revision);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        before_logic_history
+    );
     let ready = f.app.project_controller.ensure_spatial_ready_handler();
     settle(&mut f.app, Some(ready));
     let context = f.app.project_controller.blueprint_edit_context().unwrap();

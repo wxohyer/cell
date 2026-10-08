@@ -55,7 +55,11 @@ pub(super) fn decode_owner_graph(
                 .and_then(|a| a.inline_definition())
                 .ok_or_else(|| {
                     error(
-                        ProjectSessionErrorCode::NotFound,
+                        if requested.is_some() {
+                            ProjectSessionErrorCode::InvalidTarget
+                        } else {
+                            ProjectSessionErrorCode::Unsupported
+                        },
                         "UI 没有内联定义；共享图请打开其 Blueprint Library",
                     )
                 })?;
@@ -73,7 +77,11 @@ pub(super) fn decode_owner_graph(
                 .and_then(|a| a.inline_definition())
                 .ok_or_else(|| {
                     error(
-                        ProjectSessionErrorCode::NotFound,
+                        if requested.is_some() {
+                            ProjectSessionErrorCode::InvalidTarget
+                        } else {
+                            ProjectSessionErrorCode::Unsupported
+                        },
                         "Scene 没有内联定义；共享图请打开其 Blueprint Library",
                     )
                 })?;
@@ -102,7 +110,11 @@ pub(super) fn decode_owner_graph(
                 .and_then(|a| a.inline_definition())
                 .ok_or_else(|| {
                     error(
-                        ProjectSessionErrorCode::NotFound,
+                        if requested.is_some() {
+                            ProjectSessionErrorCode::InvalidTarget
+                        } else {
+                            ProjectSessionErrorCode::Unsupported
+                        },
                         "Prefab 没有内联定义；共享图请打开其 Blueprint Library",
                     )
                 })?;

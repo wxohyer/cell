@@ -35,7 +35,7 @@ fn main() {
     for (kind, path, label) in [
         (
             AssetKind::Blueprint,
-            "Blueprints/PlayerController.blueprint",
+            "Blueprints/PlayerController.bp",
             "PlayerController",
         ),
         (

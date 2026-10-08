@@ -478,6 +478,8 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             ]),
             relations: Vec::new(),
             affordances: vec![
+                organization_action(),
+                extract_function_action(),
                 create_node_action(),
                 move_nodes_action(),
                 delete_nodes_action(),
@@ -1195,8 +1197,37 @@ fn property(
     )
 }
 
-fn create_node_action() -> SemanticActionDescriptor {
+fn organization_action() -> SemanticActionDescriptor {
     action(
+        "blueprint.organize",
+        "整理蓝图",
+        ActionRisk::Reversible,
+        true,
+        vec![parameter(
+            "blueprint.organization",
+            "显示操作",
+            SemanticValueKind::Text,
+        )],
+    )
+}
+
+fn extract_function_action() -> SemanticActionDescriptor {
+    action(
+        "behavior.function_extract",
+        "提取函数",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter("behavior.nodes", "选中节点", SemanticValueKind::List),
+            parameter("behavior.name", "函数名", SemanticValueKind::Text),
+            parameter("behavior.task", "异步任务", SemanticValueKind::Bool),
+            parameter("behavior.pure", "纯函数", SemanticValueKind::Bool),
+        ],
+    )
+}
+
+fn create_node_action() -> SemanticActionDescriptor {
+    let mut descriptor = action(
         "blueprint.node_create",
         "添加节点",
         ActionRisk::Reversible,
@@ -1206,7 +1237,13 @@ fn create_node_action() -> SemanticActionDescriptor {
             parameter("blueprint.position_x", "X", SemanticValueKind::Number),
             parameter("blueprint.position_y", "Y", SemanticValueKind::Number),
         ],
-    )
+    );
+    for parameter in &mut descriptor.parameters {
+        if parameter.name.as_str().starts_with("blueprint.position_") {
+            parameter.schema.required = false;
+        }
+    }
+    descriptor
 }
 
 fn explain_node_action() -> SemanticActionDescriptor {
@@ -1622,7 +1659,7 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
+    let operations = [(extract_function_action(), "blueprint.graph"), (organization_action(), "blueprint.graph"), (create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {

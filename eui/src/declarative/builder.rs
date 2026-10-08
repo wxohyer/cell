@@ -469,6 +469,34 @@ impl BuildOutput {
 }
 
 impl UiDocument {
+    /// Validate an author candidate with the same structure, source-key budgets,
+    /// factory, style and binding checks as a normal build, without loading or
+    /// rasterizing runtime fonts. Measurement uses a private scoped empty atlas;
+    /// its derived geometry is discarded and never becomes an author fact.
+    ///
+    /// Unlike `build`, this cannot return a geometry-less tree for runtime use.
+    /// Runtime `build` and its real font context are deliberately unchanged.
+    pub fn validate_authoring(
+        &self,
+        styles: &StyleSheet,
+        factories: &WidgetFactoryRegistry,
+    ) -> Result<(), DeclarativeError> {
+        crate::widgets::widget::text_measure::with_author_validation_font_context(|| {
+            let built = self.build(styles, factories)?;
+            let style = built.style_diagnostics();
+            let bindings = built.binding_diagnostics();
+            if !style.is_empty() || !bindings.is_empty() {
+                return Err(DeclarativeError::Build {
+                    tag: self.root.tag.clone(),
+                    message: format!(
+                        "author validation diagnostics: styles={style:?}; bindings={bindings:?}"
+                    ),
+                });
+            }
+            Ok(())
+        })
+    }
+
     /// 按 XML 节点递归构建 Widget 树，并收集 id、绑定和命令元数据。
     pub fn build(
         &self,
@@ -1794,6 +1822,104 @@ fn escape_xml_attribute(value: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod author_validation_tests {
+    use super::*;
+
+    #[test]
+    fn author_validation_accepts_text_and_styles_without_runtime_font_geometry() {
+        let document = UiDocument::parse(
+            r#"<OverlayPanel><Label text="Cold author text 中文" bind="model.title"/></OverlayPanel>"#,
+        ).unwrap();
+        let source = document.clone();
+        let styles = StyleSheet::parse("Label { color: #ff0000; font-size: 18; }").unwrap();
+        document
+            .validate_authoring(&styles, &WidgetFactoryRegistry::new())
+            .unwrap();
+        assert_eq!(document, source, "validation must not rewrite author IR");
+    }
+
+    #[test]
+    fn author_validation_preserves_invalid_style_binding_and_structure_errors() {
+        let registry = WidgetFactoryRegistry::new();
+        let document = UiDocument::parse(r#"<Label text="Cold"/>"#).unwrap();
+        let invalid_style = StyleSheet::parse("Label { color: definitely-invalid; }")
+            .and_then(|styles| document.validate_authoring(&styles, &registry));
+        assert!(invalid_style.is_err());
+        let bad_binding =
+            UiDocument::parse(r#"<Label bind="model.value" bind-property="value"/>"#).unwrap();
+        assert!(
+            bad_binding
+                .validate_authoring(&StyleSheet::default(), &registry)
+                .is_err()
+        );
+        let bad_structure = UiDocument::parse(r#"<Label><Panel/></Label>"#).unwrap();
+        assert!(
+            bad_structure
+                .validate_authoring(&StyleSheet::default(), &registry)
+                .is_err()
+        );
+        let bad_type = UiDocument::parse(r#"<Label enabled="not-a-bool"/>"#).unwrap();
+        let existing_flag_rule =
+            crate::widgets::widget::text_measure::with_author_validation_font_context(|| {
+                bad_type.build(&StyleSheet::default(), &registry).is_err()
+            });
+        assert_eq!(
+            bad_type
+                .validate_authoring(&StyleSheet::default(), &registry)
+                .is_err(),
+            existing_flag_rule,
+            "author validation must preserve the original generic flag interpretation"
+        );
+    }
+
+    fn element(children: Vec<UiElement>) -> UiElement {
+        UiElement {
+            source_key: None,
+            tag: "OverlayPanel".into(),
+            attributes: BTreeMap::new(),
+            children,
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn author_validation_enforces_node_depth_and_source_identity_budgets() {
+        let styles = StyleSheet::default();
+        let registry = WidgetFactoryRegistry::new();
+        let too_many = UiDocument {
+            root: element(vec![element(vec![]); MAX_DOCUMENT_NODES]),
+        };
+        assert!(
+            too_many
+                .validate_authoring(&styles, &registry)
+                .unwrap_err()
+                .to_string()
+                .contains("budget")
+        );
+        let mut root = element(vec![]);
+        for _ in 0..=MAX_DOCUMENT_DEPTH {
+            root = element(vec![root]);
+        }
+        assert!(
+            UiDocument { root }
+                .validate_authoring(&styles, &registry)
+                .unwrap_err()
+                .to_string()
+                .contains("budget")
+        );
+        let mut child = element(vec![]);
+        child.source_key = Some(SourceElementKey::new(7));
+        let duplicate = UiDocument {
+            root: element(vec![child.clone(), child]),
+        };
+        assert!(matches!(
+            duplicate.validate_authoring(&styles, &registry),
+            Err(DeclarativeError::DuplicateSourceKey(_))
+        ));
+    }
+}
 
 #[cfg(test)]
 #[path = "builder/source_keys_tests.rs"]

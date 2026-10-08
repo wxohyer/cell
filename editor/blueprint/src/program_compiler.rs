@@ -5,6 +5,7 @@ use blueprint::{
     CompiledPublicImplementation, CompiledPublicInterface, EntryKey, EntryPort, Graph,
     HostOperationSpec, Node, NodeKind, SourceLocation, SourceOwner, Value, ValueType,
 };
+use blueprint_definition::{FunctionPurity, InterfaceVisibility};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -412,6 +413,12 @@ fn lower(
         (NodeTemplate::CallFunction, NodeProperty::Export(Some(export))) => {
             NodeKind::CallFunction {
                 export: *export,
+                purity: definition
+                    .interfaces
+                    .iter()
+                    .find(|i| i.id == *export)
+                    .ok_or_else(|| error("called function is missing"))?
+                    .purity,
                 inputs,
                 outputs,
             }
@@ -468,6 +475,7 @@ fn lower(
             let editor = BlueprintEditor::from_graph_data(&GraphData {
                 nodes: vec![node.clone()],
                 connections: Vec::new(),
+                ..Default::default()
             })
             .map_err(|e| error(e.to_string()))?;
             crate::model::runtime_kind_for_node(&editor.nodes[0])
@@ -869,7 +877,9 @@ fn compile_program_checked(
             .insert(event.id, entry_ports(&event.parameters, &resolver)?);
     }
     for interface in &definition.interfaces {
-        if interface.kind == InterfaceKind::Event {
+        if interface.kind == InterfaceKind::Event
+            && interface.visibility == InterfaceVisibility::Public
+        {
             if let Some(event) = interface.event {
                 program.public_events.insert(event);
             }
@@ -1223,6 +1233,9 @@ fn compile_program_checked(
             } else {
                 EntryKey::Function(export.id)
             };
+            if matches!(key, EntryKey::Function(_)) {
+                program.function_purities.insert(export.id, export.purity);
+            }
             program.entries.insert(
                 key,
                 CompiledEntry {
@@ -1235,6 +1248,9 @@ fn compile_program_checked(
         }
     }
     for export in &definition.interfaces {
+        if export.visibility != InterfaceVisibility::Public {
+            continue;
+        }
         let qualified = QualifiedInterface {
             project: owner.project,
             owner_asset: owner.resource,
@@ -1389,6 +1405,35 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
             )
             .ok_or_else(|| error("function graph missing"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
+            if export.purity == FunctionPurity::Pure {
+                if node.template.has_external_effect() {
+                    return Err(ProgramCompileError {
+                        graph: export.graph,
+                        node: Some(node.id),
+                        message: "pure function cannot produce external effects".into(),
+                    });
+                }
+                let child = match &node.property {
+                    NodeProperty::Export(Some(id))
+                        if node.template == NodeTemplate::CallFunction =>
+                    {
+                        Some(*id)
+                    }
+                    NodeProperty::Collection(p) if node.template == NodeTemplate::ForEach => p.body,
+                    _ => None,
+                };
+                if child.is_some_and(|id| {
+                    def.interfaces.iter().find(|i| i.id == id).is_none_or(|i| {
+                        i.kind != InterfaceKind::Function || i.purity != FunctionPurity::Pure
+                    })
+                }) {
+                    return Err(ProgramCompileError {
+                        graph: export.graph,
+                        node: Some(node.id),
+                        message: "pure function cannot call an impure function or task".into(),
+                    });
+                }
+            }
             if matches!(
                 node.template,
                 NodeTemplate::Delay
@@ -1399,7 +1444,11 @@ fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Program
                     | NodeTemplate::SetPublicProperty
                     | NodeTemplate::SubscribePublicSignal
             ) {
-                return Err(error("synchronous function cannot suspend or start a task"));
+                return Err(ProgramCompileError {
+                    graph: export.graph,
+                    node: Some(node.id),
+                    message: "synchronous function cannot suspend or start a task".into(),
+                });
             }
             if let NodeProperty::Export(Some(child)) = node.property {
                 if node.template == NodeTemplate::CallFunction {

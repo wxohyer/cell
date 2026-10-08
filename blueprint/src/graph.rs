@@ -122,6 +122,7 @@ pub enum NodeKind {
     Yield,
     CallFunction {
         export: ExportId,
+        purity: blueprint_definition::FunctionPurity,
         inputs: BTreeMap<String, ValueType>,
         outputs: BTreeMap<String, ValueType>,
     },
@@ -620,6 +621,33 @@ impl Graph {
 }
 
 impl NodeKind {
+    /// Internal Branch/Return/SetLocal are control and frame state, not external effects.
+    pub fn has_external_effect(&self) -> bool {
+        matches!(
+            self,
+            Self::SetVariable { .. }
+                | Self::ConsoleLog { .. }
+                | Self::PrintString
+                | Self::HostCommand { .. }
+                | Self::HostTask { .. }
+                | Self::EmitEvent { .. }
+                | Self::PublicCall { .. }
+                | Self::SubscribePublicSignal { .. }
+        )
+    }
+
+    pub fn can_suspend(&self) -> bool {
+        matches!(
+            self,
+            Self::Delay
+                | Self::WaitEvent { .. }
+                | Self::HostTask { .. }
+                | Self::CallTask { .. }
+                | Self::PublicCall { .. }
+                | Self::AsyncWait { .. }
+        )
+    }
+
     pub fn is_effect(&self) -> bool {
         self.has_execution_input() || matches!(self, Self::Output { .. })
     }
@@ -639,7 +667,10 @@ impl NodeKind {
                 | Self::EmitEvent { .. }
                 | Self::WaitEvent { .. }
                 | Self::Yield
-                | Self::CallFunction { .. }
+                | Self::CallFunction {
+                    purity: blueprint_definition::FunctionPurity::Impure,
+                    ..
+                }
                 | Self::CallTask { .. }
                 | Self::PublicCall { .. }
                 | Self::SubscribePublicSignal { .. }
@@ -662,7 +693,10 @@ impl NodeKind {
             | Self::HostCommand { .. }
             | Self::EmitEvent { .. }
             | Self::Yield
-            | Self::CallFunction { .. }
+            | Self::CallFunction {
+                purity: blueprint_definition::FunctionPurity::Impure,
+                ..
+            }
             | Self::SubscribePublicSignal { .. } => pin == "then",
             _ => false,
         }

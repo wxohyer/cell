@@ -28,7 +28,10 @@ fn current_scene_prefab_attachment_supports_advanced_behavior() {
         let bytes = adapter.create_document(asset).unwrap();
         let header: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(header["format_generation"], "cell-baseline-1");
-        assert_eq!(header["schema_version"], 1);
+        assert_eq!(
+            header["schema_version"],
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         assert_eq!(
             header["schema_id"],
             if prefab { "cell.prefab" } else { "cell.scene" }
@@ -90,6 +93,8 @@ fn current_scene_prefab_attachment_supports_advanced_behavior() {
                 .unwrap()
                 .push(
                     serde_json::to_value(InterfaceDeclaration {
+                        purity: Default::default(),
+                        visibility: Default::default(),
                         id: ids.generate(),
                         name: "callable_draft".into(),
                         kind,
@@ -344,7 +349,10 @@ fn owner_handler_is_one_transaction_transform_preserves_it_and_save_reopen_keeps
     pollster::block_on(async {
         for prefab in [false, true] {
             let mut f = Fixture::new(prefab).await;
-            assert_eq!(f.scene().schema_version, 1);
+            assert_eq!(
+                f.scene().schema_version,
+                cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+            );
             assert!(f.scene().attachment.is_none());
             let before = f.session.history_state().undo_len;
             let request = f.action(
@@ -526,7 +534,10 @@ fn current_saved_and_dirty_images_remain_distinct_with_the_same_local_ids() {
                 f.scene().transform(f.entity).unwrap().translation,
                 [9., 2., 3.]
             );
-            assert_eq!(f.scene().schema_version, 1);
+            assert_eq!(
+                f.scene().schema_version,
+                cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+            );
             let revision = f.session.state().catalog.assets[&f.asset]
                 .current_revision
                 .unwrap();
@@ -549,7 +560,10 @@ fn current_saved_and_dirty_images_remain_distinct_with_the_same_local_ids() {
             } else {
                 SceneProjectAdapter::new().decode(&bytes).unwrap()
             };
-            assert_eq!(saved.schema_version, 1);
+            assert_eq!(
+                saved.schema_version,
+                cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+            );
             assert_eq!(saved.transform(f.entity).unwrap().translation, [0., 0., 0.]);
             assert_eq!(
                 saved.entities.keys().collect::<Vec<_>>(),

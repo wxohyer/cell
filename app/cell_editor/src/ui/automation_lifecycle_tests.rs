@@ -99,6 +99,24 @@ fn lifecycle_real_create_name_open_pending_completion_and_minimal_receipt_are_ex
         expected_session_generation: app.project_controller.application_session_generation(),
     };
     let initial = dispatch_ready(&mut app, intent);
+    let rejected = finish(&mut app, initial["sequence"].as_u64().unwrap()).unwrap_err();
+    assert_eq!(rejected.code, "lifecycle_failed");
+    assert!(rejected.message.contains("access mode does not match"));
+    assert_eq!(
+        app.project_controller.current_project_id(),
+        Some(session.manifest().project_id)
+    );
+    assert_eq!(
+        std::fs::read(path.join(cell_project::publication::PROJECT_HEAD_PATH)).unwrap(),
+        head
+    );
+    // The original writable authority is still held by this fixture.
+    let intent = ProjectIntent::Open {
+        locator: ProjectLocator::DesktopPath(path.clone()),
+        access: ProjectAccessMode::Writable,
+        expected_session_generation: app.project_controller.application_session_generation(),
+    };
+    let initial = dispatch_ready(&mut app, intent);
     let receipt = finish(&mut app, initial["sequence"].as_u64().unwrap()).unwrap();
     assert_eq!(receipt["status"], "opened");
     assert_eq!(
@@ -366,7 +384,7 @@ fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
     );
     let request = ProjectIntent::Open {
         locator: ProjectLocator::DesktopPath(temp.path().join("blueprint.cell")),
-        access: ProjectAccessMode::ReadOnly,
+        access: ProjectAccessMode::Writable,
         expected_session_generation: app.project_controller.application_session_generation(),
     };
     let deadline = Instant::now() + Duration::from_secs(10);

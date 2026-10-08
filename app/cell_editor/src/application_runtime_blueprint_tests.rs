@@ -71,6 +71,8 @@ fn task(
     let g = graph(def, ids, name);
     let export = ids.generate();
     def.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: name.into(),
         kind: InterfaceKind::Task,
@@ -184,6 +186,8 @@ fn lab(with_grandchild: bool) -> Lab {
     let prop_in = ids.generate();
     let prop_out = ids.generate();
     child.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: prop,
         name: "Counter".into(),
         kind: InterfaceKind::Property,
@@ -253,6 +257,8 @@ fn lab(with_grandchild: bool) -> Lab {
     let amount = ids.generate();
     let total = ids.generate();
     child.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: task_export,
         name: "AddAfter".into(),
         kind: InterfaceKind::Task,
@@ -437,9 +443,9 @@ fn lab(with_grandchild: bool) -> Lab {
     let child_bytes = encoded(child, &mut ids, child_resources);
     let mut assets = BTreeMap::new();
     for (asset, path, bytes) in [
-        (root_asset, "Root.blueprint", root_bytes),
-        (child_asset, "Child.blueprint", child_bytes),
-        (grand_asset, "Grand.blueprint", grand_bytes),
+        (root_asset, "Root.bp", root_bytes),
+        (child_asset, "Child.bp", child_bytes),
+        (grand_asset, "Grand.bp", grand_bytes),
     ] {
         let key = FrozenAssetKey {
             asset,

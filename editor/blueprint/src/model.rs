@@ -51,8 +51,7 @@ impl BlueprintNode {
             pin_ids: Vec::new(),
             dynamic_pins: Vec::new(),
         };
-        node.dynamic_pins =
-            crate::NodeData::new(id, template, [position.x, position.y]).dynamic_pins;
+        node.dynamic_pins = crate::NodeData::new(id, template).dynamic_pins;
         let ids = NamespacedIdGenerator::new(*id.as_raw());
         node.pin_ids = node
             .pins()
@@ -104,8 +103,6 @@ impl From<&BlueprintNode> for crate::NodeData {
             id: node.id,
             template: node.template,
             title: node.title.clone(),
-            position: [node.position.x, node.position.y],
-            size: [node.size.x, node.size.y],
             enabled: node.enabled,
             property: node.property.clone(),
             format_text_arguments: node.format_text_arguments,
@@ -238,6 +235,7 @@ pub enum CompileError {
 
 #[derive(Clone, Debug)]
 pub struct BlueprintEditor {
+    pub presentation: crate::GraphPresentation,
     pub view: CanvasView,
     pub nodes: Vec<BlueprintNode>,
     pub connections: Vec<BlueprintConnection>,
@@ -267,6 +265,7 @@ impl Default for BlueprintEditor {
 impl BlueprintEditor {
     pub fn new() -> Self {
         Self {
+            presentation: crate::GraphPresentation::default(),
             view: CanvasView::default(),
             nodes: Vec::new(),
             connections: Vec::new(),
@@ -281,6 +280,7 @@ impl BlueprintEditor {
         connections: Vec<BlueprintConnection>,
     ) -> Self {
         Self {
+            presentation: crate::GraphPresentation::default(),
             view,
             nodes,
             connections,
@@ -302,7 +302,15 @@ impl BlueprintEditor {
 
     pub fn add_node(&mut self, template: NodeTemplate, position: Vec2) -> NodeId {
         let id = SystemIdGenerator.generate();
-        self.nodes.push(BlueprintNode::new(id, template, position));
+        let node = BlueprintNode::new(id, template, position);
+        self.presentation.nodes.insert(
+            id,
+            crate::NodePresentation::for_node(
+                &crate::NodeData::from(&node),
+                [position.x, position.y],
+            ),
+        );
+        self.nodes.push(node);
         self.selected_node = Some(id);
         id
     }
@@ -477,15 +485,13 @@ impl BlueprintEditor {
 
     /// Export stable author data without selection, canvas navigation or run state.
     pub fn to_graph_data(&self) -> Result<crate::GraphData, crate::DefinitionError> {
-        let nodes = self
+        let nodes: Vec<crate::NodeData> = self
             .nodes
             .iter()
             .map(|node| crate::NodeData {
                 id: node.id,
                 template: node.template,
                 title: node.title.clone(),
-                position: [node.position.x, node.position.y],
-                size: [node.size.x, node.size.y],
                 enabled: node.enabled,
                 property: node.property.clone(),
                 format_text_arguments: node.format_text_arguments,
@@ -511,7 +517,24 @@ impl BlueprintEditor {
                 })
             })
             .collect::<Result<Vec<_>, crate::DefinitionError>>()?;
-        let data = crate::GraphData { nodes, connections };
+        let mut presentation = self.presentation.clone();
+        for (node, logical) in self.nodes.iter().zip(&nodes) {
+            let layout = crate::NodePresentation {
+                position: [node.position.x, node.position.y],
+                size: [node.size.x, node.size.y],
+            };
+            if presentation.nodes.contains_key(&node.id)
+                || layout != crate::NodePresentation::for_node(logical, [0., 0.])
+            {
+                presentation.nodes.insert(node.id, layout);
+            }
+        }
+        presentation.retain_graph(&nodes, &connections);
+        let data = crate::GraphData {
+            nodes,
+            connections,
+            presentation,
+        };
         data.validate(crate::DefinitionLimits::default())?;
         Ok(data)
     }
@@ -520,20 +543,24 @@ impl BlueprintEditor {
         let nodes = data
             .nodes
             .iter()
-            .map(|node| BlueprintNode {
-                id: node.id,
-                template: node.template,
-                title: node.title.clone(),
-                position: Vec2::new(node.position[0], node.position[1]),
-                size: Vec2::new(node.size[0], node.size[1]),
-                enabled: node.enabled,
-                property: node.property.clone(),
-                format_text_arguments: node.format_text_arguments,
-                pin_ids: node.pins.clone(),
-                dynamic_pins: node.dynamic_pins.clone(),
+            .map(|node| {
+                let appearance = data.node_presentation(node);
+                BlueprintNode {
+                    id: node.id,
+                    template: node.template,
+                    title: node.title.clone(),
+                    position: Vec2::new(appearance.position[0], appearance.position[1]),
+                    size: Vec2::new(appearance.size[0], appearance.size[1]),
+                    enabled: node.enabled,
+                    property: node.property.clone(),
+                    format_text_arguments: node.format_text_arguments,
+                    pin_ids: node.pins.clone(),
+                    dynamic_pins: node.dynamic_pins.clone(),
+                }
             })
             .collect();
         let mut editor = Self::from_document_parts(CanvasView::default(), nodes, Vec::new());
+        editor.presentation = data.presentation.clone();
         for edge in &data.connections {
             let source = editor
                 .node(edge.from_node)

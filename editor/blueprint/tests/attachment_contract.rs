@@ -109,11 +109,8 @@ fn formal_library_compilation_keeps_code_source_and_static_binding_contracts_wit
         id: graph,
         name: "Library code".into(),
         data: GraphData {
-            nodes: vec![NodeData::new(
-                ids.generate(),
-                NodeTemplate::BeginPlay,
-                [0., 0.],
-            )],
+            presentation: Default::default(),
+            nodes: vec![NodeData::new(ids.generate(), NodeTemplate::BeginPlay)],
             connections: vec![],
         },
     });

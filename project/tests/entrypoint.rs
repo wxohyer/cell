@@ -45,7 +45,7 @@ fn desktop_current_entrypoint_uses_the_existing_authority_and_survives_reopen() 
             &session,
             ProjectCommand::CreateAsset {
                 parent: ProjectEntryRef::Project { id: project },
-                name: "main.blueprint".into(),
+                name: "main.bp".into(),
                 kind: AssetKind::Blueprint,
             },
             "创建入口".into(),

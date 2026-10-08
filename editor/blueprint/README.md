@@ -6,8 +6,8 @@
 ## 当前文件格式
 
 独立 Blueprint 只使用 `BlueprintProgramDocument`：必填
-`format_generation=cell-baseline-1`、`schema_id=cell.blueprint_program`、`schema_version=1`，
-正文包含当前完整 attachment 和真实 main_graph。Library 同样只接受新基线 v1、
+`format_generation=cell-baseline-1`、`schema_id=cell.blueprint_program`、`schema_version=2`，
+正文包含当前完整 attachment 和真实 main_graph。Library 同样只接受新基线 schema 2、
 `schema_id=cell.blueprint_library`。旧格式及其版本转换入口已经删除。
 正式 JSON 写入使用两空格缩进，保留当前声明和数组次序，检查实际输出字节预算。
 
@@ -53,6 +53,23 @@ Scene/Prefab 模块、AudioSource 绑定和固定 serial/reason 签名。资源�
 当前数据和编译细节见 [受控数据作者说明](docs/controlled-runtime-authoring.md)。
 历史分阶段记录仅用于追溯，旧格式门槛和转换方案不构成当前读取行为。
 
+## 逻辑与表现分层
+
+`NodeData` 保存功能、Pin 身份及逻辑参数，不保存画布坐标或尺寸。
+`GraphData.presentation` 使用稳定 NodeId 关联 `NodePresentation`，并保存注释、
+折叠分组和连线路径。路由只引用逻辑连接，不建立另一套输入、输出或调度关系。
+移动、对齐、尺寸和折叠状态不得改写节点功能、实际连接或函数调用关系。
+
+类型化增量 Adapter 将逻辑与表现编辑表达为独立、可逆的 delta；连续交互仍先更新 Draft，
+确认后一次 Project Command / Transaction，取消不产生作者历史。
+Program、Library 以及 UI/Scene/Prefab 内嵌图复用拥有者文档的作者会话、保存和恢复，
+不另建画布正文或编辑器 Undo。`memory-first-authoring` 的默认接入与应用层体验
+另行验收；具备 Adapter 并不意味着所有生产调用方已经切换到增量路径。
+
+函数声明区分 Pure/Impure 和 Public/Private。编译核验实际函数调用的副作用，
+运行求值不读取表现数据或 Widget；隐藏执行 Pin 不能使带副作用的函数变成纯函数。
+图折叠、函数抽取、内联和排版通过相同作者命令路径执行，GUI 不拥有独占写入能力。
+
 ## 验证
 
 ```bash
@@ -62,3 +79,9 @@ cargo check --locked -p blueprint_editor --target wasm32-unknown-unknown
 
 包内测试覆盖当前身份、原子编辑、图作用域、类型签名、Inline/Shared、复制、保存重开和
 新基线严格拒绝旧信封。GUI/浏览器运行验收由 App/frontend 集成完成。
+
+## 文件后缀
+
+蓝图程序资源统一使用 `.bp`，新建默认为 `New Blueprint.bp`；按后缀导入也识别 `.bp`。
+内部 `cell.blueprint` domain、Blueprint AssetKind 和作品 schema 不因文件后缀变化而改名。
+蓝图库后缀不受此变更影响。既有工程的 Catalog 身份与路径不自动重命名，历史验收记录保留原文。

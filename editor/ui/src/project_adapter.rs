@@ -49,6 +49,21 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn working_state_schema(&self) -> Option<&str> {
+        Some(crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA)
+    }
+    fn open_working_state(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        let document = self.decode_layout(bytes)?;
+        let references = resource_relations::references(&document);
+        crate::blueprint_incremental::open(asset, bytes, document, references)
+    }
     fn action_source_requirements(
         &self,
         asset: AssetId,

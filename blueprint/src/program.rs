@@ -216,6 +216,7 @@ pub struct CompiledProgram {
         BTreeMap<blueprint_definition::ImportId, crate::CompiledInterfaceImportTemplate>,
     pub graphs: BTreeMap<GraphId, Arc<Graph>>,
     pub entries: BTreeMap<EntryKey, CompiledEntry>,
+    pub function_purities: BTreeMap<ExportId, blueprint_definition::FunctionPurity>,
     pub sources: SourceMap,
     pub variables: BTreeMap<VariableId, (ValueType, Value)>,
     pub handlers: Vec<CompiledHandler>,
@@ -229,6 +230,80 @@ pub struct CompiledProgram {
     pub bindings: BTreeMap<blueprint_definition::BindingId, CompiledBinding>,
 }
 impl CompiledProgram {
+    pub fn function_purity(&self, id: ExportId) -> blueprint_definition::FunctionPurity {
+        self.function_purities.get(&id).copied().unwrap_or_default()
+    }
+
+    fn validate_function_purities(&self) -> Result<(), String> {
+        use blueprint_definition::FunctionPurity;
+        for (id, purity) in &self.function_purities {
+            let entry = self
+                .entries
+                .get(&EntryKey::Function(*id))
+                .ok_or("function purity references an undeclared function")?;
+            let graph = self
+                .graphs
+                .get(&entry.graph)
+                .ok_or("function graph missing")?;
+            if *purity == FunctionPurity::Pure {
+                for node in graph.nodes.values() {
+                    if node.kind.has_external_effect() || node.kind.can_suspend() {
+                        return Err(format!(
+                            "pure function contains an external effect or suspension: {}",
+                            node.id
+                        ));
+                    }
+                    let callee = match node.kind {
+                        crate::NodeKind::CallFunction { export, .. } => Some(export),
+                        crate::NodeKind::ForEach {
+                            body: EntryKey::Function(export),
+                            ..
+                        } => Some(export),
+                        crate::NodeKind::ForEach {
+                            body: EntryKey::Task(_),
+                            ..
+                        } => return Err("pure function cannot iterate a task".into()),
+                        _ => None,
+                    };
+                    if callee.is_some_and(|id| self.function_purity(id) != FunctionPurity::Pure) {
+                        return Err("pure function cannot call an impure function".into());
+                    }
+                }
+            }
+        }
+        for graph in self.graphs.values() {
+            for node in graph.nodes.values() {
+                let (key, declared) = match &node.kind {
+                    crate::NodeKind::CallFunction { export, purity, .. } => {
+                        (EntryKey::Function(*export), Some(*purity))
+                    }
+                    _ => continue,
+                };
+                let entry = self.entries.get(&key).ok_or("called entry is undeclared")?;
+                if let (EntryKey::Function(id), Some(purity)) = (key, declared) {
+                    if purity != self.function_purity(id) {
+                        return Err("call purity differs from the declared function".into());
+                    }
+                }
+                for (actual, ports) in [
+                    (&node.input_types, &entry.inputs),
+                    (&node.output_types, &entry.outputs),
+                ] {
+                    if actual.len() != ports.len()
+                        || ports.iter().any(|port| {
+                            actual
+                                .get(&port.id.to_string())
+                                .or_else(|| actual.get(&port.name))
+                                != Some(&port.ty)
+                        })
+                    {
+                        return Err("function call signature differs from its entry".into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn import_signature(
         &self,
         import: &blueprint_definition::ImportId,
@@ -417,6 +492,7 @@ impl CompiledProgram {
     }
     pub fn validate(&self) -> Result<(), String> {
         crate::validate_type_table(&self.types)?;
+        self.validate_function_purities()?;
         if !self.required_bindings.is_empty() && self.definition_source.is_none() {
             return Err("static binding code requires exact definition source".into());
         }
@@ -955,6 +1031,7 @@ impl CompiledProgram {
             import_templates: Default::default(),
             graphs: BTreeMap::new(),
             entries: BTreeMap::new(),
+            function_purities: BTreeMap::new(),
             sources: SourceMap::default(),
             variables: BTreeMap::new(),
             handlers: Vec::new(),

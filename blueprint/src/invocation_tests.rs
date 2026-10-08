@@ -3,6 +3,8 @@ use crate::{DebugInstallIdentity, Graph, Node, NodeKind};
 use blueprint_definition::{DefinitionId, EventId, GraphId, HandlerId, PortId, VariableId};
 use cell_id::IdGenerator;
 use std::collections::{BTreeMap, HashMap};
+#[path = "invocation_function_tests.rs"]
+mod function_tests;
 #[derive(Default)]
 struct FakeHost {
     variables: HashMap<VariableId, Value>,
@@ -674,6 +676,7 @@ fn call_frames_preserve_stable_ports_outputs_and_budget() {
     parent.add_node(Node::new(
         "call",
         NodeKind::CallFunction {
+            purity: Default::default(),
             export,
             inputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),
             outputs: BTreeMap::from([(port.to_string(), ValueType::Int)]),
@@ -1708,6 +1711,7 @@ fn runtime_print_survives_local_function_frame_return_and_structural_safe_point(
     parent.add_node(Node::new(
         "call",
         NodeKind::CallFunction {
+            purity: Default::default(),
             export,
             inputs: BTreeMap::new(),
             outputs: BTreeMap::new(),

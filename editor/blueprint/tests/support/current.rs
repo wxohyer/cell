@@ -28,7 +28,7 @@ pub fn fixture_decode(bytes: &[u8]) -> Result<AuthorProgramFixture, ProjectComma
         .clone();
     Ok(AuthorProgramFixture {
         slot_id: program.attachment.slot_id,
-        schema_version: 1,
+        schema_version: program.schema_version,
         behavior: EmbeddedBehavior {
             definition,
             slot: program.attachment.slot,
@@ -73,7 +73,7 @@ impl FixtureAdapter for BlueprintProjectAdapter {
         });
         fixture_encode(&AuthorProgramFixture {
             slot_id: NamespacedIdGenerator::new(definition.into_raw()).derive("fixture-slot"),
-            schema_version: 1,
+            schema_version: program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             behavior: EmbeddedBehavior {
                 definition: body,
                 slot: Default::default(),

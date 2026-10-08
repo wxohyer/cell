@@ -44,7 +44,7 @@ impl PrefabDocument {
         Self {
             format_generation: crate::FORMAT_GENERATION.into(),
             schema_id: "cell.prefab".into(),
-            schema_version: 1,
+            schema_version: super::SCENE_DOCUMENT_SCHEMA_VERSION,
             root,
             scene,
         }
@@ -108,4 +108,90 @@ pub enum PrefabDocumentError {
     NestedPrefabUnsupported,
     #[error(transparent)]
     Scene(#[from] SceneDocumentError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn schema_two_is_required_for_both_prefab_and_nested_scene_headers() {
+        let prefab =
+            PrefabDocument::new(SequenceIdGenerator::default().generate(), "Schema boundary");
+        prefab.validate().unwrap();
+        prefab.validate_metadata().unwrap();
+        let bytes = serde_json::to_vec(&prefab).unwrap();
+        let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(original["schema_version"], 2);
+        assert_eq!(original["scene"]["schema_version"], 2);
+        assert_eq!(original["format_generation"], "cell-baseline-1");
+        assert_eq!(original["scene"]["format_generation"], "cell-baseline-1");
+        let accepted = |value: serde_json::Value| {
+            serde_json::from_value::<PrefabDocument>(value).is_ok_and(|document| {
+                document.validate().is_ok() && document.validate_metadata().is_ok()
+            })
+        };
+        assert!(accepted(original.clone()));
+        assert_eq!(
+            serde_json::from_slice::<PrefabDocument>(&bytes).unwrap(),
+            prefab
+        );
+        for nested in [false, true] {
+            for version in [0, 1, 3, u32::MAX] {
+                let mut invalid = original.clone();
+                let header = if nested {
+                    &mut invalid["scene"]
+                } else {
+                    &mut invalid
+                };
+                header["schema_version"] = version.into();
+                assert!(!accepted(invalid), "nested={nested} version={version}");
+                let mut typed = prefab.clone();
+                if nested {
+                    typed.scene.schema_version = version;
+                } else {
+                    typed.schema_version = version;
+                }
+                assert_eq!(
+                    typed.validate(),
+                    Err(PrefabDocumentError::UnsupportedFormat)
+                );
+                assert_eq!(
+                    typed.validate_metadata(),
+                    Err(PrefabDocumentError::UnsupportedFormat)
+                );
+            }
+            for field in ["format_generation", "schema_id", "schema_version"] {
+                let mut invalid = original.clone();
+                let header = if nested {
+                    &mut invalid["scene"]
+                } else {
+                    &mut invalid
+                };
+                header.as_object_mut().unwrap().remove(field);
+                assert!(!accepted(invalid), "nested={nested} missing {field}");
+            }
+            for (field, wrong) in [
+                ("format_generation", serde_json::json!("cell-baseline-2")),
+                ("schema_id", serde_json::json!("cell.ui")),
+                ("schema_version", serde_json::Value::Null),
+                ("schema_epoch", serde_json::json!(2)),
+            ] {
+                let mut invalid = original.clone();
+                let header = if nested {
+                    &mut invalid["scene"]
+                } else {
+                    &mut invalid
+                };
+                header[field] = wrong;
+                assert!(!accepted(invalid), "nested={nested} invalid {field}");
+            }
+        }
+        let mut both_old = original;
+        both_old["schema_version"] = 1.into();
+        both_old["scene"]["schema_version"] = 1.into();
+        assert!(!accepted(both_old));
+        assert_eq!(serde_json::to_vec(&prefab).unwrap(), bytes);
+    }
 }

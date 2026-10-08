@@ -48,7 +48,6 @@ fn typed_nodes(
         } else {
             NodeTemplate::GetVariable
         },
-        [0., 0.],
     ));
     data.nodes.push(NodeData::new(
         setter,
@@ -57,10 +56,9 @@ fn typed_nodes(
         } else {
             NodeTemplate::SetVariable
         },
-        [260., 0.],
     ));
     data.nodes
-        .push(NodeData::new(source, NodeTemplate::Integer, [0., 200.]));
+        .push(NodeData::new(source, NodeTemplate::Integer));
     author_signature::configure_nodes(
         definition,
         &[(graph, getter, symbol.clone()), (graph, setter, symbol)],

@@ -285,6 +285,9 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
     controller.enable_blueprint_session_edits_for_test();
     let opened = controller.open_document(project, asset);
     drain_scene_tasks(&mut controller, opened);
+    let before = controller.blueprint_snapshot().unwrap().clone();
+    let before_cursor = controller.session.as_ref().unwrap().edit_cursor().unwrap();
+    let before_history = controller.history_state_for_test();
     let created = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
         kind: BlueprintEditKind::Create {
@@ -299,6 +302,16 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
     );
     let session = controller.session.as_ref().unwrap().clone();
     let cursor = session.edit_cursor().unwrap();
+    assert_eq!(cursor.session, before_cursor.session);
+    assert_eq!(cursor.seq, before_cursor.seq + 1);
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().document_revision,
+        before.document_revision + 1
+    );
+    assert_eq!(
+        controller.history_state_for_test().undo_len,
+        before_history.undo_len + 1
+    );
     assert!(controller.session_recovery.has_work());
     controller.session_recovery.tick_after_for_test(300);
     assert!(
@@ -306,7 +319,12 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
         "recovery must not occupy the author task gate"
     );
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while controller.session_recovery.has_work() {
+    // Recovery acknowledges the accepted prefix; it does not publish dirty work.
+    while controller
+        .session_recovery
+        .synced_seq(project, cursor.session)
+        != Some(cursor.seq)
+    {
         controller.poll_async();
         assert!(
             std::time::Instant::now() < deadline,
@@ -320,6 +338,13 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
             .synced_seq(project, cursor.session),
         Some(cursor.seq)
     );
+    assert_eq!(session.edit_cursor().unwrap(), cursor);
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        before.project_revision.value()
+    );
+    assert!(controller.session_recovery.has_work());
+    assert!(!session.session_is_fully_published(project, cursor).unwrap());
     let candidates = pollster::block_on(session.recovery_candidates()).unwrap();
     assert!(
         candidates

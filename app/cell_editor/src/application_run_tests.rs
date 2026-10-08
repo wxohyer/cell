@@ -125,9 +125,9 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
     let graph = ids.generate();
     let event = ids.generate();
     let variable = ids.generate();
-    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay, [0., 0.]);
-    let set = NodeData::new(ids.generate(), NodeTemplate::SetVariable, [100., 0.]);
-    let mut number = NodeData::new(ids.generate(), NodeTemplate::Float, [0., 100.]);
+    let begin = NodeData::new(ids.generate(), NodeTemplate::BeginPlay);
+    let set = NodeData::new(ids.generate(), NodeTemplate::SetVariable);
+    let mut number = NodeData::new(ids.generate(), NodeTemplate::Float);
     number.property = NodeProperty::Float(42.);
     let (begin_id, set_id, number_id) = (begin.id, set.id, number.id);
     definition.variables.push(VariableDeclaration {
@@ -142,6 +142,7 @@ fn fixture(kind: RunEntryKind, local_binding: bool) -> Fixture {
         id: graph,
         name: "Ready".into(),
         data: GraphData {
+            presentation: Default::default(),
             nodes: vec![begin, set, number],
             ..Default::default()
         },

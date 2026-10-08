@@ -3,6 +3,9 @@ name = "blueprint_editor"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+memory-first-authoring = ["cell_project/memory-first-authoring"]
+
 [dependencies]
 blueprint_definition = { workspace = true }
 cell_core = { workspace = true }

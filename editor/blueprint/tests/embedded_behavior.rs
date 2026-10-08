@@ -157,8 +157,14 @@ fn main_event_graph_ensure_reuses_one_canvas_and_keeps_the_name_and_identity() {
             .all(|handler| handler.graph == main)
     );
     assert_ne!(
-        body.definition.graphs[0].data.nodes[0].position,
-        body.definition.graphs[0].data.nodes[1].position
+        body.definition.graphs[0]
+            .data
+            .node_presentation(&body.definition.graphs[0].data.nodes[0])
+            .position,
+        body.definition.graphs[0]
+            .data
+            .node_presentation(&body.definition.graphs[0].data.nodes[1])
+            .position
     );
     let identities = body.definition.handlers.clone();
     let mut args = event_args(host.owner, 7);
@@ -933,7 +939,13 @@ fn local_reference_create_one_candidate_contains_binding_slot_and_exact_graph_no
     let binding = next.definition.bindings[0].id;
     assert_eq!(next.slot.targets[&binding], 7);
     let node = &next.definition.graphs[0].data.nodes[0];
-    assert_eq!(node.position, [40., 80.]);
+    assert_eq!(
+        next.definition.graphs[0]
+            .data
+            .node_presentation(node)
+            .position,
+        [40., 80.]
+    );
     assert_eq!(node.property, NodeProperty::Binding(Some(binding)));
     assert_eq!(node.pin(0).unwrap().data_type, PinType::Handle);
     assert!(!result.diff.changes.is_empty());

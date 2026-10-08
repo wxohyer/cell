@@ -3,6 +3,7 @@
 mod attachment;
 mod audio_editing;
 mod behavior;
+pub mod blueprint_incremental;
 mod camera_controller_editing;
 mod discovery;
 mod material_bindings;
@@ -42,8 +43,8 @@ pub use picking::SnapshotPickGeometry;
 
 mod editing;
 pub use editing::{
-    SceneEditRequest, SceneEditTarget, created_scene_entities, created_scene_entity,
-    plan_scene_scalar_edit, prepare_scene_edit,
+    SceneEditRequest, SceneEditTarget, created_scene_entities, created_scene_entities_from_changes,
+    created_scene_entity, plan_scene_scalar_edit, prepare_scene_edit, prepare_scene_session_edit,
 };
 mod fragment;
 pub use fragment::{

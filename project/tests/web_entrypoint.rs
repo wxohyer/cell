@@ -26,7 +26,7 @@ async fn web_current_entrypoint_and_policy_share_one_resource_session() {
         session.as_ref(),
         ProjectCommand::CreateAsset {
             parent: ProjectEntryRef::Project { id: project },
-            name: "main.blueprint".into(),
+            name: "main.bp".into(),
             kind: AssetKind::Blueprint,
         },
         "创建入口".into(),

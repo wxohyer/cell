@@ -1,8 +1,10 @@
 # Cell 当前格式基线
 
-从 2026-10-04 起，Cell 自有文件与协议使用 `cell-baseline-1`，各自的格式版本为 1。
-旧项目与独立作者文件已经退出支持范围；新项目必须重新创建。旧 decoder、版本转换、领域迁移、
-格式 opt-in 和升级菜单均已删除。读取失败保留原输入，不尝试其他历史解析器。
+从 2026-10-04 起，Cell 自有文件与协议使用 `cell-baseline-1`。2026-10-07 的 Blueprint
+作者模型拆分将 Program、Library、UI、Scene、Prefab 五类信封版本提高到 2；其它登记格式
+保持各自版本 1，格式登记自身仍为版本 1。
+旧项目与独立作者文件已经退出支持范围；新项目必须重新创建。旧 decoder、隐式版本转换、
+格式 opt-in 和升级菜单均不属于正常读取入口。读取失败保留原输入，不尝试其他历史解析器。
 
 ## 真实登记与检查
 
@@ -12,6 +14,15 @@
 登记的格式类数、envelope/读取投影数和实际序列化边界由检查器输出；
 同一格式的多个 codec 不重复登记为新格式。
 编解码拒绝与保存重开仍由各所属 crate 的测试验证，静态检查不能代替运行验收。
+
+序列化 inventory 只排除能证明为 test-only 的具体 Rust item/module，不在首次
+`cfg(test)` 处截断文件。测试子模块声明、static 和 inline module 后的生产代码仍受审计；
+字符串、注释与生命周期不会改变 item 边界，offset 与换行保持原样。
+`cfg(any(test, feature = ...))`、未知 cfg 和不能确定边界的字段/参数属性保留生产可能性；
+inner cfg 只作用于其所属作用域，const-generic header 不能冒充函数 body。
+这是一套保守词法 inventory，不是 Rust 类型分析或完整数据流证明。`--self-test` 同时
+检查过滤/误删反例与原有的 generation、family、版本及登记缺失负向 cases；新增实际
+serializer 必须人工登记具体用途，不自动生成白名单。
 
 作者资源、剪贴板、Icon Pack、设置和性能报告通过自己的身份字段校验。
 Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，Automation 沿用
@@ -26,6 +37,16 @@ Project Manifest 沿用 `format/format_version`，性能报告沿用 `schema`，
 实验输出一并定义为当前生产格式。渲染作业快照是派生回放文件，不是Project作者资产。
 
 ## 保持的作品合同
+
+Blueprint 作者节点 `NodeData` 只保存逻辑；图的 `GraphData.presentation` 持久保存按稳定
+NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Prefab 都严格要求版本 2，
+即使没有行为或节点也不能接受版本 1。Prefab 外层与内嵌 Scene 的版本必须同时为 2。
+
+旧版本只可通过显式迁移 API 读取原始字节并返回独立候选；正常 codec 不调用迁移、不写回
+输入，也不接受缺失或未知的 metadata。调用方保留原始资源字节、Revision 和 Undo/Redo 历史，
+候选的确认与发布仍经过 ProjectSession 的正式 Command/Transaction，迁移 helper 不拥有存储。
+schema_version 是作者正文根字段；Memory 存储与磁盘存储遵守同一根格式，不能建立影子正文、
+独立持久化或新的历史权威。
 
 此次断代只重置格式代际。稳定 ID、AssetRevisionId、ProjectRevision、发布 generation、
 Undo/Redo、权限、事务日志与当前会话恢复保持原语义，不能当作文件 schema 重置。

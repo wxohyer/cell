@@ -69,10 +69,10 @@ fn schemas_roundtrip_all_presets_and_reject_old_writer() {
     let decoded: SceneDocument = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(scene, decoded);
     decoded.validate().unwrap();
-    scene.schema_version = 2;
+    scene.schema_version = 1;
     assert_eq!(
         scene.validate(),
-        Err(SceneDocumentError::UnsupportedSchema(2))
+        Err(SceneDocumentError::UnsupportedSchema(1))
     );
 }
 #[test]

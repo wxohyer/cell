@@ -160,6 +160,10 @@ pub struct InterfaceDeclaration {
     pub id: ExportId,
     pub name: String,
     pub kind: InterfaceKind,
+    #[serde(default)]
+    pub purity: FunctionPurity,
+    #[serde(default)]
+    pub visibility: InterfaceVisibility,
     pub inputs: Vec<PortDeclaration>,
     pub outputs: Vec<PortDeclaration>,
     pub graph: Option<GraphId>,
@@ -434,6 +438,7 @@ impl BlueprintDefinition {
         let mut exports = BTreeSet::new();
         for export in &self.interfaces {
             if export.name.trim().is_empty()
+                || (export.purity == FunctionPurity::Pure && export.kind != InterfaceKind::Function)
                 || export.name.len() > 1024
                 || !exports.insert(&export.name)
                 || export

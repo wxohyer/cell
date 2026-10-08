@@ -111,10 +111,13 @@ impl Fixture {
         };
         assert_eq!(
             fixture.document().await.schema_version,
-            1,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION,
             "fresh documents use the current baseline"
         );
-        assert_eq!(fixture.prefab_document().await.schema_version, 1);
+        assert_eq!(
+            fixture.prefab_document().await.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         fixture
     }
 
@@ -361,7 +364,10 @@ fn current_scene_lights_camera_and_main_identity_are_atomic_and_reopen() {
             .asset_by_path(&AssetPath::new("Lighting.scene").unwrap())
             .unwrap()
             .id;
-        assert_eq!(f.document().await.schema_version, 1);
+        assert_eq!(
+            f.document().await.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         let before = f.state();
 
         let point_result = f
@@ -615,7 +621,10 @@ fn current_prefab_camera_uses_one_child_creation_and_cannot_own_scene_main_camer
             .unwrap()
             .id;
         let definition = f.prefab_document().await;
-        assert_eq!(definition.schema_version, 1);
+        assert_eq!(
+            definition.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         let before = f.state();
         let document = author(&f.session, f.prefab).await;
         let child_camera = SemanticActionRequest {
@@ -1042,7 +1051,10 @@ fn current_scene_and_prefab_keep_static_model_blobs_and_revision_on_reopen() {
             document.validate_blob(&block.role, &bytes).unwrap();
             blocks.push((block.role.clone(), bytes));
         }
-        assert_eq!(f.document().await.schema_version, 1);
+        assert_eq!(
+            f.document().await.schema_version,
+            cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+        );
         assert_eq!(f.session.current_catalog().assets[&model_id], *model);
         assert_eq!(
             blob(&f.session, model_id, revision, "content").await,

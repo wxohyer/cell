@@ -243,6 +243,58 @@ impl BehaviorIdentityMap {
                     *pin = mapped(&self.pins, *pin)?;
                 }
             }
+            let mut presentation = std::mem::take(&mut graph.data.presentation);
+            presentation.nodes = presentation
+                .nodes
+                .into_iter()
+                .map(|(id, value)| Ok((mapped(&self.nodes, id)?, value)))
+                .collect::<Result<_, DefinitionError>>()?;
+            let mut presentation_ids = std::collections::BTreeMap::new();
+            let generator = cell_id::NamespacedIdGenerator::new(*target.definition.id.as_raw());
+            for id in presentation
+                .comments
+                .keys()
+                .chain(presentation.groups.keys())
+                .chain(presentation.routes.keys())
+            {
+                presentation_ids.insert(*id, generator.derive(format!("presentation/{id}")));
+            }
+            for comment in presentation.comments.values_mut() {
+                comment.id = presentation_ids[&comment.id];
+                for member in &mut comment.members {
+                    *member = mapped(&self.nodes, *member)?;
+                }
+            }
+            presentation.comments = presentation
+                .comments
+                .into_values()
+                .map(|c| (c.id, c))
+                .collect();
+            for group in presentation.groups.values_mut() {
+                group.id = presentation_ids[&group.id];
+                group.parent = group.parent.map(|id| presentation_ids[&id]);
+                for member in &mut group.members {
+                    *member = mapped(&self.nodes, *member)?;
+                }
+            }
+            presentation.groups = presentation
+                .groups
+                .into_values()
+                .map(|g| (g.id, g))
+                .collect();
+            for route in presentation.routes.values_mut() {
+                route.id = presentation_ids[&route.id];
+                route.connection.from_node = mapped(&self.nodes, route.connection.from_node)?;
+                route.connection.to_node = mapped(&self.nodes, route.connection.to_node)?;
+                route.connection.from_pin = mapped(&self.pins, route.connection.from_pin)?;
+                route.connection.to_pin = mapped(&self.pins, route.connection.to_pin)?;
+            }
+            presentation.routes = presentation
+                .routes
+                .into_values()
+                .map(|r| (r.id, r))
+                .collect();
+            graph.data.presentation = presentation;
             for edge in &mut graph.data.connections {
                 edge.from_node = mapped(&self.nodes, edge.from_node)?;
                 edge.to_node = mapped(&self.nodes, edge.to_node)?;

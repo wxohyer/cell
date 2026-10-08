@@ -69,7 +69,12 @@ fn handler(controller: &mut ProjectController, asset: AssetId, event: &str) -> G
 #[test]
 fn ui_and_scene_graph_controller_commit_the_owner_and_reopen_with_the_same_identity() {
     for (name, template, event, schema) in [
-        ("UiOwnedGraph", ProjectAssetTemplate::Ui, "ui.mount", 1),
+        (
+            "UiOwnedGraph",
+            ProjectAssetTemplate::Ui,
+            "ui.mount",
+            ui_editor::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION,
+        ),
         (
             "SceneOwnedGraph",
             ProjectAssetTemplate::Scene,

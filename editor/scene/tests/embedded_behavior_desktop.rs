@@ -179,7 +179,10 @@ fn desktop_scene_and_prefab_current_commands_save_and_reopen_embedded_behavior()
                     .decode(&document.document.bytes)
                     .unwrap()
             };
-            assert_eq!(scene.schema_version, 1);
+            assert_eq!(
+                scene.schema_version,
+                cell_3d::document::SCENE_DOCUMENT_SCHEMA_VERSION
+            );
             assert_eq!(
                 scene
                     .attachment

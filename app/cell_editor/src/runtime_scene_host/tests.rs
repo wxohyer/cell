@@ -138,7 +138,7 @@ fn install_trial_handler(
     let event = ids.generate();
     let mut data = GraphData::default();
     data.nodes
-        .push(NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]));
+        .push(NodeData::new(entry, NodeTemplate::BeginPlay));
     definition.graphs.push(GraphDefinition {
         id: graph,
         name: host_event.into(),

@@ -390,6 +390,82 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
     ids: &mut G,
     context: OperationContext,
 ) -> Result<Option<ProjectPreparedCommand>, Error> {
+    match prepare_scene_edit_impl(
+        port,
+        target,
+        request,
+        label,
+        ids,
+        context,
+        ScenePreparationMode::Published,
+    )
+    .await?
+    {
+        Some(ScenePlan::Published(prepared)) => Ok(Some(prepared)),
+        None => Ok(None),
+        Some(ScenePlan::Accepted(_)) => Err(error(
+            Code::InvalidRequest,
+            "published Scene planner returned an author command",
+        )),
+    }
+}
+
+/// Prepare the same domain operation against the exact current Accepted Root.
+/// This does not publish, save or alter history. The caller must submit the
+/// returned command with the unchanged published revision and edit cursor.
+/// Structural edits may materialize their host; they never discard pending edits.
+pub async fn prepare_scene_session_edit<G: IdGenerator>(
+    port: &dyn ProjectSessionPort,
+    target: SceneEditTarget,
+    request: SceneEditRequest,
+    label: &str,
+    ids: &mut G,
+    context: OperationContext,
+    expected_cursor: cell_project::ProjectEditCursor,
+) -> Result<Option<ProjectCommand>, Error> {
+    if matches!(&request, SceneEditRequest::Save { .. }) {
+        return Err(error(
+            Code::Unsupported,
+            "Scene session planning cannot publish; use the explicit session SaveAll lane",
+        ));
+    }
+    let mode = ScenePreparationMode::Accepted(expected_cursor);
+    check_scene_baseline(port, target, mode)?;
+    match prepare_scene_edit_impl(port, target, request, label, ids, context, mode).await? {
+        Some(ScenePlan::Accepted(command)) => {
+            check_scene_baseline(port, target, mode)?;
+            Ok(Some(command))
+        }
+        None => {
+            check_scene_baseline(port, target, mode)?;
+            Ok(None)
+        }
+        Some(ScenePlan::Published(_)) => Err(error(
+            Code::InvalidRequest,
+            "Scene session planner returned a publication",
+        )),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ScenePreparationMode {
+    Published,
+    Accepted(cell_project::ProjectEditCursor),
+}
+enum ScenePlan {
+    Published(ProjectPreparedCommand),
+    Accepted(ProjectCommand),
+}
+
+async fn prepare_scene_edit_impl<G: IdGenerator>(
+    port: &dyn ProjectSessionPort,
+    target: SceneEditTarget,
+    request: SceneEditRequest,
+    label: &str,
+    ids: &mut G,
+    context: OperationContext,
+    mode: ScenePreparationMode,
+) -> Result<Option<ScenePlan>, Error> {
     check_context(&context, 0)?;
     if let SceneEditRequest::SetTranslationAxis { axis, value, .. } = &request
         && (*axis >= 3 || !value.is_finite())
@@ -399,7 +475,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             "translation axis or value is invalid",
         ));
     }
-    check_target(port, target)?;
+    check_scene_baseline(port, target, mode)?;
     if port.access_mode()? != cell_project::ProjectAccessMode::Writable {
         return Err(error(
             Code::ReadOnly,
@@ -429,7 +505,8 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
         ));
     }
     let mut read_bytes = 0;
-    let author = read_author(
+    let author = read_author_for_mode(
+        mode,
         port,
         target,
         target.scene,
@@ -452,7 +529,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             .decode(&author.document.bytes)
             .map_err(adapter_error)?
     };
-    check_target(port, target)?;
+    check_scene_baseline(port, target, mode)?;
     check_context(&context, read_bytes)?;
 
     if matches!(
@@ -475,7 +552,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                         crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
                     }
                 }
-                prepare_command(port, target, command, label, &context, read_bytes)
+                finish_scene_command(mode, port, target, command, label, &context, read_bytes)
                     .await
                     .map(Some)
             }
@@ -604,7 +681,8 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             name,
         } => {
             let reference = parent_reference(target.scene, &scene, parent)?;
-            let definition = read_author(
+            let definition = read_author_for_mode(
+                mode,
                 port,
                 target,
                 effect,
@@ -1349,7 +1427,8 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             name,
         } => {
             let reference = parent_reference(target.scene, &scene, parent)?;
-            let definition = read_author(
+            let definition = read_author_for_mode(
+                mode,
                 port,
                 target,
                 prefab,
@@ -1361,9 +1440,15 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             let definition: PrefabDocument = PrefabProjectAdapter::new()
                 .decode(&definition.document.bytes)
                 .map_err(adapter_error)?;
-            let clips =
-                imported_animation_clips(port, target, &definition, &context, &mut read_bytes)
-                    .await?;
+            let clips = imported_animation_clips(
+                mode,
+                port,
+                target,
+                &definition,
+                &context,
+                &mut read_bytes,
+            )
+            .await?;
             let mut arguments = BTreeMap::from([
                 (
                     semantic_name("scene.prefab"),
@@ -1405,7 +1490,8 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             if !author.document.dirty {
                 return Ok(None);
             }
-            return prepare_command(
+            return finish_scene_command(
+                mode,
                 port,
                 target,
                 ProjectCommand::CommitWorkingCopy {
@@ -1436,7 +1522,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             crate::prefab::scene_request_to_prefab(request).map_err(adapter_error)?;
         }
     }
-    prepare_command(port, target, command, label, &context, read_bytes)
+    finish_scene_command(mode, port, target, command, label, &context, read_bytes)
         .await
         .map(Some)
 }
@@ -1457,9 +1543,16 @@ pub fn created_scene_entities(result: &ProjectCommandResult, scene: AssetId) -> 
     if result.status != ProjectCommandStatus::Applied {
         return Vec::new();
     }
-    let nodes = result
-        .diff
-        .changes
+    created_scene_entities_from_changes(&result.diff.changes, scene)
+}
+
+/// Extract created roots from either Applied or Accepted changes. The caller
+/// checks its receipt status; complete domain identities are validated here.
+pub fn created_scene_entities_from_changes(
+    changes: &[ProjectChange],
+    scene: AssetId,
+) -> Vec<SceneEntityId> {
+    let nodes = changes
         .iter()
         .filter_map(|change| match change {
             ProjectChange::Semantic { asset, diff, .. } if *asset == scene => {
@@ -1530,6 +1623,61 @@ pub fn created_scene_entities(result: &ProjectCommandResult, scene: AssetId) -> 
     roots
 }
 
+fn check_scene_baseline(
+    port: &dyn ProjectSessionQueryPort,
+    target: SceneEditTarget,
+    mode: ScenePreparationMode,
+) -> Result<(), Error> {
+    check_target(port, target)?;
+    if let ScenePreparationMode::Accepted(expected) = mode {
+        match port.author_cursor()? {
+            Some(current) if current == expected => {}
+            Some(_) => {
+                return Err(error(
+                    Code::RevisionConflict,
+                    "Scene Accepted Root changed while planning",
+                ));
+            }
+            None => {
+                return Err(error(
+                    Code::Unsupported,
+                    "provider cannot prove the Scene Accepted Root cursor",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn finish_scene_command(
+    mode: ScenePreparationMode,
+    port: &dyn ProjectSessionPort,
+    target: SceneEditTarget,
+    command: ProjectCommand,
+    label: &str,
+    context: &OperationContext,
+    read_bytes: u64,
+) -> Result<ScenePlan, Error> {
+    check_context(context, read_bytes)?;
+    check_scene_baseline(port, target, mode)?;
+    match mode {
+        ScenePreparationMode::Published => {
+            prepare_command(port, target, command, label, context, read_bytes)
+                .await
+                .map(ScenePlan::Published)
+        }
+        ScenePreparationMode::Accepted(_) => {
+            if !matches!(&command, ProjectCommand::ApplySemanticAction { .. }) {
+                return Err(error(
+                    Code::Unsupported,
+                    "Scene session planner cannot return a publication or resource transaction",
+                ));
+            }
+            Ok(ScenePlan::Accepted(command))
+        }
+    }
+}
+
 async fn prepare_command(
     port: &dyn ProjectSessionPort,
     target: SceneEditTarget,
@@ -1551,6 +1699,7 @@ async fn prepare_command(
 /// single Model. Names and paths are deliberately ignored. Edited clips cannot silently inherit
 /// the baseline because current Animator references still float by AssetId.
 async fn imported_animation_clips(
+    mode: ScenePreparationMode,
     port: &dyn ProjectSessionQueryPort,
     target: SceneEditTarget,
     prefab: &PrefabDocument,
@@ -1618,7 +1767,8 @@ async fn imported_animation_clips(
             ));
         }
     };
-    let author = read_author(
+    let author = read_author_for_mode(
+        mode,
         port,
         target,
         record,
@@ -1684,7 +1834,8 @@ async fn imported_animation_clips(
     Ok(clips.into_iter().collect())
 }
 
-async fn read_author(
+async fn read_author_for_mode(
+    mode: ScenePreparationMode,
     port: &dyn ProjectSessionQueryPort,
     target: SceneEditTarget,
     asset: AssetId,
@@ -1692,6 +1843,7 @@ async fn read_author(
     context: &OperationContext,
     read_bytes: &mut u64,
 ) -> Result<ProjectAuthorDocument, Error> {
+    check_scene_baseline(port, target, mode)?;
     check_context(context, *read_bytes)?;
     let max_bytes = context.byte_budget.map_or(MAX_AUTHOR_BYTES, |budget| {
         MAX_AUTHOR_BYTES.min(budget.saturating_sub(*read_bytes))
@@ -1707,6 +1859,7 @@ async fn read_author(
             context.clone(),
         )
         .await?;
+    check_scene_baseline(port, target, mode)?;
     if author.project != target.project || author.asset != asset || author.document.domain != domain
     {
         return Err(error(

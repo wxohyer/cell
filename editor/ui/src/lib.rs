@@ -1,5 +1,6 @@
 pub mod author_commands;
 pub mod behavior;
+pub mod blueprint_incremental;
 mod discovery;
 pub mod layout_delta;
 pub mod layout_document;

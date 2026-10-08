@@ -1611,7 +1611,7 @@ fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
                 &session.state().working_copies[&asset].bytes
             )
             .unwrap()["schema_version"],
-            1
+            ui_editor::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
         );
         run.stop(&mut host);
     });

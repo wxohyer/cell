@@ -117,12 +117,14 @@ const BASELINE_SCENE_OPERATIONS: [&str; 89] = [
     "scene.prefab_instantiate",
     "scene.transform_set",
 ];
-const SHARED_AUTHORING_ADDITIONS: [(&str, &str); 5] = [
+const SHARED_AUTHORING_ADDITIONS: [(&str, &str); 7] = [
+    ("behavior.function_extract", "blueprint.graph"),
     ("blueprint.fragment_paste", "blueprint.graph"),
     ("blueprint.node_clone", "blueprint.node"),
     ("blueprint.nodes_delete", "blueprint.graph"),
     ("blueprint.nodes_duplicate", "blueprint.graph"),
     ("blueprint.nodes_move", "blueprint.graph"),
+    ("blueprint.organize", "blueprint.graph"),
 ];
 const SCENE_ONLY_OPERATIONS: [&str; 3] = [
     "scene.audio_listener_main_set",
@@ -198,7 +200,7 @@ fn assert_current_host_operation_inventory(
         schema.operations.len(),
         "operation IDs must be unique"
     );
-    assert_eq!(expected.len(), if prefab { 92 } else { 95 });
+    assert_eq!(expected.len(), if prefab { 94 } else { 97 });
     let missing: Vec<_> = expected.difference(&actual).cloned().collect();
     let unexpected: Vec<_> = actual.difference(&expected).cloned().collect();
     assert_eq!(
@@ -916,7 +918,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         // Includes current physical lights, Camera and active-state operations.
-        assert_eq!(before.schema.operations.len(), 95);
+        assert_eq!(before.schema.operations.len(), 97);
         assert_current_host_operation_inventory(&before.schema, false);
         for operation in [
             "scene.controlled_camera_create",
@@ -1016,7 +1018,7 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 92);
+        assert_eq!(before.schema.operations.len(), 94);
         assert_current_host_operation_inventory(&before.schema, true);
         assert!(
             before

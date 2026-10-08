@@ -1042,7 +1042,7 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .as_deref()
     {
-        Some("blueprint") => db::AssetKind::Blueprint,
+        Some("bp") => db::AssetKind::Blueprint,
         Some("blueprint_library") => db::AssetKind::Custom("blueprint_library".into()),
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
@@ -1270,4 +1270,20 @@ pub(crate) fn require_content_only_revision(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod blueprint_extension_tests {
+    use super::*;
+
+    #[test]
+    fn blueprint_file_extension_is_bp_and_does_not_change_library_kind() {
+        assert_eq!(imported_kind("Logic.bp"), db::AssetKind::Blueprint);
+        assert_eq!(imported_kind("Logic.BP"), db::AssetKind::Blueprint);
+        assert_eq!(imported_kind("Logic.blueprint"), db::AssetKind::Binary);
+        assert_eq!(
+            imported_kind("Shared.blueprint_library"),
+            db::AssetKind::Custom("blueprint_library".into())
+        );
+    }
 }

@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 description = "UI-neutral Cell UI document model and project adapter"
 
+[features]
+memory-first-authoring = ["blueprint_editor/memory-first-authoring", "cell_project/memory-first-authoring"]
+
 [dependencies]
 cell_id = { workspace = true }
 blueprint_definition = { workspace = true }

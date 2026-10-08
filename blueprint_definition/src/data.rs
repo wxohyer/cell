@@ -9,8 +9,6 @@ pub struct NodeData {
     pub id: NodeId,
     pub template: NodeTemplate,
     pub title: String,
-    pub position: [f32; 2],
-    pub size: [f32; 2],
     pub enabled: bool,
     pub property: NodeProperty,
     pub format_text_arguments: usize,
@@ -19,14 +17,12 @@ pub struct NodeData {
     pub dynamic_pins: Vec<PinDefinition>,
 }
 impl NodeData {
-    pub fn new(id: NodeId, template: NodeTemplate, position: [f32; 2]) -> Self {
+    pub fn new(id: NodeId, template: NodeTemplate) -> Self {
         let ids = NamespacedIdGenerator::new(*id.as_raw());
         let mut node = Self {
             id,
             template,
             title: template.title().into(),
-            position,
-            size: template.default_size_array(),
             enabled: true,
             property: NodeProperty::for_template(template),
             format_text_arguments: 1,
@@ -78,14 +74,8 @@ impl NodeData {
         self.pins.iter().position(|candidate| *candidate == id)
     }
     pub fn validate(&self) -> Result<(), DefinitionError> {
-        for value in self.position.into_iter().chain(self.size) {
-            if !value.is_finite() || value.abs() > 10_000_000. {
-                return Err(DefinitionError::InvalidNode(self.id));
-            }
-        }
-        if self.size.iter().any(|size| *size <= 0.)
-            || (self.template == NodeTemplate::FormatText
-                && !(1..=8).contains(&self.format_text_arguments))
+        if (self.template == NodeTemplate::FormatText
+            && !(1..=8).contains(&self.format_text_arguments))
             || (self.template != NodeTemplate::FormatText && self.format_text_arguments != 1)
             || self.pins.len() != self.pin_count()
             || self.pins.iter().collect::<BTreeSet<_>>().len() != self.pins.len()
@@ -106,17 +96,6 @@ impl NodeData {
                 || pin.label.len() > 1024
                 || !keys.insert(pin.id.as_ref())
             {
-                return Err(DefinitionError::InvalidNode(self.id));
-            }
-        }
-        if !self.dynamic_pins.is_empty() {
-            let inputs = self
-                .dynamic_pins
-                .iter()
-                .filter(|p| p.direction == PinDirection::Input)
-                .count();
-            let outputs = self.dynamic_pins.len() - inputs;
-            if self.size[1] < 70. + inputs.max(outputs) as f32 * 26. {
                 return Err(DefinitionError::InvalidNode(self.id));
             }
         }
@@ -185,6 +164,8 @@ pub struct ConnectionData {
 pub struct GraphData {
     pub nodes: Vec<NodeData>,
     pub connections: Vec<ConnectionData>,
+    #[serde(default)]
+    pub presentation: GraphPresentation,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -226,7 +207,21 @@ impl std::fmt::Display for DefinitionError {
 impl std::error::Error for DefinitionError {}
 
 impl GraphData {
+    pub fn push_node(&mut self, node: NodeData, position: [f32; 2]) {
+        self.presentation
+            .nodes
+            .insert(node.id, NodePresentation::for_node(&node, position));
+        self.nodes.push(node);
+    }
+    pub fn node_presentation(&self, node: &NodeData) -> NodePresentation {
+        self.presentation
+            .nodes
+            .get(&node.id)
+            .cloned()
+            .unwrap_or_else(|| NodePresentation::for_node(node, [0., 0.]))
+    }
     pub fn validate(&self, limits: DefinitionLimits) -> Result<(), DefinitionError> {
+        self.presentation.validate(self, limits)?;
         if self.nodes.len() > limits.nodes || self.connections.len() > limits.connections {
             return Err(DefinitionError::Budget);
         }

@@ -1068,7 +1068,7 @@ mod tests {
             let asset = repository
                 .create_asset(
                     AssetKind::Blueprint,
-                    AssetPath::new("lessons/intro.blueprint").unwrap(),
+                    AssetPath::new("lessons/intro.bp").unwrap(),
                     "Intro",
                 )
                 .await

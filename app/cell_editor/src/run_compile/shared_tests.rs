@@ -65,7 +65,7 @@ fn endpoint_asset(
         blueprint_editor::encode_program(&BlueprintProgramDocument {
             format_generation: "cell-baseline-1".into(),
             schema_id: blueprint_editor::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID.into(),
-            schema_version: 1,
+            schema_version: blueprint_editor::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             attachment: BehaviorAttachment {
                 slot_id,
                 source,
@@ -102,7 +102,10 @@ fn endpoint_asset(
                 ..Default::default()
             },
         });
-        assert_eq!(document.schema_version, 1);
+        assert_eq!(
+            document.schema_version,
+            ui_editor::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+        );
         adapter.encode_layout(&document).unwrap()
     } else {
         let source = if let Some(library) = library {
@@ -141,7 +144,10 @@ fn endpoint_asset(
             let mut document = cell_3d::document::PrefabDocument::new(asset, "endpoint");
 
             document.scene.attachment = Some(attachment);
-            assert_eq!(document.schema_version, 1);
+            assert_eq!(
+                document.schema_version,
+                ui_editor::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+            );
             scene_editor::PrefabProjectAdapter::new()
                 .encode(&document)
                 .unwrap()
@@ -149,7 +155,10 @@ fn endpoint_asset(
             let mut document = cell_3d::document::SceneDocument::new("endpoint");
 
             document.attachment = Some(attachment);
-            assert_eq!(document.schema_version, 1);
+            assert_eq!(
+                document.schema_version,
+                ui_editor::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+            );
             scene_editor::SceneProjectAdapter::new()
                 .encode(&document)
                 .unwrap()
@@ -173,11 +182,8 @@ fn import_fixture(kind: ResourceKind, shared: bool, self_import: bool) -> Import
             id: ids.generate(),
             name: "main".into(),
             data: GraphData {
-                nodes: vec![NodeData::new(
-                    ids.generate(),
-                    NodeTemplate::BeginPlay,
-                    [0., 0.],
-                )],
+                presentation: Default::default(),
+                nodes: vec![NodeData::new(ids.generate(), NodeTemplate::BeginPlay)],
                 connections: vec![],
             },
         });
@@ -191,6 +197,8 @@ fn import_fixture(kind: ResourceKind, shared: bool, self_import: bool) -> Import
         default: AuthorValue::Integer(7),
     });
     target_definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Value".into(),
         kind: InterfaceKind::Property,
@@ -298,7 +306,7 @@ fn import_fixture(kind: ResourceKind, shared: bool, self_import: bool) -> Import
         let bytes = library_document::encode_library(&BlueprintLibraryDocument {
             format_generation: "cell-baseline-1".into(),
             schema_id: "cell.blueprint_library".into(),
-            schema_version: 1,
+            schema_version: 2,
             definition: target_definition,
             requirements,
         })
@@ -565,6 +573,8 @@ fn current_ui_self_and_prefab_imports_coexist_in_one_actual_binding_plan() {
         default: AuthorValue::Integer(11),
     });
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Own".into(),
         kind: InterfaceKind::Property,
@@ -708,6 +718,8 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
         },
     });
     provider_definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: provider_export,
         name: "Items".into(),
         kind: InterfaceKind::Property,
@@ -767,6 +779,8 @@ fn public_import_nominal_property_preserves_actual_provider_brand_through_proxy(
         },
     });
     proxy_definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: proxy_export,
         name: "Items".into(),
         kind: InterfaceKind::Property,
@@ -925,6 +939,8 @@ fn public_import_resource_cycle_is_bounded_and_context_payload_budget_is_enforce
         default: AuthorValue::Integer(7),
     });
     definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Value".into(),
         kind: InterfaceKind::Property,
@@ -1055,6 +1071,8 @@ fn shared_code_endpoints_keep_distinct_host_resource_bindings_and_reject_code_su
         default: AuthorValue::Integer(4),
     });
     provider_definition.interfaces.push(InterfaceDeclaration {
+        purity: Default::default(),
+        visibility: Default::default(),
         id: export,
         name: "Value".into(),
         kind: InterfaceKind::Property,
@@ -1119,7 +1137,7 @@ fn shared_code_endpoints_keep_distinct_host_resource_bindings_and_reject_code_su
     let provider_code = BlueprintLibraryDocument {
         format_generation: "cell-baseline-1".into(),
         schema_id: "cell.blueprint_library".into(),
-        schema_version: 1,
+        schema_version: 2,
         definition: provider_definition.clone(),
         requirements: LibraryRequirements {
             host_kind: LibraryHostKind::Ui,
@@ -1266,7 +1284,7 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
     definition.graphs[0]
         .data
         .nodes
-        .push(NodeData::new(entry, NodeTemplate::BeginPlay, [0., 0.]));
+        .push(NodeData::new(entry, NodeTemplate::BeginPlay));
     let event = ids.generate();
     let variable = ids.generate();
     definition.variables.push(VariableDeclaration {
@@ -1294,7 +1312,7 @@ fn two_ui_owners_share_exact_library_program_and_keep_slot_defaults_independent(
     let library = library_document::encode_library(&BlueprintLibraryDocument {
         format_generation: "cell-baseline-1".into(),
         schema_id: "cell.blueprint_library".into(),
-        schema_version: 1,
+        schema_version: 2,
         definition,
         requirements: LibraryRequirements {
             host_kind: LibraryHostKind::Ui,

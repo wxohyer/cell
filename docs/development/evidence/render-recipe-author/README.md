@@ -63,3 +63,23 @@ HDR环境EV=-3时材质球受彩色环境照明，确认后画面与该Draft在�
 
 生成物在 `render-recipe-app/native-integrated-*`。夹具只是来源／IBL／交互检查，
 没有与DropMesh同镜头同灯光的质量判定；光栅不执行SPP／降噪／路径追踪质量参数。
+
+## 同字节日志复验
+
+2026-10-08，最终材质检查点 SHA
+`64eec1b90b991e4989708596c1d5038095566d6b3ac73feeafc2bdb483770699`
+曾出现整窗白屏、辅助功能树参数正常，重读后报告 Metadata Busy；该失败记录保留。
+随后使用相同 Cell 二进制、仅重定向 stdout/stderr 的本机启动包装，正常打开同一工程和配方。
+本次 HDR 材质球实际显示，EV 从 -3 改为 -2 后，来源说明为“未确认草稿”，画面可见变化。
+用户在验收期间取消草稿，辅助功能树回到“当前配方”、EV=-3；固定预览区域
+903×902 像素与本次重开画面逐像素相同。此取消操作的执行者是用户。
+
+正式文件菜单包含“导入 HDR 纹理…”及写入结果核实、只读重开和发布恢复入口。
+这次仅检查菜单存在，没有重复导入，也没有成功截取菜单图片。应用正常退出后进程已结束。
+日志有 496 次 `present result=Ok`，没有 Busy、panic、GPU validation 或 UI 准备延后消息。
+**本次未复现白屏，原因仍未确定；相同二进制的成功不能证明后续读取守卫修复了白屏。**
+
+原始记录位于 `/Volumes/App/codex/Cell-raytrace-qa/rt5/material-full-host/native-failure/`：
+`native-logged-{reopened,draft,user-cancel}.png`、`native-logged-proof.json`、
+`stderr-logged.log` 和 `same-byte-log-review.json`。同字节包未包含最新完整材质 Draft
+依赖消费者，不能替代该消费者或正式光追模式的实窗验收。

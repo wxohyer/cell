@@ -22,12 +22,21 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+mod cpu_metadata;
+pub use cpu_metadata::{
+    ImmutableNestedCpuMetadata, PoolCpuMetadata, PoolCpuMetadataCoverageGaps,
+    PoolCpuMetadataForecast, PoolCpuMetadataForecastCoverage, PoolCpuMetadataWorkloadLimits,
+    PoolValue, RetiringPoolCpuMetadata, SharedGpuResourceCpuMetadata,
+};
+
 const MAX_ADMISSION_ATTEMPTS: usize = 8;
 
 pub struct SharedGpuResource<T> {
     // Field order matters: destroy the GPU value before releasing its physical accounting.
     value: T,
     physical: PhysicalLease,
+    // Scalar bookkeeping drops last; value-before-physical destruction is unchanged.
+    nested_cpu_metadata: ImmutableNestedCpuMetadata,
 }
 impl<T> Deref for SharedGpuResource<T> {
     type Target = T;
@@ -73,6 +82,8 @@ struct PoolState<T> {
     entries: BTreeMap<PhysicalKey, Entry<T>>,
     tick: u64,
     stats: SharedGpuPoolStats,
+    cpu_retiring: RetiringPoolCpuMetadata,
+    cpu_metadata_overflow: bool,
 }
 struct Entry<T> {
     resource: Arc<SharedGpuResource<T>>,
@@ -96,6 +107,8 @@ impl<T> SharedGpuPool<T> {
                 entries: BTreeMap::new(),
                 tick: 0,
                 stats: SharedGpuPoolStats::default(),
+                cpu_retiring: RetiringPoolCpuMetadata::default(),
+                cpu_metadata_overflow: false,
             }),
         }
     }
@@ -105,6 +118,13 @@ impl<T> SharedGpuPool<T> {
     pub(crate) fn adopt_existing(
         &self,
         value: T,
+        physical: PhysicalLease,
+    ) -> Result<Arc<SharedGpuResource<T>>, ResourceBudgetError> {
+        self.adopt_existing_with_cpu_metadata(PoolValue::unknown(value), physical)
+    }
+    pub(crate) fn adopt_existing_with_cpu_metadata(
+        &self,
+        value: PoolValue<T>,
         physical: PhysicalLease,
     ) -> Result<Arc<SharedGpuResource<T>>, ResourceBudgetError> {
         if !self.budget.owns_physical(&physical) {
@@ -128,7 +148,11 @@ impl<T> SharedGpuPool<T> {
             .bytes
             .checked_add(physical.info().bytes)
             .ok_or(ResourceBudgetError::LimitExceeded("pool byte overflow"))?;
-        let resource = Arc::new(SharedGpuResource { value, physical });
+        let resource = Arc::new(SharedGpuResource {
+            value: value.value,
+            physical,
+            nested_cpu_metadata: value.nested,
+        });
         state.tick = state.tick.wrapping_add(1);
         let used = state.tick;
         state.entries.insert(
@@ -182,7 +206,7 @@ impl<T> SharedGpuPool<T> {
                 .filter(|(_, entry)| reclaimable(entry))
                 .map(|(key, _)| *key)
                 .collect();
-            remove_entries(&mut state, keys)
+            remove_entries(&mut state, keys, &self.state)
         };
         let count = removed.len();
         drop(removed);
@@ -200,6 +224,24 @@ impl<T> SharedGpuPool<T> {
         E: From<ResourceBudgetError>,
         F: FnOnce() -> Result<T, E>,
     {
+        self.acquire_with_cpu_metadata(consumer, key, info, move || {
+            create().map(PoolValue::unknown)
+        })
+    }
+    /// Registers an immutable owned-metadata upper from the existing factory.
+    /// No additional callback runs under the lock. Cache hits keep their original
+    /// knowledge, including Unknown, and never run the unused factory.
+    pub fn acquire_with_cpu_metadata<E, F>(
+        &self,
+        consumer: &ConsumerLease,
+        key: PhysicalKey,
+        info: ResourceInfo,
+        create: F,
+    ) -> Result<SharedGpuAcquire<T>, E>
+    where
+        E: From<ResourceBudgetError>,
+        F: FnOnce() -> Result<PoolValue<T>, E>,
+    {
         let mut create = Some(create);
         for _ in 0..MAX_ADMISSION_ATTEMPTS {
             let mut state = lock(&self.state);
@@ -212,7 +254,7 @@ impl<T> SharedGpuPool<T> {
                         drop(state);
                         return Err(error.into());
                     };
-                    let removed = remove_entries(&mut state, keys);
+                    let removed = remove_entries(&mut state, keys, &self.state);
                     drop(state);
                     drop(removed);
                     // A different acquisition may have populated this key while victims were
@@ -234,6 +276,19 @@ impl<T> SharedGpuPool<T> {
         E: From<ResourceBudgetError>,
         F: FnOnce() -> Result<T, E>,
     {
+        self.acquire_reserved_with_cpu_metadata(reservation, move || {
+            create().map(PoolValue::unknown)
+        })
+    }
+    pub fn acquire_reserved_with_cpu_metadata<E, F>(
+        &self,
+        reservation: Reservation,
+        create: F,
+    ) -> Result<SharedGpuAcquire<T>, E>
+    where
+        E: From<ResourceBudgetError>,
+        F: FnOnce() -> Result<PoolValue<T>, E>,
+    {
         if !reservation.belongs_to(&self.budget) {
             return Err(ResourceBudgetError::WrongDomain.into());
         }
@@ -248,7 +303,7 @@ impl<T> SharedGpuPool<T> {
     ) -> Result<SharedGpuAcquire<T>, E>
     where
         E: From<ResourceBudgetError>,
-        F: FnOnce() -> Result<T, E>,
+        F: FnOnce() -> Result<PoolValue<T>, E>,
     {
         let key = reservation.key();
         let info = reservation.info();
@@ -311,8 +366,9 @@ impl<T> SharedGpuPool<T> {
             }
         };
         let resource = Arc::new(SharedGpuResource {
-            value,
+            value: value.value,
             physical: lease.physical(),
+            nested_cpu_metadata: value.nested,
         });
         state.tick = state.tick.wrapping_add(1);
         let used = state.tick;
@@ -386,7 +442,11 @@ impl<T> SharedGpuPool<T> {
     }
 }
 
-fn remove_entries<T>(state: &mut PoolState<T>, keys: Vec<PhysicalKey>) -> Vec<Entry<T>> {
+fn remove_entries<'a, T>(
+    state: &mut PoolState<T>,
+    keys: Vec<PhysicalKey>,
+    owner: &'a Mutex<PoolState<T>>,
+) -> RetiredPoolEntries<'a, T> {
     let mut removed = Vec::new();
     for key in keys {
         // Recheck both ownership counts at removal, including a lease-only submitted frame.
@@ -397,7 +457,56 @@ fn remove_entries<T>(state: &mut PoolState<T>, keys: Vec<PhysicalKey>) -> Vec<En
             removed.push(entry);
         }
     }
-    removed
+    RetiredPoolEntries::new(owner, state, removed)
+}
+
+/// Owns real detached entries while arbitrary T destruction happens outside the pool lock.
+struct RetiredPoolEntries<'a, T> {
+    entries: Option<Vec<Entry<T>>>,
+    owner: &'a Mutex<PoolState<T>>,
+    charge: Option<RetiringPoolCpuMetadata>,
+}
+impl<'a, T> RetiredPoolEntries<'a, T> {
+    fn new(
+        owner: &'a Mutex<PoolState<T>>,
+        state: &mut PoolState<T>,
+        entries: Vec<Entry<T>>,
+    ) -> Self {
+        let charge = cpu_metadata::retirement_charge(&entries)
+            .ok()
+            .filter(|charge| {
+                if let Some(total) = state.cpu_retiring.checked_add(*charge) {
+                    state.cpu_retiring = total;
+                    true
+                } else {
+                    false
+                }
+            });
+        if charge.is_none() {
+            state.cpu_metadata_overflow = true;
+        }
+        Self {
+            entries: Some(entries),
+            owner,
+            charge,
+        }
+    }
+    fn len(&self) -> usize {
+        self.entries.as_ref().map_or(0, Vec::len)
+    }
+}
+impl<T> Drop for RetiredPoolEntries<'_, T> {
+    fn drop(&mut self) {
+        drop(self.entries.take());
+        if let Some(charge) = self.charge.take() {
+            let mut state = lock(self.owner);
+            if let Some(total) = state.cpu_retiring.checked_sub(charge) {
+                state.cpu_retiring = total;
+            } else {
+                state.cpu_metadata_overflow = true;
+            }
+        }
+    }
 }
 
 impl<T> fmt::Debug for SharedGpuResource<T> {

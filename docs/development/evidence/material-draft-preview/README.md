@@ -100,3 +100,18 @@ Root随后运行新独立包SHA
 日志有76次正常present，没有panic／GPU validation／present错误，但仍有3次freeze-result Busy后恢复。
 这次成功没有将全部锁竞争或旧白屏归因闭合；其余前景查询继续检查。
 原包未覆盖；新证据在 `material-draft-host/native-02/` 的三图、源／二进制指纹、日志与proof。
+
+## 默认模式的空闲运行查询护读
+
+`64b9284b`仅在存在Live Run时读取运行来源，准备服务、回执排空、迟到过滤与Live授权继续执行。
+真实CellEditor32帧在Recipe worker读取期间前景Session查询为0（1项，9.45秒），
+Live切页／关闭1项、原准备／取消／跨项目5项与wasm8.83秒通过；测试transport helper没有产品入口。
+
+Root运行默认feature-off包SHA
+`2536b1b6c020f0e4ead7443c0347ce428d0e47380200b8eddd290b65e0505604`，构建13.25秒。
+打开项目时工具最初绑定背后主窗；进程采样在正常NSOpenPanel模态等待，重定位后找到选择窗，
+没有据此修改Picker。用户与Root在中间切过Model／Prefab页，因此不把这一轮计为隔离的首次打开测试。
+用户明确提供一分钟验收窗后，Root观察真实HDR材质球、执行一次显式重读并再次确认画面，随后正常退出。
+日志共有3309次正常present，无panic／validation／present错误；仍有3条Busy后恢复，
+其中受控重读阶段1条为authorize_asset_views Busy。暂时竞争的全部归属不由这轮关闭。
+生成物在 `runtime-source-admission/native/`：两张实际配方截图、proof、source-freeze、日志与进程采样。

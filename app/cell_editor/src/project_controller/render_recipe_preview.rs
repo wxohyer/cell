@@ -469,14 +469,9 @@ impl ProjectController {
                 }
                 Err(error) => self.recipe_previews.error = Some(error.to_string()),
                 Ok(input) => {
-                    let sources: Vec<_> = input
-                        .published_sources()
-                        .keys()
-                        .map(|version| version.asset)
-                        .collect();
                     let check = reply.session.authorize_asset_views(
                         reply.key.version.project,
-                        &sources,
+                        input.view_asset_ids(),
                         reply.key.version.project_revision,
                     );
                     if check
@@ -577,15 +572,10 @@ impl ProjectController {
         }
         let input = self.recipe_previews.input.as_ref()?;
         let session = self.session.as_ref()?;
-        let sources: Vec<_> = input
-            .published_sources()
-            .keys()
-            .map(|version| version.asset)
-            .collect();
         session
             .authorize_asset_views(
                 data.key().version.project,
-                &sources,
+                input.view_asset_ids(),
                 data.key().version.project_revision,
             )
             .ok()?;

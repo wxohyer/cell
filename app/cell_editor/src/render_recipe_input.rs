@@ -143,6 +143,11 @@ impl FrozenRecipeInput {
     pub fn published_sources(&self) -> &BTreeMap<ResourceVersion, BlobId> {
         &self.sources
     }
+    /// Frozen, deduplicated Recipe and dependency view set. This is not current authorization;
+    /// the Host reauthorizes it against the original/current Session before installation/display.
+    pub fn view_asset_ids(&self) -> &[AssetId] {
+        &self.authorized_assets
+    }
     pub fn prepared_environment(&self) -> &Arc<PreparedEnvironment> {
         &self.prepared
     }

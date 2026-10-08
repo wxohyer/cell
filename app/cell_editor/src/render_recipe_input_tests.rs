@@ -1049,6 +1049,24 @@ fn actual_project_small_candidate_fast_path_is_authorized_without_io_hash_decode
         let cache_before = shared.stats();
         let prepared = input.prepared_environment().clone();
         let models = input.model().clone();
+        let view_ids = input.view_asset_ids().as_ptr();
+        let expected_views = std::iter::once(f.recipe)
+            .chain(
+                input
+                    .published_sources()
+                    .keys()
+                    .map(|version| version.asset),
+            )
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            input
+                .view_asset_ids()
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>(),
+            expected_views
+        );
+        assert_eq!(input.view_asset_ids().len(), expected_views.len());
         hook.forbid_io.store(true, Ordering::Relaxed);
         let mut max_peak = 0;
         for index in 0..32 {
@@ -1067,6 +1085,11 @@ fn actual_project_small_candidate_fast_path_is_authorized_without_io_hash_decode
             .unwrap();
             assert!(Arc::ptr_eq(&prepared, next.prepared_environment()));
             assert!(Arc::ptr_eq(&models, next.model()));
+            assert_eq!(
+                next.view_asset_ids().as_ptr(),
+                view_ids,
+                "view reauthorization reuses the frozen set"
+            );
             assert_eq!(next.statistics().descriptor_bytes, 0);
             assert_eq!(next.statistics().payload_bytes_read, 0);
             assert_eq!(next.statistics().prefilter_runs, 0);

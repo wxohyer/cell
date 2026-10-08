@@ -111,6 +111,29 @@ DeviceResources 的两个帧门禁以及 AllocationTransaction 的已有 frame c
 窄counter。valid 条件、比较方式与真正 submit 准入规则保持；观察值不是新 reservation。
 `stats()`、Debug、报告以及 eviction 的旧统计路径保留，相关临时树仍须单独预算。
 
+### 有限读回容器与提交闭包分项
+
+`FrameResourceBudget::try_with_readback_capacity(limits, count)` 接受0–256个唯一signal，
+在注册前精确预留并核验Vec容量。此Fixed模式不在push时增长；第一次
+`take_readback_signals()`移出真实Vec后封闭注册，空take也封闭，重复take不重新预留。
+移出的Vec仍保有容量和强signal owner。旧`new(limits)`保留Dynamic模式、256上限和
+take后继续注册的行为。新入口的容量与分配失败使用固定类型错误。
+
+crate-private静态分项计Frame本体、固定Vec heap和Signal Arc实际布局；它只适用于Fixed
+构造器。Signal仍能被订阅，NoWake、外部owner、历史callback尾、Native actors和wgpu
+wrapper始终是显式缺口；Fixed容量不会自动证明NoWake或完整运行期上界。
+
+tracked submission仍按原顺序提交FramePins、提交queue、登记完成回调。回调由真实
+`frame_submission_completion` factory生成，其静态capture Box布局也从同一返回类型计算。
+FrameSubmission内联已在capture中，ledger referent另由原账本计费；丢弃未执行的callback
+不冒充GPU完成。callback数量、历史尾和wgpu存储生命周期仍须调用方证明。
+
+`DeviceBudget::static_stats_cpu_metadata(limits)`提供一次`stats()`的typed布局：返回的
+by_class树与临时inflight keys树在构建中共存，heap上界按两者之和计算。class数用穷举
+ResourceClass绑定，keys受真实resource／frame pin限额约束；空树保守根也纳入。
+返回树在函数退出后仍存活，所以单返回owner的生命周期保持缺口。该分项不执行准入，
+不能据此删除正式CLI的完整管理内存限制说明。
+
 ### 检查命令
 
 ```bash

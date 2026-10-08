@@ -17,6 +17,72 @@ pub struct CpuMetadataFootprint {
     /// Real retiring owners, or the forecast's bounded transient coexistence.
     pub transient_upper_bytes: u64,
 }
+/// Known layout for one stats() construction and one returned result. The two
+/// trees coexist during construction; retaining old results or concurrent calls
+/// needs an independent caller bound. Not a CPU allowance or ledger re-count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StatsCpuMetadataLayout {
+    pub returned_stats_inline_bytes: u64,
+    pub returned_by_class_heap_upper_bytes: u64,
+    pub temporary_keys_inline_bytes: u64,
+    pub temporary_keys_heap_upper_bytes: u64,
+    pub simultaneous_heap_upper_bytes: u64,
+    pub missing_result_lifetime_bound: bool,
+}
+// No wildcard: adding a ResourceClass requires reviewing this bound.
+fn resource_class_ordinal(class: ResourceClass) -> usize {
+    match class {
+        ResourceClass::Geometry => 0,
+        ResourceClass::Texture => 1,
+        ResourceClass::Material => 2,
+        ResourceClass::Instance => 3,
+        ResourceClass::Effect => 4,
+        ResourceClass::Gaussian => 5,
+        ResourceClass::ViewTarget => 6,
+        ResourceClass::Upload => 7,
+        ResourceClass::Readback => 8,
+        ResourceClass::PipelineAuxiliary => 9,
+        ResourceClass::Other => 10,
+    }
+}
+impl DeviceBudget {
+    /// Typed scratch for stats(), using the same limits the actual ledger
+    /// enforces. This computes no stats and creates no temporary collection.
+    pub(crate) fn static_stats_cpu_metadata(
+        limits: DeviceBudgetLimits,
+    ) -> Result<StatsCpuMetadataLayout> {
+        let classes = limits
+            .max_resources
+            .min(count_add(resource_class_ordinal(ResourceClass::Other), 1)?);
+        let pins = limits
+            .max_inflight_frames
+            .checked_mul(limits.max_frame_pins)
+            .ok_or(ResourceBudgetError::Overflow)?;
+        // Submitted strong leases retain their physical records; distinct keys
+        // cannot exceed either the physical cap or aggregate per-frame pin cap.
+        let keys = limits.max_resources.min(pins);
+        let returned_by_class_heap_upper_bytes = tree::<ResourceClass, u64>(classes)?;
+        let temporary_keys_heap_upper_bytes = tree::<PhysicalKey, u64>(keys)?;
+        let simultaneous_heap_upper_bytes = add(
+            returned_by_class_heap_upper_bytes,
+            temporary_keys_heap_upper_bytes,
+        )?;
+        let returned_stats_inline_bytes = direct::<DeviceBudgetStats>();
+        let temporary_keys_inline_bytes = direct::<BTreeMap<PhysicalKey, u64>>();
+        add(
+            simultaneous_heap_upper_bytes,
+            add(returned_stats_inline_bytes, temporary_keys_inline_bytes)?,
+        )?;
+        Ok(StatsCpuMetadataLayout {
+            returned_stats_inline_bytes,
+            returned_by_class_heap_upper_bytes,
+            temporary_keys_inline_bytes,
+            temporary_keys_heap_upper_bytes,
+            simultaneous_heap_upper_bytes,
+            missing_result_lifetime_bound: true,
+        })
+    }
+}
 impl CpuMetadataFootprint {
     pub fn total_upper_bytes(self) -> Result<u64> {
         add(
@@ -429,3 +495,125 @@ pub(super) fn retirement_charge(payload: &RetiredFramePayload) -> Result<Retirin
 #[cfg(test)]
 #[path = "cpu_metadata_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod stats_layout_tests {
+    use super::*;
+    #[test]
+    fn one_stats_result_and_temporary_unique_keys_have_a_simultaneous_sum() {
+        let limits = DeviceBudgetLimits {
+            max_resources: 2,
+            max_consumers: 1,
+            max_inflight_frames: 2,
+            max_frame_pins: 3,
+            ..DeviceBudgetLimits::default()
+        };
+        let budget = DeviceBudget::new(139, limits);
+        let consumer = budget
+            .register_consumer(ConsumerKind::Other, ConsumerBudgetLimits::default())
+            .unwrap();
+        let resource = |n, class, bytes| {
+            budget
+                .reserve(
+                    &consumer,
+                    PhysicalKey {
+                        digest: [n; 32],
+                        representation: [0; 32],
+                    },
+                    ResourceInfo { class, bytes },
+                )
+                .unwrap()
+                .commit()
+                .unwrap()
+        };
+        let a = resource(1, ResourceClass::Texture, 4);
+        let b = resource(2, ResourceClass::Upload, 8);
+        let mut first = FramePins::new(&budget).unwrap();
+        first.retain_resource(&a).unwrap();
+        first.retain_resource(&b).unwrap();
+        let mut second = FramePins::new(&budget).unwrap();
+        second.retain_resource(&a).unwrap();
+        let first = first.submit().unwrap();
+        let second = second.submit().unwrap();
+        let stats = budget.stats();
+        assert_eq!(stats.by_class.len(), 2);
+        assert_eq!(stats.inflight_physical_bytes, 12);
+        let plan = DeviceBudget::static_stats_cpu_metadata(limits).unwrap();
+        assert_eq!(
+            plan.returned_by_class_heap_upper_bytes,
+            tree::<ResourceClass, u64>(2).unwrap()
+        );
+        assert_eq!(
+            plan.temporary_keys_heap_upper_bytes,
+            tree::<PhysicalKey, u64>(2).unwrap()
+        );
+        assert_eq!(
+            plan.simultaneous_heap_upper_bytes,
+            plan.returned_by_class_heap_upper_bytes + plan.temporary_keys_heap_upper_bytes
+        );
+        assert!(plan.simultaneous_heap_upper_bytes > plan.returned_by_class_heap_upper_bytes);
+        assert_eq!(
+            plan.returned_stats_inline_bytes,
+            size_of::<DeviceBudgetStats>() as u64
+        );
+        assert!(plan.missing_result_lifetime_bound);
+        first.complete();
+        second.complete();
+        assert_eq!(stats.by_class.len(), 2); // returned tree remains alive after input frames retire
+    }
+    #[test]
+    fn stats_layout_keeps_empty_roots_and_checks_pin_count_overflow() {
+        let limits = DeviceBudgetLimits {
+            max_resources: 0,
+            max_inflight_frames: 0,
+            max_frame_pins: 0,
+            ..DeviceBudgetLimits::default()
+        };
+        let layout = DeviceBudget::static_stats_cpu_metadata(limits).unwrap();
+        assert_eq!(
+            layout.returned_by_class_heap_upper_bytes,
+            tree::<ResourceClass, u64>(0).unwrap()
+        );
+        assert_eq!(
+            layout.temporary_keys_heap_upper_bytes,
+            tree::<PhysicalKey, u64>(0).unwrap()
+        );
+        assert!(
+            layout.returned_by_class_heap_upper_bytes > 0
+                && layout.temporary_keys_heap_upper_bytes > 0
+        );
+        assert_eq!(
+            DeviceBudget::static_stats_cpu_metadata(DeviceBudgetLimits {
+                max_inflight_frames: usize::MAX,
+                max_frame_pins: 2,
+                ..DeviceBudgetLimits::default()
+            }),
+            Err(ResourceBudgetError::Overflow)
+        );
+    }
+    #[test]
+    fn every_current_class_is_in_the_exhaustive_ordinal_bound() {
+        let classes = [
+            ResourceClass::Geometry,
+            ResourceClass::Texture,
+            ResourceClass::Material,
+            ResourceClass::Instance,
+            ResourceClass::Effect,
+            ResourceClass::Gaussian,
+            ResourceClass::ViewTarget,
+            ResourceClass::Upload,
+            ResourceClass::Readback,
+            ResourceClass::PipelineAuxiliary,
+            ResourceClass::Other,
+        ];
+        for (ordinal, class) in classes.into_iter().enumerate() {
+            assert_eq!(resource_class_ordinal(class), ordinal);
+        }
+        let plan = DeviceBudget::static_stats_cpu_metadata(DeviceBudgetLimits::default()).unwrap();
+        assert_eq!(
+            plan.returned_by_class_heap_upper_bytes,
+            tree::<ResourceClass, u64>(classes.len()).unwrap()
+        );
+        assert!(plan.missing_result_lifetime_bound);
+    }
+}

@@ -1,7 +1,7 @@
 //! Explicit owner of one wgpu Device/Queue and its resource accounting domain.
 use super::resource_budget::{
     ConsumerBudgetLimits, ConsumerKind, ConsumerLease, DeviceBudget, DeviceBudgetLimits, FramePins,
-    ResourceBudgetError, WeakConsumerLease,
+    FrameSubmission, ResourceBudgetError, WeakConsumerLease,
 };
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock,
@@ -93,7 +93,49 @@ fn device_lost_callback(
         budget.invalidate();
     }
 }
+fn frame_submission_completion(receipt: FrameSubmission) -> impl FnOnce() + Send + 'static {
+    move || {
+        receipt.complete();
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameSubmissionMetadataMissingBound {
+    CallbackCountAndHistoricalTails,
+    NativeActors,
+    WgpuCallbackStorage,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameSubmissionCallbackCpuLayout {
+    pub callback_box_bytes: u64,
+    /// This value is inside the callback capture, never an additional charge.
+    pub receipt_inline_bytes_included: u64,
+    pub missing_bounds: [FrameSubmissionMetadataMissingBound; 3],
+}
+fn submission_callback_layout<F>(
+    _: fn(FrameSubmission) -> F,
+) -> Result<FrameSubmissionCallbackCpuLayout, ResourceBudgetError>
+where
+    F: FnOnce() + Send + 'static,
+{
+    Ok(FrameSubmissionCallbackCpuLayout {
+        callback_box_bytes: u64::try_from(std::alloc::Layout::new::<F>().size())
+            .map_err(|_| ResourceBudgetError::Overflow)?,
+        receipt_inline_bytes_included: u64::try_from(std::mem::size_of::<FrameSubmission>())
+            .map_err(|_| ResourceBudgetError::Overflow)?,
+        missing_bounds: [
+            FrameSubmissionMetadataMissingBound::CallbackCountAndHistoricalTails,
+            FrameSubmissionMetadataMissingBound::NativeActors,
+            FrameSubmissionMetadataMissingBound::WgpuCallbackStorage,
+        ],
+    })
+}
 impl DeviceResources {
+    /// One concrete callback allocation only; no factory invocation. Its Ledger
+    /// Arc referent remains owned by the existing Core ledger forecast.
+    pub(crate) fn static_frame_submission_callback_layout()
+    -> Result<FrameSubmissionCallbackCpuLayout, ResourceBudgetError> {
+        submission_callback_layout(frame_submission_completion)
+    }
     /// Use a newly requested device here. Share this Arc for additional contexts/views; do not
     /// clone raw wgpu handles into a second owner and thereby manufacture a second budget.
     pub fn new(
@@ -240,9 +282,52 @@ impl AllocationTransaction<'_> {
         }
         let receipt = pins.submit()?;
         let index = self.owner.queue.submit([command]);
-        self.owner.queue.on_submitted_work_done(move || {
-            receipt.complete();
-        });
+        self.owner
+            .queue
+            .on_submitted_work_done(frame_submission_completion(receipt));
         Ok(index)
+    }
+}
+
+#[cfg(test)]
+mod frame_completion_layout_tests {
+    use super::*;
+    #[test]
+    fn actual_submission_factory_layout_and_completion_do_not_duplicate_the_ledger() {
+        let budget = DeviceBudget::new(131, DeviceBudgetLimits::default());
+        let receipt = FramePins::new(&budget).unwrap().submit().unwrap();
+        let duplicate = receipt.clone();
+        let callback = frame_submission_completion(receipt);
+        let layout = DeviceResources::static_frame_submission_callback_layout().unwrap();
+        assert_eq!(
+            layout.callback_box_bytes,
+            std::mem::size_of_val(&callback) as u64
+        );
+        assert_eq!(
+            layout.receipt_inline_bytes_included,
+            std::mem::size_of::<FrameSubmission>() as u64
+        );
+        assert_eq!(budget.submitted_frame_count(), 1);
+        callback();
+        assert_eq!(budget.submitted_frame_count(), 0);
+        assert!(!duplicate.complete());
+        assert_eq!(
+            layout.missing_bounds,
+            [
+                FrameSubmissionMetadataMissingBound::CallbackCountAndHistoricalTails,
+                FrameSubmissionMetadataMissingBound::NativeActors,
+                FrameSubmissionMetadataMissingBound::WgpuCallbackStorage
+            ]
+        );
+    }
+    #[test]
+    fn dropping_submission_callback_does_not_claim_gpu_completion() {
+        let budget = DeviceBudget::new(137, DeviceBudgetLimits::default());
+        let receipt = FramePins::new(&budget).unwrap().submit().unwrap();
+        let duplicate = receipt.clone();
+        drop(frame_submission_completion(receipt));
+        assert_eq!(budget.submitted_frame_count(), 1);
+        assert!(duplicate.complete());
+        assert_eq!(budget.submitted_frame_count(), 0);
     }
 }

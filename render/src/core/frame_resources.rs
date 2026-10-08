@@ -2,7 +2,39 @@
 //! These counters cover cooperating producers only. UI atlas/mesh uploads are reported by the
 //! UI renderer separately; driver allocations and unported upload paths are not rate limited here.
 
-use std::sync::{Arc, Mutex};
+use super::resource_budget::ResourceBudgetError;
+use std::{
+    alloc::Layout,
+    mem::size_of,
+    sync::{Arc, Mutex, atomic::AtomicUsize},
+};
+
+const MAX_FRAME_READBACKS: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameMetadataMissingBound {
+    NoWakeQualification,
+    ExternalSignalOwners,
+    HistoricalCallbackTails,
+    NativeActors,
+    WgpuWrappers,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaticFrameReadbackCpuLayout {
+    pub frame_inline_bytes: u64,
+    pub readback_capacity: usize,
+    /// One heap survives a move from the frame into the host's signals Vec.
+    pub readback_vec_heap_bytes: u64,
+    /// Unique registered signals only, no external history or subscribed wake Box.
+    pub registered_signal_arc_bytes: u64,
+    pub missing_bounds: [FrameMetadataMissingBound; 5],
+}
+fn arc_layout_bytes<T>() -> Result<u64, ResourceBudgetError> {
+    let (layout, _) = Layout::new::<[AtomicUsize; 2]>()
+        .extend(Layout::new::<T>())
+        .map_err(|_| ResourceBudgetError::Overflow)?;
+    u64::try_from(layout.pad_to_align().size()).map_err(|_| ResourceBudgetError::Overflow)
+}
 #[cfg(not(target_arch = "wasm32"))]
 type ReadbackWake = dyn FnOnce() + Send + 'static;
 #[cfg(target_arch = "wasm32")]
@@ -20,6 +52,11 @@ pub struct GpuReadbackSignal {
     state: Mutex<ReadbackSignalState>,
 }
 impl GpuReadbackSignal {
+    /// Direct Arc only. A subscriber can still allocate an arbitrary wake Box;
+    /// this does not qualify NoWake or any external/callback lifetime bound.
+    pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
+        arc_layout_bytes::<Self>()
+    }
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
@@ -132,6 +169,16 @@ pub enum FrameResourceError {
     InvalidUploadAccounting,
     #[error("too many GPU readbacks registered in one host frame")]
     ReadbackLimit,
+    #[error("cannot allocate declared readback metadata capacity")]
+    ReadbackMetadataAllocation,
+    #[error("readback metadata capacity differs from declared layout")]
+    ReadbackMetadataCapacity,
+}
+
+#[derive(Clone, Copy)]
+enum ReadbackPolicy {
+    Dynamic,
+    Fixed { limit: usize, taken: bool },
 }
 
 /// All views receive the same mutable value. Query the remaining CPU allowance, pass that cap
@@ -144,6 +191,7 @@ pub struct FrameResourceBudget {
     pump_recorded: bool,
     scheduler_upload_reserve: u64,
     readbacks: Vec<Arc<GpuReadbackSignal>>,
+    readback_policy: ReadbackPolicy,
 }
 impl FrameResourceBudget {
     pub fn new(limits: FrameResourceLimits) -> Self {
@@ -153,7 +201,72 @@ impl FrameResourceBudget {
             pump_recorded: false,
             scheduler_upload_reserve: 0,
             readbacks: Vec::new(),
+            readback_policy: ReadbackPolicy::Dynamic,
         }
+    }
+    /// A single registration phase with exact managed Vec capacity. First take
+    /// seals this frame, even if empty; moved signals retain their original heap.
+    /// This does not prohibit subscribers on the signals or qualify NoWake.
+    pub fn try_with_readback_capacity(
+        limits: FrameResourceLimits,
+        max_readbacks: usize,
+    ) -> Result<Self, FrameResourceError> {
+        if max_readbacks > MAX_FRAME_READBACKS {
+            return Err(FrameResourceError::ReadbackLimit);
+        }
+        max_readbacks
+            .checked_mul(size_of::<Arc<GpuReadbackSignal>>())
+            .ok_or(FrameResourceError::ReadbackMetadataCapacity)?;
+        let mut readbacks = Vec::new();
+        readbacks
+            .try_reserve_exact(max_readbacks)
+            .map_err(|_| FrameResourceError::ReadbackMetadataAllocation)?;
+        if readbacks.capacity() != max_readbacks {
+            return Err(FrameResourceError::ReadbackMetadataCapacity);
+        }
+        let mut frame = Self::new(limits);
+        frame.readbacks = readbacks;
+        frame.readback_policy = ReadbackPolicy::Fixed {
+            limit: max_readbacks,
+            taken: false,
+        };
+        Ok(frame)
+    }
+    /// Known ingredients for the finite constructor only, never the Dynamic
+    /// constructor. Platform mutex/runtime/allocator storage remains excluded.
+    /// No result here is a full CPU allowance or wake/lifetime qualification.
+    pub(crate) fn static_readback_cpu_layout(
+        max_readbacks: usize,
+    ) -> Result<StaticFrameReadbackCpuLayout, ResourceBudgetError> {
+        if max_readbacks > MAX_FRAME_READBACKS {
+            return Err(ResourceBudgetError::LimitExceeded("frame readback count"));
+        }
+        let count = u64::try_from(max_readbacks).map_err(|_| ResourceBudgetError::Overflow)?;
+        let frame_inline_bytes =
+            u64::try_from(size_of::<Self>()).map_err(|_| ResourceBudgetError::Overflow)?;
+        let readback_vec_heap_bytes = count
+            .checked_mul(size_of::<Arc<GpuReadbackSignal>>() as u64)
+            .ok_or(ResourceBudgetError::Overflow)?;
+        let registered_signal_arc_bytes = count
+            .checked_mul(GpuReadbackSignal::static_arc_layout_bytes()?)
+            .ok_or(ResourceBudgetError::Overflow)?;
+        frame_inline_bytes
+            .checked_add(readback_vec_heap_bytes)
+            .and_then(|n| n.checked_add(registered_signal_arc_bytes))
+            .ok_or(ResourceBudgetError::Overflow)?;
+        Ok(StaticFrameReadbackCpuLayout {
+            frame_inline_bytes,
+            readback_capacity: max_readbacks,
+            readback_vec_heap_bytes,
+            registered_signal_arc_bytes,
+            missing_bounds: [
+                FrameMetadataMissingBound::NoWakeQualification,
+                FrameMetadataMissingBound::ExternalSignalOwners,
+                FrameMetadataMissingBound::HistoricalCallbackTails,
+                FrameMetadataMissingBound::NativeActors,
+                FrameMetadataMissingBound::WgpuWrappers,
+            ],
+        })
     }
     pub fn limits(&self) -> FrameResourceLimits {
         self.limits
@@ -167,6 +280,13 @@ impl FrameResourceBudget {
         &mut self,
         signal: Arc<GpuReadbackSignal>,
     ) -> Result<(), FrameResourceError> {
+        let limit = match self.readback_policy {
+            ReadbackPolicy::Fixed { taken: true, .. } => {
+                return Err(FrameResourceError::ReadbackLimit);
+            }
+            ReadbackPolicy::Fixed { limit, .. } => limit,
+            ReadbackPolicy::Dynamic => MAX_FRAME_READBACKS,
+        };
         if self.stats.upload_pump_calls != 0 {
             return Err(FrameResourceError::AlreadyPumped);
         }
@@ -177,7 +297,7 @@ impl FrameResourceBudget {
         {
             return Ok(());
         }
-        if self.readbacks.len() >= 256 {
+        if self.readbacks.len() >= limit {
             return Err(FrameResourceError::ReadbackLimit);
         }
         self.readbacks.push(signal);
@@ -185,6 +305,9 @@ impl FrameResourceBudget {
     }
     /// Host only, after successful submission. Each signal accepts its completion wake once.
     pub fn take_readback_signals(&mut self) -> Vec<Arc<GpuReadbackSignal>> {
+        if let ReadbackPolicy::Fixed { taken, .. } = &mut self.readback_policy {
+            *taken = true;
+        }
         std::mem::take(&mut self.readbacks)
     }
     pub fn cpu_prepare_remaining(&self) -> u64 {
@@ -293,6 +416,128 @@ impl Default for FrameResourceBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_readback_capacity_deduplicates_and_rejects_growth_before_push() {
+        for cap in [0, 1, 256] {
+            let mut frame = FrameResourceBudget::try_with_readback_capacity(
+                FrameResourceLimits::default(),
+                cap,
+            )
+            .unwrap();
+            assert_eq!(frame.readbacks.capacity(), cap);
+            for _ in 0..cap {
+                frame.register_readback(GpuReadbackSignal::new()).unwrap();
+            }
+            assert_eq!(frame.readbacks.capacity(), cap);
+            if cap > 0 {
+                frame.register_readback(frame.readbacks[0].clone()).unwrap();
+            }
+            assert_eq!(frame.readbacks.len(), cap);
+            assert_eq!(
+                frame.register_readback(GpuReadbackSignal::new()),
+                Err(FrameResourceError::ReadbackLimit)
+            );
+            assert_eq!(frame.readbacks.len(), cap);
+            assert_eq!(frame.readbacks.capacity(), cap);
+        }
+        for invalid in [257, usize::MAX] {
+            assert_eq!(
+                FrameResourceBudget::try_with_readback_capacity(
+                    FrameResourceLimits::default(),
+                    invalid
+                )
+                .err(),
+                Some(FrameResourceError::ReadbackLimit)
+            );
+            assert!(FrameResourceBudget::static_readback_cpu_layout(invalid).is_err());
+        }
+    }
+    #[test]
+    fn fixed_first_take_moves_real_capacity_and_seals_registration_even_when_empty() {
+        let mut frame =
+            FrameResourceBudget::try_with_readback_capacity(FrameResourceLimits::default(), 1)
+                .unwrap();
+        let signal = GpuReadbackSignal::new();
+        let weak = Arc::downgrade(&signal);
+        frame.register_readback(signal).unwrap();
+        let moved = frame.take_readback_signals();
+        assert_eq!(moved.capacity(), 1);
+        assert_eq!(frame.readbacks.capacity(), 0);
+        assert!(weak.upgrade().is_some());
+        assert_eq!(
+            frame.register_readback(moved[0].clone()),
+            Err(FrameResourceError::ReadbackLimit)
+        );
+        assert!(frame.take_readback_signals().is_empty());
+        assert_eq!(frame.readbacks.capacity(), 0);
+        drop(moved);
+        assert!(weak.upgrade().is_none());
+        let mut empty =
+            FrameResourceBudget::try_with_readback_capacity(FrameResourceLimits::default(), 1)
+                .unwrap();
+        let moved_empty = empty.take_readback_signals();
+        assert!(moved_empty.is_empty());
+        assert_eq!(moved_empty.capacity(), 1);
+        assert_eq!(
+            empty.register_readback(GpuReadbackSignal::new()),
+            Err(FrameResourceError::ReadbackLimit)
+        );
+        assert_eq!(empty.readbacks.capacity(), 0);
+    }
+    #[test]
+    fn dynamic_readbacks_keep_the_original_limit_and_can_register_after_take() {
+        let mut frame = FrameResourceBudget::default();
+        for _ in 0..256 {
+            frame.register_readback(GpuReadbackSignal::new()).unwrap();
+        }
+        assert_eq!(
+            frame.register_readback(GpuReadbackSignal::new()),
+            Err(FrameResourceError::ReadbackLimit)
+        );
+        let moved = frame.take_readback_signals();
+        assert_eq!(moved.len(), 256);
+        frame.register_readback(GpuReadbackSignal::new()).unwrap();
+        assert_eq!(frame.readbacks.len(), 1);
+        assert!(frame.readbacks.capacity() > 0);
+    }
+    #[test]
+    fn finite_static_layout_counts_real_types_but_does_not_qualify_no_wake() {
+        use std::sync::atomic::Ordering;
+        let layout = FrameResourceBudget::static_readback_cpu_layout(1).unwrap();
+        assert_eq!(
+            layout.frame_inline_bytes,
+            size_of::<FrameResourceBudget>() as u64
+        );
+        assert_eq!(
+            layout.readback_vec_heap_bytes,
+            size_of::<Arc<GpuReadbackSignal>>() as u64
+        );
+        assert_eq!(
+            layout.registered_signal_arc_bytes,
+            GpuReadbackSignal::static_arc_layout_bytes().unwrap()
+        );
+        assert!(
+            layout
+                .missing_bounds
+                .contains(&FrameMetadataMissingBound::NoWakeQualification)
+        );
+        let mut frame =
+            FrameResourceBudget::try_with_readback_capacity(FrameResourceLimits::default(), 1)
+                .unwrap();
+        let signal = GpuReadbackSignal::new();
+        frame.register_readback(signal.clone()).unwrap();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let seen = wakes.clone();
+        assert!(signal.on_complete(move || {
+            seen.fetch_add(1, Ordering::Relaxed);
+        }));
+        signal.complete();
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        let zero = FrameResourceBudget::static_readback_cpu_layout(0).unwrap();
+        assert_eq!(zero.readback_vec_heap_bytes, 0);
+        assert_eq!(zero.registered_signal_arc_bytes, 0);
+        assert_eq!(zero.missing_bounds, layout.missing_bounds);
+    }
     #[test]
     fn readback_signal_wakes_once_before_or_after_subscription() {
         use std::sync::atomic::{AtomicUsize, Ordering};

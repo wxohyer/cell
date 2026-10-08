@@ -596,6 +596,112 @@ impl ProjectSessionCommandPort for WebProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save(
+        &self,
+        command_id: crate::ProjectCommandId,
+        asset: Option<db::AssetId>,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        Box::pin(async move {
+            let resource = self.import_resource("prepare session save", false)?;
+            if !resource.session_save_needs_reconciliation()
+                && self.generation.has_external_generation(resource.revision())
+            {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "prepare session save",
+                    "external generation changed",
+                ));
+            }
+            let request = ProjectCommandRequest {
+                command_id,
+                expected_revision: expected_published_revision,
+                principal: self.principal.clone(),
+                label: label.clone(),
+                merge_key: None,
+                dry_run: false,
+                command: asset.map_or(ProjectCommand::SaveAll, |asset| {
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: label,
+                    }
+                }),
+            };
+            resource
+                .prepare_session_save(&request, expected_edit)
+                .await
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command("prepare session save", e.code, e.message)
+                })
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn apply_prepared_session_save(
+        &self,
+        plan: crate::ProjectPreparedSessionSave,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            if plan.principal() != &self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply prepared session save",
+                    "save plan principal differs",
+                ));
+            }
+            let mut resource = self.import_resource("apply prepared session save", false)?;
+            if !plan.is_reconciliation()
+                && self.generation.has_external_generation(resource.revision())
+            {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "apply prepared session save",
+                    "external generation changed",
+                ));
+            }
+            resource
+                .check_reviewed_save_head(&plan)
+                .await
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command(
+                        "apply prepared session save",
+                        e.code,
+                        e.message,
+                    )
+                })?;
+            let frozen = match resource.freeze_prepared_session_save(plan) {
+                Ok(frozen) => frozen,
+                Err(result) => return Ok(result),
+            };
+            drop(resource);
+            let storage = WebHybridStorage::open(&self.database)
+                .await
+                .map_err(|e| web_port_error("apply prepared session save", e.into()))?;
+            let completion = frozen.publish(&storage).await;
+            let mut resource = self
+                .writable_resource()
+                .map_err(|e| web_port_error("apply prepared session save", e))?;
+            let mut result = resource.complete_session_save(completion);
+            if result.command.status == ProjectCommandStatus::Applied {
+                if let Err(error) = self.generation.publish(result.command.revision) {
+                    result
+                        .command
+                        .diagnostics
+                        .push(crate::ProjectDiagnostic::new(
+                            crate::ProjectErrorCode::OperationFailed,
+                            format!(
+                                "generation notification failed after reviewed save: {}",
+                                js_message(error)
+                            ),
+                        ));
+                }
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,
         command_id: crate::ProjectCommandId,

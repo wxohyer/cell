@@ -84,7 +84,7 @@ pub use session_edit::{
     ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 #[cfg(feature = "memory-first-authoring")]
-pub use session_save::ProjectSessionSaveResult;
+pub use session_save::{ProjectPreparedSessionSave, ProjectSessionSaveResult};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredProjectResourceState {

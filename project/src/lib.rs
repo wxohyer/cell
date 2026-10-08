@@ -23,6 +23,8 @@ mod external_plan;
 mod history;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectPreparedSessionEdit;
+#[cfg(feature = "memory-first-authoring")]
+pub use history::ProjectPreparedSessionSave;
 mod host;
 mod identity;
 mod import_graph;

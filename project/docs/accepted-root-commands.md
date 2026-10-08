@@ -76,8 +76,8 @@ Typed delta history/recovery is preserved; the GUI's ordinary hot `accept_sessio
 path is unchanged. New initial copies under create capability are restricted to new
 assets, revision zero and dirty state; existing author copies cannot be overwritten.
 
-Supported commands are ApplySemanticAction and ordinary accepted Catalog commands
-listed below. Save, Undo/Redo, checkpoints, external-manifest refresh and sealed
+Supported commands are ApplySemanticAction, reviewed Undo/Redo and ordinary accepted Catalog commands
+listed below. Save, checkpoints, external-manifest refresh and sealed
 ImportResourceGraph retain separate capabilities and return Unsupported here.
 Ordinary reviews cannot be passed to the sealed-import or durable apply interfaces.
 One consumed plan is one author transaction and returns the actual
@@ -126,6 +126,44 @@ requires the existing complete candidate-graph contract and is explicitly reject
 not converted into an incomplete update. Other dirty documents are untouched.
 
 ## Checkpoint contract
+
+## Reviewed History and Save
+
+Undo/Redo use the same ordinary opaque review API. Preparation captures the original
+ChangeSet/target and direction, complete affected assets and `requirements_for_history`,
+including restore/delete and source reads. Apply checks that this exact target is still
+the stack top, but executes the frozen step itself; it never selects different content
+or replans. It reauthorizes current policy and uses the same real history movement,
+EditResult, typed bases, body/frame budgets, recovery and late-receipt ownership.
+
+The Save Command Port exposes:
+
+```rust
+prepare_session_save(command_id, asset: Option<AssetId>, label,
+    expected_published_revision, expected_edit) -> Future<ProjectPreparedSessionSave>
+apply_prepared_session_save(plan) -> Future<ProjectSessionSaveResult>
+```
+
+`ProjectPreparedSessionSave<G = SystemIdGenerator>` is opaque, non-Clone and not
+serializable. It provides `preview()`, `authorization_requirements()`, `project()`,
+`expected_edit()`, `expected_published_revision()`, `asset()` and `is_reconciliation()`.
+Some(asset) commits only that document; None is project save. Preparation freezes
+the existing engine's complete candidate, checkpoint/IDs, requirements and source
+lease without changing Root, cursor, history, Head, live allocator or save-flight state.
+IDs are drawn only from a cloned allocator and remain inside this one reviewed candidate.
+Apply checks the original cursor/state, policy/adapters, principal and ID-reservation
+epoch, then advances the live allocator and reservation epoch once and creates the
+existing save flight. It publishes that candidate directly, never calls the commit
+builder again. Native/Web release the session guard during publication; suffix edits
+and completion use the original frozen save engine.
+
+Clean selected/no-copy and fully published project saves are validated noops. A clean
+document does not publish unrelated pending metadata or advance saved-through. Unknown
+or dropped publication remains rooted in the original flight. Only preparing the exact
+original command ID, asset scope, label, Published baseline and frozen cursor can return
+a reconciliation plan; it retains that original candidate and can reconcile old/new
+Head without rebuilding or republishing. Other requests are rejected. Existing normal
+save/history APIs and CatalogRoot-only publication semantics remain separate and unchanged.
 
 `prepare_checkpoint_change` is shared by durable and accepted entry points.
 It checks `project.checkpoint`, asset reads and relation evidence. It snapshots

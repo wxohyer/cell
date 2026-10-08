@@ -294,7 +294,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     ),
                 );
             }
-            if let Err(error) = self.authorize_change_set(&command.principal, &plan.change, false) {
+            let authorization = match command.command {
+                ProjectCommand::Undo => {
+                    self.authorize_history_change_set(&command.principal, &plan.change, true)
+                }
+                ProjectCommand::Redo => {
+                    self.authorize_history_change_set(&command.principal, &plan.change, false)
+                }
+                _ => self.authorize_change_set(&command.principal, &plan.change, false),
+            };
+            if let Err(error) = authorization {
                 return self.edit_failure(command, error);
             }
             if reviewed_author {
@@ -437,12 +446,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             ProjectCommand::Undo | ProjectCommand::Redo => {
                 let undo = matches!(command.command, ProjectCommand::Undo);
-                let step = if undo {
+                let frozen_step = if reviewed_author {
+                    prepared.take().map(|plan| plan.change)
+                } else {
+                    None
+                };
+                let current_step = if undo {
                     self.history.next_undo()
                 } else {
                     self.history.next_redo()
                 };
-                let Some(step) = step else {
+                let Some(step) = frozen_step.as_ref().or(current_step) else {
                     return self.edit_failure(
                         command,
                         ProjectCommandError::new(
@@ -455,12 +469,141 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         ),
                     );
                 };
+                if reviewed_author && current_step.is_none_or(|current| current.id != step.id) {
+                    return self.edit_failure(
+                        command,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "reviewed history target changed",
+                        ),
+                    );
+                }
                 if let Err(error) =
                     self.authorize_history_change_set(&command.principal, step, undo)
                 {
                     return self.edit_failure(command, error);
                 }
-                if step.is_domain_delta() {
+                if reviewed_author {
+                    let mut candidate = self.state.clone();
+                    if let Some(bases) = &reviewed_bases {
+                        for (asset, base) in bases {
+                            let Some(actual) = candidate.working_copies.get_mut(asset) else {
+                                return self.edit_failure(
+                                    command,
+                                    ProjectCommandError::new(
+                                        ProjectErrorCode::RevisionConflict,
+                                        "reviewed history before-body missing",
+                                    ),
+                                );
+                            };
+                            if actual.domain != base.domain
+                                || actual.revision != base.revision
+                                || actual.dirty != base.dirty
+                                || actual.bytes != base.bytes
+                            {
+                                return self.edit_failure(
+                                    command,
+                                    ProjectCommandError::new(
+                                        ProjectErrorCode::RevisionConflict,
+                                        "reviewed history before-body changed",
+                                    ),
+                                );
+                            }
+                            actual.bytes = base.bytes.clone();
+                        }
+                    }
+                    let mut original = step.clone();
+                    if let Err(error) = if undo {
+                        db::ReversibleOperation::revert(&mut original, &mut candidate)
+                    } else {
+                        db::ReversibleOperation::apply(&mut original, &mut candidate)
+                    } {
+                        return self.edit_failure(command, operation_error(error));
+                    }
+                    if let Err(error) = candidate
+                        .retain_published_history(
+                            self.published_state.as_ref().unwrap_or(&self.state),
+                        )
+                        .map_err(operation_error)
+                        .and_then(|_| self.check_review_body_budget(&candidate))
+                    {
+                        return self.edit_failure(command, error);
+                    }
+                    if let Err(error) = self
+                        .validate_candidate_relations(
+                            &command.principal,
+                            &candidate,
+                            &Default::default(),
+                            &cell_storage::OperationContext::default(),
+                        )
+                        .await
+                    {
+                        return self.edit_failure(command, error);
+                    }
+                    let frame = if step.is_domain_delta() {
+                        PendingRecoveryFrame::from_domain_delta(
+                            next_seq,
+                            command.command_id,
+                            step.operations(),
+                            undo,
+                        )
+                    } else {
+                        PendingRecoveryFrame::from_author_transition(
+                            next_seq,
+                            command.command_id,
+                            &self.state,
+                            &candidate,
+                            step.operations(),
+                        )
+                    }
+                    .map(|frame| frame.with_history_move(step.id, undo));
+                    if let Err(error) = frame.as_ref().map_err(Clone::clone).and_then(|frame| {
+                        frame
+                            .clone()
+                            .with_history_seed(recovery_seed.clone())
+                            .to_storage_frame()
+                            .map(|_| ())
+                    }) {
+                        return self.edit_failure(
+                            command,
+                            ProjectCommandError::new(
+                                ProjectErrorCode::BudgetExceeded,
+                                error.to_string(),
+                            ),
+                        );
+                    }
+                    if let Some(expected_head) = &reviewed_head {
+                        let publisher = crate::publication::ProjectPublisher::new(
+                            crate::staging::BorrowedStorage(&self.storage),
+                        );
+                        if !matches!(publisher.head().await, Ok(Some(head)) if &head == expected_head)
+                        {
+                            return self.edit_failure(
+                                command,
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::RevisionConflict,
+                                    "history review source changed before installation",
+                                ),
+                            );
+                        }
+                    }
+                    let changes = if undo {
+                        step.reverse_changes()
+                    } else {
+                        step.forward_changes()
+                    }
+                    .to_vec();
+                    if self.published_state.is_none() {
+                        self.published_state = Some(self.state.clone());
+                    }
+                    self.install_state(candidate, self.revision);
+                    if undo {
+                        self.history.commit_undo::<ProjectResourceState>();
+                    } else {
+                        self.history.commit_redo::<ProjectResourceState>();
+                    }
+                    (changes, frame)
+                } else if step.is_domain_delta() {
                     let [crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. }] =
                         step.operations()
                     else {
@@ -777,7 +920,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     #[cfg(feature = "memory-first-authoring")]
-    async fn prepare_history_body(
+    pub(super) async fn prepare_history_body(
         &self,
         principal: &cell_permission::PrincipalContext,
         asset: db::AssetId,

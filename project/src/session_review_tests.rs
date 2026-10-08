@@ -6,19 +6,82 @@ use cell_storage::{
     ByteRange, MemoryStorage, Storage, StorageError, StorageMetadata, StorageMutation, VirtualPath,
 };
 use db::{AssetId, AssetKind, AssetPath, AssetRecord, HistoryLimits};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
+#[derive(Default)]
+struct Gate {
+    armed: bool,
+    entered: bool,
+    released: bool,
+}
 
 #[derive(Default)]
 struct StoreInner {
     memory: MemoryStorage,
     writes: AtomicUsize,
     reads: AtomicUsize,
+    gate: Mutex<Gate>,
+    changed: Condvar,
+    fail_after_head: AtomicBool,
 }
 #[derive(Clone, Default)]
 struct Store(Arc<StoreInner>);
+impl Store {
+    fn arm(&self) {
+        *self.0.gate.lock().unwrap() = Gate {
+            armed: true,
+            entered: false,
+            released: false,
+        };
+    }
+    fn entered(&self) {
+        let (gate, timeout) = self
+            .0
+            .changed
+            .wait_timeout_while(
+                self.0.gate.lock().unwrap(),
+                Duration::from_secs(10),
+                |gate| !gate.entered,
+            )
+            .unwrap();
+        assert!(
+            !timeout.timed_out() && gate.entered,
+            "reviewed save did not reach real Head gate"
+        );
+    }
+    fn release(&self) {
+        self.0.gate.lock().unwrap().released = true;
+        self.0.changed.notify_all();
+    }
+    fn boundary(&self, path: &VirtualPath) {
+        if path.path() != crate::publication::PROJECT_HEAD_PATH {
+            return;
+        }
+        let mut gate = self.0.gate.lock().unwrap();
+        if !gate.armed {
+            return;
+        }
+        gate.armed = false;
+        gate.entered = true;
+        self.0.changed.notify_all();
+        let (gate, timeout) = self
+            .0
+            .changed
+            .wait_timeout_while(gate, Duration::from_secs(10), |gate| !gate.released)
+            .unwrap();
+        assert!(
+            !timeout.timed_out() && gate.released,
+            "reviewed Head gate not released"
+        );
+    }
+}
 impl Storage for Store {
     fn capabilities(&self, s: StorageScheme) -> Result<StorageCapabilities, StorageError> {
-        self.0.memory.capabilities(s)
+        let mut capabilities = self.0.memory.capabilities(s)?;
+        capabilities.atomic_batch = false;
+        Ok(capabilities)
     }
     fn read(&self, p: &VirtualPath, c: &OperationContext) -> Result<Vec<u8>, StorageError> {
         self.0.reads.fetch_add(1, Ordering::SeqCst);
@@ -40,7 +103,16 @@ impl Storage for Store {
         c: &OperationContext,
     ) -> Result<(), StorageError> {
         self.0.writes.fetch_add(1, Ordering::SeqCst);
-        self.0.memory.write_atomic(p, b, c)
+        self.boundary(p);
+        self.0.memory.write_atomic(p, b, c)?;
+        if p.path() == crate::publication::PROJECT_HEAD_PATH
+            && self.0.fail_after_head.swap(false, Ordering::SeqCst)
+        {
+            return Err(StorageError::InjectedFailure(
+                "reviewed save Head reply lost",
+            ));
+        }
+        Ok(())
     }
     fn apply_batch_atomic(
         &self,
@@ -258,6 +330,7 @@ impl Fixture {
             "project.domain.edit",
             "project.domain.commit",
             "project.resource.create",
+            "project.resource.import",
             "project.resource.rename",
             "project.resource.delete",
             "project.resource.restore",
@@ -704,8 +777,6 @@ fn review_prepare_rejects_wrong_document_revision_unsupported_commands_and_budge
         assert_eq!(root(&f), before);
         for command in [
             ProjectCommand::SaveAll,
-            ProjectCommand::Undo,
-            ProjectCommand::Redo,
             ProjectCommand::CreateCheckpoint {
                 message: "Checkpoint".into(),
             },
@@ -867,5 +938,277 @@ fn review_source_before_after_and_late_apply_body_budgets_reject_without_encode_
                 assert_eq!(root(&f), before, "{boundary}");
             }
         }
+    });
+}
+
+#[test]
+fn reviewed_history_freezes_target_multi_asset_requirements_and_recovery_without_reselection() {
+    pollster::block_on(async {
+        for typed in [false, true] {
+            let mut f = Fixture::new(typed).await;
+            f.edit(0, 10).await;
+            f.edit(1, 20).await;
+            let request = f.request(ProjectCommand::Undo);
+            let before = root(&f);
+            let target = f.session.history.next_undo().unwrap().id;
+            let plan = f.session.prepare_session_edit(&request).await.unwrap();
+            let preview = plan.preview().clone();
+            assert_eq!(root(&f), before);
+            assert!(
+                plan.authorization_requirements()
+                    .iter()
+                    .any(|r| r.capability.as_str() == "project.domain.edit")
+            );
+            let result = f.session.apply_prepared_session_edit(plan).await;
+            ok(&result);
+            assert_eq!(result.changes, preview.changes);
+            assert_eq!(f.session.history.next_redo().unwrap().id, target);
+            assert_eq!(
+                f.session.state.working_copies[&f.assets[1]]
+                    .bytes
+                    .as_slice(),
+                b"0"
+            );
+            assert_eq!(f.head(), before.head);
+            let request = f.request(ProjectCommand::Redo);
+            let plan = f.session.prepare_session_edit(&request).await.unwrap();
+            let preview = plan.preview().clone();
+            let result = f.session.apply_prepared_session_edit(plan).await;
+            ok(&result);
+            assert_eq!(result.changes, preview.changes);
+            assert_eq!(f.session.history.next_undo().unwrap().id, target);
+            let request = f.request(ProjectCommand::Undo);
+            let stale = f.session.prepare_session_edit(&request).await.unwrap();
+            f.edit(0, 11).await;
+            let before = root(&f);
+            let result = f.session.apply_prepared_session_edit(stale).await;
+            assert_eq!(result.status, ProjectSessionEditStatus::Conflict);
+            assert_eq!(root(&f), before);
+            f.session.flush_recovery().await.unwrap();
+            let candidates = f.session.recovery_candidates().await.unwrap();
+            let candidate = candidates
+                .iter()
+                .find(|c| c.base_matches_current_head)
+                .unwrap();
+            let history = records(&f.session);
+            let state = f.session.state.clone();
+            let mut restored = f.reopen().await;
+            restored
+                .restore_recovery_segments(&f.principal, &candidate.paths)
+                .await
+                .unwrap();
+            assert_eq!(restored.state, state);
+            assert_eq!(records(&restored), history);
+        }
+        let mut f = Fixture::new(false).await;
+        let request = f.request(ProjectCommand::ImportFiles {
+            destination: crate::ProjectEntryRef::Project {
+                id: f.session.state.catalog.project_id,
+            },
+            files: vec![
+                crate::ProjectImportFile {
+                    name: "a.bin".into(),
+                    bytes: b"1".to_vec(),
+                },
+                crate::ProjectImportFile {
+                    name: "b.bin".into(),
+                    bytes: b"2".to_vec(),
+                },
+            ],
+        });
+        let result = f.session.accept_in_session(&request).await;
+        ok(&result);
+        let request = f.request(ProjectCommand::Undo);
+        let plan = f.session.prepare_session_edit(&request).await.unwrap();
+        assert_eq!(plan.preview().affected_assets.len(), 2);
+        for asset in &plan.preview().affected_assets {
+            assert!(
+                plan.authorization_requirements()
+                    .iter()
+                    .any(|r| r.capability.as_str() == "project.resource.delete"
+                        && r.scope.to_string().contains(&asset.to_string()))
+            );
+        }
+        f.session
+            .state
+            .catalog
+            .policies
+            .insert(PolicyRule::new(
+                f.ids.generate(),
+                SubjectSelector::Principal(f.principal.principal()),
+                "project.resource.delete".parse().unwrap(),
+                db::project_scope(&f.session.state.catalog).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        let before = root(&f);
+        let result = f.session.apply_prepared_session_edit(plan).await;
+        assert_eq!(result.status, ProjectSessionEditStatus::Rejected);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == ProjectErrorCode::PermissionDenied)
+        );
+        assert_eq!(root(&f), before);
+    });
+}
+
+#[test]
+fn reviewed_document_save_prepare_is_pure_scope_is_selected_and_noop_keeps_other_dirty_prefix() {
+    pollster::block_on(async {
+        let mut f = Fixture::new(false).await;
+        f.edit(0, 10).await;
+        f.edit(1, 20).await;
+        let request = f.request(ProjectCommand::CommitWorkingCopy {
+            asset: f.assets[0],
+            message: "Selected only".into(),
+        });
+        let before = root(&f);
+        let other = f.session.state.working_copies[&f.assets[1]].clone();
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        let preview = plan.preview().clone();
+        assert_eq!(plan.asset(), Some(f.assets[0]));
+        assert_eq!(plan.expected_edit(), request.expected);
+        assert_eq!(root(&f), before);
+        assert!(!f.session.session_save_in_progress());
+        assert_eq!(preview.affected_assets, vec![f.assets[0]]);
+        let result = f.session.apply_prepared_session_save(plan).await;
+        assert_eq!(
+            result.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            result.command.diagnostics
+        );
+        assert_eq!(result.command.diff.changes, preview.changes);
+        assert_eq!(result.saved_through, request.expected);
+        assert!(!f.session.state.working_copies[&f.assets[0]].dirty);
+        assert_eq!(f.session.state.working_copies[&f.assets[1]], other);
+        assert_eq!(
+            f.session.state.catalog.assets[&f.assets[1]].current_revision,
+            None
+        );
+        f.edit(1, 21).await;
+        let request = f.request(ProjectCommand::CommitWorkingCopy {
+            asset: f.assets[0],
+            message: "Clean noop".into(),
+        });
+        let before = root(&f);
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        assert_eq!(root(&f), before);
+        let result = f.session.apply_prepared_session_save(plan).await;
+        assert_eq!(result.command.status, ProjectCommandStatus::Validated);
+        assert_eq!(result.saved_through.seq, 2);
+        assert_eq!(root(&f), before);
+        let request = f.request(ProjectCommand::SaveAll);
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        f.edit(1, 22).await;
+        let before = root(&f);
+        let result = f.session.apply_prepared_session_save(plan).await;
+        assert_eq!(result.command.status, ProjectCommandStatus::Conflict);
+        assert_eq!(root(&f), before);
+        let request = f.request(ProjectCommand::SaveAll);
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        let result = f.session.apply_prepared_session_save(plan).await;
+        assert_eq!(result.command.status, ProjectCommandStatus::Applied);
+        assert!(!f.session.state.working_copies[&f.assets[1]].dirty);
+        assert_eq!(f.reopen().await.state, f.session.state);
+    });
+}
+
+#[test]
+fn reviewed_save_original_candidate_survives_real_tail_and_unknown_original_request_reconciliation()
+{
+    pollster::block_on(async {
+        let mut f = Fixture::new(false).await;
+        f.edit(0, 10).await;
+        f.edit(1, 20).await;
+        let request = f.request(ProjectCommand::SaveAll);
+        let before = root(&f);
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        assert_eq!(root(&f), before);
+        let frozen = f.session.freeze_prepared_session_save(plan).unwrap();
+        assert!(f.session.session_save_in_progress());
+        assert_eq!(f.session.edit_cursor(), request.expected);
+        f.store.arm();
+        let writer = f.store.clone();
+        let worker = std::thread::spawn(move || pollster::block_on(frozen.publish(&writer)));
+        f.store.entered();
+        f.edit(0, 11).await;
+        f.store.release();
+        let result = f.session.complete_session_save(worker.join().unwrap());
+        assert_eq!(result.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(result.saved_through, request.expected);
+        assert_eq!(
+            f.session.state.working_copies[&f.assets[0]]
+                .bytes
+                .as_slice(),
+            b"11"
+        );
+        assert!(f.session.state.working_copies[&f.assets[0]].dirty);
+        let request = f.request(ProjectCommand::SaveAll);
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        f.store.0.fail_after_head.store(true, Ordering::SeqCst);
+        let failed = f.session.apply_prepared_session_save(plan).await;
+        assert_ne!(failed.command.status, ProjectCommandStatus::Applied);
+        assert!(f.session.recovery_required());
+        let wrong = f.request(ProjectCommand::SaveAll);
+        let error = f
+            .session
+            .prepare_session_save(&wrong.command, wrong.expected)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, ProjectErrorCode::RecoveryRequired);
+        let before = root(&f);
+        let plan = f
+            .session
+            .prepare_session_save(&request.command, request.expected)
+            .await
+            .unwrap();
+        assert!(plan.is_reconciliation());
+        assert_eq!(root(&f), before);
+        let head = f.head();
+        let result = f.session.apply_prepared_session_save(plan).await;
+        assert_eq!(
+            result.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            result.command.diagnostics
+        );
+        assert_eq!(result.saved_through, request.expected);
+        assert_eq!(f.head(), head);
+        assert!(!f.session.recovery_required());
+        assert_eq!(
+            f.session.state.working_copies[&f.assets[0]]
+                .bytes
+                .as_slice(),
+            b"11"
+        );
+        assert!(!f.session.state.working_copies[&f.assets[0]].dirty);
     });
 }

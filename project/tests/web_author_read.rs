@@ -214,7 +214,7 @@ async fn browser_initial_author_reads_do_not_create_working_copies_or_history() 
     assert_eq!(first.document.bytes.as_slice(), INITIAL);
 
     // The returned value is independently owned and must not become a write entry point.
-    Arc::make_mut(&mut first.document.bytes).clear();
+    first.document.bytes = Vec::<u8>::new().into();
     let second = session
         .read_author_document(bounded, OperationContext::default())
         .await

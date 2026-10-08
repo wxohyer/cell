@@ -773,6 +773,108 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
     }
 
     #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save(
+        &self,
+        command_id: ProjectCommandId,
+        asset: Option<db::AssetId>,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        Box::pin(async move {
+            let resource = self.import_resource("prepare session save", false)?;
+            let reconcile = resource.session_save_needs_reconciliation();
+            drop(resource);
+            if !reconcile {
+                self.ensure_discovery_write_ready()
+                    .map_err(|e| desktop_port_error("prepare session save", e))?;
+            }
+            let resource = self.import_resource("prepare session save", false)?;
+            let request = ProjectCommandRequest {
+                command_id,
+                expected_revision: expected_published_revision,
+                principal: self.principal.clone(),
+                label: label.clone(),
+                merge_key: None,
+                dry_run: false,
+                command: asset.map_or(ProjectCommand::SaveAll, |asset| {
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: label,
+                    }
+                }),
+            };
+            pollster::block_on(resource.prepare_session_save(&request, expected_edit)).map_err(
+                |e| {
+                    ProjectSessionPortError::from_command("prepare session save", e.code, e.message)
+                },
+            )
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn apply_prepared_session_save(
+        &self,
+        plan: crate::ProjectPreparedSessionSave,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            if plan.principal() != &self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply prepared session save",
+                    "save plan principal differs",
+                ));
+            }
+            if !plan.is_reconciliation() {
+                self.ensure_discovery_write_ready()
+                    .map_err(|e| desktop_port_error("apply prepared session save", e))?;
+            }
+            let frozen = {
+                let mut resource = self.import_resource("apply prepared session save", false)?;
+                if let Err(error) = pollster::block_on(resource.check_reviewed_save_head(&plan)) {
+                    return Err(ProjectSessionPortError::from_command(
+                        "apply prepared session save",
+                        error.code,
+                        error.message,
+                    ));
+                }
+                match resource.freeze_prepared_session_save(plan) {
+                    Ok(frozen) => frozen,
+                    Err(result) => return Ok(result),
+                }
+            };
+            let storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, &self.root)
+                .build()
+                .map_err(|error| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::StorageUnavailable,
+                        "apply prepared session save",
+                        error.to_string(),
+                    )
+                })?;
+            let completed = frozen.publish(&storage).await;
+            let mut resource = self.import_resource("apply prepared session save", false)?;
+            let result = resource.complete_session_save(completed);
+            if result.command.status == crate::ProjectCommandStatus::Applied {
+                self.external
+                    .lock()
+                    .map_err(|_| {
+                        desktop_port_error(
+                            "apply prepared session save",
+                            DesktopProjectCommandError::Poisoned,
+                        )
+                    })?
+                    .acknowledge(
+                        resource
+                            .last_publication()
+                            .expect("reviewed save published"),
+                    );
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,
         command_id: ProjectCommandId,

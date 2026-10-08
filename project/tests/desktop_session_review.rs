@@ -91,5 +91,50 @@ fn desktop_review_is_opaque_read_only_until_apply_and_readonly_provider_rejects_
         assert!(readonly.apply_prepared_session_edit(plan).await.is_err());
         assert_eq!(readonly.current_catalog(), before);
         assert_eq!(std::fs::read(path.join(".cell/HEAD.json")).unwrap(), head);
+        let cursor = session.edit_cursor().unwrap();
+        let history_plan = session
+            .prepare_session_edit(
+                ids.generate(),
+                ProjectCommand::Undo,
+                "Reviewed undo".into(),
+                revision,
+                cursor,
+            )
+            .await
+            .unwrap();
+        let expected = history_plan.preview().changes.clone();
+        let undone = session
+            .apply_prepared_session_edit(history_plan)
+            .await
+            .unwrap();
+        assert_eq!(undone.status, ProjectSessionEditStatus::AcceptedInSession);
+        assert_eq!(undone.changes, expected);
+        let redo = session
+            .prepare_session_edit(
+                ids.generate(),
+                ProjectCommand::Redo,
+                "Reviewed redo".into(),
+                revision,
+                undone.to,
+            )
+            .await
+            .unwrap();
+        let redone = session.apply_prepared_session_edit(redo).await.unwrap();
+        assert_eq!(redone.status, ProjectSessionEditStatus::AcceptedInSession);
+        let save = session
+            .prepare_session_save(
+                ids.generate(),
+                None,
+                "Reviewed project save".into(),
+                revision,
+                redone.to,
+            )
+            .await
+            .unwrap();
+        assert_eq!(save.asset(), None);
+        assert_eq!(session.revision(), revision);
+        let saved = session.apply_prepared_session_save(save).await.unwrap();
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(saved.saved_through, redone.to);
     });
 }

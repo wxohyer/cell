@@ -12,6 +12,9 @@ mod concurrency_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "session_document_save_tests.rs"]
 mod document_save_tests;
+#[path = "session_save_review.rs"]
+mod review;
+pub use review::ProjectPreparedSessionSave;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSessionSaveResult {
@@ -132,6 +135,7 @@ pub struct FrozenSessionSave {
     author: Option<FrozenAuthor>,
     flight: Arc<Mutex<SaveFlight>>,
     finished: bool,
+    reviewed_ready: bool,
 }
 
 /// Publication outcome rooted independently of the live Session until installation.
@@ -174,7 +178,17 @@ impl FrozenSessionSave {
             let flight = self.flight.lock().expect("save flight lock");
             (flight.request.clone(), flight.cursor)
         };
-        if let Some(author) = self.author.take() {
+        if self.reviewed_ready {
+            let prepared = self
+                .flight
+                .lock()
+                .expect("save flight lock")
+                .prepared
+                .clone()
+                .expect("reviewed save candidate");
+            self.publish_candidate(storage, cursor.session, &prepared)
+                .await;
+        } else if let Some(author) = self.author.take() {
             let snapshot = ProjectResourceSession {
                 storage: crate::staging::BorrowedStorage(storage),
                 ids: author.ids,
@@ -203,7 +217,7 @@ impl FrozenSessionSave {
                 last_publication: None,
                 imports: Default::default(),
             };
-            match snapshot.prepare_session_save(&request).await {
+            match snapshot.prepare_session_save_candidate(&request).await {
                 Err(error) => self.set_outcome(Err(error), false),
                 Ok(prepared) => {
                     let prepared = Arc::new(prepared);
@@ -212,32 +226,8 @@ impl FrozenSessionSave {
                         flight.prepared = Some(prepared.clone());
                         flight.phase = SavePhase::Publishing;
                     }
-                    let result = commit_resource_state(
-                        storage,
-                        prepared.revision,
-                        prepared.next_revision,
-                        &prepared.published,
-                        &prepared.candidate,
-                        &BTreeMap::new(),
-                        &BTreeMap::new(),
-                        None,
-                        &prepared.evidence.objects,
-                    )
-                    .await;
-                    match result {
-                        Ok(receipt) => {
-                            self.cleanup(storage, cursor.session).await;
-                            self.set_outcome(Ok(receipt), false);
-                        }
-                        Err(error) => {
-                            let uncertain = matches!(
-                                error,
-                                crate::ProjectCommitError::PublishIncomplete { .. }
-                                    | crate::ProjectCommitError::RecoveryRequired { .. }
-                            );
-                            self.set_outcome(Err(persistence_error(error.into())), uncertain);
-                        }
-                    }
+                    self.publish_candidate(storage, cursor.session, &prepared)
+                        .await;
                 }
             }
         } else {
@@ -246,6 +236,40 @@ impl FrozenSessionSave {
         self.finished = true;
         CompletedSessionSave {
             flight: self.flight.clone(),
+        }
+    }
+
+    async fn publish_candidate<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        session: ProjectEditSessionId,
+        prepared: &PreparedSessionSave,
+    ) {
+        let result = commit_resource_state(
+            storage,
+            prepared.revision,
+            prepared.next_revision,
+            &prepared.published,
+            &prepared.candidate,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            &prepared.evidence.objects,
+        )
+        .await;
+        match result {
+            Ok(receipt) => {
+                self.cleanup(storage, session).await;
+                self.set_outcome(Ok(receipt), false);
+            }
+            Err(error) => {
+                let uncertain = matches!(
+                    error,
+                    crate::ProjectCommitError::PublishIncomplete { .. }
+                        | crate::ProjectCommitError::RecoveryRequired { .. }
+                );
+                self.set_outcome(Err(persistence_error(error.into())), uncertain);
+            }
         }
     }
 
@@ -554,6 +578,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 author: None,
                 flight: flight.clone(),
                 finished: false,
+                reviewed_ready: false,
             }));
         }
         if expected != self.edit_cursor() {
@@ -661,6 +686,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             author: Some(author),
             flight,
             finished: false,
+            reviewed_ready: false,
         }))
     }
 
@@ -859,7 +885,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
     }
 
-    async fn prepare_session_save(
+    async fn prepare_session_save_candidate(
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<PreparedSessionSave, ProjectCommandError> {

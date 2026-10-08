@@ -12,6 +12,7 @@ pub struct ProjectPreparedSessionEdit<G = SystemIdGenerator> {
     project: db::ProjectId,
     expected: ProjectEditCursor,
     preview: crate::ProjectCommandPreview,
+    requirements: Vec<crate::AuthorizationRequirement>,
     allocation_epoch: u64,
     policy_generation: u64,
     typed_bases: BTreeMap<db::AssetId, crate::ProjectWorkingCopy>,
@@ -32,7 +33,7 @@ impl<G> ProjectPreparedSessionEdit<G> {
         &self.preview
     }
     pub fn authorization_requirements(&self) -> &[crate::AuthorizationRequirement] {
-        self.prepared.authorization_requirements()
+        &self.requirements
     }
     pub(crate) fn principal(&self) -> &PrincipalContext {
         &self.prepared.request.principal
@@ -40,12 +41,46 @@ impl<G> ProjectPreparedSessionEdit<G> {
 }
 
 pub(super) fn supports(command: &ProjectCommand) -> bool {
-    matches!(command, ProjectCommand::ApplySemanticAction { .. })
-        || (super::session_catalog::accepts_catalog(command)
-            && !matches!(command, ProjectCommand::CreateCheckpoint { .. }))
+    matches!(
+        command,
+        ProjectCommand::ApplySemanticAction { .. } | ProjectCommand::Undo | ProjectCommand::Redo
+    ) || (super::session_catalog::accepts_catalog(command)
+        && !matches!(command, ProjectCommand::CreateCheckpoint { .. }))
 }
 
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub(super) fn author_review_snapshot(
+        &self,
+    ) -> ProjectResourceSession<crate::staging::BorrowedStorage<'_, S>, G> {
+        ProjectResourceSession {
+            storage: crate::staging::BorrowedStorage(&self.storage),
+            ids: self.ids.clone(),
+            state: self.state.clone(),
+            revision: self.revision,
+            state_epoch: self.state_epoch,
+            review_allocation_epoch: self.review_allocation_epoch,
+            entrypoint_policy_generation: self.entrypoint_policy_generation,
+            entrypoint_policies: self.entrypoint_policies.clone(),
+            edit_session: self.edit_session,
+            edit_seq: self.edit_seq,
+            saved_through_seq: self.saved_through_seq,
+            published_state: self.published_state.clone(),
+            edit_receipts: Default::default(),
+            edit_receipt_order: Default::default(),
+            accepted_edit_ids: Default::default(),
+            recovery_log: None,
+            recovery_pending: Vec::new(),
+            recovery_disabled: false,
+            recovery_synced_seq: self.recovery_synced_seq,
+            recovery_restore_source: None,
+            history: self.history.clone(),
+            access_mode: self.access_mode,
+            recovery_required: self.recovery_required,
+            domain_adapters: self.domain_adapters.clone(),
+            last_publication: self.last_publication.clone(),
+            imports: Default::default(),
+        }
+    }
     pub(super) fn check_review_body_budget(
         &self,
         state: &ProjectResourceState,
@@ -94,7 +129,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         if !supports(&command.command) || command.dry_run || command.merge_key.is_some() {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::Unsupported,
-                "ordinary review requires an unmerged accepted author command; save/history/checkpoint/import have separate capabilities",
+                "ordinary review requires an unmerged accepted author/history command; save/checkpoint/import have separate capabilities",
             ));
         }
         if command.label.len() > 4096 {
@@ -158,11 +193,50 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             last_publication: self.last_publication.clone(),
             imports: Default::default(),
         };
-        let incremental = snapshot.prepare_incremental_edit(command).await?;
+        let history_undo = match command.command {
+            ProjectCommand::Undo => Some(true),
+            ProjectCommand::Redo => Some(false),
+            _ => None,
+        };
+        let incremental = if history_undo.is_none() {
+            snapshot.prepare_incremental_edit(command).await?
+        } else {
+            None
+        };
         let mut ids = snapshot.ids.clone();
-        let mut change = match incremental {
-            Some(change) => change,
-            None => snapshot.prepare_change_set(command, &mut ids).await?,
+        let mut change = if let Some(undo) = history_undo {
+            let step = if undo {
+                snapshot.history.next_undo()
+            } else {
+                snapshot.history.next_redo()
+            }
+            .cloned()
+            .ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "no history target to review",
+                )
+            })?;
+            snapshot.authorize_history_change_set(&command.principal, &step, undo)?;
+            if let [crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. }] =
+                step.operations()
+            {
+                let body = snapshot
+                    .prepare_history_body(&command.principal, *asset, schema)
+                    .await?;
+                snapshot
+                    .state
+                    .working_copies
+                    .get_mut(asset)
+                    .expect("history author copy")
+                    .bytes = body;
+            }
+            step
+        } else {
+            match incremental {
+                Some(change) => change,
+                None => snapshot.prepare_change_set(command, &mut ids).await?,
+            }
         };
         // A domain factory can allocate persistent inner identities. Freeze its
         // initial body once; neither validation nor apply may recreate that body.
@@ -184,6 +258,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .collect();
         let initial_assets = change.operations().iter().filter_map(|operation| {
             if let crate::ProjectResourceOperation::SetAsset { id, before: None, after: Some(record) } = operation
+                && history_undo.is_none()
                 && record.current_revision.is_none()
                 && !change.operations().iter().any(|op| matches!(op,
                     crate::ProjectResourceOperation::SetWorkingCopy { asset, after: Some(_), .. } if asset == id))
@@ -209,13 +284,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 );
             }
         }
-        let change = snapshot.complete_domain_dependencies(&command.principal, change)?;
-        let change = snapshot
-            .complete_domain_relations(&command.principal, change, &OperationContext::default())
-            .await?;
-        snapshot.check_deleted_domain_references(&change).await?;
-        snapshot.authorize_change_set(&command.principal, &change, false)?;
-        snapshot.validate_change_documents(&change).await?;
+        let change = if history_undo.is_none() {
+            let change = snapshot.complete_domain_dependencies(&command.principal, change)?;
+            let change = snapshot
+                .complete_domain_relations(&command.principal, change, &OperationContext::default())
+                .await?;
+            snapshot.check_deleted_domain_references(&change).await?;
+            snapshot.authorize_change_set(&command.principal, &change, false)?;
+            snapshot.validate_change_documents(&change).await?;
+            change
+        } else {
+            change
+        };
         if change.estimated_bytes() > self.history.limits().max_bytes() {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::BudgetExceeded,
@@ -223,10 +303,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             ));
         }
         let mut candidate = snapshot.state.clone();
-        snapshot
-            .history
-            .prepare_execute(&mut candidate, change.clone())
-            .map_err(history_error)?;
+        if let Some(undo) = history_undo {
+            let mut step = change.clone();
+            if undo {
+                step.revert(&mut candidate)
+            } else {
+                step.apply(&mut candidate)
+            }
+            .map_err(operation_error)?;
+            candidate
+                .retain_published_history(self.published_state.as_ref().unwrap_or(&self.state))
+                .map_err(operation_error)?;
+        } else {
+            snapshot
+                .history
+                .prepare_execute(&mut candidate, change.clone())
+                .map_err(history_error)?;
+        }
         snapshot.check_review_body_budget(&candidate)?;
         candidate.validate().map_err(operation_error)?;
         snapshot.validate_entrypoint_transition(&snapshot.state, &candidate)?;
@@ -241,7 +334,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 seq,
                 command.command_id,
                 change.operations(),
-                false,
+                history_undo.unwrap_or(false),
             )
         } else {
             crate::session_recovery::PendingRecoveryFrame::from_author_transition(
@@ -257,8 +350,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             let (undo, redo) = self.history.entries_for_backup();
             (undo.to_vec(), redo.to_vec())
         });
+        let frame = if let Some(undo) = history_undo {
+            frame.with_history_move(change.id, undo)
+        } else {
+            frame.with_history_execute(&change)
+        };
         frame
-            .with_history_execute(&change)
             .with_history_seed(seed)
             .to_storage_frame()
             .map_err(|e| {
@@ -278,15 +375,32 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let preview = crate::ProjectCommandPreview {
             command_id: command.command_id,
             expected_revision: command.expected_revision,
-            changes: change.forward_changes().to_vec(),
+            changes: if history_undo == Some(true) {
+                change.reverse_changes().to_vec()
+            } else {
+                change.forward_changes().to_vec()
+            },
             affected_assets: change.affected_assets.clone(),
-            semantic_mapping: change.semantic_mapping().to_vec(),
+            semantic_mapping: if history_undo == Some(true) {
+                change
+                    .semantic_mapping()
+                    .iter()
+                    .map(|(a, b)| (b.clone(), a.clone()))
+                    .collect()
+            } else {
+                change.semantic_mapping().to_vec()
+            },
             imported_assets: Default::default(),
         };
         Ok(ProjectPreparedSessionEdit {
             project: self.state.catalog.project_id,
             expected: request.expected,
             preview,
+            requirements: if let Some(undo) = history_undo {
+                change.requirements_for_history(&self.state.catalog, undo)
+            } else {
+                change.authorization_requirements(false).to_vec()
+            },
             allocation_epoch: self.review_allocation_epoch,
             policy_generation: self.entrypoint_policy_generation,
             typed_bases,
@@ -324,12 +438,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         if let Err(error) = self.check_review_body_budget(&self.state) {
             return self.edit_failure(command, error);
         }
-        if let Err(error) =
+        let history_undo = match command.command {
+            ProjectCommand::Undo => Some(true),
+            ProjectCommand::Redo => Some(false),
+            _ => None,
+        };
+        if let Err(error) = if let Some(undo) = history_undo {
+            self.authorize_history_change_set(&command.principal, &plan.prepared.change, undo)
+        } else {
             self.authorize_change_set(&command.principal, &plan.prepared.change, false)
-        {
+        } {
             return self.edit_failure(command, error);
         }
-        if let Err(error) = self.validate_change_documents(&plan.prepared.change).await {
+        if history_undo.is_none()
+            && let Err(error) = self.validate_change_documents(&plan.prepared.change).await
+        {
             return self.edit_failure(command, error);
         }
         let request = ProjectSessionEditRequest {

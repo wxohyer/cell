@@ -1,0 +1,449 @@
+//! Read-only reviewed save candidates; apply installs one existing save flight.
+use super::*;
+
+enum SaveReviewBody {
+    Candidate(Arc<PreparedSessionSave>),
+    Noop,
+    Reconcile(Arc<Mutex<SaveFlight>>),
+}
+pub struct ProjectPreparedSessionSave<G = SystemIdGenerator> {
+    project: db::ProjectId,
+    expected: ProjectEditCursor,
+    request: ProjectCommandRequest,
+    preview: crate::ProjectCommandPreview,
+    requirements: Vec<crate::AuthorizationRequirement>,
+    head: crate::publication::ProjectHead,
+    epoch: u64,
+    allocation: u64,
+    policy: u64,
+    adapters: usize,
+    next_ids: G,
+    body: SaveReviewBody,
+}
+impl<G> ProjectPreparedSessionSave<G> {
+    pub fn project(&self) -> db::ProjectId {
+        self.project
+    }
+    pub fn expected_edit(&self) -> ProjectEditCursor {
+        self.expected
+    }
+    pub fn expected_published_revision(&self) -> ProjectRevision {
+        self.request.expected_revision
+    }
+    pub fn asset(&self) -> Option<AssetId> {
+        match self.request.command {
+            ProjectCommand::CommitWorkingCopy { asset, .. } => Some(asset),
+            _ => None,
+        }
+    }
+    pub fn preview(&self) -> &crate::ProjectCommandPreview {
+        &self.preview
+    }
+    pub fn authorization_requirements(&self) -> &[crate::AuthorizationRequirement] {
+        &self.requirements
+    }
+    pub fn is_reconciliation(&self) -> bool {
+        matches!(self.body, SaveReviewBody::Reconcile(_))
+    }
+    pub(crate) fn principal(&self) -> &PrincipalContext {
+        &self.request.principal
+    }
+}
+
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub async fn prepare_session_save(
+        &self,
+        request: &ProjectCommandRequest,
+        expected: ProjectEditCursor,
+    ) -> Result<ProjectPreparedSessionSave<G>, ProjectCommandError> {
+        if !matches!(
+            request.command,
+            ProjectCommand::SaveAll | ProjectCommand::CommitWorkingCopy { .. }
+        ) || request.dry_run
+            || request.merge_key.is_some()
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "reviewed save requires an exact project/document save command",
+            ));
+        }
+        if request.label.len() > 4096 {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::BudgetExceeded,
+                "save review label exceeds budget",
+            ));
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let pending = saves()
+            .lock()
+            .expect("save registry lock")
+            .get(&self.edit_session)
+            .cloned();
+        let (body, head, requirements, changes, affected, next_ids) = if let Some(flight) = pending
+        {
+            if self.access_mode != ProjectAccessMode::Writable {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "read-only save reconciliation",
+                ));
+            }
+            let pending = flight.lock().expect("save flight lock");
+            if matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing) {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::OperationFailed,
+                    "save flight is active",
+                ));
+            }
+            if pending.request != *request || pending.cursor != expected {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::RecoveryRequired,
+                    "only the original reviewed save request may reconcile",
+                ));
+            }
+            let prepared = pending.prepared.as_ref().ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::RecoveryRequired,
+                    "save candidate unavailable for review",
+                )
+            })?;
+            let head = publisher
+                .head()
+                .await
+                .map_err(|e| persistence_error(e.into()))?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "save Head missing",
+                    )
+                })?;
+            let requirements = prepared
+                .checkpoint
+                .authorization_requirements(false)
+                .to_vec();
+            let changes = prepared.forward.clone();
+            let affected = prepared.checkpoint.affected_assets.clone();
+            drop(pending);
+            (
+                SaveReviewBody::Reconcile(flight),
+                head,
+                requirements,
+                changes,
+                affected,
+                self.ids.clone(),
+            )
+        } else {
+            self.validate_request(request)?;
+            self.check_review_body_budget(&self.state)?;
+            if expected != self.edit_cursor() {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "save review cursor changed",
+                ));
+            }
+            let head = publisher
+                .head()
+                .await
+                .map_err(|e| persistence_error(e.into()))?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "save Head missing",
+                    )
+                })?;
+            if head.generation != self.revision.value() {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "save review Head changed",
+                ));
+            }
+            let mut requirements = Vec::new();
+            let mut noop = self.published_state.is_none()
+                && !self.state.working_copies.values().any(|copy| copy.dirty);
+            if let ProjectCommand::CommitWorkingCopy { asset, .. } = request.command {
+                if !self.state.catalog.assets.contains_key(&asset) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::TargetNotFound,
+                        "save document missing",
+                    ));
+                }
+                let requirement = crate::AuthorizationRequirement::asset(
+                    &self.state.catalog,
+                    "project.domain.commit",
+                    asset,
+                );
+                self.authorize_requirement(&request.principal, &requirement)?;
+                requirements.push(requirement);
+                noop = self
+                    .state
+                    .working_copies
+                    .get(&asset)
+                    .is_none_or(|copy| !copy.dirty);
+            }
+            if noop {
+                (
+                    SaveReviewBody::Noop,
+                    head,
+                    requirements,
+                    Vec::new(),
+                    Vec::new(),
+                    self.ids.clone(),
+                )
+            } else {
+                let mut snapshot = self.author_review_snapshot();
+                snapshot.published_state =
+                    Some(self.published_state.as_ref().unwrap_or(&self.state).clone());
+                let prepared = snapshot.prepare_session_save_candidate(request).await?;
+                self.check_review_body_budget(&prepared.candidate)?;
+                requirements
+                    .extend_from_slice(prepared.checkpoint.authorization_requirements(false));
+                for asset in &prepared.evidence.assets {
+                    requirements.push(crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        "asset.view",
+                        *asset,
+                    ));
+                }
+                requirements.sort();
+                requirements.dedup();
+                let mut next = self.ids.clone();
+                let count = self
+                    .state
+                    .working_copies
+                    .iter()
+                    .filter(|(asset, copy)| {
+                        copy.dirty && save_selects_asset(&request.command, **asset)
+                    })
+                    .count();
+                for _ in 0..count * 2 + 1 {
+                    next.next_raw();
+                }
+                if publisher
+                    .head()
+                    .await
+                    .map_err(|e| persistence_error(e.into()))?
+                    != Some(head.clone())
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "Head changed while reviewing save",
+                    ));
+                }
+                let changes = prepared.forward.clone();
+                let affected = prepared.checkpoint.affected_assets.clone();
+                (
+                    SaveReviewBody::Candidate(Arc::new(prepared)),
+                    head,
+                    requirements,
+                    changes,
+                    affected,
+                    next,
+                )
+            }
+        };
+        Ok(ProjectPreparedSessionSave {
+            project: self.state.catalog.project_id,
+            expected,
+            request: request.clone(),
+            preview: crate::ProjectCommandPreview {
+                command_id: request.command_id,
+                expected_revision: request.expected_revision,
+                changes,
+                affected_assets: affected,
+                semantic_mapping: Vec::new(),
+                imported_assets: Default::default(),
+            },
+            requirements,
+            head,
+            epoch: self.state_epoch,
+            allocation: self.review_allocation_epoch,
+            policy: self.entrypoint_policy_generation,
+            adapters: self.domain_adapters.len(),
+            next_ids,
+            body,
+        })
+    }
+
+    pub fn freeze_prepared_session_save(
+        &mut self,
+        plan: ProjectPreparedSessionSave<G>,
+    ) -> Result<FrozenSessionSave, ProjectSessionSaveResult> {
+        let fail = |s: &Self, error| s.save_failure(&plan.request, error);
+        if plan.project != self.state.catalog.project_id
+            || plan.expected.session != self.edit_session
+        {
+            return Err(fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "reviewed save authority changed",
+                ),
+            ));
+        }
+        if self.access_mode != ProjectAccessMode::Writable {
+            return Err(fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "reviewed save is read-only",
+                ),
+            ));
+        }
+        if let SaveReviewBody::Reconcile(flight) = &plan.body {
+            let original = saves()
+                .lock()
+                .expect("save registry lock")
+                .get(&self.edit_session)
+                .cloned();
+            if original.is_none_or(|original| !Arc::ptr_eq(&original, flight)) {
+                return Err(fail(
+                    self,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "original save flight no longer matches",
+                    ),
+                ));
+            }
+            let pending = flight.lock().expect("save flight lock");
+            if pending.request != plan.request
+                || pending.cursor != plan.expected
+                || matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing)
+            {
+                return Err(fail(
+                    self,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "reviewed reconciliation request changed",
+                    ),
+                ));
+            }
+            drop(pending);
+            return Ok(FrozenSessionSave {
+                author: None,
+                flight: flight.clone(),
+                finished: false,
+                reviewed_ready: false,
+            });
+        }
+        self.validate_request(&plan.request)
+            .map_err(|error| fail(self, error))?;
+        self.check_review_body_budget(&self.state)
+            .map_err(|error| fail(self, error))?;
+        if plan.expected != self.edit_cursor()
+            || plan.epoch != self.state_epoch
+            || plan.allocation != self.review_allocation_epoch
+            || plan.policy != self.entrypoint_policy_generation
+            || plan.adapters != self.domain_adapters.len()
+        {
+            return Err(fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "reviewed save state/cursor/configuration changed",
+                ),
+            ));
+        }
+        for requirement in &plan.requirements {
+            self.authorize_requirement(&plan.request.principal, requirement)
+                .map_err(|e| fail(self, e))?;
+        }
+        if matches!(plan.body, SaveReviewBody::Noop) {
+            return Err(ProjectSessionSaveResult {
+                command: self.validated(&plan.request),
+                saved_through: ProjectEditCursor {
+                    session: self.edit_session,
+                    seq: self.saved_through_seq,
+                },
+            });
+        }
+        let mut registry = saves().lock().expect("save registry lock");
+        if registry.contains_key(&self.edit_session) || registry.len() >= MAX_SAVE_FLIGHTS {
+            return Err(fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::OperationFailed,
+                    "another save flight occupies authority",
+                ),
+            ));
+        }
+        let allocation = self.review_allocation_epoch.checked_add(1).ok_or_else(|| {
+            fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionOverflow,
+                    "save allocation epoch exhausted",
+                ),
+            )
+        })?;
+        let SaveReviewBody::Candidate(prepared) = plan.body else {
+            unreachable!()
+        };
+        let flight = Arc::new(Mutex::new(SaveFlight {
+            request: plan.request,
+            cursor: plan.expected,
+            phase: SavePhase::Publishing,
+            prepared: Some(prepared),
+            outcome: None,
+            diagnostics: Vec::new(),
+            tail: Vec::new(),
+        }));
+        registry.insert(self.edit_session, flight.clone());
+        self.ids = plan.next_ids;
+        self.review_allocation_epoch = allocation;
+        Ok(FrozenSessionSave {
+            author: None,
+            flight,
+            finished: false,
+            reviewed_ready: true,
+        })
+    }
+
+    pub async fn apply_prepared_session_save(
+        &mut self,
+        plan: ProjectPreparedSessionSave<G>,
+    ) -> ProjectSessionSaveResult {
+        if !plan.is_reconciliation() {
+            let publisher = crate::publication::ProjectPublisher::new(
+                crate::staging::BorrowedStorage(&self.storage),
+            );
+            if !matches!(publisher.head().await,Ok(Some(head))if head==plan.head) {
+                return self.save_failure(
+                    &plan.request,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "reviewed save Head changed",
+                    ),
+                );
+            }
+        }
+        let frozen = match self.freeze_prepared_session_save(plan) {
+            Ok(frozen) => frozen,
+            Err(result) => return result,
+        };
+        let completed = frozen.publish(&self.storage).await;
+        self.complete_session_save(completed)
+    }
+    pub(crate) async fn check_reviewed_save_head(
+        &self,
+        plan: &ProjectPreparedSessionSave<G>,
+    ) -> Result<(), ProjectCommandError> {
+        if plan.is_reconciliation() {
+            return Ok(());
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        match publisher
+            .head()
+            .await
+            .map_err(|e| persistence_error(e.into()))?
+        {
+            Some(head) if head == plan.head => Ok(()),
+            _ => Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "reviewed save Head changed",
+            )),
+        }
+    }
+}

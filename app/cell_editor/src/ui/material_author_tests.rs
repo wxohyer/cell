@@ -1,6 +1,59 @@
 use super::*;
 use eui::UiAction;
 use std::sync::Arc;
+
+#[test]
+fn material_open_hides_unused_hierarchy_and_scene_can_restore_it() {
+    let mut app = CellEditor::new();
+    app.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::PrimarySideBar, true));
+    app.show_hierarchy(EditorKind::Material);
+    app.with_workbench_mut(|w| {
+        assert!(!w.layout_state().primary_side_bar_visible);
+        assert!(w.layout_state().panel_visible);
+    });
+    app.show_hierarchy(EditorKind::Scene);
+    app.with_workbench_mut(|w| assert!(w.layout_state().primary_side_bar_visible));
+}
+
+#[test]
+fn material_open_keeps_project_visible_after_user_moves_it_to_primary_sidebar() {
+    let mut app = CellEditor::new();
+    let (_, host_id, container) = app.tool_view_owner("project").unwrap();
+    let page = app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::SideBarHost>()
+                .unwrap()
+                .take_page(&container)
+                .unwrap()
+        })
+        .unwrap();
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(app.ids.primary_side_bar, |widget| {
+            let host = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::SideBarHost>()
+                .unwrap();
+            assert!(host.insert_page(host.pages().len(), page));
+            host.set_active_key("scene-hierarchy-view");
+        });
+    app.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::Panel, false));
+    app.show_hierarchy(EditorKind::Material);
+    assert_eq!(
+        app.tool_view_owner("project").unwrap().0,
+        WorkbenchRegion::PrimarySideBar
+    );
+    app.with_workbench_mut(|w| assert!(w.layout_state().primary_side_bar_visible));
+    assert!(app.project_browser_surface_visible());
+    app.show_hierarchy(EditorKind::Scene);
+    app.with_workbench_mut(|w| assert!(w.layout_state().primary_side_bar_visible));
+}
 #[test]
 fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_session() {
     let (_dir, controller, asset) =
@@ -189,6 +242,26 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
         }
     }
     settle(&mut app, asset, Kind::Author);
+    let mut captions = Vec::new();
+    let rows = app.declarative.output().id("ma-author-rows").unwrap();
+    fn collect(widget: &dyn eui::Widget, captions: &mut Vec<String>) {
+        if let Some(label) = widget.as_any().downcast_ref::<eui::Label>() {
+            captions.push(label.text().to_owned());
+        }
+        widget.visit_all_children(&mut |child| collect(child, captions));
+    }
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(rows, |widget| {
+            collect(widget, &mut captions);
+        });
+    assert!(
+        captions
+            .iter()
+            .any(|s| s.contains("应用确认修改，取消丢弃草稿"))
+    );
+    assert!(!captions.iter().any(|s| s.contains("在应用后更新画面")));
     let author = app
         .project_controller
         .author_material_preview_input(asset)

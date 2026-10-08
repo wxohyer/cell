@@ -1356,6 +1356,27 @@ impl CellEditor {
                 | crate::editor_registry::EditorKind::Effect
                 | crate::editor_registry::EditorKind::Prefab
         ) {
+            if kind == EditorKind::Material {
+                if let Some((region, host_id, container)) = self.tool_view_owner("project") {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(host_id, |widget| {
+                            let host = widget
+                                .as_any_mut()
+                                .downcast_mut::<eui_components::SideBarHost>()
+                                .unwrap();
+                            host.set_active_key(&container);
+                            host.set_view_expanded(&container, "project", true);
+                        });
+                    self.with_workbench_mut(|workbench| {
+                        if region != WorkbenchRegion::PrimarySideBar {
+                            workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+                        }
+                        workbench.set_region_visible(region, true);
+                    });
+                }
+            }
             return;
         }
         self.structure_editor = Some(kind);

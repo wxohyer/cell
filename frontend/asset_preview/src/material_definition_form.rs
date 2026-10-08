@@ -103,7 +103,7 @@ fn form() -> String {
             );
         }
     }
-    out += r#"<Label text="颜色采用线性值；IOR、透明方式、双面与纹理草稿在应用后更新画面。" class="ma-author-caption"/><HBox padding="0" spacing="6"><Button id="ma-author-apply" text="应用材质" on-click="material-apply" slot-grow="1"/><Button id="ma-author-cancel" text="取消草稿" on-click="material-cancel" slot-grow="1"/></HBox></VBox>"#;
+    out += r#"<Label text="颜色采用线性值；预览来源与可用效果见视口说明。应用确认修改，取消丢弃草稿。" class="ma-author-caption"/><HBox padding="0" spacing="6"><Button id="ma-author-apply" text="应用材质" on-click="material-apply" slot-grow="1"/><Button id="ma-author-cancel" text="取消草稿" on-click="material-cancel" slot-grow="1"/></HBox></VBox>"#;
     out
 }
 thread_local! {pub(super) static PARSED:ParsedTemplate=ParsedTemplate::parse("asset-preview","material-definition-form",1,&form(),INSPECTOR_STYLES).expect("valid complete Material form");}

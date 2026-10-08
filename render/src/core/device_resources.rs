@@ -12,6 +12,13 @@ use std::{
     collections::BTreeMap,
 };
 
+mod cpu_metadata;
+use cpu_metadata::SharedRegistrationDirectLayout;
+pub use cpu_metadata::{
+    DeviceRegistryCpuMetadata, RegistryCpuMetadataCoverageGaps, ScopedRegistryCpuMetadata,
+    SharedRegistryCpuMetadata,
+};
+
 #[cfg(not(target_arch = "wasm32"))]
 type PoolEntry = dyn Any + Send + Sync;
 #[cfg(target_arch = "wasm32")]
@@ -25,8 +32,50 @@ pub trait DeviceResourceValue: Any {}
 #[cfg(target_arch = "wasm32")]
 impl<T: Any> DeviceResourceValue for T {}
 
+struct SharedRegistry {
+    entries: Mutex<BTreeMap<TypeId, SharedRegistration>>,
+}
+struct SharedRegistration {
+    erased: Box<PoolEntry>,
+    // Metadata failure must not change the existing shared service creation contract.
+    direct_layout: Result<SharedRegistrationDirectLayout, ResourceBudgetError>,
+    is_initialized: fn(&PoolEntry) -> bool,
+}
+fn shared_is_initialized<T: DeviceResourceValue>(entry: &PoolEntry) -> bool {
+    entry
+        .downcast_ref::<Arc<OnceLock<Arc<T>>>>()
+        .expect("typed device pool identity")
+        .get()
+        .is_some()
+}
+impl SharedRegistry {
+    fn new() -> Self {
+        Self {
+            entries: Mutex::new(BTreeMap::new()),
+        }
+    }
+    fn cell<T: DeviceResourceValue>(&self) -> Arc<OnceLock<Arc<T>>> {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .entry(TypeId::of::<T>())
+            .or_insert_with(|| SharedRegistration {
+                erased: Box::new(Arc::new(OnceLock::<Arc<T>>::new())),
+                direct_layout: cpu_metadata::registration_layout::<T>(),
+                is_initialized: shared_is_initialized::<T>,
+            })
+            .erased
+            .downcast_ref::<Arc<OnceLock<Arc<T>>>>()
+            .expect("typed device pool identity")
+            .clone()
+    }
+    fn shared<T: DeviceResourceValue>(&self, create: impl FnOnce() -> T) -> Arc<T> {
+        let cell = self.cell::<T>();
+        cell.get_or_init(|| Arc::new(create())).clone()
+    }
+}
+
 pub struct DeviceResources {
-    pools: Mutex<BTreeMap<TypeId, Box<PoolEntry>>>,
+    pools: SharedRegistry,
     allocation_gate: Mutex<()>,
     consumers: Mutex<BTreeMap<String, WeakConsumerLease>>,
     instance: Arc<wgpu::Instance>,
@@ -54,7 +103,7 @@ impl DeviceResources {
             lost_budget.invalidate();
         });
         Arc::new(Self {
-            pools: Mutex::new(BTreeMap::new()),
+            pools: SharedRegistry::new(),
             allocation_gate: Mutex::new(()),
             consumers: Mutex::new(BTreeMap::new()),
             instance,
@@ -66,16 +115,7 @@ impl DeviceResources {
     /// One typed service per device. Initializers run outside the registry lock and must not
     /// capture this domain in their returned value (that would create an ownership cycle).
     pub fn shared<T: DeviceResourceValue>(&self, create: impl FnOnce() -> T) -> Arc<T> {
-        let cell = {
-            let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
-            pools
-                .entry(TypeId::of::<T>())
-                .or_insert_with(|| Box::new(Arc::new(OnceLock::<Arc<T>>::new())))
-                .downcast_ref::<Arc<OnceLock<Arc<T>>>>()
-                .expect("typed device pool identity")
-                .clone()
-        };
-        cell.get_or_init(|| Arc::new(create())).clone()
+        self.pools.shared(create)
     }
     /// Serialize cross-pool admission/eviction transactions after CPU validation. Never hold this
     /// during storage/asset decoding, polling the queue, or recursively starting a transaction.

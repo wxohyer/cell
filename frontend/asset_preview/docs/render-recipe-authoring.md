@@ -12,7 +12,7 @@ Workbench Inspector Tab。Inspector id前缀为 `rr-`，不复用Material/Scene�
 使用EUI已有的完整数值编辑缓冲。未展开参数、显式nullable与自定义完整Stage/Studio不会被重建。
 
 目前可操作：Model和HDR来源选择、固定相机frame/optics、环境强度/旋转、输出二维尺寸/SPP/
-曝光、八种Stage与八种Studio预设。预设选择保存完整生成参数，其他修改保留自定义内容。
+曝光、五项光追质量参数、八种Stage与八种Studio预设。预设选择保存完整生成参数，其他修改保留自定义内容。
 None来源显式保存，永不制造AssetId；Renderer不支持或尚未接入能力由Host提供说明，表单仍保存合法参数。
 
 ## Host API
@@ -61,6 +61,27 @@ Native/Web窗口验收或配方已经消费全部字段。
 
 `cargo test --locked -p asset_preview --no-default-features --lib render_recipe`：完整Definition通过正式
 reducer、所有预设、精度/范围、Draft/取消/Rejected/Unknown/late receipt、身份/权限/选项退休，
-23数值Widget真实layout与CPU字形绘制、默认Unsupported与Document资格、注册/facade。
+28数值Widget真实layout与CPU字形绘制、默认Unsupported与Document资格、注册/facade。
 受影响的旧PreviewDocument chrome测试也单独检查；共享/Web需wasm check。
 实际App、键盘/鼠标、保存重开和GPU/窗口视觉仍需Host独立验收。
+
+## 光追质量参数
+
+原23个数值索引保留，追加最大反弹数（1–32）、漫反射反弹数（0–32）、光泽反弹数（0–32）、
+轮盘起始深度（0–32）和每批像素数（1–1048576），合计28个数字控件。轮盘0沿现正式作者
+validator合同，不修改schema或把原0改成1。整数显示、step=1，但文本输入不会被偷偷取整。
+
+新增五控件不设置会先clamp输入的Widget min/max；Inspector 的设备无关数值意图先检查finite、fract和
+字段范围，非法值明确拒绝；确认仍经正式领域reducer校验。非法ValueChanged保留最后合法Draft；Widget已结束的非法
+EditConfirmed只结束这五项对应segment并恢复最后合法显示，保留先前合法完整Draft，
+不让后续Apply因过期segment永久卡住。原23项交互行为不变。
+
+所有质量参数沿同一完整DefinitionDraft与一次definition_set确认。不自动联动反弹数或轮盘
+深度，不代用户提高参数，不改相机/source/environment或未展开设置。feature-off仍允许
+编辑并保存；caption明确“这些参数用于光追；光栅预览保留设置。”新增控件不代表薄片或
+透射渲染已实现。消费能力由Host/Renderer如实提供。
+
+CPU回归覆盖真实Widget一次update的所有actions按序分发（包括EditStarted/Changed/
+Submitted/Confirmed）、小数/越界拒绝后恢复和再输入确认、合法轮盘0与最大batch、完整
+领域reducer输出与编码重解码、28真实bounds/数字字形、100次新质量scalar更新复用rows/已解码作者、
+取消/身份退休/Unknown保提交。GUI实际输入和保存重开仍由App独立验收。

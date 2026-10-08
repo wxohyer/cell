@@ -24,7 +24,7 @@ use std::{
 
 pub const INSPECTOR_TEMPLATE: &str = r#"<Tab key="render-recipe" title="渲染配方"><ScrollView horizontal-scroll="false" padding="0"><VBox padding="12" spacing="8"><Label id="rr-status" class="rr-caption" text="请选择渲染配方"/><VBox id="rr-rows" padding="0" spacing="0" slot-cross-align="stretch"/></VBox></ScrollView></Tab>"#;
 pub const INSPECTOR_STYLES: &str = r#".rr-caption {font-size:11;color:token(color.muted);} .rr-number {height:28;min-width:0;font-size:12;spinner-width:0;} .rr-select {height:28;width:200;min-width:0;font-size:12;}"#;
-const NUMBERS: [(&str, &str); 23] = [
+const NUMBERS: [(&str, &str); 28] = [
     ("origin-x", "相机原点 X"),
     ("origin-y", "相机原点 Y"),
     ("origin-z", "相机原点 Z"),
@@ -48,6 +48,11 @@ const NUMBERS: [(&str, &str); 23] = [
     ("height", "输出高度"),
     ("spp", "采样数"),
     ("exposure", "曝光（EV）"),
+    ("max-bounces", "最大反弹数（1–32）"),
+    ("diffuse-bounces", "漫反射反弹数（0–32）"),
+    ("glossy-bounces", "光泽反弹数（0–32）"),
+    ("roulette-start", "轮盘起始深度（0–32）"),
+    ("batch-pixels", "每批像素数（1–1048576）"),
 ];
 const SELECTS: [(&str, &str); 5] = [
     ("source", "模型来源"),
@@ -62,9 +67,17 @@ fn form() -> String {
         out += &format!(r#"<Label text="{label}"/><Select id="rr-{key}" class="rr-select"/>"#);
     }
     out += r#"<Label text="固定相机"/><Checkbox id="rr-far-enabled" text="使用远裁面"/><Checkbox id="rr-aspect-enabled" text="固定宽高比"/>"#;
-    for (key, label) in NUMBERS {
+    for (index, (key, label)) in NUMBERS.iter().enumerate() {
+        if index == 23 {
+            out += r#"<Label text="光追质量"/><Label text="这些参数用于光追；光栅预览保留设置。" class="rr-caption"/>"#;
+        }
+        let (format, step) = if index >= 23 {
+            ("#", "1")
+        } else {
+            ("#.###############", "0.01")
+        };
         out += &format!(
-            r##"<Label text="{label}"/><InputNumber id="rr-{key}" class="rr-number" slot-cross-align="stretch" value="0" format="#.###############" step="0.01"/>"##
+            r##"<Label text="{label}"/><InputNumber id="rr-{key}" class="rr-number" slot-cross-align="stretch" value="0" format="{format}" step="{step}"/>"##
         );
     }
     out += r#"<Label text="其他追踪参数与自定义展示内容会完整保留。" class="rr-caption"/><Label text="修改先保留为草稿；应用后可保存到项目。" class="rr-caption"/><HBox padding="0" spacing="6"><Button id="rr-apply" text="应用配方" on-click="render-recipe-apply" slot-grow="1"/><Button id="rr-cancel" text="取消草稿" on-click="render-recipe-cancel" slot-grow="1"/></HBox></VBox>"#;
@@ -661,6 +674,13 @@ impl RenderRecipeInspector {
                     } else if let UiActionValue::Number(v) = action.value {
                         let mut d = self.draft.clone().unwrap_or(base);
                         if set_number(&mut d, index, v).is_err() || d.validate().is_err() {
+                            // The widget has ended its edit on Confirm. Retire
+                            // only this quality segment; retain every prior
+                            // legal Draft field and restore its visible value.
+                            if index >= 23 && action.kind == UiActionKind::EditConfirmed {
+                                self.segment = None;
+                                self.generation = self.generation.wrapping_add(1);
+                            }
                             self.message = "数值无效，保留上次合法配方".into();
                             RecipeInspectorDecision::Rejected
                         } else {
@@ -783,12 +803,40 @@ fn number(d: &AuthorRecipeDefinition, i: usize) -> f64 {
         20 => d.settings.output.size[1] as f64,
         21 => d.settings.output.samples_per_pixel as f64,
         22 => d.settings.output.exposure_ev as f64,
+        23 => d.settings.trace.max_bounces as f64,
+        24 => d.settings.trace.diffuse_bounces as f64,
+        25 => d.settings.trace.glossy_bounces as f64,
+        26 => d.settings.trace.roulette_start as f64,
+        27 => d.settings.output.batch_pixels as f64,
         _ => unreachable!(),
+    }
+}
+fn quality_range(index: usize) -> Option<(u32, u32)> {
+    match index {
+        23 => Some((1, 32)),
+        24..=26 => Some((0, 32)),
+        27 => Some((1, 1_048_576)),
+        _ => None,
     }
 }
 fn set_number(d: &mut AuthorRecipeDefinition, i: usize, v: f64) -> Result<(), ()> {
     if !v.is_finite() || !numeric_enabled(d, i) {
         return Err(());
+    }
+    if let Some((minimum, maximum)) = quality_range(i) {
+        if v.fract() != 0. || v < minimum as f64 || v > maximum as f64 {
+            return Err(());
+        }
+        let value = v as u32;
+        match i {
+            23 => d.settings.trace.max_bounces = value,
+            24 => d.settings.trace.diffuse_bounces = value,
+            25 => d.settings.trace.glossy_bounces = value,
+            26 => d.settings.trace.roulette_start = value,
+            27 => d.settings.output.batch_pixels = value,
+            _ => return Err(()),
+        }
+        return Ok(());
     }
     let c = &mut d.settings.camera;
     if i < 3 {

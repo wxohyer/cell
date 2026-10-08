@@ -375,6 +375,15 @@ fn current_custom_groups_and_nullable_optics_are_preserved() {
 #[test]
 fn real_numeric_geometry_and_painted_digits_are_visible() {
     let mut f = Fixture::new();
+    assert_eq!(NUMBERS.len(), 28);
+    assert_eq!(
+        NUMBERS
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        28
+    );
     f.ui.runtime_mut()
         .scene_mut()
         .update(math::Vec2::new(320., 3000.), eui::UiInput::default());
@@ -615,4 +624,335 @@ fn opening_a_select_popup_does_not_report_invalid_selection_or_change_draft() {
         ),
         Some(RecipeInspectorDecision::Rejected)
     );
+}
+
+#[test]
+fn quality_numeric_indices_ranges_and_integer_format_preserve_old_contract() {
+    let old = [
+        "origin-x",
+        "origin-y",
+        "origin-z",
+        "eye-x",
+        "eye-y",
+        "eye-z",
+        "target-x",
+        "target-y",
+        "target-z",
+        "up-x",
+        "up-y",
+        "up-z",
+        "fov",
+        "near",
+        "far",
+        "aspect",
+        "half-height",
+        "intensity",
+        "rotation",
+        "width",
+        "height",
+        "spp",
+        "exposure",
+    ];
+    for (i, key) in old.iter().enumerate() {
+        assert_eq!(NUMBERS[i].0, *key);
+        assert!(quality_range(i).is_none());
+    }
+    let form = form();
+    for index in 23..28 {
+        let key = NUMBERS[index].0;
+        assert!(form.contains(&format!("id=\"rr-{key}\" class=\"rr-number\" slot-cross-align=\"stretch\" value=\"0\" format=\"#\" step=\"1\"")));
+        let (min, max) = quality_range(index).unwrap();
+        let baseline = RenderRecipeAsset::new().definition();
+        for value in [min, max] {
+            let mut d = baseline.clone();
+            set_number(&mut d, index, value as f64).unwrap();
+            d.validate().unwrap();
+            assert_eq!(number(&d, index), value as f64);
+        }
+        for value in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -1.,
+            min as f64 - 1.,
+            max as f64 + 1.,
+            min as f64 + 0.5,
+        ] {
+            let mut d = baseline.clone();
+            assert!(set_number(&mut d, index, value).is_err(), "{key}:{value}");
+            assert_eq!(d, baseline);
+        }
+    }
+    assert!(form.contains("这些参数用于光追；光栅预览保留设置。"));
+}
+#[test]
+fn quality_whole_draft_one_real_reducer_preserves_every_other_field() {
+    let mut f = Fixture::new();
+    let authority = f.author.clone();
+    let initial = RenderRecipeAsset::decode(&f.author.document.bytes)
+        .unwrap()
+        .definition();
+    let mut expected = initial.clone();
+    expected.settings.trace.max_bounces = 2;
+    expected.settings.trace.diffuse_bounces = 32;
+    expected.settings.trace.glossy_bounces = 0;
+    expected.settings.trace.roulette_start = 0;
+    expected.settings.output.batch_pixels = 1_048_576;
+    for (key, value) in [
+        ("rr-max-bounces", 2.),
+        ("rr-diffuse-bounces", 32.),
+        ("rr-glossy-bounces", 0.),
+        ("rr-roulette-start", 0.),
+        ("rr-batch-pixels", 1_048_576.),
+    ] {
+        f.change(key, value);
+    }
+    assert_eq!(f.author, authority);
+    assert_eq!(f.view.preview_candidate().unwrap().definition, &expected);
+    let accepted = Arc::clone(&f.view.accepted.as_ref().unwrap().1);
+    let ids: Vec<_> = NUMBERS[23..]
+        .iter()
+        .map(|(k, _)| f.id(&format!("rr-{k}")))
+        .collect();
+    for _ in 0..100 {
+        f.sync(true, false);
+    }
+    assert!(Arc::ptr_eq(&accepted, &f.view.accepted.as_ref().unwrap().1));
+    assert_eq!(
+        ids,
+        NUMBERS[23..]
+            .iter()
+            .map(|(k, _)| f.id(&format!("rr-{k}")))
+            .collect::<Vec<_>>()
+    );
+    let request = f.apply();
+    assert_eq!(request.definition, expected);
+    assert_eq!(request.options_generation, f.options_generation);
+    assert_eq!(
+        f.action("rr-apply", UiActionKind::Activated, UiActionValue::None),
+        Some(RecipeInspectorDecision::Rejected)
+    );
+    let action = request
+        .semantic_request(SequenceIdGenerator::new(9390).generate())
+        .unwrap();
+    let applied = RenderRecipeProjectAdapter::new()
+        .apply_action(
+            f.author.asset,
+            &f.author.document.bytes,
+            f.author.document.revision,
+            &action,
+        )
+        .unwrap();
+    let saved = RenderRecipeAsset::decode(&applied.bytes).unwrap();
+    assert_eq!(saved.definition(), expected);
+    assert!(!applied.diff.changes.is_empty());
+    assert_eq!(
+        RenderRecipeAsset::decode(&saved.encode().unwrap())
+            .unwrap()
+            .definition(),
+        expected
+    );
+    assert_eq!(f.author, authority);
+}
+fn widget_quality_submit(f: &mut Fixture, key: &str, text: &str) -> Vec<UiAction> {
+    let id = f.id(key);
+    let actions =
+        f.ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |w| {
+                w.apply_event_state(
+                    eui::EventState {
+                        focus: true,
+                        text_edit: Some(eui::TextEditState {
+                            select_all: true,
+                            insert: Some(text.into()),
+                            submit: true,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                    0.,
+                    eui::MotionTheme::default(),
+                )
+            })
+            .unwrap()
+            .actions;
+    for action in &actions {
+        f.view.action(&mut f.ui, action);
+    }
+    actions
+}
+#[test]
+fn quality_actual_widget_fraction_and_overflow_end_segment_restore_and_allow_apply() {
+    for (key, text) in [
+        ("rr-max-bounces", "1.5"),
+        ("rr-diffuse-bounces", "33"),
+        ("rr-glossy-bounces", "-1"),
+        ("rr-roulette-start", "33"),
+        ("rr-batch-pixels", "1048577"),
+    ] {
+        let mut f = Fixture::new();
+        let authority = f.author.clone();
+        f.change("rr-exposure", 1.25);
+        let before = f.view.preview_candidate().unwrap().definition.clone();
+        let old = number(
+            &before,
+            NUMBERS
+                .iter()
+                .position(|(k, _)| key == format!("rr-{k}"))
+                .unwrap(),
+        );
+        let actions = widget_quality_submit(&mut f, key, text);
+        assert!(actions.iter().any(|a| a.kind == UiActionKind::ValueChanged
+            && a.value == UiActionValue::Number(text.parse().unwrap())));
+        assert!(
+            actions
+                .iter()
+                .any(|a| a.kind == UiActionKind::EditConfirmed)
+        );
+        assert!(f.view.segment.is_none());
+        assert_eq!(f.view.preview_candidate().unwrap().definition, &before);
+        assert!(f.view.status_text().contains("数值无效"));
+        assert_eq!(
+            f.ui.runtime()
+                .scene()
+                .with_widget(f.id(key), |w| w
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value())
+                .unwrap(),
+            old
+        );
+        assert_eq!(f.author, authority);
+        widget_quality_submit(&mut f, key, "2");
+        assert!(f.view.segment.is_none());
+        let request = f.apply();
+        assert_eq!(request.definition.settings.output.exposure_ev, 1.25);
+        assert_eq!(f.author, authority);
+    }
+}
+#[test]
+fn quality_segment_cancel_and_permission_retirement_use_full_existing_identity() {
+    let mut f = Fixture::new();
+    f.change("rr-batch-pixels", 1024.);
+    let before = f.view.preview_candidate().unwrap().definition.clone();
+    let generation = f.view.preview_candidate().unwrap().generation;
+    f.action(
+        "rr-roulette-start",
+        UiActionKind::EditStarted,
+        UiActionValue::None,
+    );
+    f.action(
+        "rr-roulette-start",
+        UiActionKind::ValueChanged,
+        UiActionValue::Number(0.),
+    );
+    f.action(
+        "rr-roulette-start",
+        UiActionKind::EditCancelled,
+        UiActionValue::None,
+    );
+    assert_eq!(f.view.preview_candidate().unwrap().definition, &before);
+    assert_ne!(f.view.preview_candidate().unwrap().generation, generation);
+    let old = f.id("rr-max-bounces");
+    f.sync(false, false);
+    assert!(f.view.draft.is_none());
+    assert_eq!(
+        f.view
+            .action(&mut f.ui, &UiAction::new(old, UiActionKind::EditStarted)),
+        Some(RecipeInspectorDecision::Rejected)
+    );
+    f.sync(true, false);
+    f.change("rr-max-bounces", 12.);
+    assert!(f.view.cancel_draft(&mut f.ui));
+    assert_eq!(
+        f.view.preview_candidate().unwrap().kind,
+        RecipeCandidateKind::Author
+    );
+}
+
+#[test]
+fn quality_actual_widget_legal_zero_and_maximum_are_one_full_definition_apply() {
+    let mut f = Fixture::new();
+    let author = f.author.clone();
+    for (key, text) in [
+        ("rr-max-bounces", "32"),
+        ("rr-diffuse-bounces", "0"),
+        ("rr-glossy-bounces", "32"),
+        ("rr-roulette-start", "0"),
+        ("rr-batch-pixels", "1048576"),
+    ] {
+        let actions = widget_quality_submit(&mut f, key, text);
+        assert!(actions.iter().any(|a| a.kind == UiActionKind::EditConfirmed
+            && a.value == UiActionValue::Number(text.parse().unwrap())));
+        assert!(f.view.segment.is_none());
+        assert_eq!(f.author, author);
+    }
+    let request = f.apply();
+    let t = &request.definition.settings.trace;
+    assert_eq!(
+        (
+            t.max_bounces,
+            t.diffuse_bounces,
+            t.glossy_bounces,
+            t.roulette_start
+        ),
+        (32, 0, 32, 0)
+    );
+    assert_eq!(request.definition.settings.output.batch_pixels, 1_048_576);
+    let action = request
+        .semantic_request(SequenceIdGenerator::new(9391).generate())
+        .unwrap();
+    let result = RenderRecipeProjectAdapter::new()
+        .apply_action(
+            f.author.asset,
+            &f.author.document.bytes,
+            f.author.document.revision,
+            &action,
+        )
+        .unwrap();
+    assert_eq!(
+        RenderRecipeAsset::decode(&result.bytes)
+            .unwrap()
+            .definition(),
+        request.definition
+    );
+}
+#[test]
+fn quality_scalar_updates_keep_rows_cached_author_and_unknown_submission_lease() {
+    let mut f = Fixture::new();
+    let author = f.author.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().1.clone();
+    let controls: Vec<_> = NUMBERS[23..]
+        .iter()
+        .map(|(k, _)| f.id(&format!("rr-{k}")))
+        .collect();
+    for i in 0..100 {
+        f.change("rr-max-bounces", (i % 32 + 1) as f64);
+        f.sync(true, false);
+    }
+    assert!(Arc::ptr_eq(&accepted, &f.view.accepted.as_ref().unwrap().1));
+    assert_eq!(f.author, author);
+    assert_eq!(
+        controls,
+        NUMBERS[23..]
+            .iter()
+            .map(|(k, _)| f.id(&format!("rr-{k}")))
+            .collect::<Vec<_>>()
+    );
+    let request = f.apply();
+    f.sync(true, true);
+    assert!(f.view.complete(
+        request.version,
+        request.lease,
+        RecipeSubmissionResult::Unknown("等待原回执".into())
+    ));
+    f.sync(true, false);
+    assert_eq!(f.view.submitted.as_ref(), Some(&request));
+    assert_eq!(
+        f.action("rr-apply", UiActionKind::Activated, UiActionValue::None),
+        Some(RecipeInspectorDecision::Rejected)
+    );
+    assert!(!f.view.cancel_draft(&mut f.ui));
 }

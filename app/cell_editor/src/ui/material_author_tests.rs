@@ -1,5 +1,6 @@
 use super::*;
 use eui::UiAction;
+use std::sync::Arc;
 #[test]
 fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_session() {
     let (_dir, controller, asset) =
@@ -151,6 +152,120 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
     assert!(
         matches!(data.source.baseline_metadata().unwrap().model, cell_3d::asset::MaterialModel::Pbr { roughness, .. } if roughness == 0.45)
     );
+}
+
+#[test]
+fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_author() {
+    use asset_preview::material_data::MaterialPreviewSource;
+    use asset_preview::material_overlay::MaterialPreviewSourceKind as Kind;
+    let (_dir, controller, asset) =
+        crate::project_controller::tests::material_author_tests::fixture("FullMaterialAlphaDraft");
+    let session = controller.application_run_source().unwrap().0;
+    let original = session.history_state().unwrap();
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开材质"));
+    fn settle(app: &mut CellEditor, asset: db::AssetId, kind: Kind) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let _ = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+            if app
+                .editor_documents
+                .material_preview_source_status(asset)
+                .is_some_and(|s| s.eligible && s.kind == kind)
+                && app.editor_documents.material_preview_ready(asset)
+            {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{}; draft_error={:?}; source={:?}",
+                app.material_inspector.status_text(),
+                app.project_controller.material_draft_preview_error(asset),
+                app.editor_documents.material_preview_source_status(asset)
+            );
+            std::thread::yield_now();
+        }
+    }
+    settle(&mut app, asset, Kind::Author);
+    let author = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
+    assert!(matches!(author.source, MaterialPreviewSource::Author(_)));
+    let alpha = app
+        .material_inspector
+        .control_id("ma-author-alpha")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(alpha, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 1,
+                key: Some(eui::UiSelectionKey::Text("mask".into()))
+            }
+        )
+    ));
+    let double = app
+        .material_inspector
+        .control_id("ma-author-double-sided")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
+    ));
+    settle(&mut app, asset, Kind::Draft);
+    let ready = app
+        .project_controller
+        .material_draft_preview_input(asset)
+        .unwrap();
+    let candidate = app
+        .material_inspector
+        .definition_preview_candidate()
+        .unwrap();
+    assert_eq!(ready.candidate(), &candidate);
+    assert!(candidate.definition.double_sided);
+    assert!(matches!(
+        candidate.definition.alpha,
+        cell_3d::asset::AlphaMode::Mask { .. }
+    ));
+    assert!(Arc::ptr_eq(ready.begin_input().unwrap(), &author));
+    let root = ready.frozen().anchor().clone();
+    let dependencies = ready.frozen().dependencies().clone();
+    assert_eq!(session.history_state().unwrap(), original);
+    let roughness = app
+        .material_inspector
+        .control_id("ma-author-roughness")
+        .unwrap();
+    assert!(
+        app.handle_material_author_action(&UiAction::new(roughness, UiActionKind::EditStarted))
+    );
+    for n in 0..32 {
+        assert!(
+            app.handle_material_author_action(
+                &UiAction::new(roughness, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Number(0.2 + n as f64 * 0.01))
+            )
+        );
+        let next = app
+            .project_controller
+            .material_draft_preview_input(asset)
+            .unwrap();
+        assert!(Arc::ptr_eq(&root, next.frozen().anchor()));
+        assert!(Arc::ptr_eq(&dependencies, next.frozen().dependencies()));
+        assert_eq!(session.history_state().unwrap(), original);
+    }
+    let cancel = app
+        .material_inspector
+        .control_id("ma-author-cancel")
+        .unwrap();
+    assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
+    settle(&mut app, asset, Kind::Author);
+    assert!(
+        app.project_controller
+            .material_draft_preview_input(asset)
+            .is_none()
+    );
+    assert_eq!(session.history_state().unwrap(), original);
 }
 
 #[test]

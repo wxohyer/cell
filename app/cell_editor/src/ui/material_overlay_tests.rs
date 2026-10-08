@@ -53,6 +53,61 @@ fn candidate_roughness(app: &CellEditor) -> f64 {
     let candidate = app.material_inspector.preview_candidate().unwrap();
     candidate.parameters.roughness
 }
+
+#[test]
+fn complete_draft_begin_retains_only_original_source_and_none_stays_none() {
+    use super::material_full_overlay::FullDraftBasis;
+    let (_dir, controller, asset) =
+        crate::project_controller::tests::material_author_tests::fixture("CompleteDraftBegin");
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开材质"));
+    frames(&mut app, asset, Kind::Author);
+    let input = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
+    let mut candidate = app
+        .material_inspector
+        .definition_preview_candidate()
+        .unwrap();
+    candidate.kind = Kind::Draft;
+    assert!(candidate.source_key.is_some());
+    let failed = FullDraftBasis::capture(&candidate, None);
+    assert!(failed.is_err());
+    app.material_overlay.full_basis = Some(failed);
+    assert!(
+        app.full_material_form_source(&candidate.baseline, candidate.options_generation)
+            .is_none()
+    );
+    // Equal metadata in a newly available input cannot replace the failed Begin latch.
+    assert!(app.material_overlay.full_basis.as_ref().unwrap().is_err());
+    app.material_overlay.full_basis =
+        Some(FullDraftBasis::capture(&candidate, Some(input.clone())));
+    let kept = app
+        .full_material_form_source(&candidate.baseline, candidate.options_generation)
+        .unwrap()
+        .unwrap();
+    assert!(Arc::ptr_eq(&kept, &input));
+    let mut changed = candidate.baseline.clone();
+    changed.lease.view_generation += 1;
+    assert!(
+        app.full_material_form_source(&changed, candidate.options_generation)
+            .is_none()
+    );
+    assert!(
+        app.full_material_form_source(&candidate.baseline, candidate.options_generation + 1)
+            .is_none()
+    );
+    candidate.source_key = None;
+    app.material_overlay.full_basis = Some(FullDraftBasis::capture(&candidate, Some(input)));
+    assert!(
+        app.full_material_form_source(&candidate.baseline, candidate.options_generation)
+            .unwrap()
+            .is_none()
+    );
+}
 #[test]
 fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
     let (dir, controller, asset) = crate::project_controller::tests::material_author_tests::fixture(

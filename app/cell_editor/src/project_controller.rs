@@ -85,6 +85,7 @@ mod hdr_imports;
 mod images;
 mod material_author;
 mod material_author_preview;
+mod material_draft_preview;
 mod material_previews;
 mod model_previews;
 mod render_recipe_author;
@@ -116,6 +117,7 @@ pub struct ProjectController {
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
     author_material_previews: material_author_preview::MaterialAuthorPreviewState,
+    material_draft_previews: material_draft_preview::MaterialDraftPreviewState,
     material_author: material_author::MaterialAuthorState,
     render_recipe_author: render_recipe_author::RecipeAuthorState,
     recipe_previews: render_recipe_preview::RecipePreviewState,
@@ -446,6 +448,7 @@ impl ProjectController {
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
                 author_material_previews: Default::default(),
+                material_draft_previews: Default::default(),
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
                 recipe_previews: Default::default(),
@@ -496,6 +499,7 @@ impl ProjectController {
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
                 author_material_previews: Default::default(),
+                material_draft_previews: Default::default(),
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
                 recipe_previews: Default::default(),
@@ -670,6 +674,7 @@ impl ProjectController {
             || self.images.is_pending()
             || self.asset_thumbnails.needs_background_poll()
             || self.author_material_previews.is_pending()
+            || self.material_draft_previews.is_pending()
             || self.material_previews.is_pending()
             || self.model_previews.is_pending()
             || self.recipe_previews.is_pending()
@@ -1656,6 +1661,7 @@ impl ProjectController {
         self.asset_thumbnails.reset();
         self.material_previews.reset();
         self.author_material_previews.reset();
+        self.material_draft_previews.reset();
         self.model_previews.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
@@ -3943,6 +3949,9 @@ impl ProjectController {
                 return Some(outcome);
             }
             if let Some(outcome) = self.poll_recipe_preview() {
+                return Some(outcome);
+            }
+            if let Some(outcome) = self.poll_material_draft_preview() {
                 return Some(outcome);
             }
             if let Some(outcome) = self.poll_author_material_preview() {

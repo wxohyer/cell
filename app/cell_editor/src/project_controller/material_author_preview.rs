@@ -183,12 +183,14 @@ impl ProjectController {
         &self,
         asset: AssetId,
     ) -> Option<Arc<MaterialPreviewInput>> {
-        if self.author_material_previews.awaiting_validation {
+        if self.author_material_previews.awaiting_validation
+            || self.material_draft_previews.worker_pending()
+        {
             return None;
         }
         self.qualify_author_material_input(asset).ok()
     }
-    fn qualify_author_material_input(
+    pub(super) fn qualify_author_material_input(
         &self,
         asset: AssetId,
     ) -> Result<Arc<MaterialPreviewInput>, ProjectSessionPortError> {
@@ -299,7 +301,7 @@ impl ProjectController {
             self.material_previews.use_author_source(false);
             return;
         }
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.material_draft_previews.read_in_flight() {
             // Root command/author workers own the Session gate. Retain only the
             // cache; the getter withholds qualification and reauthorizes after
             // completion, including NoChange without requiring a new source read.

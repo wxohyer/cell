@@ -266,6 +266,15 @@ Host 缓存完整作者版本、cursor、saved revision、dirty 状态和一次�
 终态证据，确证后刷新真实 Project 状态，不把元数据伪造为完整 Diff。显式“恢复材质发布
 （重置撤销历史）”沿原 writer 恢复，拒绝未保存作者修改和健康会话；已知恢复完成后即使
 核实仍失败也刷新当前视图，并禁止重复恢复。跨会话迟到成功仍消费原回执，保留当前项目投影。
+完整材质 Draft 通过独立只读 `material_draft_preview` 任务获取纹理依赖，Root 与视图基线、
+原会话／缓存、选项和候选代次同时匹配后才安装。开始时有完整作者输入便冻结整个原对象，
+开始时无像素来源则保持无来源，通过实际作者 Anchor 和当前候选依赖独立核实，不捕获后来
+到达的作者对象。同贴图引用的首次派生复用封闭作者闭包；连续参数变化复用 Anchor、依赖
+和原模型，不逐帧读取正文、像素或模型。换贴图引用才启动有预算的冷读取；同引用的在途
+读取继续完成，再派生最新参数，旧候选不安装。取消或写入前协作取消并排空回执，已完成
+的权限等待也沿纯排空通道退休，不能永久堵住确认。首次来源失败锁存到取消，不能通过
+更新候选代次换对象补资格。模型只取开始时冻结的模型输入；UI、Agent、CLI的实际写入
+仍共用一次 Project Command。
 接入源码在 `ui/material_author.rs`、`ui/material_overlay.rs`、
 `project_controller/material_author.rs` 与 `project_controller/material_author_preview.rs`；
 完整 Draft 和输入租约归 `asset_preview::material_definition_inspector`，闭包与临时渲染来源

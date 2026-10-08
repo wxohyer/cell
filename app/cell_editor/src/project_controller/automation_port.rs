@@ -9,6 +9,7 @@ impl ProjectController {
         self.model_previews.set_host_waker(wake.clone());
         self.recipe_previews.set_host_waker(wake.clone());
         self.author_material_previews.set_host_waker(wake.clone());
+        self.material_draft_previews.set_host_waker(wake.clone());
         self.material_previews.set_host_waker(wake.clone());
         self.asset_thumbnails.set_host_waker(wake);
     }

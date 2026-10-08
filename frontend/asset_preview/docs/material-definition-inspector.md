@@ -34,7 +34,8 @@ options generation。正文仅在 owner／baseline 改变时解码，表单不�
 proof 的完整 owner 或依赖 key 改变使未提交 Draft 退休。
 
 原 scalar 消费路径仅为基础参数变化复用已确认闭包；包含 IOR、Alpha、双面或纹理变化的候选
-显示“当前显示已确认 Author，应用后更新预览”，即使同时改了基础值也不混用旧 texels。
+显示原已确认作者来源，即使同时改了基础值也不混用旧 texels。
+表单只说明草稿尚未确认，预览的真实来源与可用效果由视口单独报告。
 新 Host 可改用 `definition_preview_candidate` 与
 [完整 Draft 预览](material-draft-preview.md)的独立 Anchor/Texture 依赖资格。
 该 getter 保留原 Begin baseline/source key/options generation，Submitted 不套用最新 Frame。

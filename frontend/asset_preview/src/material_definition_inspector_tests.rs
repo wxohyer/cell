@@ -309,7 +309,12 @@ fn full_form_without_pixels_edits_seven_roles_all_fields_one_request_and_cancel_
         f.view.preview_candidate().unwrap().kind,
         MaterialPreviewSourceKind::Author
     );
-    assert!(f.view.status_text().contains("应用后更新预览"));
+    assert!(f.view.status_text().contains("完整材质草稿尚未确认"));
+    assert!(
+        f.view
+            .status_text()
+            .contains("预览来源与可用效果见视口说明")
+    );
     let request = f.apply();
     assert_eq!(request.definition.textures.len(), 7);
     assert!(

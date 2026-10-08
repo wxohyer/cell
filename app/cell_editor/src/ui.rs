@@ -60,6 +60,8 @@ mod material_author;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/material_author_tests.rs"]
 mod material_author_tests;
+#[path = "ui/material_full_overlay.rs"]
+mod material_full_overlay;
 #[path = "ui/material_overlay.rs"]
 mod material_overlay;
 #[cfg(all(test, not(target_arch = "wasm32")))]

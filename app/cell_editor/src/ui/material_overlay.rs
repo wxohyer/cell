@@ -16,6 +16,7 @@ pub(super) struct MaterialOverlayUi {
     view_generation: u64,
     qualified: Option<Qualification>,
     draft_basis: Option<DraftBasis>,
+    pub(super) full_basis: Option<Result<super::material_full_overlay::FullDraftBasis, String>>,
     #[cfg(test)]
     pub(super) qualification_builds: u64,
 }
@@ -102,6 +103,7 @@ impl CellEditor {
                 .expect("Material preview view generation exhausted");
             self.material_overlay.qualified = None;
             self.material_overlay.draft_basis = None;
+            self.material_overlay.full_basis = None;
         }
         let lease = MaterialPreviewLease {
             session_generation: self.project_controller.application_session_generation(),
@@ -116,8 +118,12 @@ impl CellEditor {
     pub(super) fn sync_material_overlay(&mut self) {
         let lease = self.bind_material_preview_lease();
         let Some((_, asset, _)) = self.material_overlay.owner else {
+            self.project_controller.clear_material_draft_preview();
             return;
         };
+        if self.sync_full_material_overlay(asset, lease) {
+            return;
+        }
         self.project_controller
             .request_author_material_preview(asset);
         let candidate = self.material_inspector.preview_candidate();

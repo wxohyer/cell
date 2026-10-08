@@ -22,11 +22,21 @@ impl CellEditor {
             .filter(|(_, kind)| *kind == EditorKind::Material)
             .map(|(asset, _)| asset);
         self.project_controller.request_material_author(asset);
-        let source =
+        let mut source =
             asset.and_then(|asset| self.project_controller.author_material_preview_input(asset));
         let mut frame =
             asset.and_then(|asset| self.project_controller.material_definition_frame(asset));
         if let Some(frame) = &mut frame {
+            // A disposable Draft reader may temporarily block fresh Author qualification.
+            // Retain the original Begin identity only for form comparison; actual pixels
+            // require the separate fresh Draft Ready getter. A fresh new owner wins.
+            if source.is_none()
+                && let Some(baseline) = frame.baseline
+                && let Some(original) =
+                    self.full_material_form_source(baseline, frame.options_generation)
+            {
+                source = original;
+            }
             // Hidden Inspector sources must not accept edits; author preview remains available.
             frame.base.writable &= self.inspector_owner == InspectorOwner::Editor;
             frame.source = source.as_ref().and_then(|input| match &input.source {

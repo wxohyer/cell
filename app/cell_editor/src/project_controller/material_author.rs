@@ -301,6 +301,10 @@ impl ProjectController {
                 && baseline.lease.session_generation == self.session_binding_generation
         })
     }
+    pub(super) fn material_definition_options_generation(&self, asset: AssetId) -> Option<u64> {
+        self.cached_material_author(asset)?;
+        Some(self.material_author.options_generation)
+    }
     pub fn material_definition_frame(
         &self,
         asset: AssetId,

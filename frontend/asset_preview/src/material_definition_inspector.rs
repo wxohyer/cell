@@ -556,7 +556,7 @@ impl MaterialDefinitionInspector {
             .zip(self.draft.as_ref())
             .is_some_and(|(a, b)| !form::same_nonbase(a, b))
         {
-            "完整材质草稿尚未确认；当前显示已确认 Author，应用后更新预览".into()
+            "完整材质草稿尚未确认；预览来源与可用效果见视口说明".into()
         } else {
             "基础参数草稿即时预览；应用或取消".into()
         }

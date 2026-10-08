@@ -64,6 +64,7 @@ pub(super) enum ReadLane {
     Model,
     Recipe,
     AuthorMaterial,
+    DraftMaterial,
     Material,
     Image,
     Thumbnail,
@@ -79,6 +80,7 @@ impl super::ProjectController {
     pub(super) fn background_read_in_flight(&self) -> bool {
         self.model_previews.read_in_flight()
             || self.author_material_previews.read_in_flight()
+            || self.material_draft_previews.read_in_flight()
             || self.material_previews.read_in_flight()
             || self.images.read_in_flight()
             || self.asset_thumbnails.read_in_flight()
@@ -88,6 +90,7 @@ impl super::ProjectController {
         self.model_previews.cancel_read();
         self.recipe_previews.cancel_read();
         self.author_material_previews.cancel_read();
+        self.material_draft_previews.cancel_read();
         self.material_previews.cancel_read();
         self.images.cancel_read();
         self.asset_thumbnails.cancel_read();
@@ -101,7 +104,9 @@ impl super::ProjectController {
         {
             return false;
         }
-        let others = (lane == ReadLane::Recipe || !self.recipe_previews.read_in_flight())
+        let others = (lane == ReadLane::DraftMaterial
+            || !self.material_draft_previews.read_in_flight())
+            && (lane == ReadLane::Recipe || !self.recipe_previews.read_in_flight())
             && (lane == ReadLane::Model || !self.model_previews.read_in_flight())
             && (lane == ReadLane::AuthorMaterial
                 || !self.author_material_previews.read_in_flight())
@@ -112,6 +117,7 @@ impl super::ProjectController {
             ReadLane::Model => self.model_previews.worker_pending(),
             ReadLane::Recipe => self.recipe_previews.worker_pending(),
             ReadLane::AuthorMaterial => self.author_material_previews.worker_pending(),
+            ReadLane::DraftMaterial => self.material_draft_previews.worker_pending(),
             ReadLane::Material => self.material_previews.worker_pending(),
             ReadLane::Image => self.images.worker_pending(),
             ReadLane::Thumbnail => self.asset_thumbnails.worker_pending(),
@@ -119,24 +125,32 @@ impl super::ProjectController {
         let priority = match lane {
             ReadLane::Model => true,
             ReadLane::Recipe => !self.model_previews.is_pending(),
-            ReadLane::AuthorMaterial => {
+            ReadLane::DraftMaterial => {
                 !self.model_previews.is_pending() && !self.recipe_previews.is_pending()
+            }
+            ReadLane::AuthorMaterial => {
+                !self.model_previews.is_pending()
+                    && !self.recipe_previews.is_pending()
+                    && !self.material_draft_previews.is_pending()
             }
             ReadLane::Material => {
                 !self.model_previews.is_pending()
                     && !self.recipe_previews.is_pending()
                     && !self.author_material_previews.is_pending()
+                    && !self.material_draft_previews.is_pending()
             }
             ReadLane::Image => {
                 !self.model_previews.is_pending()
                     && !self.recipe_previews.is_pending()
                     && !self.author_material_previews.is_pending()
+                    && !self.material_draft_previews.is_pending()
                     && !self.material_previews.is_pending()
             }
             ReadLane::Thumbnail => {
                 !self.model_previews.is_pending()
                     && !self.recipe_previews.is_pending()
                     && !self.author_material_previews.is_pending()
+                    && !self.material_draft_previews.is_pending()
                     && !self.material_previews.is_pending()
                     && !self.images.is_pending()
             }
@@ -151,12 +165,19 @@ impl super::ProjectController {
         {
             self.cancel_background_reads();
         } else if self.model_previews.is_pending() {
+            self.material_draft_previews.cancel_read();
             self.recipe_previews.cancel_read();
             self.author_material_previews.cancel_read();
             self.material_previews.cancel_read();
             self.images.cancel_read();
             self.asset_thumbnails.cancel_read();
         } else if self.recipe_previews.is_pending() {
+            self.material_draft_previews.cancel_read();
+            self.author_material_previews.cancel_read();
+            self.material_previews.cancel_read();
+            self.images.cancel_read();
+            self.asset_thumbnails.cancel_read();
+        } else if self.material_draft_previews.is_pending() {
             self.author_material_previews.cancel_read();
             self.material_previews.cancel_read();
             self.images.cancel_read();
@@ -177,7 +198,8 @@ impl super::ProjectController {
         let d = self.asset_thumbnails.drain_cancelled_read();
         let e = self.recipe_previews.drain_cancelled_read();
         let f = self.author_material_previews.drain_cancelled_read();
-        a || b || c || d || e || f
+        let g = self.material_draft_previews.drain_cancelled_read();
+        a || b || c || d || e || f || g
     }
 }
 

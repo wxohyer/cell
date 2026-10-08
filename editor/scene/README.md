@@ -81,3 +81,6 @@ cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 未绑定 clip 的 Source 可保存，绑定后依原始 Audio 资源路径授权读取，固定版本不回退。
 声音仍是 WAV/MP3/OGG 原始内容，无额外声音描述文件或 Audio Adapter。
 完整配置进入语义 Diff，Undo/Redo/保存沿用 ProjectSession；解码与设备在 App/音频模块。
+
+Scene scalar 回显保留 Core image 的完整作者游标和已有资源 Arc，正文投影本身不授予会话租约。
+来源、累计统计与完整 codec 限制见 [静态场景快照](docs/static-scene-snapshot.md)。

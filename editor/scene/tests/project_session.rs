@@ -23,6 +23,211 @@ struct Fixture {
     session: ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
 }
 
+// Freeze the baseline operation IDs, not only its old 89/87 cardinalities.
+// Reviewed additions are tested separately so a missing old operation cannot be
+// hidden by a newly registered command with the same total count.
+const BASELINE_SCENE_OPERATIONS: [&str; 89] = [
+    "behavior.binding_create",
+    "behavior.binding_remove",
+    "behavior.ensure",
+    "behavior.event_create",
+    "behavior.event_delete",
+    "behavior.event_handler_bind",
+    "behavior.event_handler_ensure",
+    "behavior.event_set",
+    "behavior.extract_shared",
+    "behavior.function_create",
+    "behavior.graph_create",
+    "behavior.graph_delete",
+    "behavior.graph_rename",
+    "behavior.handler_remove",
+    "behavior.host_node_create",
+    "behavior.import_create",
+    "behavior.import_refresh",
+    "behavior.import_remove",
+    "behavior.interface_create",
+    "behavior.interface_delete",
+    "behavior.interface_set",
+    "behavior.local_bind",
+    "behavior.local_create",
+    "behavior.local_delete",
+    "behavior.local_reference_create",
+    "behavior.local_set",
+    "behavior.remove",
+    "behavior.resource_bind",
+    "behavior.slot_initial_remove",
+    "behavior.slot_initial_set",
+    "behavior.source_set",
+    "behavior.task_create",
+    "behavior.type_create",
+    "behavior.type_delete",
+    "behavior.type_set",
+    "behavior.variable_create",
+    "behavior.variable_delete",
+    "behavior.variable_set",
+    "blueprint.node_create",
+    "blueprint.node_delete",
+    "blueprint.node_move",
+    "blueprint.pin_connect",
+    "blueprint.pin_disconnect",
+    "blueprint.property_set",
+    "scene.area_light_create",
+    "scene.area_light_set",
+    "scene.asset_reference_set",
+    "scene.audio_listener_add",
+    "scene.audio_listener_set",
+    "scene.audio_source_add",
+    "scene.audio_source_create",
+    "scene.audio_source_set",
+    "scene.camera_add",
+    "scene.camera_controller_add",
+    "scene.camera_controller_remove",
+    "scene.camera_controller_replace",
+    "scene.camera_controller_set",
+    "scene.camera_create",
+    "scene.camera_main_set",
+    "scene.camera_set",
+    "scene.component_add",
+    "scene.component_property_set",
+    "scene.component_remove",
+    "scene.controlled_camera_create",
+    "scene.curve_closed_set",
+    "scene.curve_create",
+    "scene.curve_make_editable",
+    "scene.curve_set",
+    "scene.effect_add",
+    "scene.effect_instantiate",
+    "scene.effect_set",
+    "scene.entities_clone",
+    "scene.entities_delete",
+    "scene.entity_active_set",
+    "scene.entity_clone",
+    "scene.entity_create",
+    "scene.entity_delete",
+    "scene.entity_rename",
+    "scene.entity_reorder",
+    "scene.entity_reparent",
+    "scene.fragment_paste",
+    "scene.gaussian_instantiate",
+    "scene.light_create",
+    "scene.light_set",
+    "scene.material_binding_set",
+    "scene.parametric_mesh_create",
+    "scene.parametric_mesh_set",
+    "scene.prefab_instantiate",
+    "scene.transform_set",
+];
+const SHARED_AUTHORING_ADDITIONS: [(&str, &str); 5] = [
+    ("blueprint.fragment_paste", "blueprint.graph"),
+    ("blueprint.node_clone", "blueprint.node"),
+    ("blueprint.nodes_delete", "blueprint.graph"),
+    ("blueprint.nodes_duplicate", "blueprint.graph"),
+    ("blueprint.nodes_move", "blueprint.graph"),
+];
+const SCENE_ONLY_OPERATIONS: [&str; 3] = [
+    "scene.audio_listener_main_set",
+    "scene.camera_main_set",
+    "scene.prefab_instantiate",
+];
+
+fn assert_current_host_operation_inventory(
+    schema: &cell_project::ProjectDomainSchema,
+    prefab: bool,
+) {
+    assert_eq!(
+        schema.domain.as_str(),
+        if prefab { "cell.prefab" } else { "cell.scene" }
+    );
+    let translate = |operation: &str| {
+        if prefab && let Some(suffix) = operation.strip_prefix("scene.") {
+            format!("prefab.{suffix}")
+        } else {
+            operation.to_owned()
+        }
+    };
+    let mut expected: BTreeSet<String> = BASELINE_SCENE_OPERATIONS
+        .iter()
+        .filter(|operation| !prefab || !SCENE_ONLY_OPERATIONS.contains(operation))
+        .map(|operation| translate(operation))
+        .collect();
+    assert_eq!(expected.len(), if prefab { 87 } else { 89 });
+    for (operation, target_kind) in SHARED_AUTHORING_ADDITIONS {
+        assert!(
+            expected.insert(operation.to_owned()),
+            "addition duplicates baseline: {operation}"
+        );
+        let registered = schema
+            .operations
+            .iter()
+            .find(|entry| entry.action.operation.as_str() == operation)
+            .unwrap_or_else(|| panic!("missing shared authoring operation: {operation}"));
+        let kinds: BTreeSet<_> = registered
+            .target_kinds
+            .iter()
+            .map(|kind| kind.as_str())
+            .collect();
+        assert_eq!(
+            kinds,
+            BTreeSet::from([target_kind]),
+            "wrong target scope: {operation}"
+        );
+    }
+    if !prefab {
+        assert!(expected.insert("scene.audio_listener_main_set".into()));
+        let listener = schema
+            .operations
+            .iter()
+            .find(|entry| entry.action.operation.as_str() == "scene.audio_listener_main_set")
+            .expect("Scene must expose its authored main listener");
+        assert_eq!(
+            listener
+                .target_kinds
+                .iter()
+                .map(|kind| kind.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["scene.document"])
+        );
+    }
+    let actual: BTreeSet<String> = schema
+        .operations
+        .iter()
+        .map(|entry| entry.action.operation.as_str().to_owned())
+        .collect();
+    assert_eq!(
+        actual.len(),
+        schema.operations.len(),
+        "operation IDs must be unique"
+    );
+    assert_eq!(expected.len(), if prefab { 92 } else { 95 });
+    let missing: Vec<_> = expected.difference(&actual).cloned().collect();
+    let unexpected: Vec<_> = actual.difference(&expected).cloned().collect();
+    assert_eq!(
+        actual, expected,
+        "missing operations: {missing:?}; unexpected operations: {unexpected:?}"
+    );
+    if prefab {
+        for operation in SCENE_ONLY_OPERATIONS {
+            assert!(
+                !actual.contains(&translate(operation)),
+                "Scene-only operation leaked into Prefab: {operation}"
+            );
+        }
+        assert!(
+            actual
+                .iter()
+                .all(|operation| !operation.starts_with("scene."))
+        );
+        assert!(
+            schema
+                .operations
+                .iter()
+                .flat_map(|entry| &entry.target_kinds)
+                .all(|kind| !kind.as_str().starts_with("scene.")),
+            "Prefab targets must use their own namespace"
+        );
+    }
+}
+
 impl Fixture {
     async fn new() -> Self {
         let mut ids = SequenceIdGenerator::new(1_000);
@@ -711,7 +916,8 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         // Includes current physical lights, Camera and active-state operations.
-        assert_eq!(before.schema.operations.len(), 89);
+        assert_eq!(before.schema.operations.len(), 95);
+        assert_current_host_operation_inventory(&before.schema, false);
         for operation in [
             "scene.controlled_camera_create",
             "scene.entities_delete",
@@ -810,7 +1016,8 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
         // Prefab excludes Scene-only placement while retaining shared typed operations.
-        assert_eq!(before.schema.operations.len(), 87);
+        assert_eq!(before.schema.operations.len(), 92);
+        assert_current_host_operation_inventory(&before.schema, true);
         assert!(
             before
                 .schema

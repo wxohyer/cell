@@ -20,6 +20,24 @@ Model/Material 与 Scene/Prefab 绑定内显式 pin 按精确版本读取，同�
 验证描述/typed stream，不因缓存命中绕过权限。纯 Transform 或材质引用修改后，未变化的几何块读取量可为零。
 取消或错误不会改动旧快照、作者文档、Catalog 或历史；快照更新由宿主一次替换。
 
+## 会话 scalar 作者回显
+
+`with_scalar_author_image` 接收原 ProjectSession 返回的 `ProjectSessionAuthorImage`，
+在投影前核对 Project、Scene Asset、发布版本、`cell.scene` domain 和旧快照来源证明。
+调用方仍须核对原 Session 及当前完整 cursor，不能把任意旧 image 当作活动作者租约。
+
+支持的 scalar 操作不得改变资源引用。投影保留新作者正文的 document revision、dirty、
+精确内容摘要和 `Some(image.cursor)`；已加载的 Model 与规范块沿用同一 Arc，原快照
+不可变。App 异步接受回显使用实际 Accepted 回执的目标游标，同步重同步使用当前 Core image。
+
+`with_scalar_author_body` 仍是只有正文的纯投影入口，明确不产生完整会话游标；不得据此
+授予新的会话作者输入。非法身份、来源、正文或超预算 image 失败时不改变旧画面或驻留。
+
+该路径仍解码完整 Scene、重建纯投影并计算正文摘要，不宣称零全文 codec。
+`SceneSnapshotStats` 属于原 loader 生命周期，scalar 回显继承累计统计；历史读取值不是
+本次命令新增传输量。零 payload 读取须由实际端口计数或批次前后差证明，不能通过将
+累计统计清零来伪造，也不能混淆驻留量、复用量和读取量。
+
 ## 展开规则
 
 `cell_3d::projection::project_static_scene` 接收已授权的 Scene 与版本化 Prefab/Model。

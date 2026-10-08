@@ -11,7 +11,7 @@ scene-demo = []
 audio-demo = []
 three-d-acceptance = []
 image-browser-acceptance = []
-memory-authoring-test = ["cell_project/memory-first-authoring"]
+memory-authoring-test = ["cell_project/memory-first-authoring", "scene_editor/memory-first-authoring"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -183,7 +183,7 @@ impl SceneSnapshotReadPort for FrozenReader {
                     document: cell_project::ProjectWorkingCopy {
                         domain: "cell.scene".into(),
                         revision: 3,
-                        bytes: self.root_bytes.clone(),
+                        bytes: self.root_bytes.clone().into(),
                         dirty: true,
                     },
                     references: vec![],

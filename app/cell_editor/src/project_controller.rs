@@ -1952,10 +1952,8 @@ impl ProjectController {
                                             "author image identity mismatch",
                                         ));
                                     }
-                                    old.with_scalar_author_body(
-                                        &image.document.bytes,
-                                        image.document.revision,
-                                        image.document.dirty,
+                                    old.with_scalar_author_image(
+                                        &image,
                                         cell_3d::projection::ProjectionLimits::default(),
                                     )
                                     .map(Arc::new)
@@ -2088,12 +2086,11 @@ impl ProjectController {
                 "author image identity mismatch",
             ));
         }
-        let updated = Arc::new(before.with_scalar_author_body(
-            &image.document.bytes,
-            image.document.revision,
-            image.document.dirty,
-            cell_3d::projection::ProjectionLimits::default(),
-        )?);
+        let updated =
+            Arc::new(before.with_scalar_author_image(
+                &image,
+                cell_3d::projection::ProjectionLimits::default(),
+            )?);
         self.scene.session_cursor = Some(cursor);
         self.scene.session_author_cursors.insert(key.scene, cursor);
         self.scene.cached_load_plans.remove(&key.scene);

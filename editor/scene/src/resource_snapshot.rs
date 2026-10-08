@@ -18,6 +18,9 @@ use db::{AssetId, AssetKind, BlobId, ProjectId};
 mod load_plan;
 #[path = "projection_task.rs"]
 mod projection_task;
+#[cfg(all(test, feature = "memory-first-authoring"))]
+#[path = "scalar_author_image_tests.rs"]
+mod scalar_author_image_tests;
 pub use load_plan::{
     SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
 };
@@ -119,6 +122,8 @@ impl SceneResourceSnapshot {
     /// Reproject a confirmed scalar Scene edit from the one session author body.
     /// The immutable Model/Material/Texture representations remain shared; callers
     /// may use this only for operations that cannot change resource references.
+    /// Returned author provenance has no session cursor. Accepted session images use
+    /// `with_scalar_author_image` to retain their complete author lease.
     pub fn with_scalar_author_body(
         &self,
         bytes: &[u8],
@@ -159,6 +164,50 @@ impl SceneResourceSnapshot {
                 saved_revision,
                 author_cursor: None,
             };
+        }
+        Ok(updated)
+    }
+
+    /// Reproject an accepted Scene image while retaining its exact session author lease.
+    /// The caller obtains the image from the bound ProjectSession and verifies its live cursor;
+    /// only scalar operations with unchanged resource references may reuse this residency.
+    /// This path still decodes the complete Scene body and retains the existing snapshot stats.
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn with_scalar_author_image(
+        &self,
+        image: &cell_project::ProjectSessionAuthorImage,
+        limits: ProjectionLimits,
+    ) -> Result<Self, Error> {
+        if image.project != self.project
+            || image.asset != self.scene_asset
+            || image.document.domain != "cell.scene"
+            || self
+                .provenance
+                .as_ref()
+                .is_none_or(|source| source.root_domain != image.document.domain)
+        {
+            return Err(error(
+                Code::InvalidTarget,
+                "Scene author image identity or domain mismatch",
+            ));
+        }
+        if image.published_revision != self.project_revision {
+            return Err(error(
+                Code::RevisionConflict,
+                "Scene author image published revision mismatch",
+            ));
+        }
+        let mut updated = self.with_scalar_author_body(
+            &image.document.bytes,
+            image.document.revision,
+            image.document.dirty,
+            limits,
+        )?;
+        match updated.provenance.as_mut().map(|source| &mut source.author) {
+            Some(SceneSourceProvenance::Author { author_cursor, .. }) => {
+                *author_cursor = Some(image.cursor);
+            }
+            _ => return Err(invalid("scalar projection has no Scene author provenance")),
         }
         Ok(updated)
     }

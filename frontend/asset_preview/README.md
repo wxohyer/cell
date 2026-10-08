@@ -70,6 +70,18 @@ Unsupported Stage/Studio and trace-only settings have explicit capability feedba
 [Recipe frontend contract](docs/render-recipe-authoring.md) describes the API, full candidate,
 receipt/cancellation and actual Host rendering/GUI acceptance still required.
 
+## Complete Material author form
+
+`MaterialDefinitionInspector` edits base PBR, IOR/specular, Alpha, double-sided and seven
+texture roles in one bounded Definition Draft. The Host selects this form or the existing
+base Inspector as its one mounted row owner. An authorized cached baseline binds cursor,
+read fingerprint, saved/dirty state and view lease; pixels are optional for author editing.
+One Apply builds `material.definition_set`, and Unknown preserves the submitted request
+until the original Host can verify it. Base-only Drafts use the scalar preview; changes to
+other fields explicitly keep the accepted Author image until Apply. See the
+[complete Material form contract](docs/material-definition-inspector.md).
+CPU/wasm form checks do not prove actual Host, Native/Web input or new Texture Draft pixels.
+
 ## Material parameter Inspector
 
 `material_inspector` contributes the `material` Workbench Inspector tab. The Host creates

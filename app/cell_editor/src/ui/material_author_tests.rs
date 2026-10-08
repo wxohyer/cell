@@ -78,7 +78,10 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
     app.wait_for_project_task_for_test();
     assert_eq!(
         session.history_state().unwrap().undo_len,
-        before.undo_len + 1
+        before.undo_len + 1,
+        "{}; pending={}",
+        app.material_inspector.status_text(),
+        app.project_controller.has_pending_operation(),
     );
     assert_eq!(
         app.project_controller.active_document(),
@@ -92,7 +95,7 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
     app.set_theme(eui::Theme::default()).unwrap();
 }
 #[test]
-fn material_workbench_frames_resume_saved_preview_after_apply_save_and_history() {
+fn material_workbench_frames_resume_author_preview_after_apply_save_and_history() {
     let (_dir, controller, asset) =
         crate::project_controller::tests::material_author_tests::fixture("MaterialWorkbenchFrames");
     let mut app = CellEditor::new();
@@ -106,7 +109,7 @@ fn material_workbench_frames_resume_saved_preview_after_apply_save_and_history()
             if !app.project_controller.has_pending_operation()
                 && app
                     .project_controller
-                    .material_preview_data(asset)
+                    .author_material_preview_input(asset)
                     .is_some()
                 && app.editor_documents.material_preview_ready(asset)
             {
@@ -114,7 +117,7 @@ fn material_workbench_frames_resume_saved_preview_after_apply_save_and_history()
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "Workbench did not install the saved preview; inspector={}",
+                "Workbench did not install the author preview; inspector={}",
                 app.material_inspector.status_text()
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -141,8 +144,179 @@ fn material_workbench_frames_resume_saved_preview_after_apply_save_and_history()
     let result = app.project_controller.save_project();
     app.apply_project_outcome(result);
     frames(&mut app, asset);
-    let data = app.project_controller.material_preview_data(asset).unwrap();
+    let data = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
     assert!(
-        matches!(data.material.materials[&data.material.root].model, cell_3d::asset::MaterialModel::Pbr { roughness, .. } if roughness == 0.45)
+        matches!(data.source.baseline_metadata().unwrap().model, cell_3d::asset::MaterialModel::Pbr { roughness, .. } if roughness == 0.45)
+    );
+}
+
+#[test]
+fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen() {
+    use cell_3d::asset::{AlphaMode, AssetData, AssetDocument};
+    use cell_project::{ProjectAccessMode, ProjectAuthorDocumentRequest, ProjectSessionQueryPort};
+    let (dir, controller, asset) = crate::project_controller::tests::material_author_tests::fixture(
+        "FullMaterialWorkbenchOptics",
+    );
+    let session = controller.application_run_source().unwrap().0;
+    let original = session.history_state().unwrap();
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开材质"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.material_inspector.control_id("ma-author-ior").is_none()
+        || app
+            .project_controller
+            .material_definition_frame(asset)
+            .is_none_or(|f| f.base.pending || !f.base.writable || f.baseline.is_none())
+    {
+        let _ = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            app.material_inspector.status_text()
+        );
+        std::thread::yield_now();
+    }
+    fn number(app: &mut CellEditor, key: &str, value: f64) {
+        let id = app.material_inspector.control_id(key).unwrap();
+        for (kind, value) in [
+            (UiActionKind::EditStarted, UiActionValue::None),
+            (UiActionKind::ValueChanged, UiActionValue::Number(value)),
+            (UiActionKind::EditConfirmed, UiActionValue::Number(value)),
+        ] {
+            assert!(app.handle_material_author_action(&UiAction::new(id, kind).with_value(value)));
+        }
+    }
+    number(&mut app, "ma-author-ior", 2.5);
+    number(&mut app, "ma-author-specular-weight", 0.3);
+    let alpha = app
+        .material_inspector
+        .control_id("ma-author-alpha")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(alpha, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 1,
+                key: Some(eui::UiSelectionKey::Text("mask".into()))
+            }
+        )
+    ));
+    number(&mut app, "ma-author-cutoff", 0.25);
+    let double = app
+        .material_inspector
+        .control_id("ma-author-double-sided")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
+    ));
+    assert_eq!(
+        session.history_state().unwrap(),
+        original,
+        "all fields are only Draft"
+    );
+    let cancel = app
+        .material_inspector
+        .control_id("ma-author-cancel")
+        .unwrap();
+    assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
+    assert_eq!(session.history_state().unwrap(), original);
+    number(&mut app, "ma-author-ior", 2.5);
+    number(&mut app, "ma-author-specular-weight", 0.3);
+    let alpha = app
+        .material_inspector
+        .control_id("ma-author-alpha")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(alpha, UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 1,
+                key: Some(eui::UiSelectionKey::Text("mask".into()))
+            }
+        )
+    ));
+    number(&mut app, "ma-author-cutoff", 0.25);
+    let double = app
+        .material_inspector
+        .control_id("ma-author-double-sided")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
+    ));
+    let apply = app
+        .material_inspector
+        .control_id("ma-author-apply")
+        .unwrap();
+    assert!(app.handle_material_author_action(&UiAction::new(apply, UiActionKind::Activated)));
+    app.wait_for_project_task_for_test();
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        original.undo_len + 1,
+        "{}; candidate={:?}; baseline={:?}",
+        app.material_inspector.status_text(),
+        app.material_inspector.preview_candidate(),
+        app.project_controller.material_definition_baseline(asset),
+    );
+    let project = session.manifest().project_id;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let author = loop {
+        let _ = app.update(&eui::UiInputFrame::default(), Vec2::new(1440., 900.));
+        if let Some(author) = app
+            .project_controller
+            .cached_material_author(asset)
+            .filter(|a| a.document.dirty && a.document.revision == 1)
+        {
+            break author.clone();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "confirmed Author projection did not settle"
+        );
+        std::thread::yield_now();
+    };
+    let AssetData::Material(material) = AssetDocument::decode(&author.document.bytes).unwrap().data
+    else {
+        panic!();
+    };
+    let cell_3d::asset::MaterialModel::Pbr { extensions, .. } = &material.model else {
+        panic!();
+    };
+    assert_eq!(extensions.ior, 2.5);
+    assert_eq!(extensions.specular_weight, 0.3);
+    assert_eq!(material.alpha, AlphaMode::Mask { cutoff: 0.25 });
+    assert!(material.double_sided);
+    let saved = app.project_controller.save_project();
+    app.apply_project_outcome(saved);
+    app.wait_for_project_task_for_test();
+    drop(app);
+    drop(session);
+    let reopened = pollster::block_on(cell_project::DesktopProjectSession::open(
+        dir.path().join("FullMaterialWorkbenchOptics.cell"),
+        ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    reopened
+        .register_domain_adapter(std::sync::Arc::new(
+            scene_editor::ThreeDResourceAdapter::new(),
+        ))
+        .unwrap();
+    let revision =
+        cell_project::ProjectRevision::new(reopened.current_explorer_snapshot().generation);
+    let reopened_author = pollster::block_on(reopened.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project,
+            asset,
+            expected_project_revision: revision,
+            max_bytes: 1024 * 1024,
+        },
+        cell_storage::OperationContext::default(),
+    ))
+    .unwrap();
+    assert_eq!(
+        author.document.bytes.as_slice(),
+        reopened_author.document.bytes.as_slice()
     );
 }

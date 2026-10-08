@@ -1,6 +1,9 @@
+use super::material_overlay::MaterialOverlayUi;
 use super::*;
+use asset_preview::material_overlay::MaterialPreviewLease;
 use asset_preview::material_overlay::MaterialPreviewSourceKind as Kind;
 use eui::UiAction;
+use std::sync::Arc;
 
 fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -17,7 +20,18 @@ fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "overlay did not settle: {status:?}"
+            "overlay did not settle: {status:?}; full_baseline={:?}; author_meta={:?}; form={}",
+            app.project_controller.material_definition_baseline(asset),
+            app.project_controller
+                .material_author_frame(asset)
+                .map(|f| (
+                    f.project_revision,
+                    f.author
+                        .map(|a| (a.document.revision, a.saved_revision, a.document.dirty)),
+                    f.pending,
+                    f.error.map(str::to_owned)
+                )),
+            app.material_inspector.status_text(),
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -54,8 +68,11 @@ fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
     let original = candidate_roughness(&app);
     let builds = app.material_overlay.qualification_builds;
     assert!(builds > 0);
-    let saved = app.project_controller.material_preview_data(asset).unwrap();
-    let base = saved.material.materials[&saved.material.root].clone();
+    let source = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
+    let base = source.source.baseline_metadata().unwrap().clone();
     let id = app
         .material_inspector
         .control_id("ma-author-roughness")
@@ -79,8 +96,9 @@ fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
         );
         assert_eq!(session.history_state().unwrap(), before);
         assert_eq!(
-            saved.material.materials[&saved.material.root], base,
-            "saved resource is immutable"
+            *source.source.baseline_metadata().unwrap(),
+            base,
+            "accepted source is immutable"
         );
     }
     let cancel = app
@@ -289,5 +307,105 @@ fn material_overlay_draft_source_label_updates_immediately_and_stays_correct_in_
     assert!(
         text.contains(&format!("粗糙度 {initial:.2}")) && text.contains("预览：作者参数"),
         "{text}"
+    );
+}
+
+#[test]
+fn material_draft_freezes_full_source_and_input_owner_without_late_recapture() {
+    let (_dir, controller, asset) =
+        crate::project_controller::tests::material_author_tests::fixture("MaterialDraftFullSource");
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开材质"));
+    frames(&mut app, asset, Kind::Author);
+    let input = app
+        .project_controller
+        .author_material_preview_input(asset)
+        .unwrap();
+    let asset_preview::material_data::MaterialPreviewSource::Author(proof) = &input.source else {
+        panic!("Host must supply the formal Author source");
+    };
+    let key = proof.key().clone();
+    let lease = MaterialPreviewLease {
+        session_generation: app.project_controller.application_session_generation(),
+        view_generation: 77,
+    };
+    let mut candidate = app.material_inspector.preview_candidate().unwrap();
+    let mut state = MaterialOverlayUi::default();
+    assert_eq!(
+        state
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&input))
+            .unwrap(),
+        key
+    );
+    candidate.kind = Kind::Draft;
+    for generation in 1..=32 {
+        candidate.generation = generation;
+        assert_eq!(
+            state
+                .candidate_source_key(&candidate, lease, Some(&key), Some(&input))
+                .unwrap(),
+            key
+        );
+    }
+    let mut different_closure = key.clone();
+    different_closure.dirty = !key.dirty;
+    assert!(
+        state
+            .candidate_source_key(&candidate, lease, Some(&different_closure), Some(&input))
+            .is_err()
+    );
+    let new_owner = Arc::new((*input).clone());
+    assert!(
+        state
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&new_owner))
+            .is_err()
+    );
+    let other_lease = MaterialPreviewLease {
+        view_generation: lease.view_generation + 1,
+        ..lease
+    };
+    assert!(
+        state
+            .candidate_source_key(&candidate, other_lease, Some(&key), Some(&input))
+            .is_err()
+    );
+    candidate.kind = Kind::Author;
+    assert!(
+        state
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&new_owner))
+            .is_ok()
+    );
+    candidate.kind = Kind::Draft;
+    assert!(
+        state
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&new_owner))
+            .is_ok()
+    );
+
+    let mut pending = MaterialOverlayUi::default();
+    assert!(
+        pending
+            .candidate_source_key(&candidate, lease, None, None)
+            .is_err()
+    );
+    assert!(
+        pending
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&input))
+            .is_err(),
+        "an unavailable source at Begin must not acquire a later source"
+    );
+    candidate.kind = Kind::Author;
+    assert!(
+        pending
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&input))
+            .is_ok()
+    );
+    candidate.kind = Kind::Draft;
+    assert!(
+        pending
+            .candidate_source_key(&candidate, lease, Some(&key), Some(&input))
+            .is_ok()
     );
 }

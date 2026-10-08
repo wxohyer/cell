@@ -7,6 +7,8 @@ impl ProjectController {
         // A runtime read waiting for a cancelled editor lane also needs its receipt wake.
         self.images.set_host_waker(wake.clone());
         self.model_previews.set_host_waker(wake.clone());
+        self.recipe_previews.set_host_waker(wake.clone());
+        self.author_material_previews.set_host_waker(wake.clone());
         self.material_previews.set_host_waker(wake.clone());
         self.asset_thumbnails.set_host_waker(wake);
     }
@@ -27,6 +29,7 @@ impl ProjectController {
             || self.author_read_requested()
             || self.scene.queued_edit.is_some()
             || self.material_author_queued()
+            || self.render_recipe_author_queued()
     }
 
     #[cfg(all(not(target_arch = "wasm32"), any(unix, test)))]

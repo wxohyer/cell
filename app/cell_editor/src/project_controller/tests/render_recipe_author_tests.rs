@@ -1,0 +1,505 @@
+use super::*;
+use asset_preview::render_recipe_inspector::*;
+use cell_3d::render_recipe::*;
+
+pub(crate) fn lease(controller: &ProjectController) -> RecipeViewLease {
+    RecipeViewLease {
+        session_generation: controller.application_session_generation(),
+        view_generation: 1,
+    }
+}
+pub(crate) fn read(controller: &mut ProjectController, asset: AssetId) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let lease = lease(controller);
+        controller.request_render_recipe_author(Some(asset), lease);
+        if let Some(result) = controller.poll_async() {
+            assert!(result.error_code.is_none(), "{result:?}");
+        }
+        if controller
+            .render_recipe_author_frame(asset)
+            .is_some_and(|frame| frame.author.is_some() && !frame.pending)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "recipe author not ready: {:?}",
+            controller
+                .render_recipe_author_frame(asset)
+                .and_then(|frame| frame.error)
+        );
+        std::thread::yield_now();
+    }
+}
+pub(crate) fn fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId) {
+    let (dir, mut controller) = controller_fixture(name);
+    let project = controller.current_project_id().unwrap();
+    let initial = controller.scene_import_source_into(
+        crate::gltf_source::GltfSource::self_contained(scene_test_glb(), "model.glb".into()),
+        Some(ProjectEntryRef::Project { id: project }),
+    );
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    bytes.extend([128, 64, 32, 130, 128, 16, 0, 133]);
+    let request = controller
+        .plan_hdr_texture_import(
+            project,
+            ProjectEntryRef::Project { id: project },
+            cell_project::ProjectImportFile {
+                name: "Studio.hdr".into(),
+                bytes,
+            },
+        )
+        .unwrap();
+    let initial = controller.import_hdr_texture_request(request);
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    let initial = controller.create_asset(None, ProjectAssetTemplate::RenderRecipe);
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    let asset = controller
+        .current_catalog()
+        .unwrap()
+        .assets
+        .values()
+        .find(|asset| asset.kind == scene_editor::render_recipe_asset_kind())
+        .unwrap()
+        .id;
+    let initial = controller.open_document(project, asset);
+    drain_scene_tasks(&mut controller, initial);
+    read(&mut controller, asset);
+    (dir, controller, asset)
+}
+pub(crate) fn request(
+    controller: &ProjectController,
+    asset: AssetId,
+    exposure: f32,
+) -> RecipeApplyRequest {
+    let frame = controller.render_recipe_author_frame(asset).unwrap();
+    let author = frame.author.unwrap();
+    let mut definition = RenderRecipeAsset::decode(&author.document.bytes)
+        .unwrap()
+        .definition();
+    definition.settings.output.exposure_ev = exposure;
+    definition.source = RecipeSource::Model {
+        model: frame.models[0].reference,
+    };
+    definition.environment = RecipeEnvironment::Texture {
+        texture: frame.environments[0].reference,
+        mapping: RecipeEnvironmentMapping::EquirectangularLinearRec709Radiance,
+    };
+    RecipeApplyRequest {
+        version: RecipeAuthorVersion {
+            project: author.project,
+            asset,
+            project_revision: author.project_revision,
+            author_revision: author.document.revision,
+        },
+        lease: frame.lease,
+        options_generation: frame.options_generation,
+        target: scene_editor::render_recipe_root_ref(asset),
+        definition,
+    }
+}
+#[test]
+fn recipe_author_controller_full_definition_once_save_and_reopen() {
+    let (dir, mut controller, asset) = fixture("RecipeAuthorRoundtrip");
+    let session = controller.session.clone().unwrap();
+    let before = session.history_state().unwrap();
+    let requested = request(&controller, asset, 1.25);
+    let definition = requested.definition.clone();
+    let initial = controller.apply_render_recipe_author(requested);
+    let results = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        results.iter().all(|result| result.error_code.is_none()),
+        "{results:?}"
+    );
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before.undo_len + 1
+    );
+    read(&mut controller, asset);
+    let author = controller.cached_render_recipe_author(asset).unwrap();
+    assert!(author.document.dirty);
+    assert_eq!(
+        RenderRecipeAsset::decode(&author.document.bytes)
+            .unwrap()
+            .definition(),
+        definition
+    );
+    let initial = controller.save_project();
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    drop(controller);
+    drop(session);
+    let mut reopened = ProjectController::new();
+    let initial = reopened
+        .apply_startup(DesktopProjectStartup::parse(
+            Some(dir.path().join("RecipeAuthorRoundtrip.cell").as_os_str()),
+            None,
+        ))
+        .unwrap();
+    drain_scene_tasks(&mut reopened, initial);
+    let initial = reopened.open_document(reopened.current_project_id().unwrap(), asset);
+    drain_scene_tasks(&mut reopened, initial);
+    read(&mut reopened, asset);
+    assert_eq!(
+        RenderRecipeAsset::decode(
+            &reopened
+                .cached_render_recipe_author(asset)
+                .unwrap()
+                .document
+                .bytes
+        )
+        .unwrap()
+        .definition(),
+        definition
+    );
+}
+#[test]
+fn recipe_author_rejects_stale_view_options_and_author_without_transactions() {
+    let (_dir, mut controller, asset) = fixture("RecipeAuthorStale");
+    let session = controller.session.clone().unwrap();
+    let before = session.history_state().unwrap();
+    for mode in 0..3 {
+        let mut request = request(&controller, asset, 1.);
+        match mode {
+            0 => request.lease.view_generation += 1,
+            1 => request.options_generation += 1,
+            _ => request.version.author_revision += 1,
+        };
+        let result = controller.apply_render_recipe_author(request);
+        assert_eq!(
+            result.error_code,
+            Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::RevisionConflict
+            ))
+        );
+        assert_eq!(session.history_state().unwrap(), before);
+    }
+}
+
+#[test]
+fn recipe_author_late_applied_is_consumed_and_unknown_apply_is_not_rejected_or_retried() {
+    pollster::block_on(async {
+        let (_dir, mut controller, asset) = fixture("RecipeLateAndUnknown");
+        let session = controller.session.clone().unwrap();
+        let before = session.history_state().unwrap();
+        let request = request(&controller, asset, 1.5);
+        let version = request.version;
+        let lease = request.lease;
+        let prepared = request
+            .prepare(
+                session.as_ref(),
+                cell_id::SystemIdGenerator.generate(),
+                "确认配方".into(),
+                OperationContext::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let command = prepared.preview().command_id;
+        let ticket = prepared.outcome_ticket().ok();
+        let applied = session.apply_prepared(prepared).await.unwrap();
+        controller.active_document = None;
+        let result = controller.finish_render_recipe_author_apply(
+            version,
+            lease,
+            session.clone(),
+            super::super::render_recipe_author::RecipeWriteResult::Attempted {
+                command,
+                ticket,
+                result: Ok(applied),
+            },
+        );
+        assert!(result.error_code.is_none());
+        assert_eq!(
+            session.history_state().unwrap().undo_len,
+            before.undo_len + 1
+        );
+        assert!(matches!(
+            controller.take_render_recipe_author_receipt().unwrap().2,
+            RecipeSubmissionResult::Applied
+        ));
+        controller.active_document = Some((asset, EditorKind::RenderRecipe));
+        read(&mut controller, asset);
+        let request = self::request(&controller, asset, 2.);
+        let version = request.version;
+        let lease = request.lease;
+        let result = controller.finish_render_recipe_author_apply(
+            version,
+            lease,
+            session.clone(),
+            super::super::render_recipe_author::RecipeWriteResult::Attempted {
+                command: cell_id::SystemIdGenerator.generate(),
+                ticket: None,
+                result: Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Transport,
+                    "injected lost reply",
+                    "unknown",
+                )),
+            },
+        );
+        assert!(result.error_code.is_some());
+        assert!(controller.has_unknown_render_recipe_write());
+        assert!(matches!(
+            controller.take_render_recipe_author_receipt().unwrap().2,
+            RecipeSubmissionResult::Unknown(_)
+        ));
+        let history = session.history_state().unwrap();
+        assert_eq!(
+            controller.apply_render_recipe_author(request).error_code,
+            Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::RecoveryRequired
+            ))
+        );
+        assert_eq!(session.history_state().unwrap(), history);
+    });
+}
+
+#[test]
+fn recipe_author_readonly_frame_and_apply_share_formal_permission_boundary() {
+    let (dir, owner, asset) = fixture("RecipeReadOnly");
+    let mut reader = ProjectController::new();
+    let initial = reader
+        .apply_startup(DesktopProjectStartup::parse(
+            Some(dir.path().join("RecipeReadOnly.cell").as_os_str()),
+            Some(std::ffi::OsStr::new("read-only")),
+        ))
+        .unwrap();
+    drain_scene_tasks(&mut reader, initial);
+    let initial = reader.open_document(reader.current_project_id().unwrap(), asset);
+    drain_scene_tasks(&mut reader, initial);
+    read(&mut reader, asset);
+    assert!(!reader.render_recipe_author_frame(asset).unwrap().writable);
+    let before = reader.session.as_ref().unwrap().history_state().unwrap();
+    let request = request(&reader, asset, 1.);
+    assert_eq!(
+        reader.apply_render_recipe_author(request).error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::ReadOnly
+        ))
+    );
+    assert_eq!(
+        reader.session.as_ref().unwrap().history_state().unwrap(),
+        before
+    );
+    drop(owner);
+}
+
+#[test]
+fn recipe_author_explicit_outcome_ticket_observes_real_applied_without_replay() {
+    pollster::block_on(async {
+        let (_dir, mut controller, asset) = fixture("RecipeOutcomeApplied");
+        let session = controller.session.clone().unwrap();
+        let request = request(&controller, asset, 0.75);
+        let version = request.version;
+        let lease = request.lease;
+        let prepared = request
+            .prepare(
+                session.as_ref(),
+                cell_id::SystemIdGenerator.generate(),
+                "实际确认但丢回复".into(),
+                OperationContext::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let command = prepared.preview().command_id;
+        let ticket = prepared.outcome_ticket().unwrap();
+        assert_eq!(
+            session.apply_prepared(prepared).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        controller.finish_render_recipe_author_apply(
+            version,
+            lease,
+            session.clone(),
+            super::super::render_recipe_author::RecipeWriteResult::Attempted {
+                command,
+                ticket: Some(ticket),
+                result: Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Transport,
+                    "lost response",
+                    "unknown",
+                )),
+            },
+        );
+        assert!(controller.has_unknown_render_recipe_write());
+        let history = session.history_state().unwrap();
+        let commands = crate::command::CellEditorCommandRegistry::new();
+        let crate::command::CellEditorCommandExecution::Completed(initial) = commands.execute(
+            crate::command::CellEditorCommand::VerifyRenderRecipeWrite,
+            crate::command::CellEditorCommandContext::default(),
+            &mut controller,
+        ) else {
+            panic!("explicit verification intent")
+        };
+        let results = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            results.iter().all(|result| result.error_code.is_none()),
+            "{results:?}"
+        );
+        assert!(!controller.has_unknown_render_recipe_write());
+        assert_eq!(session.history_state().unwrap(), history);
+        assert!(matches!(
+            controller.take_render_recipe_author_receipt().unwrap().2,
+            RecipeSubmissionResult::Applied
+        ));
+        read(&mut controller, asset);
+        assert_eq!(
+            RenderRecipeAsset::decode(
+                &controller
+                    .cached_render_recipe_author(asset)
+                    .unwrap()
+                    .document
+                    .bytes
+            )
+            .unwrap()
+            .settings
+            .output
+            .exposure_ev,
+            0.75
+        );
+    });
+}
+#[test]
+fn recipe_author_explicit_ticket_not_applied_releases_owner_without_replay() {
+    pollster::block_on(async {
+        let (_dir, mut controller, asset) = fixture("RecipeOutcomeNotApplied");
+        let session = controller.session.clone().unwrap();
+        let request = request(&controller, asset, 1.);
+        let version = request.version;
+        let lease = request.lease;
+        let prepared = request
+            .prepare(
+                session.as_ref(),
+                cell_id::SystemIdGenerator.generate(),
+                "stale candidate".into(),
+                OperationContext::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let command = prepared.preview().command_id;
+        let ticket = prepared.outcome_ticket().unwrap();
+        session
+            .execute_command(
+                ProjectCommand::CreateFolder {
+                    parent: ProjectEntryRef::Project {
+                        id: version.project,
+                    },
+                    name: "Concurrent".into(),
+                },
+                "并发推进基线".into(),
+            )
+            .await
+            .unwrap();
+        let result = session.apply_prepared(prepared).await;
+        assert!(!matches!(result,Ok(ref result) if result.status==ProjectCommandStatus::Applied));
+        controller.finish_render_recipe_author_apply(
+            version,
+            lease,
+            session.clone(),
+            super::super::render_recipe_author::RecipeWriteResult::Attempted {
+                command,
+                ticket: Some(ticket),
+                result: Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Transport,
+                    "lost rejection",
+                    "unknown",
+                )),
+            },
+        );
+        let history = session.history_state().unwrap();
+        let initial = controller.verify_render_recipe_write();
+        let results = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            results.iter().all(|result| result.error_code.is_none()),
+            "{results:?}"
+        );
+        assert!(!controller.has_unknown_render_recipe_write());
+        assert_eq!(session.history_state().unwrap(), history);
+        assert!(matches!(
+            controller.take_render_recipe_author_receipt().unwrap().2,
+            RecipeSubmissionResult::Rejected(_)
+        ));
+    });
+}
+
+#[test]
+fn recipe_late_applied_other_session_preserves_current_author_projection() {
+    pollster::block_on(async {
+        let (_old_dir, old, old_asset) = fixture("RecipeLateOriginalSession");
+        let (_new_dir, mut current, asset) = fixture("RecipeLateCurrentSession");
+        let session = old.session.clone().unwrap();
+        let request = request(&old, old_asset, 0.4);
+        let version = request.version;
+        let lease = request.lease;
+        let plan = request
+            .prepare(
+                session.as_ref(),
+                cell_id::SystemIdGenerator.generate(),
+                "actual original Recipe apply".into(),
+                OperationContext::default(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let command = plan.preview().command_id;
+        let ticket = plan.outcome_ticket().ok();
+        let applied = session.apply_prepared(plan).await.unwrap();
+        let before = current
+            .cached_render_recipe_author(asset)
+            .unwrap()
+            .document
+            .bytes
+            .clone();
+        let baseline = current.recipe_preview_baseline(asset).unwrap();
+        let revision = current.document_revision;
+        let history = current.session.as_ref().unwrap().history_state().unwrap();
+        let result = current.finish_render_recipe_author_apply(
+            version,
+            lease,
+            session,
+            super::super::render_recipe_author::RecipeWriteResult::Attempted {
+                command,
+                ticket,
+                result: Ok(applied),
+            },
+        );
+        assert!(result.error_code.is_none());
+        assert_eq!(current.document_revision, revision);
+        assert_eq!(current.recipe_preview_baseline(asset), Some(baseline));
+        assert!(Arc::ptr_eq(
+            &before,
+            &current
+                .cached_render_recipe_author(asset)
+                .unwrap()
+                .document
+                .bytes
+        ));
+        assert_eq!(
+            current.session.as_ref().unwrap().history_state().unwrap(),
+            history
+        );
+        let receipt = current.take_render_recipe_author_receipt().unwrap();
+        assert_eq!(receipt.0, version);
+        assert_eq!(receipt.1, lease);
+        assert!(matches!(receipt.2, RecipeSubmissionResult::Applied));
+    });
+}

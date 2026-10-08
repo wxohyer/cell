@@ -1,23 +1,38 @@
 //! Material Inspector input adaptation. Scalar Drafts belong to the frontend;
 //! author reads and confirmed writes share the existing ProjectController session.
 use super::*;
-use asset_preview::material_inspector::{MaterialInspectorDecision, MaterialSubmissionResult};
+use asset_preview::material_data::MaterialPreviewSource;
+use asset_preview::material_inspector::{
+    MaterialDefinitionInspectorDecision, MaterialSubmissionResult,
+};
 impl CellEditor {
     pub(super) fn sync_material_author(&mut self) {
-        if let Some((version, result)) = self.project_controller.take_material_author_receipt() {
-            self.material_inspector.complete(version, result);
+        if let Some((baseline, result)) = self.project_controller.take_material_definition_receipt()
+        {
+            self.material_inspector.complete(&baseline, result);
         }
+        // Legacy commands still consume their definite Core result in the Host.
+        let _ = self.project_controller.take_material_author_receipt();
+        let lease = self.bind_material_preview_lease();
+        self.project_controller
+            .bind_material_definition_lease(lease);
         let asset = self
             .project_controller
             .active_document()
             .filter(|(_, kind)| *kind == EditorKind::Material)
             .map(|(asset, _)| asset);
         self.project_controller.request_material_author(asset);
+        let source =
+            asset.and_then(|asset| self.project_controller.author_material_preview_input(asset));
         let mut frame =
-            asset.and_then(|asset| self.project_controller.material_author_frame(asset));
+            asset.and_then(|asset| self.project_controller.material_definition_frame(asset));
         if let Some(frame) = &mut frame {
             // Hidden Inspector sources must not accept edits; author preview remains available.
-            frame.writable &= self.inspector_owner == InspectorOwner::Editor;
+            frame.base.writable &= self.inspector_owner == InspectorOwner::Editor;
+            frame.source = source.as_ref().and_then(|input| match &input.source {
+                MaterialPreviewSource::Author(proof) => Some(proof),
+                MaterialPreviewSource::Saved(_) | MaterialPreviewSource::Draft { .. } => None,
+            });
         }
         self.material_inspector
             .sync(&mut self.declarative, frame)
@@ -51,12 +66,12 @@ impl CellEditor {
         else {
             return false;
         };
-        if let MaterialInspectorDecision::Apply(request) = decision {
-            let version = request.version;
-            let outcome = self.project_controller.apply_material_author(request);
+        if let MaterialDefinitionInspectorDecision::Apply(request) = decision {
+            let baseline = request.baseline.clone();
+            let outcome = self.project_controller.apply_material_definition(request);
             if outcome.error_code.is_some() {
                 self.material_inspector.complete(
-                    version,
+                    &baseline,
                     MaterialSubmissionResult::Rejected(outcome.status.clone()),
                 );
             }

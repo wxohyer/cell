@@ -5,6 +5,8 @@ mod embedded_behavior_tests;
 mod entrypoints_tests;
 mod hdr_import_tests;
 pub(crate) mod material_author_tests;
+pub(crate) mod material_full_author_tests;
+pub(crate) mod render_recipe_author_tests;
 mod render_recipe_registration_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
@@ -381,7 +383,10 @@ fn browser_state_controller(
         images: ImageControllerState::default(),
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
+        author_material_previews: Default::default(),
         material_author: Default::default(),
+        render_recipe_author: Default::default(),
+        recipe_previews: Default::default(),
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
@@ -924,7 +929,10 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         images: ImageControllerState::default(),
         asset_thumbnails: AssetThumbnailState::default(),
         material_previews: MaterialPreviewState::default(),
+        author_material_previews: Default::default(),
         material_author: Default::default(),
+        render_recipe_author: Default::default(),
+        recipe_previews: Default::default(),
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -1346,7 +1354,7 @@ fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
     assert!(result.status.contains("injected controller spawn failure"));
     assert!(!controller.has_pending_operation());
 }
-pub(super) fn drain_scene_tasks(
+pub(crate) fn drain_scene_tasks(
     controller: &mut ProjectController,
     initial: ProjectControllerOutcome,
 ) -> Vec<ProjectControllerOutcome> {

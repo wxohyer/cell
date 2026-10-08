@@ -23,6 +23,7 @@ pub(super) struct MaterialPreviewState {
     interest: MaterialPreviewInterest,
     busy_retries: u8,
     retry_at: Option<Instant>,
+    author_source_active: bool,
 }
 
 impl Default for MaterialPreviewState {
@@ -34,11 +35,24 @@ impl Default for MaterialPreviewState {
             interest: MaterialPreviewInterest::default(),
             busy_retries: 0,
             retry_at: None,
+            author_source_active: false,
         }
     }
 }
 
 impl MaterialPreviewState {
+    pub(super) fn use_author_source(&mut self, active: bool) {
+        self.author_source_active = active;
+        if active {
+            self.read.cancel();
+        }
+    }
+    pub(super) fn author_selection(&self, asset: AssetId) -> Option<(Option<AssetId>, u64)> {
+        self.interest
+            .wanted()
+            .filter(|(id, _)| *id == asset)
+            .map(|(_, model)| (model, self.interest.generation()))
+    }
     fn reset_retry(&mut self) {
         self.busy_retries = 0;
         self.retry_at = None;
@@ -81,6 +95,7 @@ impl MaterialPreviewState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.author_source_active = false;
         self.read.cancel();
         // Consume old in-flight receipts before starting another reader, including across
         // project switches. At most one bundle plus one bounded read can be alive here.
@@ -101,6 +116,9 @@ impl MaterialPreviewState {
         )
     }
     pub(super) fn is_pending(&self) -> bool {
+        if self.author_source_active {
+            return self.read_in_flight();
+        }
         self.interest
             .is_pending(self.tasks.is_pending(), self.pending.is_some())
     }
@@ -113,8 +131,13 @@ impl MaterialPreviewState {
 impl ProjectController {
     /// Release heavy immutable inputs when the central host leaves the material viewer.
     pub fn clear_material_preview(&mut self) {
+        if self.author_material_previews.wanted_asset().is_some() {
+            self.author_material_previews.reset();
+        }
         if self.material_previews.interest.wanted().is_some() {
             self.material_previews.reset();
+        } else {
+            self.material_previews.use_author_source(false);
         }
     }
 
@@ -198,6 +221,9 @@ impl ProjectController {
     }
 
     pub(super) fn forget_material_preview(&mut self, asset: AssetId) {
+        if self.author_material_previews.wanted_asset() == Some(asset) {
+            self.author_material_previews.reset();
+        }
         if self.material_previews.interest.wanted().map(|(id, _)| id) == Some(asset) {
             self.material_previews.reset();
         }
@@ -288,6 +314,9 @@ impl ProjectController {
     }
 
     fn start_material_preview(&mut self) -> bool {
+        if self.material_previews.author_source_active {
+            return false;
+        }
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
             || !self.material_previews.retry_due()
             || self.material_previews.pending.is_some()

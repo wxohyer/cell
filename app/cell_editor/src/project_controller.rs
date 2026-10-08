@@ -84,8 +84,11 @@ mod effects;
 mod hdr_imports;
 mod images;
 mod material_author;
+mod material_author_preview;
 mod material_previews;
 mod model_previews;
+mod render_recipe_author;
+mod render_recipe_preview;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 pub use asset_preview::material_data::MaterialPreviewData;
 pub use asset_preview::model_data::{
@@ -112,7 +115,10 @@ pub struct ProjectController {
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
+    author_material_previews: material_author_preview::MaterialAuthorPreviewState,
     material_author: material_author::MaterialAuthorState,
+    render_recipe_author: render_recipe_author::RecipeAuthorState,
+    recipe_previews: render_recipe_preview::RecipePreviewState,
     hdr_imports: hdr_imports::HdrImportState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
@@ -195,6 +201,7 @@ pub enum ProjectAssetTemplate {
     Ui,
     Scene,
     Prefab,
+    RenderRecipe,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -303,13 +310,34 @@ enum ProjectTaskEvent {
     },
     HdrImportCompleted(Box<hdr_imports::HdrTaskReply>),
     HdrImportVerified(Box<hdr_imports::HdrVerificationReply>),
+    RecipeOutcomeVerified {
+        history_reset: bool,
+        owner: Arc<render_recipe_author::UnknownRecipeWrite>,
+        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+    },
+    RecipeAuthorRead {
+        key: render_recipe_author::RecipeReadKey,
+        result: Result<render_recipe_author::RecipeAuthorProjection, ProjectSessionPortError>,
+    },
+    RecipeAuthorApplied {
+        version: asset_preview::render_recipe_inspector::RecipeAuthorVersion,
+        lease: asset_preview::render_recipe_inspector::RecipeViewLease,
+        session: ProjectSessionHandle,
+        result: render_recipe_author::RecipeWriteResult,
+    },
+    MaterialOutcomeVerified {
+        owner: Arc<material_author::UnknownMaterialWrite>,
+        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+        history_reset: bool,
+    },
     MaterialAuthorRead {
         key: material_author::MaterialReadKey,
-        result: Result<cell_project::ProjectAuthorDocument, ProjectSessionPortError>,
+        result: Result<material_author::MaterialProjection, ProjectSessionPortError>,
     },
     MaterialAuthorApplied {
-        version: asset_preview::material_inspector::MaterialAuthorVersion,
-        result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
+        request: material_author::MaterialWriteRequest,
+        session: ProjectSessionHandle,
+        result: material_author::MaterialWriteResult,
     },
     CommandCompleted {
         result: cell_project::ProjectCommandResult,
@@ -417,7 +445,10 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                author_material_previews: Default::default(),
                 material_author: Default::default(),
+                render_recipe_author: Default::default(),
+                recipe_previews: Default::default(),
                 hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -464,7 +495,10 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                author_material_previews: Default::default(),
                 material_author: Default::default(),
+                render_recipe_author: Default::default(),
+                recipe_previews: Default::default(),
                 hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -609,6 +643,7 @@ impl ProjectController {
         self.external_command_pending
             || self.author_read_requested()
             || self.material_author_queued()
+            || self.render_recipe_author_queued()
             || self.scene.queued_edit.is_some()
             || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
@@ -627,13 +662,17 @@ impl ProjectController {
         let recovery_pending = false;
         self.tasks.is_pending()
             || self.material_author_read_requested()
+            || self.render_recipe_author_read_requested()
             || self.material_author_queued()
+            || self.render_recipe_author_queued()
             || recovery_pending
             || self.scene.queued_edit.is_some()
             || self.images.is_pending()
             || self.asset_thumbnails.needs_background_poll()
+            || self.author_material_previews.is_pending()
             || self.material_previews.is_pending()
             || self.model_previews.is_pending()
+            || self.recipe_previews.is_pending()
             || self.scene.refresh_requested
             || (self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended)
             || self.ui_author.refresh_requested
@@ -1616,6 +1655,7 @@ impl ProjectController {
         self.images.reset();
         self.asset_thumbnails.reset();
         self.material_previews.reset();
+        self.author_material_previews.reset();
         self.model_previews.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
@@ -2375,6 +2415,12 @@ impl ProjectController {
                 ("New UI", ".eui", AssetKind::Custom("ui".into()), "创建 UI")
             }
             ProjectAssetTemplate::Scene => ("New Scene", ".scene", AssetKind::Scene, "创建场景"),
+            ProjectAssetTemplate::RenderRecipe => (
+                "New Render Recipe",
+                ".cellrenderrecipe",
+                scene_editor::render_recipe_asset_kind(),
+                "创建渲染配方",
+            ),
             ProjectAssetTemplate::Prefab => {
                 ("New Prefab", ".prefab", AssetKind::Prefab, "创建预构建")
             }
@@ -3162,12 +3208,33 @@ impl ProjectController {
         match event {
             ProjectTaskEvent::HdrImportCompleted(reply) => self.finish_hdr_import(*reply),
             ProjectTaskEvent::HdrImportVerified(reply) => self.finish_hdr_verification(*reply),
+            ProjectTaskEvent::RecipeOutcomeVerified {
+                owner,
+                result,
+                history_reset,
+            } => self.finish_recipe_outcome(owner, result, history_reset),
+            ProjectTaskEvent::RecipeAuthorRead { key, result } => {
+                self.finish_render_recipe_author_read(key, result)
+            }
+            ProjectTaskEvent::RecipeAuthorApplied {
+                version,
+                lease,
+                session,
+                result,
+            } => self.finish_render_recipe_author_apply(version, lease, session, result),
+            ProjectTaskEvent::MaterialOutcomeVerified {
+                owner,
+                result,
+                history_reset,
+            } => self.finish_material_outcome(owner, result, history_reset),
             ProjectTaskEvent::MaterialAuthorRead { key, result } => {
                 self.finish_material_author_read(key, result)
             }
-            ProjectTaskEvent::MaterialAuthorApplied { version, result } => {
-                self.finish_material_author_apply(version, result)
-            }
+            ProjectTaskEvent::MaterialAuthorApplied {
+                request,
+                session,
+                result,
+            } => self.finish_material_author_apply(request, session, result),
             #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::LifecycleCompleted { sequence, event } => {
                 if self.lifecycle.active != Some(sequence) {
@@ -3333,6 +3400,7 @@ impl ProjectController {
                     // Undo/Redo and Save can change the author source independently of
                     // the preview's saved material. Retire its disposable projection.
                     self.invalidate_material_author_projection();
+                    self.invalidate_render_recipe_author_projection();
                     // The definite receipt supplies the cache epoch even when a
                     // concurrent disposable reader makes metadata refresh Busy.
                     self.document_revision = Some(result.revision);
@@ -3855,6 +3923,12 @@ impl ProjectController {
         if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
         }
+        if let Some(result) = self.start_queued_render_recipe_author() {
+            return Some(result);
+        }
+        if self.start_render_recipe_author_read_if_requested() {
+            return Some(outcome("正在读取渲染配方…"));
+        }
         if let Some(result) = self.start_queued_material_author() {
             return Some(result);
         }
@@ -3866,6 +3940,12 @@ impl ProjectController {
         }
         if !self.has_pending_operation() {
             if let Some(outcome) = self.poll_model_preview() {
+                return Some(outcome);
+            }
+            if let Some(outcome) = self.poll_recipe_preview() {
+                return Some(outcome);
+            }
+            if let Some(outcome) = self.poll_author_material_preview() {
                 return Some(outcome);
             }
             if let Some(outcome) = self.poll_material_preview() {
@@ -4259,6 +4339,7 @@ fn document_metadata_from_snapshot(
                     | EditorKind::Material
                     | EditorKind::Model
                     | EditorKind::Effect
+                    | EditorKind::RenderRecipe
             ) || is_raster_asset(asset_kind))
             .then(|| (id, entry.display_name.clone(), kind))
         })

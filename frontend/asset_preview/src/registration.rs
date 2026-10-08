@@ -25,7 +25,7 @@ pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
     },
     accepts: |kind, _| matches!(kind, AssetKind::Material),
     inspector: Some(editor_ui_shared::EditorInspectorContribution {
-        xml: crate::material_inspector::INSPECTOR_TEMPLATE,
+        xml: crate::material_inspector::DEFINITION_INSPECTOR_TEMPLATE,
         css: crate::material_inspector::INSPECTOR_STYLES,
     }),
     sidebar: None,

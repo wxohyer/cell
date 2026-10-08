@@ -67,6 +67,11 @@ mod material_overlay;
 mod material_overlay_tests;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
+#[path = "ui/render_recipe_author.rs"]
+mod render_recipe_author;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/render_recipe_author_tests.rs"]
+mod render_recipe_author_tests;
 #[path = "ui/run_messages.rs"]
 mod run_messages;
 #[path = "ui/run_targets.rs"]
@@ -206,7 +211,9 @@ pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
-    material_inspector: asset_preview::material_inspector::MaterialInspector,
+    material_inspector: asset_preview::material_inspector::MaterialDefinitionInspector,
+    recipe_inspector: asset_preview::render_recipe_inspector::RenderRecipeInspector,
+    recipe_author_ui: render_recipe_author::RecipeAuthorUi,
     material_overlay: material_overlay::MaterialOverlayUi,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
     blueprint_inspector_rows: blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows,
@@ -292,6 +299,7 @@ impl CellEditor {
         mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
         mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
         mounted_rows.extend(self.material_inspector.outputs_mut());
+        mounted_rows.extend(self.recipe_inspector.outputs_mut());
         mounted_rows.extend(self.project_settings.template_outputs_mut());
         if let Some(output) = self.debugger_ui.template_output_mut() {
             mounted_rows.push(output);
@@ -496,8 +504,14 @@ impl CellEditor {
             ui_editor_frontend::inspector_rows::UiInspectorRows::new(declarative.output())
                 .expect("Cell Editor UI Inspector rows");
         let material_inspector =
-            asset_preview::material_inspector::MaterialInspector::new(declarative.output())
-                .expect("Cell Editor Material Inspector");
+            asset_preview::material_inspector::MaterialDefinitionInspector::new(
+                declarative.output(),
+            )
+            .expect("Cell Editor Material Inspector");
+        let recipe_inspector = asset_preview::render_recipe_inspector::RenderRecipeInspector::new(
+            declarative.output(),
+        )
+        .expect("Cell Editor Recipe Inspector");
         let mut editor_documents = crate::editor_documents::EditorDocuments::new(
             declarative
                 .output()
@@ -530,6 +544,8 @@ impl CellEditor {
             author_views,
             ui_inspector_rows,
             material_inspector,
+            recipe_inspector,
+            recipe_author_ui: Default::default(),
             material_overlay: Default::default(),
             blueprint_views,
             blueprint_inspector_rows,
@@ -1252,6 +1268,7 @@ impl CellEditor {
 
     fn hierarchy_key(kind: crate::editor_registry::EditorKind) -> &'static str {
         match kind {
+            crate::editor_registry::EditorKind::RenderRecipe => "project",
             crate::editor_registry::EditorKind::Scene => "scene-hierarchy-view",
             crate::editor_registry::EditorKind::Ui => "ui-hierarchy-view",
             _ => "blueprint-hierarchy-view",
@@ -1302,6 +1319,34 @@ impl CellEditor {
     }
 
     fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
+        if kind == EditorKind::RenderRecipe {
+            self.structure_editor = Some(kind);
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.activity_bar,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ActivityBar>()
+                        .unwrap()
+                        .set_active_key(Some("project"))
+                },
+            );
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.ids.panel, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui_components::SideBarHost>()
+                        .unwrap()
+                        .set_active_key("project")
+                });
+            self.with_workbench_mut(|workbench| {
+                workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+                workbench.set_region_visible(WorkbenchRegion::Panel, true);
+            });
+            return;
+        }
         if matches!(
             kind,
             crate::editor_registry::EditorKind::Material
@@ -1617,7 +1662,10 @@ impl CellEditor {
         self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();
         self.select_material_inspector_tab();
-        self.sync_material_overlay();
+        self.select_recipe_inspector_tab();
+        // Document mounting establishes the real view identity after the early binding pass.
+        self.sync_recipe_author();
+        self.sync_material_author();
         if let Some((project, asset, revision, graph, node)) = self.pending_ui_entry_focus {
             if self.project_controller.current_project_id() != Some(project)
                 || self.project_controller.active_document() != Some((asset, EditorKind::Ui))
@@ -2072,6 +2120,7 @@ impl CellEditor {
 
     fn refresh_inspector_binding(&mut self) {
         self.sync_material_author();
+        self.sync_recipe_author();
         let text = match &self.inspector_owner {
             InspectorOwner::Editor => self.project_controller.active_editor_status(),
             InspectorOwner::ProjectBrowser => "请选择一个项目资源".into(),
@@ -3417,6 +3466,8 @@ impl EuiApplication for CellEditor {
             }
             self.cancel_scene_create();
             self.material_inspector.cancel_draft(&mut self.declarative);
+            self.recipe_inspector.cancel_draft(&mut self.declarative);
+            self.sync_recipe_candidate();
             self.sync_material_overlay();
             self.cancel_ui_resource_author_draft();
             self.blueprint_palette.cancel();
@@ -3864,6 +3915,10 @@ impl EuiApplication for CellEditor {
                 continue;
             }
             if self.handle_debugger_action(action) {
+                changed = true;
+                continue;
+            }
+            if self.handle_recipe_author_action(action) {
                 changed = true;
                 continue;
             }

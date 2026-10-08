@@ -304,6 +304,7 @@ impl EditorDocuments {
                     | EditorKind::Effect
                     | EditorKind::Model
                     | EditorKind::Material
+                    | EditorKind::RenderRecipe
                     | EditorKind::Prefab => {
                         let (content, document) =
                             asset_preview::document::PreviewDocument::create(kind)
@@ -358,6 +359,7 @@ impl EditorDocuments {
                     EditorKind::Asset => cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL,
                     EditorKind::Material => cell_icons::builtin::resources::MATERIAL,
                     EditorKind::Model => cell_icons::builtin::resources::MODEL,
+                    EditorKind::RenderRecipe => cell_icons::builtin::resources::SCENE_3D,
                     _ => cell_icons::builtin::resources::SCENE_3D,
                 };
                 let inserted = ui
@@ -1280,6 +1282,24 @@ impl EditorDocuments {
             })
     }
 
+    pub(crate) fn render_recipe_view_identity(&self, asset: AssetId) -> Option<WidgetId> {
+        self.records.values().find(|record|record.asset==asset&&matches!(&record.surface,Surface::Preview(document) if matches!(document.as_ref(),asset_preview::document::PreviewDocument::RenderRecipe(_)))).map(|record|record.root)
+    }
+    pub(crate) fn set_recipe_candidate(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        asset: AssetId,
+        candidate: &asset_preview::render_recipe_inspector::RecipePreviewCandidate<'_>,
+    ) {
+        for record in self.records.values_mut().filter(|r| r.asset == asset) {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                view.set_candidate(ui, candidate);
+            }
+        }
+    }
     pub(crate) fn material_view_identity(&self, asset: AssetId) -> Option<WidgetId> {
         self.records.values().find(|record| record.asset == asset && matches!(&record.surface, Surface::Preview(document) if matches!(document.as_ref(), asset_preview::document::PreviewDocument::Material(_)))).map(|record| record.root)
     }
@@ -1313,6 +1333,26 @@ impl EditorDocuments {
                 && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
             {
                 view.set_material_overlay(lease, overlay.clone());
+                view.refresh_source_message(ui);
+            }
+        }
+    }
+    pub(crate) fn set_material_source(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        asset: AssetId,
+        lease: asset_preview::material_overlay::MaterialPreviewLease,
+        source: Result<asset_preview::material_data::MaterialPreviewInput, String>,
+    ) {
+        for record in self
+            .records
+            .values_mut()
+            .filter(|record| record.asset == asset)
+        {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Material(view) = document.as_mut()
+            {
+                view.set_material_source(lease, source.clone());
                 view.refresh_source_message(ui);
             }
         }

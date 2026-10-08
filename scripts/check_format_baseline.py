@@ -10,12 +10,309 @@ import json
 import re
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / 'docs/architecture/format-baseline-registry.json'
 GENERATION = 'cell-baseline-1'
 STRUCT = re.compile(r'\bstruct\s+(\w+)[^{;]*\{([^}]+)', re.S)
+
+def _rust_tokens(text):
+    """Small lexical scanner; comments/literals cannot change item delimiters."""
+    raw_string = re.compile(r'(?:br|cr|r)(#{0,255})"')
+    character = re.compile(r"'(?:\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'")
+    tokens = []
+    i = 0
+    while i < len(text):
+        start = i
+        if text[i].isspace():
+            i += 1
+            continue
+        if text.startswith('//', i):
+            end = text.find('\n', i)
+            i = len(text) if end < 0 else end
+            continue
+        if text.startswith('/*', i):
+            depth = 1
+            i += 2
+            while i < len(text) and depth:
+                if text.startswith('/*', i):
+                    depth += 1
+                    i += 2
+                elif text.startswith('*/', i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            if depth:
+                raise ValueError('unterminated Rust block comment')
+            continue
+        raw = raw_string.match(text, i) if text[i] in 'rbc' else None
+        if raw:
+            close = '"' + raw[1]
+            end = text.find(close, raw.end())
+            if end < 0:
+                raise ValueError('unterminated Rust raw string')
+            i = end + len(close)
+            tokens.append(('literal', text[start:i], start, i))
+            continue
+        if text[i] == '"':
+            i += 1
+            while i < len(text):
+                if text[i] == '\\':
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                else:
+                    i += 1
+            else:
+                raise ValueError('unterminated Rust string')
+            tokens.append(('literal', text[start:i], start, i))
+            continue
+        if text[i] == "'":
+            char = character.match(text, i)
+            if char:
+                i = char.end()
+                tokens.append(('literal', text[start:i], start, i))
+                continue
+            # A lifetime retains its apostrophe and identifier, never a quoted body.
+            i += 1
+            while i < len(text) and (text[i].isalnum() or text[i] == '_'):
+                i += 1
+            tokens.append(('lifetime', text[start:i], start, i))
+            continue
+        if text[i].isalpha() or text[i] == '_':
+            i += 1
+            if text[start:i] == 'r' and text[i:i + 1] == '#':
+                i += 1
+            while i < len(text) and (text[i].isalnum() or text[i] == '_'):
+                i += 1
+            tokens.append(('identifier', text[start:i], start, i))
+            continue
+        i += 1
+        tokens.append(('punctuation', text[start:i], start, i))
+    return tokens
+
+
+def _rust_groups(tokens):
+    """Pair only syntax delimiters, not delimiter characters inside literals."""
+    pairs, stack = {}, []
+    closing = {')': '(', ']': '[', '}': '{'}
+    for i, token in enumerate(tokens):
+        if token[0] != 'punctuation':
+            continue
+        value = token[1]
+        if value in ('(', '[', '{'):
+            stack.append(i)
+        elif value in closing:
+            if not stack or tokens[stack[-1]][1] != closing[value]:
+                raise ValueError('mismatched Rust item delimiter')
+            opening = stack.pop()
+            pairs[opening] = i
+            pairs[i] = opening
+    if stack:
+        raise ValueError('unclosed Rust item delimiter')
+    return pairs
+
+
+def _cfg_can_match_without_test(tokens):
+    """Unknown cfgs stay visible; false is proof of a test-only condition."""
+    at = 0
+    def parse():
+        nonlocal at
+        if at >= len(tokens) or tokens[at][0] != 'identifier':
+            raise ValueError('unsupported cfg predicate')
+        name = tokens[at][1]
+        at += 1
+        if at < len(tokens) and tokens[at][1] == '=':
+            at += 1
+            if at >= len(tokens) or tokens[at][0] != 'literal':
+                raise ValueError('unsupported cfg value')
+            at += 1
+            return (True, True)
+        if at < len(tokens) and tokens[at][1] == '(':
+            at += 1
+            values = []
+            while at < len(tokens) and tokens[at][1] != ')':
+                values.append(parse())
+                if at < len(tokens) and tokens[at][1] == ',':
+                    at += 1
+                elif at >= len(tokens) or tokens[at][1] != ')':
+                    raise ValueError('unsupported cfg arguments')
+            if at >= len(tokens):
+                raise ValueError('unclosed cfg predicate')
+            at += 1
+            if name == 'all':
+                return (any(v[0] for v in values), all(v[1] for v in values))
+            if name == 'any':
+                return (all(v[0] for v in values), any(v[1] for v in values))
+            if name == 'not' and len(values) == 1:
+                return (values[0][1], values[0][0])
+            return (True, True)
+        return (True, False) if name == 'test' else (True, True)
+    try:
+        possible = parse()
+        return possible[1] if at == len(tokens) else True
+    except ValueError:
+        return True
+
+
+def _test_only_attribute(tokens):
+    if len(tokens) < 3 or tokens[0][1] != 'cfg' or tokens[1][1] != '(' or tokens[-1][1] != ')':
+        return False  # cfg_attr/custom attributes are not a test-only proof.
+    return not _cfg_can_match_without_test(tokens[2:-1])
+
+
+def _rust_angle_end(tokens, start, groups):
+    """Const-generic braces are header groups, not the following function body."""
+    depth, at = 1, start + 1
+    while at < len(tokens):
+        value = tokens[at][1]
+        if tokens[at][0] == 'punctuation' and value in ('(', '[', '{'):
+            at = groups[at] + 1
+            continue
+        if tokens[at][0] == 'punctuation' and value == '<':
+            depth += 1
+        elif tokens[at][0] == 'punctuation' and value == '>' and tokens[at - 1][1] != '-':
+            depth -= 1
+            if depth == 0:
+                return at
+        at += 1
+    raise ValueError('unclosed Rust generic header')
+
+
+def _rust_item_end(tokens, start, groups):
+    at = start
+    if at >= len(tokens):
+        return None
+    if tokens[at][1] == 'pub':
+        at += 1
+        if at < len(tokens) and tokens[at][1] == '(':
+            at = groups[at] + 1
+    while at < len(tokens) and tokens[at][1] in ('async', 'unsafe', 'default'):
+        at += 1
+    if at < len(tokens) and tokens[at][1] == 'const' and tokens[at + 1:at + 2] and tokens[at + 1][1] in ('fn', 'unsafe'):
+        at += 1
+        if tokens[at][1] == 'unsafe':
+            at += 1
+    if at < len(tokens) and tokens[at][1] == 'extern':
+        at += 1
+        if at < len(tokens) and tokens[at][0] == 'literal':
+            at += 1
+        if at < len(tokens) and tokens[at][1] == '{':
+            return groups[at]
+    if at >= len(tokens):
+        return None
+    kind = tokens[at][1]
+    braced = {'fn', 'mod', 'impl', 'trait', 'struct', 'enum', 'union', 'macro_rules'}
+    semicolon = {'static', 'const', 'type', 'use'}
+    if kind not in braced | semicolon:
+        # A field/parameter/expression is not an item. Leave it visible rather
+        # than guessing a span that might swallow its production siblings.
+        return None
+    while at < len(tokens):
+        token = tokens[at]
+        value = token[1]
+        if token[0] != 'punctuation':
+            at += 1
+            continue
+        if value == '<' and kind in braced:
+            at = _rust_angle_end(tokens, at, groups) + 1
+        elif value in ('(', '['):
+            at = groups[at] + 1
+        elif value == '{':
+            end = groups[at]
+            if kind in braced:
+                return end + 1 if tokens[end + 1:end + 2] and tokens[end + 1][1] == ';' else end
+            at = end + 1  # static/const initializer or use tree still needs ';'.
+        elif value == ';':
+            return at
+        elif value in (')', ']', '}'):
+            return None
+        else:
+            at += 1
+    return None
+
+
+@lru_cache(maxsize=1024)
+def production_rust_source(text):
+    """Erase only proven test-only item/scope ranges; preserve source positions."""
+    tokens = _rust_tokens(text)
+    groups = _rust_groups(tokens)
+    output = list(text)
+    stack = []
+    def erase(start, end):
+        for at in range(start, end):
+            if text[at] != '\n':
+                output[at] = ' '
+    def inner_prefix(start, end):
+        at = start
+        while at < end:
+            if [t[1] for t in tokens[at:at + 3]] != ['#', '!', '[']:
+                return False
+            at = groups[at + 2] + 1
+        return at == end
+    at = 0
+    while at < len(tokens):
+        if tokens[at][1] == '#' and tokens[at + 1:at + 2]:
+            inner = tokens[at + 1][1] == '!'
+            bracket = at + (2 if inner else 1)
+            if tokens[bracket:bracket + 1] and tokens[bracket][1] == '[':
+                end = groups[bracket]
+                test_only = _test_only_attribute(tokens[bracket + 1:end])
+                if inner:
+                    scope = stack[-1] if stack else None
+                    beginning = scope + 1 if scope is not None else 0
+                    if test_only and (scope is None or tokens[scope][1] == '{') and inner_prefix(beginning, at):
+                        if scope is None:
+                            erase(0, len(text))
+                            break
+                        finish = groups[scope]
+                        erase(tokens[scope][2], tokens[finish][3])
+                        stack.pop()
+                        at = finish + 1
+                        continue
+                    at = end + 1
+                    continue
+                beginning = at
+                after = end + 1
+                while [t[1] for t in tokens[after:after + 2]] == ['#', '[']:
+                    finish = groups[after + 1]
+                    test_only |= _test_only_attribute(tokens[after + 2:finish])
+                    after = finish + 1
+                # Attributes within ()/[] can decorate typed parameters/fields.
+                # Their comma boundaries are not standalone Rust item boundaries.
+                item_end = _rust_item_end(tokens, after, groups) if test_only and (not stack or tokens[stack[-1]][1] == '{') else None
+                if item_end is not None:
+                    erase(tokens[beginning][2], tokens[item_end][3])
+                    at = item_end + 1
+                else:
+                    at = after
+                continue
+        if tokens[at][0] == 'punctuation':
+            if tokens[at][1] in ('(', '[', '{'):
+                stack.append(at)
+            elif tokens[at][1] in (')', ']', '}'):
+                if stack:
+                    stack.pop()
+        at += 1
+    return ''.join(output)
+
+
+def serialization_calls(text):
+    if not re.search(r'\b(?:serde_json|ron)::', text):
+        return {}
+    text = production_rust_source(text)
+    functions = list(re.finditer(r'\bfn\s+(\w+)', text))
+    observed = {}
+    for match in re.finditer(r'\b(serde_json|ron)::(from_slice|from_str|from_value|to_vec|to_vec_pretty|to_string|to_string_pretty|to_value|to_writer|to_writer_pretty)\b', text):
+        before = [fn for fn in functions if fn.start() < match.start()]
+        function = before[-1][1] if before else '<module>'
+        key = (function, match[1] + '::' + match[2])
+        observed[key] = observed.get(key, 0) + 1
+    return observed
 
 def current_structs(path: Path):
     source = path.read_text()
@@ -37,7 +334,8 @@ def check(root=ROOT, registry_path=REGISTRY):
         require(path.is_file(), f'{key}: missing owner {row["owner"]}')
         if not path.is_file(): continue
         source = path.read_text()
-        require(row['schema_version'] == 1, f'{key}: registry version is not the current baseline')
+        version = row['schema_version']
+        require(type(version) is int and 0 < version <= 0xffffffff, f'{key}: invalid registry version')
         typ = row.get('type')
         if typ:
             body = current_structs(path).get(typ)
@@ -57,10 +355,10 @@ def check(root=ROOT, registry_path=REGISTRY):
         const = row.get('version_constant')
         if const:
             const_source = (root / row.get('constant_source', row['owner'])).read_text()
-            require(re.search(r'\bconst\s+'+const+r'\s*:\s*u32\s*=\s*1\s*;', const_source) is not None, f'{key}: actual version constant {const} drift')
+            require(re.search(r'\bconst\s+'+const+r'\s*:\s*u32\s*=\s*'+re.escape(str(version))+r'\s*;', const_source) is not None, f'{key}: actual version constant {const} drift')
         else:
-            require(row.get('version_literal') == 1, f'{key}: missing version source')
-            require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*1\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
+            require(row.get('version_literal') == version, f'{key}: missing version source')
+            require(re.search(r'\b'+row['version_field']+r'\"?\s*(?::|!=|==)\s*'+re.escape(str(version))+r'\b', source) is not None, f'{key}: actual literal version assignment/guard missing')
         for related in row.get('related_types', []):
             body = current_structs(root / related['owner']).get(related['type'])
             require(body is not None, f'{key}: missing related codec header {related}')
@@ -99,12 +397,13 @@ def check(root=ROOT, registry_path=REGISTRY):
         if not raw: continue
         rel=raw.decode();path=root/rel
         if not production_codec(rel, path): continue
-        text=path.read_text().split('#[cfg(test)]')[0]
-        functions=list(re.finditer(r'\bfn\s+(\w+)',text))
-        for m in re.finditer(r'\b(serde_json|ron)::(from_slice|from_str|from_value|to_vec|to_vec_pretty|to_string|to_string_pretty|to_value|to_writer|to_writer_pretty)\b',text):
-            before=[f for f in functions if f.start()<m.start()]
-            fn=before[-1][1] if before else '<module>'
-            key=(rel,fn,m[1]+'::'+m[2]); observed[key]=observed.get(key,0)+1
+        try:
+            calls = serialization_calls(path.read_text())
+        except ValueError as error:
+            errors.append(f'Rust cfg/item scan failed: {rel}: {error}')
+            continue
+        for (fn, call), count in calls.items():
+            observed[(rel, fn, call)] = count
     for key,count in observed.items(): require(reviewed.get(key)==count, f'unreviewed JSON serialization boundary/change: {key} ({count} calls)')
     for key in reviewed: require(key in observed, f'stale JSON serialization boundary review: {key}')
     # This is a reviewed call-site allowlist, not Rust data-flow proof. A new/changed Serde call
@@ -124,6 +423,8 @@ def negative_checks():
     cases=[('missing generation',lambda d:d.pop('format_generation')),
            ('wrong family',lambda d:d.update(schema_id='cell.scene')),
            ('unknown version',lambda d:d['formats'][0].update(schema_version=2)),
+           ('non-current author version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.blueprint_program').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.blueprint_program') + 1)),
+           ('Prefab version mismatch',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.prefab').update(schema_version=next(v['schema_version'] for v in d['formats'] if v['schema_id']=='cell.prefab') + 1)),
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),
            ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL')),
            ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),
@@ -134,14 +435,78 @@ def negative_checks():
             path=Path(directory)/'registry.json';path.write_text(json.dumps(changed))
             errors,_,_=check(registry_path=path)
             if not errors: raise AssertionError(f'registry negative check accepted {label}')
-    print('Registry negative checks passed: missing generation, foreign family, unknown version, wrong wire field, fake constant, registered Arena header and serialization.')
+    print('Registry negative checks passed: missing generation, foreign family, unknown version, non-current author version, Prefab version mismatch, wrong wire field, fake constant, registered Arena header and serialization.')
+
+def source_filter_self_test():
+    """Positive production evidence and negative exclusion/over-skip cases."""
+    cases = [
+        ('middle external test module',
+         'fn first() { serde_json::to_vec(&x); }\n#[cfg(test)]\n#[path = "test.rs"]\nmod tests;\nfn last() { serde_json::from_slice(x); }\n',
+         {('first', 'serde_json::to_vec'): 1, ('last', 'serde_json::from_slice'): 1}),
+        ('inline compound test module',
+         '#[cfg(all(test, not(target_arch = "wasm32")))] mod tests { fn hidden() { serde_json::from_value(x); } }\nfn live() { serde_json::to_value(x); }\n',
+         {('live', 'serde_json::to_value'): 1}),
+        ('adjacent attributes',
+         '#[allow(dead_code)] #[cfg(test)] pub(crate) fn hidden() { serde_json::from_str(x); }\nfn live() { ron::to_string(x); }\n',
+         {('live', 'ron::to_string'): 1}),
+        ('static initializer and literal delimiters',
+         '#[cfg(test)] static DATA: &str = { let x = r##"{; #[cfg(test)] }"##; x };\nfn live() { serde_json::to_writer(x); }\n',
+         {('live', 'serde_json::to_writer'): 1}),
+        ('comments chars raw strings and lifetimes',
+         '#[cfg(test)] fn hidden<\'a>(x: &\'a str) { let c = \'}\'; let s = "}"; let raw = br#"{;}"#; /* outer /* inner } */ */ serde_json::to_vec(x); }\nfn live() { serde_json::from_value(x); }\n',
+         {('live', 'serde_json::from_value'): 1}),
+        ('typed fields and parameters cannot eat production',
+         'struct Data { #[cfg(test)] extra: fn(&str), value: u32 }\nfn live(#[cfg(test)] extra: &str, value: &str) { serde_json::from_str(value); }\nfn after() { serde_json::to_vec(x); }\n',
+         {('live', 'serde_json::from_str'): 1, ('after', 'serde_json::to_vec'): 1}),
+        ('const generic header is not the function body',
+         '#[cfg(test)] fn hidden<const N: usize = { if 3 > 1 { 3 } else { 1 } }>(x: &[u8; N]) -> [u8; { 1 + 1 }] { serde_json::to_value(x); [0; 2] }\nfn live() { serde_json::to_vec_pretty(x); }\n',
+         {('live', 'serde_json::to_vec_pretty'): 1}),
+        ('inner cfg is confined to its module',
+         'mod hidden { #![allow(dead_code)] #![cfg(test)] fn fixture() { serde_json::to_vec(x); } }\nfn live() { serde_json::from_slice(x); }\n',
+         {('live', 'serde_json::from_slice'): 1}),
+        ('inner file cfg excludes only that file',
+         '#![cfg(test)] fn fixture() { serde_json::to_vec(x); }\n',
+         {}),
+        ('unknown non-test possibilities remain visible',
+         '#[cfg(any(test, feature = "optional"))] fn optional() { serde_json::to_value(x); }\n#[cfg(not(test))] fn normal() { serde_json::from_value(x); }\n#[cfg_attr(test, cfg(test))] fn uncertain() { serde_json::to_vec(x); }\n',
+         {('optional', 'serde_json::to_value'): 1, ('normal', 'serde_json::from_value'): 1, ('uncertain', 'serde_json::to_vec'): 1}),
+        ('any of test-only branches is test-only',
+         '#[cfg(any(all(test, unix), all(test, windows)))] fn hidden() { serde_json::to_value(x); }\nfn live() { serde_json::from_value(x); }\n',
+         {('live', 'serde_json::from_value'): 1}),
+        ('cfg text in comments or strings is not an attribute',
+         '/* #[cfg(test)] */ const LABEL: &str = r#"#[cfg(test)]"#;\nfn live() { let quote = \'}\'; serde_json::from_str(x); }\n',
+         {('live', 'serde_json::from_str'): 1}),
+        ('misplaced inner attribute does not hide surrounding production',
+         'fn live() { let previous = 1; #![cfg(test)] serde_json::from_value(x); }\nfn after() { serde_json::to_vec(x); }\n',
+         {('live', 'serde_json::from_value'): 1, ('after', 'serde_json::to_vec'): 1}),
+        ('unsupported cfg expression cannot erase production',
+         '#[cfg(custom(test))] fn live() { serde_json::to_value(x); }\n',
+         {('live', 'serde_json::to_value'): 1}),
+    ]
+    for label, source, expected in cases:
+        filtered = production_rust_source(source)
+        if len(filtered) != len(source) or filtered.count('\n') != source.count('\n'):
+            raise AssertionError(f'Rust source offsets changed: {label}')
+        observed = serialization_calls(source)
+        if observed != expected:
+            raise AssertionError(f'Rust cfg/item filter failed {label}: {observed!r} != {expected!r}')
+    for source in ['#[cfg(test)] fn broken() {', '/* unclosed', 'const S: &str = r#"unclosed']:
+        try:
+            production_rust_source(source)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('malformed Rust source was silently accepted')
+    print(f'Rust cfg/item scanner checks passed: {len(cases)} production/exclusion/offset cases and 3 malformed-source refusals.')
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');parser.add_argument('--self-test',action='store_true');args=parser.parse_args()
     errors,count,types=check()
     if errors:
         print('\n'.join(errors));return 1
-    if args.self_test: negative_checks()
+    if args.self_test:
+        source_filter_self_test()
+        negative_checks()
     print(f'Current Cell baseline verified: {count} format families, {types} envelope/codec header types; explicit generation, current version and automation inventory agree.')
     return 0
 if __name__=='__main__':raise SystemExit(main())

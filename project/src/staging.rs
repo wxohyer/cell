@@ -75,6 +75,34 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     external: Option<&ExternalPublicationInputs>,
     relation_objects: &std::collections::BTreeMap<BlobId, u64>,
 ) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
+    commit_resource_state_with_session(
+        storage,
+        before_revision,
+        after_revision,
+        before_state,
+        after_state,
+        new_objects,
+        staged_objects,
+        external,
+        relation_objects,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn commit_resource_state_with_session<S: AsyncStorage>(
+    storage: &S,
+    before_revision: ProjectRevision,
+    after_revision: ProjectRevision,
+    before_state: &ProjectResourceState,
+    after_state: &ProjectResourceState,
+    new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
+    staged_objects: &std::collections::BTreeMap<BlobId, u64>,
+    external: Option<&ExternalPublicationInputs>,
+    relation_objects: &std::collections::BTreeMap<BlobId, u64>,
+    retained_session: Option<&[u8]>,
+) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
     // Large data enters as validated CAS references. Primary descriptors stay small
     // and use the normal Content path; no staged payload is cloned into this plan.
     for (hash, len) in staged_objects {
@@ -344,13 +372,17 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     )
     .await?;
     let manifest_hash = manifest.as_ref().map(|(bytes, _)| BlobId::for_bytes(bytes));
+    let session_image = match retained_session {
+        Some(bytes) => bytes.to_vec(),
+        None => crate::session_refs::persist_readable(storage, after_state, after_revision).await?,
+    };
     let prepared = publisher
         .prepare_checked_with_project_manifest(
             id,
             &head,
             after_revision.value(),
             &crate::publication::readable_json_bytes(&after_state.catalog)?,
-            &crate::session_refs::persist_readable(storage, after_state, after_revision).await?,
+            &session_image,
             &plan.mutations,
             &expectations,
             staged_objects,

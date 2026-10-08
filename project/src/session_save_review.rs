@@ -36,6 +36,15 @@ impl<G> ProjectPreparedSessionSave<G> {
             _ => None,
         }
     }
+    pub fn scope(&self) -> ProjectSessionSaveScope {
+        match self.request.command {
+            ProjectCommand::SaveSettings => ProjectSessionSaveScope::Settings,
+            ProjectCommand::CommitWorkingCopy { asset, .. } => {
+                ProjectSessionSaveScope::Document(asset)
+            }
+            _ => ProjectSessionSaveScope::Project,
+        }
+    }
     pub fn preview(&self) -> &crate::ProjectCommandPreview {
         &self.preview
     }
@@ -58,7 +67,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> Result<ProjectPreparedSessionSave<G>, ProjectCommandError> {
         if !matches!(
             request.command,
-            ProjectCommand::SaveAll | ProjectCommand::CommitWorkingCopy { .. }
+            ProjectCommand::SaveAll
+                | ProjectCommand::CommitWorkingCopy { .. }
+                | ProjectCommand::SaveSettings
         ) || request.dry_run
             || request.merge_key.is_some()
         {
@@ -181,6 +192,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .get(&asset)
                     .is_none_or(|copy| !copy.dirty);
             }
+            if matches!(request.command, ProjectCommand::SaveSettings) {
+                self.authorize_settings_publication(&request.principal)?;
+                let published = self.published_state.as_ref().unwrap_or(&self.state);
+                noop = super::super::settings::current_settings(published)
+                    == super::super::settings::current_settings(&self.state);
+            }
             if noop {
                 (
                     SaveReviewBody::Noop,
@@ -192,12 +209,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 )
             } else {
                 let mut snapshot = self.author_review_snapshot();
+                snapshot.accepted_edit_ids = self.accepted_edit_ids.clone();
                 snapshot.published_state =
                     Some(self.published_state.as_ref().unwrap_or(&self.state).clone());
                 let prepared = snapshot.prepare_session_save_candidate(request).await?;
                 self.check_review_body_budget(&prepared.candidate)?;
                 requirements
                     .extend_from_slice(prepared.checkpoint.authorization_requirements(false));
+                if prepared.settings_only {
+                    requirements.push(crate::AuthorizationRequirement {
+                        capability: "project.settings.edit".parse().expect("static capability"),
+                        scope: db::project_scope(&self.state.catalog).map_err(|e| {
+                            ProjectCommandError::new(
+                                ProjectErrorCode::InvalidRequest,
+                                e.to_string(),
+                            )
+                        })?,
+                    });
+                }
                 for asset in &prepared.evidence.assets {
                     requirements.push(crate::AuthorizationRequirement::asset(
                         &self.state.catalog,
@@ -387,6 +416,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             outcome: None,
             diagnostics: Vec::new(),
             tail: Vec::new(),
+            retention_objects: Default::default(),
         }));
         registry.insert(self.edit_session, flight.clone());
         self.ids = plan.next_ids;

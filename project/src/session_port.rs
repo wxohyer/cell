@@ -471,6 +471,54 @@ pub trait ProjectSessionCommandPort {
             ))
         })
     }
+    /// Explicit publication scope. Settings never aliases an absent document.
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save_scoped(
+        &self,
+        command_id: crate::ProjectCommandId,
+        scope: crate::ProjectSessionSaveScope,
+        label: String,
+        revision: crate::ProjectRevision,
+        cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        match scope {
+            crate::ProjectSessionSaveScope::Project => {
+                self.prepare_session_save(command_id, None, label, revision, cursor)
+            }
+            crate::ProjectSessionSaveScope::Document(asset) => {
+                self.prepare_session_save(command_id, Some(asset), label, revision, cursor)
+            }
+            crate::ProjectSessionSaveScope::Settings => Box::pin(async {
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "prepare settings save",
+                    "provider has no Settings publication scope",
+                ))
+            }),
+        }
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_settings_session_edits(
+        &self,
+        command_id: crate::ProjectCommandId,
+        label: String,
+        revision: crate::ProjectRevision,
+        cursor: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            let plan = self
+                .prepare_session_save_scoped(
+                    command_id,
+                    crate::ProjectSessionSaveScope::Settings,
+                    label,
+                    revision,
+                    cursor,
+                )
+                .await?;
+            self.apply_prepared_session_save(plan).await
+        })
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn apply_prepared_session_save(
         &self,

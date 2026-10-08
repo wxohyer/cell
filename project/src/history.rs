@@ -84,13 +84,16 @@ pub use session_edit::{
     ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 #[cfg(feature = "memory-first-authoring")]
-pub use session_save::{ProjectPreparedSessionSave, ProjectSessionSaveResult};
+pub use session_save::{
+    ProjectPreparedSessionSave, ProjectSessionSaveResult, ProjectSessionSaveScope,
+};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StoredProjectResourceState {
     pub(crate) schema_version: u32,
     pub(crate) revision: ProjectRevision,
     pub(crate) state: ProjectResourceState,
+    pub(crate) published_state: Option<ProjectResourceState>,
+    pub(crate) retained: Option<crate::session_refs::RetainedAuthor>,
 }
 
 pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
@@ -255,6 +258,24 @@ where
         }
         let stored = crate::managed::load(&storage).await?;
         stored.state.validate()?;
+        let restored_history = if let Some(root) = &stored.retained {
+            OperationHistory::from_entries::<ProjectResourceState>(
+                root.undo
+                    .iter()
+                    .cloned()
+                    .map(|r| ProjectChangeSet::from_recovery_record(&stored.state.catalog, r))
+                    .collect(),
+                root.redo
+                    .iter()
+                    .cloned()
+                    .map(|r| ProjectChangeSet::from_recovery_record(&stored.state.catalog, r))
+                    .collect(),
+                limits,
+            )
+            .map_err(history_error)?
+        } else {
+            OperationHistory::new(limits)
+        };
         let mut session = Self {
             storage,
             ids,
@@ -265,16 +286,25 @@ where
             review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
             entrypoint_policies: Default::default(),
-            edit_session: SystemIdGenerator.generate(),
-            edit_seq: 0,
-            saved_through_seq: 0,
-            published_state: None,
+            edit_session: {
+                if let Some(root) = &stored.retained {
+                    root.session
+                } else {
+                    SystemIdGenerator.generate()
+                }
+            },
+            edit_seq: stored.retained.as_ref().map_or(0, |r| r.seq),
+            saved_through_seq: stored.retained.as_ref().map_or(0, |r| r.saved_through),
+            published_state: stored.published_state,
             #[cfg(feature = "memory-first-authoring")]
             edit_receipts: BTreeMap::new(),
             #[cfg(feature = "memory-first-authoring")]
             edit_receipt_order: VecDeque::new(),
             #[cfg(feature = "memory-first-authoring")]
-            accepted_edit_ids: BTreeSet::new(),
+            accepted_edit_ids: stored
+                .retained
+                .as_ref()
+                .map_or_else(BTreeSet::new, |r| r.accepted_ids.clone()),
             #[cfg(feature = "memory-first-authoring")]
             recovery_log: None,
             #[cfg(feature = "memory-first-authoring")]
@@ -285,7 +315,7 @@ where
             recovery_synced_seq: 0,
             #[cfg(feature = "memory-first-authoring")]
             recovery_restore_source: None,
-            history: OperationHistory::new(limits),
+            history: restored_history,
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
@@ -388,6 +418,11 @@ where
         let (undo, redo) = self.history.entries_for_backup();
         let mut roots = vec![serde_json::to_value(&self.state)?];
         roots.extend(undo.iter().chain(redo).map(ProjectChangeSet::backup_record));
+        if let Some(published) = &self.published_state {
+            roots.push(serde_json::to_value(published)?);
+        }
+        #[cfg(feature = "memory-first-authoring")]
+        roots.extend(self.save_flight_retention_roots()?);
         crate::retention::project_retention_report(&self.storage, &roots).await
     }
 

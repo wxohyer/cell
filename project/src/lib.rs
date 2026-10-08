@@ -25,6 +25,8 @@ mod history;
 pub use history::ProjectPreparedSessionEdit;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectPreparedSessionSave;
+#[cfg(feature = "memory-first-authoring")]
+pub use history::ProjectSessionSaveScope;
 mod host;
 mod identity;
 mod import_graph;

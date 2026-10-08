@@ -93,6 +93,9 @@ pub enum ProjectCommand {
     /// Atomically commit all dirty author WorkingCopies as one reversible publication.
     /// Memory-first sessions with unpublished edits require their separate edit-cursor API.
     SaveAll,
+    /// Publish project settings/main only through the cursor-bound save API.
+    /// Ordinary durable execution must not publish an unpublished author root.
+    SaveSettings,
     ReloadExternalChanges,
     CloseProject,
 }

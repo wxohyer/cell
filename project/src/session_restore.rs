@@ -128,10 +128,42 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     ) -> Result<RecoveryRestoreReport, RecoveryLogError> {
         if self.access_mode != ProjectAccessMode::Writable
             || self.recovery_required
-            || self.has_unpublished_edits()
             || paths.is_empty()
         {
             return Err(RecoveryLogError::Precondition);
+        }
+        if self.has_unpublished_edits() {
+            // Resume only the exact Head-protected retained root. Never overwrite
+            // an accepted live suffix, even if its document bytes happen to match.
+            let stored = crate::managed::load(&self.storage)
+                .await
+                .map_err(|_| RecoveryLogError::Precondition)?;
+            let root = stored
+                .retained
+                .as_ref()
+                .ok_or(RecoveryLogError::Precondition)?;
+            if stored.revision != self.revision
+                || stored.state != self.state
+                || root.session != self.edit_session
+                || root.seq != self.edit_seq
+                || stored.published_state != self.published_state
+            {
+                return Err(RecoveryLogError::Precondition);
+            }
+            let (undo, redo) = self.history.entries_for_backup();
+            if undo
+                .iter()
+                .map(ProjectChangeSet::recovery_record)
+                .collect::<Vec<_>>()
+                != root.undo
+                || redo
+                    .iter()
+                    .map(ProjectChangeSet::recovery_record)
+                    .collect::<Vec<_>>()
+                    != root.redo
+            {
+                return Err(RecoveryLogError::Precondition);
+            }
         }
         let before_cursor = self.edit_cursor();
         let prepared = self
@@ -151,7 +183,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             segment_count: paths.len(),
             trailing_bytes: report.ignored_tail_bytes,
         };
-        let published = self.state.clone();
+        let published = self.published_state.as_ref().unwrap_or(&self.state).clone();
         self.install_state(prepared.state, self.revision);
         self.published_state = Some(published);
         self.edit_session = proof.expected_cursor.session;
@@ -181,6 +213,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         paths: &[VirtualPath],
         baseline: &ProjectResourceState,
     ) -> Result<PreparedRecoveryRestore, RecoveryLogError> {
+        let stored_baseline = crate::managed::load(&self.storage)
+            .await
+            .map_err(|_| RecoveryLogError::Precondition)?;
+        let baseline = if stored_baseline.retained.is_some() {
+            &stored_baseline.state
+        } else {
+            baseline
+        };
         if paths.is_empty() || paths.len() > 2048 {
             return Err(RecoveryLogError::Budget);
         }
@@ -704,7 +744,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         .map_err(|_| RecoveryLogError::Precondition)?;
         let report = RecoveryRestoreReport {
             restored_through_seq: last,
-            saved_through_seq: header.first_seq.saturating_sub(1),
+            saved_through_seq: if let Some(root) = &stored_baseline.retained {
+                if root.session != header.session || root.seq != header.first_seq.saturating_sub(1)
+                {
+                    return Err(RecoveryLogError::Precondition);
+                }
+                root.saved_through
+            } else {
+                header.first_seq.saturating_sub(1)
+            },
             recovery_synced_seq: last,
             frame_count: combined.frames.len(),
             ignored_tail_bytes,

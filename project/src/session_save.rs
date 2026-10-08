@@ -16,6 +16,14 @@ mod document_save_tests;
 mod review;
 pub use review::ProjectPreparedSessionSave;
 
+/// Publication scope is explicit; Settings is never represented by asset=None.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSessionSaveScope {
+    Project,
+    Document(AssetId),
+    Settings,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSessionSaveResult {
     pub command: ProjectCommandResult,
@@ -89,6 +97,7 @@ struct SaveFlight {
     outcome: Option<Result<crate::ProjectPublicationReceipt, ProjectCommandError>>,
     diagnostics: Vec<ProjectDiagnostic>,
     tail: Vec<SavedTailEdit>,
+    retention_objects: std::collections::BTreeSet<db::BlobId>,
 }
 
 const MAX_SAVE_TAIL: usize = 10_000;
@@ -153,6 +162,9 @@ struct PreparedSessionSave {
     evidence: crate::domain_relations::ProjectRelationEvidence,
     history: OperationHistory<ProjectChangeSet>,
     checkpoint: ProjectChangeSet,
+    settings_only: bool,
+    saved_through: u64,
+    accepted_ids: std::collections::BTreeSet<crate::ProjectCommandId>,
 }
 
 impl Drop for FrozenSessionSave {
@@ -245,7 +257,41 @@ impl FrozenSessionSave {
         session: ProjectEditSessionId,
         prepared: &PreparedSessionSave,
     ) {
-        let result = commit_resource_state(
+        let retained = if prepared.settings_only {
+            let mut author = prepared.author.clone();
+            author.catalog.project_manifest_hash = prepared.candidate.catalog.project_manifest_hash;
+            author.catalog.updated_at = prepared.candidate.catalog.updated_at;
+            let seq = self.flight.lock().expect("save flight lock").cursor.seq;
+            match crate::session_refs::persist_retained(
+                storage,
+                &prepared.candidate,
+                &author,
+                prepared.next_revision,
+                session,
+                seq,
+                prepared.saved_through,
+                &prepared.history,
+                &prepared.accepted_ids,
+                |hash| {
+                    self.flight
+                        .lock()
+                        .expect("save flight lock")
+                        .retention_objects
+                        .insert(hash);
+                },
+            )
+            .await
+            {
+                Ok(bytes) => Some(bytes),
+                Err(error) => {
+                    self.set_outcome(Err(persistence_error(error.into())), false);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let result = crate::staging::commit_resource_state_with_session(
             storage,
             prepared.revision,
             prepared.next_revision,
@@ -255,6 +301,7 @@ impl FrozenSessionSave {
             &BTreeMap::new(),
             None,
             &prepared.evidence.objects,
+            retained.as_deref(),
         )
         .await;
         match result {
@@ -327,7 +374,7 @@ impl FrozenSessionSave {
         let result = async {
             recover_resource_state(storage).await.map_err(|e| persistence_error(e.into()))?;
             let stored = crate::managed::load(storage).await.map_err(|e| persistence_error(e.into()))?;
-            if stored.revision == prepared.next_revision && stored.state == prepared.candidate {
+            if stored.revision == prepared.next_revision && (stored.published_state.as_ref().unwrap_or(&stored.state) == &prepared.candidate) {
                 // Build an acknowledgement from the actual Head image, not a guessed receipt.
                 let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
                 let (head, image, _, _) = publisher.load_state_with_head_image().await
@@ -352,7 +399,7 @@ impl FrozenSessionSave {
                     receipt.paths.insert(format!("Content/{}", asset.path.as_str()), hash);
                 }
                 Ok(receipt)
-            } else if stored.revision == prepared.revision && stored.state == prepared.published {
+            } else if stored.revision == prepared.revision && stored.published_state.as_ref().unwrap_or(&stored.state) == &prepared.published {
                 old_confirmed = true;
                 Err(ProjectCommandError::new(ProjectErrorCode::OperationFailed,
                     "save recovery confirmed the old published state; no new publication was attempted"))
@@ -501,6 +548,38 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 copies: BTreeMap::new(),
             });
         }
+    }
+
+    /// Read-only GC roots, not another author model. Both old/new outcomes and
+    /// accepted suffixes remain rooted until the original flight is consumed.
+    pub(super) fn save_flight_retention_roots(
+        &self,
+    ) -> Result<Vec<serde_json::Value>, crate::ProjectCommitError> {
+        let flight = saves()
+            .lock()
+            .expect("save registry lock")
+            .get(&self.edit_session)
+            .cloned();
+        let Some(flight) = flight else {
+            return Ok(Vec::new());
+        };
+        let flight = flight.lock().expect("save flight lock");
+        let mut roots = vec![serde_json::json!({"flight_objects": flight.retention_objects})];
+        if let Some(prepared) = &flight.prepared {
+            roots.push(
+                serde_json::json!({"author": prepared.author, "published": prepared.published,
+                "candidate": prepared.candidate, "relation_objects": prepared.evidence.objects,
+                "checkpoint": prepared.checkpoint.backup_record()}),
+            );
+            let (undo, redo) = prepared.history.entries_for_backup();
+            roots.extend(undo.iter().chain(redo).map(ProjectChangeSet::backup_record));
+        }
+        for edit in &flight.tail {
+            roots.push(
+                serde_json::json!({"change": edit.change.backup_record(), "copies": edit.copies}),
+            );
+        }
+        Ok(roots)
     }
 
     pub fn session_save_needs_reconciliation(&self) -> bool {
@@ -680,6 +759,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             outcome: None,
             diagnostics: Vec::new(),
             tail: Vec::new(),
+            retention_objects: Default::default(),
         }));
         registry.insert(self.edit_session, flight.clone());
         Ok(Some(FrozenSessionSave {
@@ -688,6 +768,125 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             finished: false,
             reviewed_ready: false,
         }))
+    }
+
+    pub async fn save_settings_in_session(
+        &mut self,
+        request: &ProjectCommandRequest,
+        expected: ProjectEditCursor,
+    ) -> ProjectSessionSaveResult {
+        if !matches!(request.command, ProjectCommand::SaveSettings) {
+            return self.save_failure(
+                request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "Settings scope requires SaveSettings",
+                ),
+            );
+        }
+        match self.prepare_session_save(request, expected).await {
+            Ok(plan) => self.apply_prepared_session_save(plan).await,
+            Err(error) => self.save_failure(request, error),
+        }
+    }
+    pub(super) fn authorize_settings_publication(
+        &self,
+        principal: &PrincipalContext,
+    ) -> Result<(), ProjectCommandError> {
+        crate::external_plan::authorize(&self.state, principal, "project.settings.edit", None)?;
+        self.authorize_settings_main(principal, self.state.entrypoints.get("main").copied())
+    }
+    async fn prepare_settings_save_candidate(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Result<PreparedSessionSave, ProjectCommandError> {
+        self.authorize_settings_publication(&request.principal)?;
+        self.check_review_body_budget(&self.state)?;
+        let published = self.published_state.as_ref().unwrap_or(&self.state).clone();
+        let mut candidate = published.clone();
+        candidate.catalog.project_name = self.state.catalog.project_name.clone();
+        candidate.catalog.project_metadata = self.state.catalog.project_metadata.clone();
+        match self.state.entrypoints.get("main").copied() {
+            Some(asset) => {
+                if !published.catalog.assets.contains_key(&asset) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::InvalidTarget,
+                        "Settings main targets an unpublished asset; publish that asset explicitly first",
+                    ));
+                }
+                candidate.entrypoints.insert("main".into(), asset);
+                self.validate_entrypoint_target("main", asset, &candidate)?;
+            }
+            None => {
+                candidate.entrypoints.remove("main");
+            }
+        }
+        candidate.catalog.updated_at = chrono::Utc::now().max(published.catalog.updated_at);
+        self.bind_settings_manifest_from(&published, &mut candidate, None)
+            .await?;
+        candidate.validate().map_err(operation_error)?;
+        self.validate_entrypoint_transition(&published, &candidate)?;
+        let evidence = self
+            .validate_candidate_relations(
+                &request.principal,
+                &candidate,
+                &BTreeMap::new(),
+                &Default::default(),
+            )
+            .await?;
+        let before = super::settings::current_settings(&published);
+        let after = super::settings::current_settings(&candidate);
+        let mut forward = vec![ProjectChange::ProjectSettingsChanged {
+            before: before.clone(),
+            after: after.clone(),
+        }];
+        if before.main != after.main {
+            forward.push(ProjectChange::EntrypointChanged {
+                role: "main".into(),
+                before: before.main,
+                after: after.main,
+            });
+        }
+        // Metadata publication adds no empty author Undo entry. The original
+        // settings command remains reversible against the new Published baseline.
+        let checkpoint = ProjectChangeSet::from_states(
+            self.ids.clone().generate::<ChangeSetId>(),
+            &request.label,
+            None,
+            &self.state,
+            &self.state,
+            Vec::new(),
+            Vec::new(),
+            "project.settings.edit",
+            crate::ProjectDependencyImpact {
+                affected_assets: before.main.into_iter().chain(after.main).collect(),
+                blocking_dependents: Vec::new(),
+            },
+        );
+        let saved_through = {
+            let mut author = self.state.clone();
+            author.catalog.project_manifest_hash = candidate.catalog.project_manifest_hash;
+            author.catalog.updated_at = candidate.catalog.updated_at;
+            if author == candidate && !author.working_copies.values().any(|c| c.dirty) {
+                self.edit_seq
+            } else {
+                self.saved_through_seq
+            }
+        };
+        Ok(PreparedSessionSave {
+            published,
+            author: self.state.clone(),
+            candidate,
+            revision: self.revision,
+            next_revision: self.next_revision()?,
+            forward,
+            evidence,
+            history: self.history.clone(),
+            checkpoint,
+            settings_only: true,
+            saved_through,
+            accepted_ids: self.accepted_edit_ids.clone(),
+        })
     }
 
     fn save_failure(
@@ -791,7 +990,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             Ok(receipt) => receipt,
         };
         let prepared = prepared.expect("successful publication has a frozen candidate");
-        if self.revision == prepared.next_revision && self.saved_through_seq == cursor.seq {
+        if self.revision == prepared.next_revision
+            && self.saved_through_seq == prepared.saved_through
+        {
             release();
             return ProjectSessionSaveResult {
                 command: self.applied(
@@ -800,7 +1001,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     prepared.forward.clone(),
                     self.history_state(),
                 ),
-                saved_through: cursor,
+                saved_through: ProjectEditCursor {
+                    session: cursor.session,
+                    seq: prepared.saved_through,
+                },
             };
         }
         if self.revision != prepared.revision
@@ -831,10 +1035,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.install_state(live, prepared.next_revision);
         self.history = history;
         self.last_publication = Some(receipt.clone());
-        self.published_state = (!tail.is_empty()
+        self.published_state = ((prepared.settings_only && self.state != prepared.candidate)
+            || !tail.is_empty()
             || self.state.working_copies.values().any(|copy| copy.dirty))
         .then(|| prepared.candidate.clone());
-        self.saved_through_seq = cursor.seq;
+        self.saved_through_seq = prepared.saved_through;
         record_save_alias(
             self.state.catalog.project_id,
             prepared.revision,
@@ -881,7 +1086,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         release();
         ProjectSessionSaveResult {
             command,
-            saved_through: cursor,
+            saved_through: ProjectEditCursor {
+                session: cursor.session,
+                seq: prepared.saved_through,
+            },
         }
     }
 
@@ -889,6 +1097,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<PreparedSessionSave, ProjectCommandError> {
+        if matches!(request.command, ProjectCommand::SaveSettings) {
+            return self.prepare_settings_save_candidate(request).await;
+        }
         let published = self
             .published_state
             .as_ref()
@@ -973,6 +1184,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             evidence,
             history: self.history.clone(),
             checkpoint,
+            settings_only: false,
+            saved_through: self.edit_seq,
+            accepted_ids: self.accepted_edit_ids.clone(),
         })
     }
 }
@@ -1088,7 +1302,14 @@ fn replay_save_tail(
     }
     // Frames must start at the actual published image, including its final
     // catalog timestamp, not an earlier checkpoint-application intermediate.
-    state = prepared.candidate.clone();
+    state = if prepared.settings_only {
+        let mut author = prepared.author.clone();
+        author.catalog.project_manifest_hash = prepared.candidate.catalog.project_manifest_hash;
+        author.catalog.updated_at = prepared.candidate.catalog.updated_at;
+        author
+    } else {
+        prepared.candidate.clone()
+    };
     state
         .retain_published_history(&prepared.candidate)
         .map_err(operation_error)?;

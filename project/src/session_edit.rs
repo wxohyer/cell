@@ -356,10 +356,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         };
-        let recovery_seed = self.published_state.is_none().then(|| {
-            let (undo, redo) = self.history.entries_for_backup();
-            (undo.to_vec(), redo.to_vec())
-        });
+        let recovery_seed =
+            (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
+                let (undo, redo) = self.history.entries_for_backup();
+                (undo.to_vec(), redo.to_vec())
+            });
         let mut nonundo_change = None;
         let (changes, recovery_frame) = match &command.command {
             ProjectCommand::ApplySemanticAction { .. } if prepared.is_none() => {

@@ -346,7 +346,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )
         }
         .map_err(|e| ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, e.to_string()))?;
-        let seed = self.published_state.is_none().then(|| {
+        let seed = (self.recovery_log.is_none() && self.recovery_pending.is_empty()).then(|| {
             let (undo, redo) = self.history.entries_for_backup();
             (undo.to_vec(), redo.to_vec())
         });

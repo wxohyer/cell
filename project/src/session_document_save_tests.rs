@@ -31,6 +31,7 @@ struct Backend {
     fail_next_write: AtomicBool,
     fail_after_head: AtomicBool,
     head_writes: AtomicUsize,
+    gate_after_retained: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -50,7 +51,9 @@ impl GateStorage {
     }
 
     fn boundary(&self, p: &VirtualPath) {
-        if p.path() != crate::publication::PROJECT_HEAD_PATH {
+        if p.path() != crate::publication::PROJECT_HEAD_PATH
+            || self.0.gate_after_retained.load(Ordering::SeqCst)
+        {
             return;
         }
         let mut gate = self.0.gate.lock().unwrap();
@@ -71,6 +74,10 @@ impl GateStorage {
         );
     }
 
+    fn arm_after_retained(&self) {
+        self.arm();
+        self.0.gate_after_retained.store(true, Ordering::SeqCst);
+    }
     fn entered(&self) {
         let (gate, timeout) = self
             .0
@@ -129,6 +136,17 @@ impl Storage for GateStorage {
             return Err(StorageError::InjectedFailure("document save before write"));
         }
         self.0.memory.write_atomic(p, b, c)?;
+        if self.0.gate_after_retained.load(Ordering::SeqCst) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(b) {
+                if value.get("record").is_some()
+                    && value.get("catalog").is_some()
+                    && value.get("accepted_ids").is_some()
+                {
+                    self.0.gate_after_retained.store(false, Ordering::SeqCst);
+                    self.boundary(&path(crate::publication::PROJECT_HEAD_PATH));
+                }
+            }
+        }
         if p.path() == crate::publication::PROJECT_HEAD_PATH {
             self.0.head_writes.fetch_add(1, Ordering::SeqCst);
             if self.0.fail_after_head.swap(false, Ordering::SeqCst) {
@@ -305,6 +323,9 @@ struct Fixture {
 
 impl Fixture {
     fn new(typed_selected: bool, selected_copy: bool) -> Self {
+        Self::new_configured(typed_selected, selected_copy, false)
+    }
+    fn new_configured(typed_selected: bool, selected_copy: bool, settings: bool) -> Self {
         pollster::block_on(async {
             let mut ids = SequenceIdGenerator::new(18_300_000);
             let project = ids.generate();
@@ -325,6 +346,34 @@ impl Fixture {
                     ))
                     .unwrap();
             }
+            if settings {
+                for capability in [
+                    "project.settings.edit",
+                    "project.resource.create",
+                    "project.resource.rename",
+                    "project.resource.move",
+                    "project.resource.delete",
+                    "project.resource.restore",
+                    "project.resource.set_entrypoint",
+                    "project.resource.import",
+                ] {
+                    catalog
+                        .policies
+                        .insert(PolicyRule::new(
+                            ids.generate(),
+                            SubjectSelector::Principal(principal.principal()),
+                            capability.parse().unwrap(),
+                            db::project_scope(&catalog).unwrap(),
+                            Effect::Allow,
+                        ))
+                        .unwrap();
+                }
+                catalog.project_metadata = Some(
+                    db::ProjectManifest::new(project, "Scoped document save")
+                        .settings()
+                        .metadata(),
+                );
+            }
             let now = chrono::Utc::now();
             for (asset, name) in [(selected, "selected"), (other, "other")] {
                 catalog.assets.insert(
@@ -334,6 +383,22 @@ impl Fixture {
                         kind: AssetKind::Binary,
                         path: AssetPath::new(format!("Blueprints/{name}.bin")).unwrap(),
                         display_name: name.into(),
+                        tags: Default::default(),
+                        current_revision: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                );
+            }
+            if settings {
+                let id = ids.generate();
+                catalog.assets.insert(
+                    id,
+                    AssetRecord {
+                        id,
+                        kind: AssetKind::Binary,
+                        path: AssetPath::new("Blueprints/settings-retire.bin").unwrap(),
+                        display_name: "settings-retire.bin".into(),
                         tags: Default::default(),
                         current_revision: None,
                         created_at: now,
@@ -357,6 +422,16 @@ impl Fixture {
                 );
             }
             let storage = GateStorage::default();
+            if settings {
+                let manifest = db::ProjectManifest::new(project, "Scoped document save");
+                storage
+                    .write_atomic(
+                        &path("project.json"),
+                        &crate::publication::readable_json_bytes(&manifest).unwrap(),
+                        &Default::default(),
+                    )
+                    .unwrap();
+            }
             let adapter = Arc::new(CounterAdapter { typed_asset: typed });
             let mut session = Session::create(
                 storage.clone(),
@@ -915,3 +990,6 @@ fn stale_readonly_and_failed_document_save_retain_roots_and_reconcile_lost_head_
         }
     }
 }
+
+#[path = "session_settings_save_tests.rs"]
+mod settings_scope_tests;

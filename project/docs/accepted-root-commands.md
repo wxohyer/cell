@@ -1,6 +1,8 @@
 # AcceptedRoot command and recovery API
 
-This contract applies to `cell_project` with `memory-first-authoring` enabled.
+The authoring and save writer APIs in this contract apply to `cell_project` with
+`memory-first-authoring` enabled. Current Session format admission and retained
+Root reads apply regardless of whether that writer feature is enabled.
 ProjectSession remains the only author-state, ID, revision and history authority.
 Native and Web call the same Core; there is no editor dependency or GUI-only reducer.
 Compilation and Core tests are not browser, native GUI or DedicatedWorker acceptance.
@@ -326,3 +328,84 @@ Regression sources: [Catalog/root/history cases](../src/session_catalog_tests.rs
 [reconciliation](../src/session_reconcile_tests.rs).
 Current run evidence is recorded in the task checkpoint, not inferred from this
 API document or from older test totals.
+
+## Settings-root publication scope
+
+`prepare_session_save_scoped(..., ProjectSessionSaveScope::Settings, ...)` and
+`save_settings_session_edits(...)` use the explicit `SaveSettings` request.
+The existing `asset=None` API still means project save; it never means settings.
+The ordinary opaque plan and Native/Web freeze/publish/complete lane are reused.
+
+Only project settings, the `main` entrypoint and their manifest/hash/timestamp
+bookkeeping enter the Published candidate. It starts from the actual Published
+Root. Other entrypoints, created/deleted/moved/renamed Catalog entries, dirty
+working copies and all document/saved revisions stay in the author Root. Main
+must exist and satisfy its policy in the Published candidate; a pending new asset
+is rejected rather than implicitly committed. Preparation mutates neither live
+Root, cursor, history, allocator nor save-flight state. Apply rechecks the exact
+Head/cursor/configuration/permission and consumes the original frozen candidate.
+
+The Head-protected Session image can reference one bounded immutable retained
+author Root and its history. Reopen restores that Root and its real unsaved prefix;
+this does not make its Catalog entries publicly saved. A scoped receipt does not
+advance `saved_through` across unrelated unpublished work. Metadata-only save
+adds no empty Undo item; the original settings edit remains undoable against the
+new Published baseline. Existing content UndoSave remains its separate contract.
+Only a matching persisted retained Root may admit suffix recovery; a live edit,
+different cursor or history is rejected. Partial recovery retains the actual saved
+prefix instead of inferring it from the recovery segment's first sequence.
+
+Unknown publication keeps the original flight/request. Reconciliation recognizes
+the old or new Head and never republishes. Scope, command ID, principal, label,
+Published revision and cursor must match the original request. Native/Core tests
+are separate from browser and App integration acceptance.
+
+## Current Session schema 1 retained-root contract
+
+`cell.session` remains a fixed-role format in `cell-baseline-1`, with explicit
+`format_generation`, `schema_version = 1` and the actual Published revision.
+A schema 1 record with no `retained_author`, or with `retained_author: null`, is a
+legal ordinary record of this same current baseline. It is not a legacy format
+and does not trigger conversion or an alternate decoder.
+
+When present, `retained_author` must contain exactly four required fields:
+`blob`, `len`, `session` and `seq`. The two-field prototype is rejected. The
+pointer and payload use `deny_unknown_fields`; direct struct deserialization
+rejects duplicate fields rather than letting a JSON Value silently select one.
+The reader verifies immutable digest, exact length and the 512 MiB retained-root
+budget before accepting the payload. Its Project identity must match the
+Published Catalog, session and sequence must match the outer pointer, and the
+inner revision/generation/current header must match this publication. The saved
+prefix cannot exceed the sequence. Missing/corrupt objects, invalid identities,
+unsupported headers, unknown fields and nested/chained retained pointers fail
+without discarding or converting the original input.
+
+These read and rejection rules do not depend on `memory-first-authoring`.
+A build without that writer API still reads the retained author state, its
+history and exact unsaved prefix; it must not treat that state as fully saved or
+silently promote it to the Published Catalog. Writer feature selection does not
+choose a different file format or create a second author authority.
+
+This is the explicitly selected current schema 1 contract. It does not promise
+that an older binary can read the new optional pointer: an older strict reader
+may reject the additional field. No automatic migration of an old format or of
+the two-field prototype is provided, and missing generation/version metadata is
+never supplied by defaults. Other format families retain their registered
+versions. Registry/scanner success is static declaration evidence, not GC,
+reopen, recovery or runtime acceptance.
+
+## Serialization inventory scope
+
+The format checker inventories actual production Rust items. It removes only
+items or modules whose cfg proves that they are test-only, including compound
+`cfg(all(test, ...))` conditions. Production items after a test module remain
+visible; strings, comments, lifetimes and const-generic groups do not determine
+item boundaries. Source offsets and line counts are preserved. Unknown cfg and
+`cfg(any(test, feature = ...))` retain their possible production branches.
+
+This conservative lexical inventory is not Rust type or data-flow analysis.
+The checker self-test covers production/exclusion cases, source offsets and
+malformed-input refusal. Each production Serde call still requires an exact
+owner/function/call/count review describing its actual codec, nested DTO,
+projection, fingerprint or third-party purpose. Test-only fixtures are not
+production entrypoints. Registry checks do not replace Core, GC or runtime gates.

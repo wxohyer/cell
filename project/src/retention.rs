@@ -126,7 +126,16 @@ pub async fn project_retention_report<S: AsyncStorage>(
             objects.entry(hash).or_default().push(name.clone());
         } else {
             roots.push(name.clone());
-            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) {
+            if name.starts_with(".cell/recovery/") {
+                let decoded = crate::session_recovery::RecoveryLog::decode(bytes)
+                    .map_err(|_| error("cannot prove roots of malformed recovery log"))?;
+                if !decoded.tail.is_empty() {
+                    return Err(error("cannot prove roots of uncommitted recovery tail"));
+                }
+                // base_head is a provenance fingerprint, not a CAS object.
+                let frames = serde_json::to_value(&decoded.log.frames)?;
+                references(&frames, &mut explicit, &mut inline);
+            } else if let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) {
                 references(&value, &mut explicit, &mut inline);
             }
         }

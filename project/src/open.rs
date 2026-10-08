@@ -781,6 +781,27 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_published_revision: ProjectRevision,
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
+        self.prepare_session_save_scoped(
+            command_id,
+            asset.map_or(
+                crate::ProjectSessionSaveScope::Project,
+                crate::ProjectSessionSaveScope::Document,
+            ),
+            label,
+            expected_published_revision,
+            expected_edit,
+        )
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn prepare_session_save_scoped(
+        &self,
+        command_id: ProjectCommandId,
+        scope: crate::ProjectSessionSaveScope,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedSessionSave> {
         Box::pin(async move {
             let resource = self.import_resource("prepare session save", false)?;
             let reconcile = resource.session_save_needs_reconciliation();
@@ -797,12 +818,16 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                 label: label.clone(),
                 merge_key: None,
                 dry_run: false,
-                command: asset.map_or(ProjectCommand::SaveAll, |asset| {
-                    ProjectCommand::CommitWorkingCopy {
-                        asset,
-                        message: label,
+                command: match scope {
+                    crate::ProjectSessionSaveScope::Project => ProjectCommand::SaveAll,
+                    crate::ProjectSessionSaveScope::Document(asset) => {
+                        ProjectCommand::CommitWorkingCopy {
+                            asset,
+                            message: label,
+                        }
                     }
-                }),
+                    crate::ProjectSessionSaveScope::Settings => ProjectCommand::SaveSettings,
+                },
             };
             pollster::block_on(resource.prepare_session_save(&request, expected_edit)).map_err(
                 |e| {

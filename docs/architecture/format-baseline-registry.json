@@ -1939,22 +1939,6 @@
       ]
     },
     {
-      "owner": "app/cell_editor/src/ui/automation_host.rs",
-      "function": "actual_gltf_prepared_impact_is_authorized_for_import_and_same_opaque_apply",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
-      "owner": "app/cell_editor/src/ui/automation_runtime.rs",
-      "function": "run_regions_public_observation_uses_live_table_without_author_writes_or_retired_access",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
-    },
-    {
       "owner": "app/cell_editor/src/ui/basic_edit.rs",
       "function": "encode_author_fragment",
       "serde_call": "serde_json::to_string",
@@ -2647,26 +2631,6 @@
       ]
     },
     {
-      "owner": "eui_project/src/harness.rs",
-      "function": "explorer_state_current_codec_reopens_and_bad_headers_do_not_rewrite",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.explorer_view_state"
-      ]
-    },
-    {
-      "owner": "eui_project/src/harness.rs",
-      "function": "explorer_state_current_codec_reopens_and_bad_headers_do_not_rewrite",
-      "serde_call": "serde_json::to_vec",
-      "count": 2,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.explorer_view_state"
-      ]
-    },
-    {
       "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
       "function": "load",
       "serde_call": "serde_json::from_slice",
@@ -2824,16 +2788,6 @@
       ]
     },
     {
-      "owner": "project/src/delta_journal.rs",
-      "function": "replay_payload_roundtrips_typed_operations_and_applies_atomically",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.delta_journal"
-      ]
-    },
-    {
       "owner": "project/src/domain_query.rs",
       "function": "query",
       "serde_call": "serde_json::to_vec",
@@ -2909,8 +2863,8 @@
       "owner": "project/src/history.rs",
       "function": "retention_report",
       "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
+      "count": 2,
+      "review": "nested_dto_or_third_party; projects current author state and the optional Published baseline into read-only GC roots alongside Undo/Redo and immutable save-flight roots; no author mutation or deletion permission",
       "families": []
     },
     {
@@ -3119,17 +3073,6 @@
       ]
     },
     {
-      "owner": "project/src/publication.rs",
-      "function": "publication_metadata_and_ancestors_are_not_domain_targets",
-      "serde_call": "serde_json::from_str",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.project_head",
-        "cell.publication_journal"
-      ]
-    },
-    {
       "owner": "project/src/remote_http.rs",
       "function": "query_domain",
       "serde_call": "serde_json::to_vec",
@@ -3277,13 +3220,11 @@
     },
     {
       "owner": "project/src/retention.rs",
-      "function": "retains_history_pending_publication_and_undo_but_reports_orphan_without_writes",
-      "serde_call": "serde_json::to_vec",
+      "function": "project_retention_report",
+      "serde_call": "serde_json::to_value",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.project_retention_report"
-      ]
+      "review": "nested_dto_or_third_party; projects frames from the strictly decoded binary RecoveryLog into the conservative object graph, including object_payload and immutable dependency hashes; the base_head fingerprint is provenance, not a CAS object, and damaged or uncommitted log tails fail the inventory",
+      "families": []
     },
     {
       "owner": "project/src/session_recovery.rs",
@@ -3349,18 +3290,8 @@
       "owner": "project/src/session_refs.rs",
       "function": "decode",
       "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.session"
-      ]
-    },
-    {
-      "owner": "project/src/session_refs.rs",
-      "function": "decode",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "count": 3,
+      "review": "owned_envelope_codec_or_nested_payload; reads the exact current Session header, Published Catalog and hash/length/budget-verified retained author payload; directly parses strict structs to reject duplicate or unknown fields, validates project/session/seq/generation/saved prefix, rejects chained roots and performs no legacy conversion",
       "families": [
         "cell.session"
       ]
@@ -3375,18 +3306,18 @@
     },
     {
       "owner": "project/src/staging.rs",
-      "function": "commit_resource_state",
+      "function": "commit_resource_state_with_session",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_or_third_party; validates the exact Published Catalog image and encodes the actual published Head fingerprint in the shared atomic publication kernel; a supplied retained Session image does not promote unrelated author Catalog or document changes",
       "families": []
     },
     {
       "owner": "project/src/staging.rs",
-      "function": "commit_resource_state",
+      "function": "commit_resource_state_with_session",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "nested_dto_or_third_party",
+      "review": "nested_dto_or_third_party; validates the exact Published Catalog image and encodes the actual published Head fingerprint in the shared atomic publication kernel; a supplied retained Session image does not promote unrelated author Catalog or document changes",
       "families": []
     },
     {
@@ -3702,6 +3633,236 @@
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "nested_dto_or_third_party; admission_precedes_parser; snapshot_uses_strict_deserializer_callback",
+      "families": []
+    },
+    {
+      "owner": "project/src/change_set.rs",
+      "function": "estimated_bytes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; estimates serialized semantic diff metadata for the existing history budget, with no document codec or publication",
+      "families": []
+    },
+    {
+      "owner": "project/src/resource_operation.rs",
+      "function": "estimated_bytes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; estimates the serialized domain delta retained by a reversible operation for history limits, not an author envelope",
+      "families": []
+    },
+    {
+      "owner": "project/src/session_edit.rs",
+      "function": "accept_in_session_with_plan",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; preflights the bounded recovery storage frame and history seed before acceptance/staging and enforces the existing sidecar frame budget",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "discard_published_segments",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; hashes the publisher-read current Head to keep its recovery epoch during stale-segment cleanup; no Head publication or command replay",
+      "families": [
+        "cell.project_head"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "to_storage_frame",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; encodes the existing bounded RecoveryFrame and selects inline or immutable CAS payload with hash/length/object-root proof",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_recovery.rs",
+      "function": "materialize",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; parses hash/length-bounded recovery CAS bytes and rejects nested payloads or seq/command/object-root mismatch",
+      "families": [
+        "cell.recovery"
+      ]
+    },
+    {
+      "owner": "project/src/session_save.rs",
+      "function": "reconcile",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; hashes the actual publisher-loaded Head after matching the original frozen candidate/revision and reconstructs acknowledgement without republishing",
+      "families": [
+        "cell.project_head"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/automation/runtime_protocol.rs",
+      "function": "tool_request",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "nested_dto_or_third_party; decodes strict DebugIntent and RuntimeIntent arguments only after the declared tool supplies the action/intent discriminator, then invokes typed validation",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller.rs",
+      "function": "encode_scene_tool_state",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; validates personal FloatingToolPanelState and emits its explicit current generation/family/version envelope; no author document/history write",
+      "families": [
+        "cell.scene-tool-state"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller.rs",
+      "function": "decode_scene_tool_state",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "owned_envelope_codec_or_nested_payload; enforces a 16 KiB preference budget, then exact generation/family/version and state validation; no alternate historical decoder",
+      "families": [
+        "cell.scene-tool-state"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/run_compile.rs",
+      "function": "prepare_run_internal",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; hashes frozen input/project revision/compiler version/host specs/resources into a derived compiler fingerprint, not an author envelope",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "import_fixture",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party; reads JSON from the built-in trusted glTF fixture for the optional acceptance harness; third-party GLB, not a Cell author codec",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "sanitize_engine_mvp_glb",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "nested_dto_or_third_party; reads third-party GLB JSON only after chunk bounds/length checks to prepare acceptance content; no Cell baseline admission or compatibility path",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/three_d_acceptance.rs",
+      "function": "encode_glb",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "nested_dto_or_third_party; encodes and pads a third-party glTF JSON chunk with GLB v2 chunk headers for acceptance output; not a new Cell format",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/inspector_schema.rs",
+      "function": "field_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; converts a Comparison enum into its declared text value for an inspector semantic field; no author file/header is decoded",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "apply_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party; decodes EffectComponent command argument after a 64 KiB limit, then validates the typed effect before a scoped add/set action",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "area_light_from_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party; decodes AreaLight command argument through the 4 KiB bounded_json_argument helper and typed validate; no document envelope or fallback decoder",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "camera_from_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party; decodes SceneCamera command argument through the 4 KiB bounded_json_argument helper and typed validate; no document envelope or fallback decoder",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "initial_transform_from_request",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "nested_dto_or_third_party; decodes SceneTransform command argument through the 4 KiB bounded_json_argument helper and typed validate; no document envelope or fallback decoder",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "convert",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; encodes a typed component DTO for recursive canonical SemanticValue projection; current lexical inventory attributes the enclosing encoder to its inner convert helper",
+      "families": []
+    },
+    {
+      "owner": "editor/scene/src/project_adapter.rs",
+      "function": "component_properties",
+      "serde_call": "serde_json::to_string",
+      "count": 2,
+      "review": "nested_dto_or_third_party; projects validated AreaLight and EffectComponent as semantic text fields; these component DTOs are nested in the owning Scene/Prefab",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "resource_reference_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; converts a typed domain asset reference to namespaced semantic action values; transport/document ownership is unchanged",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "constructor_property_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; projects a typed UI resource constructor property to namespaced semantic values for formal command parameters",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "slot_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; validates StoredSlot before converting it to namespaced semantic action values; no independent Slot file format",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "snapshot",
+      "serde_call": "serde_json::to_value",
+      "count": 6,
+      "review": "nested_dto_or_third_party; projects attributes, ordered child links, resource instance, public slots, attachment and slot declaration DTOs into complete semantic snapshots; does not publish or replace author authority",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "apply",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; decodes namespaced ui.edits Slot DTOs with complete widget references for the existing bounded batch layout command; the document operation validates Slot/layout policy",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "argument_slot",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "nested_dto_or_third_party; decodes the typed StoredSlot command argument from namespaced semantic JSON, with owning document mutation validation",
       "families": []
     }
   ]

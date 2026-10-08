@@ -44,3 +44,22 @@ HDR 文件选择阶段被锁屏挡住，尚未完成此项目的环境来源实�
   `native-author-{draft,saved,reopened}.png` 与 `native-author-proof.json`。
 
 这些生成物不是版本控制的作品正文；检查点不表示整个 RT5 或 RT6–RT9 已完成。
+
+## 实际 Raster 检查点与发现
+
+`468c8985` 已实现固定相机、完整Model、黑／中性／半浮点环境、曝光、背景与输出比例，
+并传播分帧准备需求；`4cf74e45` 区分暂时Busy与真正失效。前端相关18项、浮动根1项、
+facade需求1项及旧Model4项分别通过，离屏Apple M4／Metal1项通过。
+这些检查不代替App最终Window生命周期。
+
+Root随后实际运行整合检查点（SHA `779032ff6457b1b86cd2d41d5768f872f2610cb6dda808611e4e8bd24ab4b3f9`），
+正常菜单导入共用材质球与2×2 HDR夹具。Project导航成立；固定相机Z=12与曝光草稿影响真实画面。
+HDR环境EV=-3时材质球受彩色环境照明，确认后画面与该Draft在固定viewport内逐像素相同。
+正文保存精确Model/HDR pin、camera位置与EV，退出重开后参数与来源读回。
+
+**这个旧检查点的Cancel和重开截图为空视口，像素恢复没有通过。**
+该二进制早于后续facade／typedBusy修复；新版仍需实窗复验，不能把参数读回等同画面恢复。
+`native-integrated-proof.json`明确将这两项acceptance记false，原始截图和失败观察保留。
+
+生成物在 `render-recipe-app/native-integrated-*`。夹具只是来源／IBL／交互检查，
+没有与DropMesh同镜头同灯光的质量判定；光栅不执行SPP／降噪／路径追踪质量参数。

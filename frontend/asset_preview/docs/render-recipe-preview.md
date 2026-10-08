@@ -18,7 +18,10 @@ None必须是PreparedEnvironment的真实1×1黑辐射；Builtin固定1×1RGB .0
 Model ResourceVersion、环境Black/Builtin/Texture exact版本/content hash/mip fingerprint；
 `RecipePreviewBaseline`还包含通用author_cursor、saved_revision、dirty、content_hash。
 Document从Host独立 `render_recipe_preview_baseline` 获取当前author/readkey，不能从last-good Data反推资格，
-不能每frame hash正文。完整baseline改变，即使AuthorVersion相同也退休旧Draft、wholeData与输出。
+不能每frame hash正文。Typed Ready/PendingBusy/Unavailable区分临时锁与真实撤权：
+PendingBusy清fresh资格和图，但保desired stamp及仅供未来比较的baseline；fresh Ready同完整基线恢复同代Draft，
+Unavailable与PR/hash/cursor等真变化退休，比较缓存不授权显示。旧Option getter仍兼容默认映射。
+完整baseline改变，即使AuthorVersion相同也退休旧Draft、wholeData与输出。
 相同key携带不同Definition拒绝；Source owner/source epoch变更清renderer资源；参数Draft共享原Model/HDR Arc。
 
 PreviewProjectPort提供memoized request、data、error和独立baseline四种窄方法，旧Host默认false/None。

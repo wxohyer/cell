@@ -1,4 +1,64 @@
 use super::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn explicit_author_document_never_falls_back_to_saved_and_rejects_other_whole_owner() {
+    let (saved, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    let (_, mut doc) = MaterialDocument::new();
+    doc.data = Some(Arc::new(MaterialPreviewData {
+        material: saved,
+        model: None,
+    }));
+    let source = MaterialPreviewInput {
+        source: MaterialPreviewSource::Author(proof.clone()),
+        model: None,
+    };
+    doc.set_material_source(lease, Ok(source.clone()));
+    assert_eq!(
+        doc.preview_source_status().kind,
+        MaterialPreviewSourceKind::Author
+    );
+    // Even without a scalar overlay, a source cannot cross an already bound view lease.
+    doc.set_material_overlay(
+        MaterialPreviewLease {
+            view_generation: lease.view_generation + 1,
+            ..lease
+        },
+        Ok(None),
+    );
+    assert!(!doc.preview_source_status().eligible);
+    doc.set_material_overlay(lease, Ok(None));
+    let q = crate::material_overlay::QualifiedMaterialAuthor::from_author_snapshot(&proof, lease)
+        .unwrap();
+    let candidate = crate::material_overlay::author_tests::candidate(&proof);
+    doc.set_material_overlay(
+        lease,
+        Ok(Some(q.overlay_author(&candidate, proof.key()).unwrap())),
+    );
+    assert!(doc.preview_source_status().eligible);
+    let other = Arc::new(proof.as_ref().clone());
+    doc.set_material_source(
+        lease,
+        Ok(MaterialPreviewInput {
+            source: MaterialPreviewSource::Author(other),
+            model: None,
+        }),
+    );
+    assert!(!doc.preview_source_status().eligible);
+    doc.set_material_source(lease, Err("dependency permission was retired".into()));
+    assert_eq!(
+        doc.preview_source_status().kind,
+        MaterialPreviewSourceKind::Unavailable
+    );
+    assert!(
+        doc.data.is_some(),
+        "a retained saved DTO must not become an implicit fallback"
+    );
+    assert_eq!(
+        proof.material().model.base_parameters().unwrap(),
+        candidate.parameters
+    );
+}
 use crate::material_overlay::QualifiedMaterialAuthor;
 
 #[test]

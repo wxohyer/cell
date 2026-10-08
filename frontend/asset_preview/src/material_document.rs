@@ -4,7 +4,7 @@ use crate::material_overlay::{
     MaterialPreviewSourceStatus,
 };
 use crate::{
-    material_data::MaterialPreviewData,
+    material_data::{MaterialPreviewData, MaterialPreviewInput, MaterialPreviewSource},
     material_preview::{MaterialPreview, PreviewShape},
     project_port::PreviewProjectPort,
 };
@@ -30,6 +30,8 @@ pub struct MaterialDocument {
     selected_model: Option<AssetId>,
     preview: MaterialPreview,
     data: Option<Arc<MaterialPreviewData>>,
+    source_update: Option<(MaterialPreviewLease, Result<MaterialPreviewInput, String>)>,
+    target_asset: Option<AssetId>,
     active: bool,
     exposure_ev: f32,
     message: String,
@@ -98,6 +100,8 @@ impl MaterialDocument {
                 selected_model: None,
                 preview: MaterialPreview::default(),
                 data: None,
+                source_update: None,
+                target_asset: None,
                 active: false,
                 exposure_ev: 0.,
                 message: String::new(),
@@ -119,6 +123,14 @@ impl MaterialDocument {
         active: bool,
     ) {
         self.active = active;
+        self.target_asset = Some(asset);
+        if self.source_update.as_ref().is_some_and(|(_, v)| {
+            v.as_ref()
+                .is_ok_and(|v| v.source.resources().root.asset != asset)
+        }) {
+            let lease = self.source_update.as_ref().unwrap().0;
+            self.set_material_source(lease, Err("作者预览目标已切换，等待当前来源".into()));
+        }
         if !active {
             return;
         }
@@ -182,11 +194,12 @@ impl MaterialDocument {
                 });
         }
         let data = controller.material_preview_data(asset);
-        if self
-            .data
-            .as_ref()
-            .zip(data.as_ref())
-            .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
+        if self.source_update.is_none()
+            && self
+                .data
+                .as_ref()
+                .zip(data.as_ref())
+                .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
         {
             self.render_error = None;
         }
@@ -201,12 +214,17 @@ impl MaterialDocument {
         let source_status = self.preview_source_status();
         let message = if let Some(error) = &source_status.reason {
             format!("材质预览不可用：{error}")
-        } else if let Some(error) = self.preview_read_error.as_deref() {
+        } else if let Some(error) = self
+            .preview_read_error
+            .as_deref()
+            .filter(|_| self.source_update.is_none())
+        {
             format!("材质预览失败：{error}")
         } else if let Some(error) = &self.render_error {
             format!("材质预览失败：{error}")
-        } else if let Some(data) = &self.data {
-            let material = &data.material.materials[&data.material.root];
+        } else if let Ok(Some(input)) = self.effective_input() {
+            let resources = input.source.resources();
+            let material = &resources.materials[&resources.root];
             let description = match &self.overlay_update {
                 Ok(Some(overlay)) if source_status.eligible => {
                     let parameters = overlay.parameters();
@@ -292,38 +310,136 @@ impl MaterialDocument {
             generation: None,
             reason: Some(reason),
         };
-        match &self.overlay_update {
-            Err(error) => unavailable(error.clone()),
-            Ok(Some(overlay)) => {
-                let Some(data) = self.data.as_ref() else {
-                    return unavailable("等待同版本保存资源闭包".into());
+        if let Err(error) = &self.overlay_update {
+            return unavailable(error.clone());
+        }
+        if self
+            .source_update
+            .as_ref()
+            .is_some_and(|(source_lease, _)| {
+                self.overlay_lease
+                    .is_some_and(|bound| bound != *source_lease)
+            })
+        {
+            return unavailable("预览会话或视图已变化，请重新读取".into());
+        }
+        let input = match self.effective_input() {
+            Err(error) => return unavailable(error),
+            Ok(None) => {
+                return if self.overlay_update.as_ref().is_ok_and(|v| v.is_some()) {
+                    unavailable("等待完整材质来源闭包".into())
+                } else {
+                    MaterialPreviewSourceStatus {
+                        kind: MaterialPreviewSourceKind::Saved,
+                        eligible: false,
+                        version: None,
+                        generation: None,
+                        reason: None,
+                    }
                 };
-                if let Err(error) = overlay.validate_source(
-                    &data.material,
-                    self.overlay_lease.unwrap_or(overlay.lease()),
-                ) {
-                    return unavailable(error);
-                }
-                if let Err(error) = crate::material_preview::validate_sources(
-                    &data.material,
-                    data.model.as_ref(),
-                    self.preview.shape(),
-                ) {
-                    return unavailable(error);
-                }
-                if let Some(error) = &self.render_error {
-                    return unavailable(error.clone());
-                }
-                overlay.status()
             }
-            Ok(None) => MaterialPreviewSourceStatus {
+            Ok(Some(input)) => input,
+        };
+        if let Err(error) = input.validate().and_then(|()| {
+            crate::material_preview::validate_sources(
+                input.source.resources(),
+                input.model.as_ref(),
+                self.preview.shape(),
+            )
+        }) {
+            return unavailable(error);
+        }
+        if self
+            .target_asset
+            .is_some_and(|asset| input.source.resources().root.asset != asset)
+        {
+            return unavailable("材质来源与当前文档不匹配".into());
+        }
+        if let Some(error) = &self.render_error {
+            return unavailable(error.clone());
+        }
+        if let Ok(Some(overlay)) = &self.overlay_update {
+            let lease = self
+                .source_update
+                .as_ref()
+                .map(|(lease, _)| *lease)
+                .or(self.overlay_lease)
+                .unwrap_or(overlay.lease());
+            if let Err(error) = overlay.validate_render_source(&input.source, lease) {
+                return unavailable(error);
+            }
+            return overlay.status();
+        }
+        match &input.source {
+            MaterialPreviewSource::Saved(_) => MaterialPreviewSourceStatus {
                 kind: MaterialPreviewSourceKind::Saved,
-                eligible: self.data.is_some() && self.render_error.is_none(),
+                eligible: true,
                 version: None,
                 generation: None,
-                reason: self.render_error.clone(),
+                reason: None,
             },
+            MaterialPreviewSource::Author(proof) => {
+                let key = proof.key();
+                MaterialPreviewSourceStatus {
+                    kind: MaterialPreviewSourceKind::Author,
+                    eligible: true,
+                    version: Some(crate::material_inspector::MaterialAuthorVersion {
+                        project: key.project,
+                        asset: key.asset,
+                        project_revision: key.project_revision,
+                        author_revision: key.author_revision,
+                    }),
+                    generation: None,
+                    reason: None,
+                }
+            }
         }
+    }
+    fn effective_input(&self) -> Result<Option<MaterialPreviewInput>, String> {
+        match &self.source_update {
+            Some((_, update)) => update.clone().map(Some),
+            None => Ok(self
+                .data
+                .as_ref()
+                .map(|data| MaterialPreviewInput::saved(data))),
+        }
+    }
+    /// Explicit Host source choice. Err retires derived resources and never falls back
+    /// to Saved. This receives an already reauthorized proof; it performs no Project IO.
+    pub fn set_material_source(
+        &mut self,
+        lease: MaterialPreviewLease,
+        update: Result<MaterialPreviewInput, String>,
+    ) {
+        let update = update.and_then(|input| {
+            input.validate()?;
+            if self
+                .target_asset
+                .is_some_and(|asset| input.source.resources().root.asset != asset)
+            {
+                return Err("材质来源与当前文档不匹配".into());
+            }
+            Ok(input)
+        });
+        let same = self.source_update.as_ref().is_some_and(|(old, value)| {
+            *old == lease
+                && match (value, &update) {
+                    (Ok(a), Ok(b)) => a.same_owner(b),
+                    (Err(a), Err(b)) => a == b,
+                    _ => false,
+                }
+        });
+        if same {
+            return;
+        }
+        if update.is_err() {
+            self.preview.clear_resources();
+        } else {
+            self.preview.suspend_gpu_preparation();
+        }
+        self.source_update = Some((lease, update));
+        self.render_error = None;
+        self.feedback_pending = true;
     }
 
     fn set_message(&mut self, ui: &mut DeclarativeUi, message: String) {
@@ -389,6 +505,9 @@ impl MaterialDocument {
             self.preview.fit_requested = true;
             self.render_error = None;
             self.data = None;
+            if let Some((lease, _)) = &self.source_update {
+                self.set_material_source(*lease, Err("等待所选模型的同版本作者闭包".into()));
+            }
             controller.request_material_preview(asset, model);
             return true;
         }
@@ -450,21 +569,28 @@ impl MaterialDocument {
         if self.render_error.is_some() {
             return;
         }
-        if self.data.is_none() {
+        let Ok(Some(input)) = self.effective_input() else {
             frame.images.unregister(self.image);
             return;
-        }
+        };
         let bounds = ui
             .runtime()
             .scene()
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
-        let material = self.data.as_ref().map(|data| &data.material);
-        let model = self.data.as_ref().and_then(|data| data.model.as_ref());
+        let lease = self
+            .source_update
+            .as_ref()
+            .map(|(lease, _)| *lease)
+            .or(self.overlay_lease)
+            .unwrap_or(MaterialPreviewLease {
+                session_generation: 0,
+                view_generation: 0,
+            });
         // A preview failure belongs to this tab, not the Scene editor's write gate.
         if let Err(error) = self
             .preview
-            .encode(frame, self.image, bounds, material, model)
+            .encode_source(frame, self.image, bounds, &input, lease)
         {
             frame.images.unregister(self.image);
             self.render_error = Some(error);
@@ -511,6 +637,8 @@ impl MaterialDocument {
         self.feedback_pending = false;
         if let Some(error) = &self.render_error {
             self.set_message(ui, format!("材质预览失败：{error}"));
+        } else {
+            self.refresh_source_message(ui);
         }
     }
 }

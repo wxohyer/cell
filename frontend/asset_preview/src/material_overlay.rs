@@ -1,9 +1,12 @@
 //! Qualified, disposable Material projections. Saved snapshots remain immutable.
+use crate::material_data::MaterialPreviewSource;
 use crate::material_inspector::MaterialAuthorVersion;
 use cell_3d::{asset::*, projection::ResourceVersion};
 use cell_project::ProjectAuthorDocument;
 use db::AssetRevisionId;
-use scene_editor::AssetResourceSnapshot;
+use scene_editor::{
+    AssetResourceSnapshot, AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey,
+};
 use std::sync::{Arc, Weak};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,11 +41,16 @@ pub struct MaterialPreviewSourceStatus {
 #[derive(Debug)]
 struct Qualification {
     version: MaterialAuthorVersion,
-    saved_root: ResourceVersion,
+    base_root: ResourceVersion,
     lease: MaterialPreviewLease,
+    expected_saved_revision: Option<AssetRevisionId>,
+    author_owner: Option<(
+        AuthorMaterialSourceKey,
+        Weak<AuthorMaterialResourceSnapshot>,
+    )>,
     // One decoded, bounded metadata object. No JSON body, texels or snapshot clone.
     material: Arc<MaterialAsset>,
-    saved_material: Arc<MaterialAsset>,
+    base_material: Arc<MaterialAsset>,
     // Owner identity qualifies the entire immutable dependency closure, not
     // just its root descriptor. A detached clone requires fresh qualification.
     base_owner: Weak<AssetResourceSnapshot>,
@@ -57,6 +65,39 @@ pub struct MaterialPreviewOverlay {
     candidate: MaterialPreviewCandidate,
 }
 impl QualifiedMaterialAuthor {
+    /// No JSON parsing or dependency loading: the formal factory already verified the
+    /// complete author closure. The Host reauthorizes it and binds its current view lease.
+    pub fn from_author_snapshot(
+        proof: &Arc<AuthorMaterialResourceSnapshot>,
+        lease: MaterialPreviewLease,
+    ) -> Result<Self, String> {
+        let base = proof.resources();
+        let key = proof.key();
+        let material = proof.material();
+        let parameters = material
+            .model
+            .base_parameters()
+            .ok_or("作者预览需要 PBR 材质")?;
+        validate_parameters(&parameters)?;
+        validate_texture_resources(base, material)?;
+        Ok(Self {
+            data: Arc::new(Qualification {
+                version: MaterialAuthorVersion {
+                    project: key.project,
+                    asset: key.asset,
+                    project_revision: key.project_revision,
+                    author_revision: key.author_revision,
+                },
+                base_root: base.root,
+                lease,
+                expected_saved_revision: key.saved_revision,
+                author_owner: Some((key.clone(), Arc::downgrade(proof))),
+                material: material.clone(),
+                base_material: material.clone(),
+                base_owner: Arc::downgrade(base),
+            }),
+        })
+    }
     pub fn new(
         base: &Arc<AssetResourceSnapshot>,
         author: &ProjectAuthorDocument,
@@ -116,20 +157,48 @@ impl QualifiedMaterialAuthor {
                     project_revision: author.project_revision,
                     author_revision: author.document.revision,
                 },
-                saved_root: base.root,
+                base_root: base.root,
                 lease,
+                expected_saved_revision: Some(base.root.revision),
+                author_owner: None,
                 material: Arc::new(material),
-                saved_material: saved.clone(),
+                base_material: saved.clone(),
                 base_owner: Arc::downgrade(base),
             }),
         })
+    }
+    /// Source key must be frozen at Draft Begin, not replaced each frame with the latest key.
+    /// A dependency/cursor change at unchanged root revision invalidates that scalar Draft.
+    pub fn overlay_author(
+        &self,
+        candidate: &MaterialPreviewCandidate,
+        frozen_source_key: &AuthorMaterialSourceKey,
+    ) -> Result<MaterialPreviewOverlay, String> {
+        if self
+            .data
+            .author_owner
+            .as_ref()
+            .is_none_or(|(key, _)| key != frozen_source_key)
+        {
+            return Err("作者候选的完整来源基线已失效".into());
+        }
+        self.overlay_checked(candidate)
     }
     pub fn overlay(
         &self,
         candidate: &MaterialPreviewCandidate,
     ) -> Result<MaterialPreviewOverlay, String> {
+        if self.data.author_owner.is_some() {
+            return Err("作者草稿缺少完整读取基线，请重新读取".into());
+        }
+        self.overlay_checked(candidate)
+    }
+    fn overlay_checked(
+        &self,
+        candidate: &MaterialPreviewCandidate,
+    ) -> Result<MaterialPreviewOverlay, String> {
         if candidate.version != self.data.version
-            || candidate.saved_revision != Some(self.data.saved_root.revision)
+            || candidate.saved_revision != self.data.expected_saved_revision
         {
             return Err("材质候选的完整读取基线已失效".into());
         }
@@ -180,13 +249,39 @@ impl MaterialPreviewOverlay {
         base: &Arc<AssetResourceSnapshot>,
         lease: MaterialPreviewLease,
     ) -> Result<(), String> {
+        if self.data.author_owner.is_some() {
+            return Err("作者来源不能作为保存版本使用".into());
+        }
+        self.validate_resources(base, lease)
+    }
+    pub(crate) fn validate_render_source(
+        &self,
+        source: &MaterialPreviewSource,
+        lease: MaterialPreviewLease,
+    ) -> Result<(), String> {
+        match (&self.data.author_owner, source) {
+            (None, MaterialPreviewSource::Saved(base)) => self.validate_resources(base, lease),
+            (Some((key, owner)), MaterialPreviewSource::Author(proof)) => {
+                if key != proof.key() || !owner.ptr_eq(&Arc::downgrade(proof)) {
+                    return Err("作者来源已更新，请重新读取预览".into());
+                }
+                self.validate_resources(proof.resources(), lease)
+            }
+            _ => Err("预览来源类型已变化，请等待当前数据".into()),
+        }
+    }
+    fn validate_resources(
+        &self,
+        base: &Arc<AssetResourceSnapshot>,
+        lease: MaterialPreviewLease,
+    ) -> Result<(), String> {
         if !self.data.base_owner.ptr_eq(&Arc::downgrade(base)) {
             return Err("材质预览完整闭包 owner 已变，必须重新授权并取得新资格".into());
         }
         if lease != self.data.lease
             || base.project != self.data.version.project
             || base.project_revision != self.data.version.project_revision
-            || base.root != self.data.saved_root
+            || base.root != self.data.base_root
             || base.kind != db::AssetKind::Material
         {
             return Err("材质预览来源或会话/视图租约已失效".into());
@@ -195,7 +290,7 @@ impl MaterialPreviewOverlay {
             .materials
             .get(&base.root)
             .ok_or("材质保存快照缺少根版本")?;
-        if !Arc::ptr_eq(saved, &self.data.saved_material) {
+        if !Arc::ptr_eq(saved, &self.data.base_material) {
             return Err("材质预览闭包发生变化，旧覆盖已退休".into());
         }
         validate_parameters(&self.candidate.parameters)
@@ -218,6 +313,36 @@ fn texture_version(base: &AssetResourceSnapshot, reference: &AssetRef) -> Option
         }),
         None => base.current_versions.get(&reference.asset).copied(),
     }
+}
+fn validate_texture_resources(
+    base: &AssetResourceSnapshot,
+    material: &MaterialAsset,
+) -> Result<(), String> {
+    if base.demand != cell_3d::display::ResourceDemand::FULL {
+        return Err("作者预览需要完整纹理闭包".into());
+    }
+    for binding in &material.textures {
+        // Descriptors retain authored floating/pinned refs. Resolve floating refs only
+        // through this exact closure's current_versions; never normalize against a newer Catalog.
+        let version = base
+            .texture_version(binding.texture)
+            .ok_or("作者纹理引用未在闭包解析")?;
+        let texture = base.textures.get(&version).ok_or("作者纹理描述缺失")?;
+        if base.prepared.mips(version, texture).is_none() {
+            return Err("作者纹理像素尚未完整就绪".into());
+        }
+        if binding
+            .transform
+            .offset
+            .into_iter()
+            .chain(binding.transform.scale)
+            .chain([binding.transform.rotation])
+            .any(|v| !(v as f32).is_finite() || (v != 0. && v as f32 == 0.))
+        {
+            return Err("纹理变换超出 GPU f32 范围；作者值未改变".into());
+        }
+    }
+    Ok(())
 }
 fn validate_parameters(model: &PbrBaseParameters) -> Result<(), String> {
     let PbrBaseParameters {
@@ -243,3 +368,7 @@ fn validate_parameters(model: &PbrBaseParameters) -> Result<(), String> {
 #[cfg(test)]
 #[path = "material_overlay_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "material_overlay_author_tests.rs"]
+pub(crate) mod author_tests;

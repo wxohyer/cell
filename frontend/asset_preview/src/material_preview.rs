@@ -1,7 +1,10 @@
 //! Disposable material studio on the window's shared GPU. No project or storage writes.
 pub mod geometry;
 use crate::asset_thumbnail::sphere;
+use crate::material_data::{MaterialPreviewInput, MaterialPreviewSource};
 use crate::material_overlay::{MaterialPreviewLease, MaterialPreviewOverlay};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod author_gpu_tests;
 #[cfg(test)]
 mod tests;
 
@@ -63,7 +66,8 @@ struct PreviewGpu {
     needs_resource_update: bool,
 }
 struct Prepared {
-    material: Arc<AssetResourceSnapshot>,
+    source: MaterialPreviewSource,
+    lease: Option<MaterialPreviewLease>,
     model: Option<Arc<AssetResourceSnapshot>>,
     shape: PreviewShape,
     ground: bool,
@@ -123,9 +127,38 @@ impl MaterialPreview {
         material: Option<&Arc<AssetResourceSnapshot>>,
         model: Option<&Arc<AssetResourceSnapshot>>,
     ) -> Result<(), String> {
-        let result = self.encode_inner(frame, image, bounds, material, model);
+        let result = self.encode_inner(frame, image, bounds, material, model, None);
         if result.is_err() {
             // A retained old render must never impersonate a newly selected/failed resource.
+            frame.images.unregister(image);
+            self.gpu = None;
+        }
+        result
+    }
+    /// Explicit source plus the Host's live view lease. Author private views cannot enter
+    /// through the Saved encode wrapper when a qualified author overlay is active.
+    pub fn encode_source(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        input: &MaterialPreviewInput,
+        lease: MaterialPreviewLease,
+    ) -> Result<(), String> {
+        let result = input.validate().and_then(|()| {
+            if self.overlay_lease.is_some_and(|bound| bound != lease) {
+                return Err("预览会话或视图已变化，请重新读取".into());
+            }
+            self.encode_inner(
+                frame,
+                image,
+                bounds,
+                Some(input.source.resources()),
+                input.model.as_ref(),
+                Some((&input.source, lease)),
+            )
+        });
+        if result.is_err() {
             frame.images.unregister(image);
             self.gpu = None;
         }
@@ -153,6 +186,7 @@ impl MaterialPreview {
         bounds: Rect,
         material: Option<&Arc<AssetResourceSnapshot>>,
         model: Option<&Arc<AssetResourceSnapshot>>,
+        explicit_source: Option<(&MaterialPreviewSource, MaterialPreviewLease)>,
     ) -> Result<(), String> {
         self.deferred = false;
         if let Some(error) = &self.overlay_error {
@@ -170,6 +204,15 @@ impl MaterialPreview {
         )?;
         let material = material.ok_or("材质资源尚未就绪")?;
         validate_sources(material, model, self.shape)?;
+        let source = explicit_source
+            .map(|(source, _)| source.clone())
+            .unwrap_or_else(|| MaterialPreviewSource::Saved(material.clone()));
+        let source_lease = explicit_source
+            .map(|(_, lease)| lease)
+            .or(self.overlay_lease);
+        if let Some(overlay) = &self.overlay {
+            overlay.validate_render_source(&source, source_lease.ok_or("材质覆盖没有当前租约")?)?;
+        }
         let device = frame.context.shared_device();
         if self
             .gpu
@@ -227,8 +270,16 @@ impl MaterialPreview {
         let model = (self.shape == PreviewShape::Model)
             .then_some(model)
             .flatten();
+        if gpu
+            .prepared
+            .as_ref()
+            .is_some_and(|old| !old.source.same_owner(&source) || old.lease != source_lease)
+        {
+            frame.images.unregister(image);
+        }
         let unchanged = gpu.prepared.as_ref().is_some_and(|p| {
-            Arc::ptr_eq(&p.material, material)
+            p.source.same_owner(&source)
+                && p.lease == source_lease
                 && p.shape == self.shape
                 && p.ground == self.ground
                 && match (&p.overlay, &self.overlay) {
@@ -243,13 +294,14 @@ impl MaterialPreview {
                 }
         });
         if !unchanged || gpu.needs_resource_update {
-            let studio = self.studio.prepare(
+            let studio = self.studio.prepare_inner(
                 material,
                 model.map(Arc::as_ref),
                 self.shape,
                 self.ground,
                 self.overlay.as_ref(),
-                self.overlay_lease,
+                source_lease,
+                Some(&source),
             )?;
             gpu.renderer
                 .begin_streamed_models(std::slice::from_ref(&studio.geometry.projection), &studio)
@@ -263,7 +315,8 @@ impl MaterialPreview {
             }
             gpu.needs_resource_update = false;
             gpu.prepared = Some(Prepared {
-                material: material.clone(),
+                source: source.clone(),
+                lease: source_lease,
                 model: model.cloned(),
                 shape: self.shape,
                 ground: self.ground,
@@ -539,6 +592,7 @@ struct StudioCache {
     builds: u64,
 }
 impl StudioCache {
+    #[cfg(test)]
     fn prepare<'a>(
         &'a mut self,
         material: &'a Arc<AssetResourceSnapshot>,
@@ -548,6 +602,22 @@ impl StudioCache {
         overlay: Option<&MaterialPreviewOverlay>,
         lease: Option<MaterialPreviewLease>,
     ) -> Result<StudioSource<'a>, String> {
+        self.prepare_inner(material, model, shape, ground, overlay, lease, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_inner<'a>(
+        &'a mut self,
+        material: &'a Arc<AssetResourceSnapshot>,
+        model: Option<&'a AssetResourceSnapshot>,
+        shape: PreviewShape,
+        ground: bool,
+        overlay: Option<&MaterialPreviewOverlay>,
+        lease: Option<MaterialPreviewLease>,
+        source: Option<&MaterialPreviewSource>,
+    ) -> Result<StudioSource<'a>, String> {
+        if source.is_some_and(|source| !Arc::ptr_eq(source.resources(), material)) {
+            return Err("材质描述与纹理数据不属于同一次读取".into());
+        }
         if material.kind != db::AssetKind::Material
             || !material.materials.contains_key(&material.root)
         {
@@ -564,7 +634,12 @@ impl StudioCache {
             return Err("模型与材质需要同项目、同读取版本的授权来源".into());
         }
         if let Some(overlay) = overlay {
-            overlay.validate_source(material, lease.ok_or("材质覆盖没有当前租约")?)?;
+            let lease = lease.ok_or("材质覆盖没有当前租约")?;
+            if let Some(source) = source {
+                overlay.validate_render_source(source, lease)?;
+            } else {
+                overlay.validate_source(material, lease)?;
+            }
         }
         let model_key = if shape == PreviewShape::Model {
             let model = model.ok_or("请选择模型")?;

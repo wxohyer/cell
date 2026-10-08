@@ -1,4 +1,115 @@
 use super::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn author_studio_uses_complete_texture_closure_and_scalar_cancel_reuses_geometry_and_mips() {
+    use crate::material_overlay::{MaterialPreviewSourceKind, QualifiedMaterialAuthor};
+    let (saved, proof, lease) = crate::material_overlay::author_tests::fixture(true);
+    let source = MaterialPreviewSource::Author(proof.clone());
+    let qualification = QualifiedMaterialAuthor::from_author_snapshot(&proof, lease).unwrap();
+    let author = crate::material_overlay::author_tests::candidate(&proof);
+    let accepted = qualification.overlay_author(&author, proof.key()).unwrap();
+    let reference = proof.material().textures[0].texture;
+    let version = proof.resolve_texture(reference).unwrap();
+    let mut cache = StudioCache::default();
+    let first = cache
+        .prepare_inner(
+            proof.resources(),
+            None,
+            PreviewShape::Sphere,
+            true,
+            Some(&accepted),
+            Some(lease),
+            Some(&source),
+        )
+        .unwrap();
+    let geometry = first.geometry.clone();
+    let mips = first.decoded_mips(version).unwrap();
+    assert_eq!(first.resolve(&reference), Some(version));
+    assert_eq!(first.display_material, proof.material().as_ref());
+    let mut draft = author.clone();
+    draft.kind = MaterialPreviewSourceKind::Draft;
+    draft.generation += 1;
+    draft.parameters.base_color = [0.05, 0.9, 0.05, 1.];
+    let update = qualification.overlay_author(&draft, proof.key()).unwrap();
+    let next = cache
+        .prepare_inner(
+            proof.resources(),
+            None,
+            PreviewShape::Sphere,
+            true,
+            Some(&update),
+            Some(lease),
+            Some(&source),
+        )
+        .unwrap();
+    assert!(Arc::ptr_eq(&geometry, &next.geometry));
+    assert!(Arc::ptr_eq(&mips, &next.decoded_mips(version).unwrap()));
+    assert_eq!(next.display_material.textures, proof.material().textures);
+    assert_eq!(next.display_material.alpha, proof.material().alpha);
+    let cancel = cache
+        .prepare_inner(
+            proof.resources(),
+            None,
+            PreviewShape::Sphere,
+            true,
+            Some(&accepted),
+            Some(lease),
+            Some(&source),
+        )
+        .unwrap();
+    assert_eq!(cancel.display_material, proof.material().as_ref());
+    assert!(Arc::ptr_eq(&geometry, &cancel.geometry));
+    assert!(
+        cache
+            .prepare_inner(
+                &saved,
+                None,
+                PreviewShape::Sphere,
+                true,
+                Some(&accepted),
+                Some(lease),
+                Some(&source)
+            )
+            .is_err()
+    );
+    assert_eq!(cache.builds, 1);
+    let mut wrong_model = (*proof.resources().as_ref()).clone();
+    let geometry = geometry::cylinder();
+    wrong_model.kind = db::AssetKind::Model;
+    wrong_model.root = geometry.model.version;
+    wrong_model
+        .models
+        .insert(wrong_model.root, Arc::new(geometry.model.document));
+    assert!(
+        MaterialPreviewInput {
+            source: source.clone(),
+            model: Some(Arc::new(wrong_model.clone()))
+        }
+        .validate()
+        .is_ok()
+    );
+    wrong_model.project_revision =
+        cell_project::ProjectRevision::new(proof.key().project_revision.value() + 1);
+    assert!(
+        MaterialPreviewInput {
+            source: source.clone(),
+            model: Some(Arc::new(wrong_model.clone()))
+        }
+        .validate()
+        .is_err()
+    );
+    wrong_model.project_revision = proof.key().project_revision;
+    wrong_model.project = SystemIdGenerator.generate();
+    assert!(
+        MaterialPreviewInput {
+            source,
+            model: Some(Arc::new(wrong_model))
+        }
+        .validate()
+        .is_err()
+    );
+}
 use std::collections::BTreeMap;
 
 fn material() -> Arc<AssetResourceSnapshot> {

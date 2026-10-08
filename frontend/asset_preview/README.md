@@ -95,14 +95,24 @@ Drafts; stale actions cannot edit the replacement resource. A late Applied recei
 by the Host even when the visible Inspector has moved elsewhere. The Host includes `outputs_mut`
 in Workbench theme updates.
 
-`material_overlay::QualifiedMaterialAuthor` validates the authorized author snapshot against the
-same-ProjectRevision saved dependency bundle once, including saved root ownership and exact
-Alpha, double-sided and texture bindings. It retains fixed metadata through Arc; each Draft
-overlay contains only its scalar candidate, source kind, full author version, saved version,
-session/view lease and temporary generation. It does not replace a saved snapshot's MaterialAsset.
-New texture/Alpha/double-sided author changes require a formal author dependency loader and are
-explicitly unavailable in this parameter-only preview stage. Non-representable GPU f32 values
-are rejected with a reason while the author's f64 values remain intact.
+`material_data::MaterialPreviewSource` distinguishes current Saved input from the formal sealed
+Author proof. `MaterialPreviewInput` combines either origin with a same-ProjectRevision Model.
+The existing Saved DTO remains supported. `QualifiedMaterialAuthor::from_author_snapshot` consumes
+already parsed, bounded Author metadata, complete source key, whole proof owner and Host lease;
+its Saved constructor retains the narrower same-binding checks. Author Alpha, double-sided and
+texture bindings use the proof's real dependency closure. The Host must reauthorize that closure
+and capture its complete key at Draft Begin; `overlay_author` cannot replace a stale Draft key
+with the latest key. No author body or hash is rebuilt on each scalar update.
+New unconfirmed texture Draft dependencies still require their own verified read path and are
+not provided by this scalar overlay. Non-representable GPU f32 values remain explicit errors
+while author f64 values stay intact.
+
+`MaterialDocument::set_material_source` selects Saved/Author/Unavailable explicitly; an error
+clears output eligibility and never falls back to Saved. `MaterialPreview::encode_source` checks
+the whole source owner and live lease, even without a scalar overlay. Existing Saved encode
+is retained for current callers. A real factory-backed 192-square Metal regression verifies
+changed Author texture pixels, Draft/Cancel recovery and owner/lease retirement; it does not
+prove App GUI routing or isolated alpha/back-face visual behavior.
 
 `MaterialDocument::set_material_overlay` receives the Host's explicit Saved/qualified overlay/
 Unavailable choice. `preview_source_status` reports source eligibility separately from actual

@@ -57,3 +57,32 @@ Domain proof本身不证明创建Session。后续输入以实际弱Session与cac
 新完整Draft任务安装、正式窗口输入、保存重开、Web浏览器与高频在途替换仍需各自结果。
 配方实窗重开／草稿／用户取消及原白屏限制见
 [Recipe证据](../render-recipe-author/README.md)。整套RT5／RT6–RT9不由本记录关闭。
+
+## 正式完整 Draft Host 与实际窗口
+
+`98c41a69`接通原Session上的完整Draft任务、Cold／同引用快速派生、whole Begin输入、
+None／失败锁存、迟到排空和当前资格安装。Host新增8项CPU通过（4.33秒），
+Root UI9项通过（11.28秒），最终feature-off wasm通过（4.57秒）。
+完成读取后的tail Busy状态以真实factory结果作状态注入，再执行真实Apply，验证一次历史与Applied；
+这不冒充实际Port尾部Busy。UI latch helper不作为迟到whole Arc竞态的完整流程证明。
+
+Root实际运行独立日志包，二进制SHA
+`db358fcdd7cf1f3f4105025395ed0087245bfd703cadab166343c7d2bb8a63d2`，
+Native构建14.56秒。通过正式File／ProjectBrowser／Inspector完成：
+
+- 打开真实项目及材质；roughness从0.16到0.65影响实际图像，固定区域变化96,621像素。
+- IOR1.7明确报告当前Raster Unsupported，字段保留，清旧图；取消后回原作者图，固定区域差0。
+- 正常导入已有cutout GLB，选择生成Texture的精确保存pin；Mask显示真实裁剪图案。
+- UV偏移U=0.25改变裁剪位置，固定区域变化35,704像素；双面设置参与实际图像。
+- 应用一次完整候选、等待作者来源恢复、保存，正常退出再重开；实际裁剪图与字段保留。
+  磁盘正文为Mask0.5、double_sided=true、base_color/sRGB/RGBA，UV offset=[0.25,0]，
+  repeat／linear sampler、原精确Texture pin与Command分配的新绑定ID。
+
+一次失焦按统一取消契约清了草稿，没有计为UV成功；重新选择来源、点击数值控件并Return后才完成UV验收。
+保存和重开时视口尺寸因首次Material打开的空Hierarchy侧栏不同，未声称二者逐字节相同。
+本次没有panic、GPU validation或present错误。
+
+Recipe首次读取出现8次Busy，显式重读又出现5次，随后图像恢复；该问题继续诊断与修复，
+不能以材质链路成功关闭Recipe读取竞争。底部旧“应用后更新画面”提示及空Hierarchy已在此窗口发现，
+后续独立UI修正与新包复验另记。原始生成物见 `material-draft-host/native/` 的
+`source-freeze.json`、`native-proof.json`、九张截图及stdout/stderr日志。

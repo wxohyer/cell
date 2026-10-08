@@ -329,6 +329,84 @@ impl ResourceCache {
         stats
     }
 
+    /// Conservative managed residency of a settled cache, including ready-map
+    /// nodes and control owners. Payload may overlap a snapshot's own accounting;
+    /// callers must retain this cache and must not infer a free overlap discount.
+    /// Running flights are rejected: opaque executor/waker heaps are not covered.
+    /// This is a point-in-time upper bound, not admission for future preparations
+    /// and not allocator/driver/process RSS. BTree node layout assumes locked Rust B=6.
+    pub fn settled_residency_upper_bytes(&self) -> Result<u64, Error> {
+        use std::mem::{align_of, size_of};
+        let state = lock(&self.state);
+        let stats = &state.stats;
+        if !state.flights.is_empty()
+            || stats.reserved_raw_bytes != 0
+            || stats.reserved_decoded_bytes != 0
+            || stats.scratch_bytes != 0
+        {
+            return Err(error(
+                Code::Busy,
+                "resource cache residency requires settled preparation",
+            ));
+        }
+        let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(budget_error);
+        let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(budget_error);
+        let arc = 4 * size_of::<usize>() as u64;
+        let alignment = align_of::<ResourceCacheKey>()
+            .max(align_of::<ReadyEntry>())
+            .max(align_of::<usize>()) as u64;
+        let node = add(
+            mul(
+                (size_of::<ResourceCacheKey>() + size_of::<ReadyEntry>()) as u64,
+                11,
+            )?,
+            add(13 * size_of::<usize>() as u64 + 4, mul(8, alignment)?)?,
+        )?;
+        // An empty Rust BTreeMap may retain a leaf root after removal. Reserve
+        // one root for both maps even before either has allocated it.
+        let ready_tree = mul(add(state.ready.len() as u64, 1)?, node)?;
+        let flight_alignment = align_of::<ResourceCacheKey>()
+            .max(align_of::<Arc<Flight>>())
+            .max(align_of::<usize>()) as u64;
+        let flight_root = add(
+            mul(
+                (size_of::<ResourceCacheKey>() + size_of::<Arc<Flight>>()) as u64,
+                11,
+            )?,
+            add(
+                13 * size_of::<usize>() as u64 + 4,
+                mul(8, flight_alignment)?,
+            )?,
+        )?;
+        let trees = add(ready_tree, flight_root)?;
+        let proof = [
+            size_of::<VerifiedPrimitive>(),
+            size_of::<VerifiedTextureMips>(),
+            size_of::<VerifiedGaussian>(),
+            size_of::<VerifiedBlob>(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0) as u64;
+        // Each decoded mip has a separate shared allocation/control header.
+        // Inline proof bytes may be counted again by retained_bytes.
+        let owners = state.ready.values().try_fold(0, |total, entry| {
+            let count = match &entry.value {
+                ResourceCacheValue::Raw(_) => 1,
+                ResourceCacheValue::Geometry(_) | ResourceCacheValue::Gaussian(_) => 2,
+                ResourceCacheValue::Mips(value) => add(value.len() as u64, 1)?,
+            };
+            add(total, add(mul(count, arc)?, mul(2, proof)?)?)
+        })?;
+        add(
+            add(
+                add(stats.raw_bytes, stats.decoded_bytes)?,
+                add(size_of::<Self>() as u64, arc)?,
+            )?,
+            add(trees, owners)?,
+        )
+    }
+
     /// Reclaims only values no longer retained by any consumer or completed flight.
     pub fn clear_unused(&self) {
         let mut state = lock(&self.state);
@@ -1089,6 +1167,116 @@ mod tests {
     }
     fn raw(bytes: &[u8]) -> ResourceCacheValue {
         ResourceCacheValue::Raw(Arc::from(bytes))
+    }
+    #[test]
+    fn settled_residency_includes_ready_management_and_keeps_payload_charged() {
+        let cache = ResourceCache::default();
+        let empty = cache.settled_residency_upper_bytes().unwrap();
+        assert!(empty >= std::mem::size_of::<ResourceCache>() as u64);
+        let value = pollster::block_on(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 0),
+            OperationContext::default(),
+            |_| async { Ok(raw(b"data")) },
+        ))
+        .unwrap();
+        let occupied = cache.settled_residency_upper_bytes().unwrap();
+        assert!(occupied > empty + cache.stats().total_bytes);
+        cache.clear_unused();
+        assert_eq!(cache.settled_residency_upper_bytes().unwrap(), occupied);
+        drop(value);
+        cache.clear_unused();
+        assert_eq!(cache.settled_residency_upper_bytes().unwrap(), empty);
+    }
+    #[test]
+    fn settled_residency_rejects_a_real_inflight_then_recovers_after_drain() {
+        let cache = ResourceCache::default();
+        let gate = Gate::default();
+        let wake = Arc::new(WakeCount::default());
+        let mut pending = Box::pin(cache.get_or_prepare(
+            raw_key(b"data"),
+            reservation(4, 2),
+            OperationContext::default(),
+            |context| gated(&gate, context),
+        ));
+        assert!(poll_once(pending.as_mut(), &wake).is_pending());
+        assert_eq!(
+            cache.settled_residency_upper_bytes().unwrap_err().code(),
+            Code::Busy
+        );
+        gate.release();
+        let _value = ready(poll_once(pending.as_mut(), &wake)).unwrap();
+        assert_eq!(cache.stats().inflight, 0);
+        assert!(cache.settled_residency_upper_bytes().is_ok());
+    }
+    #[test]
+    fn settled_residency_checked_sum_does_not_wrap_payload_accounting() {
+        let cache = ResourceCache::default();
+        let mut state = lock(&cache.state);
+        state.stats.raw_bytes = u64::MAX;
+        state.stats.decoded_bytes = 1;
+        drop(state);
+        assert_eq!(
+            cache.settled_residency_upper_bytes().unwrap_err().code(),
+            Code::BudgetExceeded
+        );
+    }
+    #[test]
+    fn settled_residency_includes_each_verified_mip_control_owner() {
+        use cell_3d::asset::{
+            BlobSpan, DataBlock, PixelFormat, PixelOrigin, TextureAsset, TextureMip,
+        };
+        let pixels = vec![255u8; 84];
+        let texture = TextureAsset {
+            format: PixelFormat::Rgba8Unorm,
+            origin: PixelOrigin::TopLeft,
+            blocks: vec![DataBlock {
+                role: "pixels".into(),
+                blob: BlobId::for_bytes(&pixels),
+                len: 84,
+            }],
+            mips: [(4, 0, 64), (2, 64, 16), (1, 80, 4)]
+                .into_iter()
+                .map(|(edge, offset, len)| TextureMip {
+                    width: edge,
+                    height: edge,
+                    chunks: vec![BlobSpan {
+                        role: "pixels".into(),
+                        offset,
+                        len,
+                    }],
+                })
+                .collect(),
+        };
+        let cache = ResourceCache::default();
+        let key = ResourceCacheKey {
+            class: ResourceCacheClass::Mips,
+            digest: texture.mip_fingerprint().unwrap(),
+        };
+        let value = pollster::block_on(cache.get_or_prepare(
+            key,
+            reservation(4096, 0),
+            OperationContext::default(),
+            |_| async {
+                Ok(ResourceCacheValue::Mips(Arc::new(
+                    texture
+                        .decode_verified_mips(84, |_| Some(pixels.as_slice()))
+                        .unwrap(),
+                )))
+            },
+        ))
+        .unwrap();
+        let ResourceCacheValue::Mips(mips) = &value else {
+            panic!()
+        };
+        assert_eq!(mips.len(), 3);
+        let upper = cache.settled_residency_upper_bytes().unwrap();
+        assert!(
+            upper
+                >= cache.stats().total_bytes
+                    + std::mem::size_of::<ResourceCache>() as u64
+                    + 5 * 4 * std::mem::size_of::<usize>() as u64
+        );
     }
     fn tiny_cache() -> ResourceCache {
         ResourceCache::new(ResourceCacheLimits {

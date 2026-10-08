@@ -24,3 +24,13 @@ mip headers are charged; the original raw/decoded/scratch/total limits remain.
 Format changes alter the descriptor fingerprint, so the same blob cannot alias
 an incompatible decoded layout. This CPU readiness does not imply a consumer
 supports HDR material/FX roles or project environment references.
+
+`ResourceCache::settled_residency_upper_bytes` additionally forecasts the retained
+cache's managed ready-map nodes, both potentially retained empty map roots,
+inline owners and conservative Arc/proof controls.
+It uses the locked Rust B=6 node layout and checked arithmetic. Active flights or
+reserved preparation/scratch return Busy; executor/waker heaps are outside this
+settled-only query. It does not change payload admission limits, detach accounting
+owners, predict future preparation or estimate allocator/driver/process RSS.
+One-shot Hosts may add the entire bound to their source budget conservatively,
+even when snapshots share payloads; a cache alias never creates free allowance.

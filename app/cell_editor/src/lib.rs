@@ -26,6 +26,7 @@ pub mod effect_acceptance;
 mod format_registry;
 pub mod frozen_resource_input;
 pub mod frozen_scene_input;
+pub mod render_recipe_input;
 mod output_service;
 pub mod run_compile;
 pub mod run_input;

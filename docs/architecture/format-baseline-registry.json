@@ -3803,6 +3803,14 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
+    },
+    {
+      "owner": "editor/scene/src/material_draft_resources.rs",
+      "function": "load_with_readers",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "nested_dto_or_third_party",
+      "families": []
     }
   ]
 }

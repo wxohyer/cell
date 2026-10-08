@@ -40,6 +40,11 @@ pub use author_material_resource_snapshot::{AuthorMaterialResourceSnapshot, Auth
 mod material_source_proof;
 mod author_material_anchor;
 pub use author_material_anchor::{AuthorMaterialAnchor, AuthorMaterialRootKey};
+mod material_draft_resources;
+pub use material_draft_resources::{
+    MaterialDraftDependencies, MaterialDraftDependencyStats, MaterialDraftTextureReaders,
+    MaterialDraftTextureSource,
+};
 pub use editor_resources::{PreparedResources, resource_cache};
 mod resource_snapshot;
 mod scene_read_port;

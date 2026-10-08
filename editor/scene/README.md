@@ -89,6 +89,9 @@ Alpha、双面与至多七个完整纹理绑定。DTO 是 Command 输入，不�
 `AuthorMaterialAnchor` 独立核实真实 Material 根 metadata，不读取旧贴图像素；封闭 key 保留
 原 PR/cursor/hash 与 saved/dirty，支持后续修复 Draft 的读取基线。完整 Author proof 可以合法
 派生 Anchor，warm reuse 仍重新授权。详见[Material Draft 来源](docs/material-draft-resources.md)。
+`MaterialDraftDependencies` 独立核实候选 Texture 来源与已发布 payload role，复用封闭 raw/mips；
+最多七完整引用共享8 MiB描述／64 MiB像素预算。浮动 dirty 与精确 pins 共存，未提交候选不伪装
+Author 或 Saved Material 根。相同依赖可无 IO 派生，但当前权限和 Host lease 仍由调用方维护。
 
 `AssetResourceSnapshot::load_texture` 可读取独立的精确 Texture 根版本。
 `TextureSnapshotDemand::Metadata` 只授权和校验描述符，不读像素块；`Pixels` 读取完整规范像素，

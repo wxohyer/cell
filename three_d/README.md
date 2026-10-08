@@ -45,6 +45,11 @@ Bézier / NURBS 分别提供互斥 Circle/Free 作者模式和稳定 `CurvePoint
 应用完整 ProjectedEntityId 的临时 Transform/Active overrides，再执行同一投影；空覆盖等于
 静态结果，非法候选拒绝，作者 Scene/Prefab 不被重写。Run/Owner 资格属于调用方。
 契约见[静态快照](../editor/scene/docs/static-scene-snapshot.md)。
+`project_static_model_from_asset`借用不可变Model描述，复用同一校验与层级计算，
+不为调用投影深复制完整描述；调用方仍保留真实owner和版本资格。
+`project_static_model_and_lights_from_asset`在同一次层级准备中返回几何与声明灯光，
+灯光保留原Model/node/light身份与f64世界变换，无合成Scene组件或新作者格式。
+独立灯光表的分配由调用方计入准备预算；大坐标进入GPU前须先以f64减明确原点。
 
 `display` 提供 GPU 无关的临时显示请求。`picking` 提供射线、AABB 和三角形最近命中，
 见[拾取](docs/picking.md)。`gaussian` 保存各向异性高斯与球谐颜色的纯数据和预算，来源

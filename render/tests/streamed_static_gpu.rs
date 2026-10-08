@@ -1039,3 +1039,6 @@ fn suspended_background_pack_owner_does_not_block_foreground_upload_native() {
 
 #[path = "streamed_static/preparation.rs"]
 mod preparation;
+
+#[path = "streamed_static/material_updates.rs"]
+mod material_updates;

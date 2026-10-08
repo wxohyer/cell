@@ -1,5 +1,13 @@
+#[path = "material_updates.rs"]
+mod material_updates;
 #[path = "streamed_resources.rs"]
 mod streamed_resources;
+use material_updates::{
+    CommittedMaterialState, PreparedUpdateMode, material_signature_bytes, next_committed_generation,
+};
+pub use material_updates::{
+    MaterialBindingUpdate, MaterialReplacement, PreparedMaterialOwner, PreparedMaterialSlot,
+};
 pub use streamed_resources::{StreamedPumpReport, StreamedResourceError, StreamedResourceStatus};
 
 use super::shared_resources::*;
@@ -208,9 +216,11 @@ pub(super) struct Material {
     pub blend: bool,
     pub double_sided: bool,
     allocation: ResourceLease,
+    dependencies: Vec<ResourceLease>,
 }
 
-/// Transient material source identity. Builtins never allocate a Catalog asset/version.
+/// Logical binding slot selected by a full projection. A material-only replacement records
+/// its current source version separately; builtins never allocate Catalog assets/versions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum MaterialSourceKey {
     Asset(ResourceVersion),
@@ -284,6 +294,11 @@ pub struct StaticSceneRenderer {
     texture_pool: Arc<TexturePool>,
     material_pool: Arc<MaterialPool>,
     resource_leases: Vec<ResourceLease>,
+    material_owner: Arc<()>,
+    material_states: BTreeMap<MaterialSourceKey, CommittedMaterialState>,
+    material_source_slots: BTreeMap<ResourceVersion, BTreeSet<MaterialSourceKey>>,
+    texture_users: BTreeMap<ResourceVersion, usize>,
+    texture_physical_users: BTreeMap<PhysicalKey, usize>,
     pub(super) prepared_demand: cell_3d::display::ResourceDemand,
     pub(super) device: Arc<wgpu::Device>,
     pub(super) queue: wgpu::Queue,
@@ -307,6 +322,8 @@ pub struct StaticSceneRenderer {
     pub(super) lines: Vec<super::lines::RenderLine>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
+    diagnostic_keys: Vec<MaterialSourceKey>,
+    diagnostic_slots: BTreeMap<MaterialSourceKey, usize>,
     streamed: Option<streamed_resources::PendingUpdate>,
     streamed_generation: u64,
     streamed_last_status: StreamedResourceStatus,
@@ -331,6 +348,8 @@ impl Drop for StaticSceneRenderer {
 }
 #[derive(Clone)]
 struct PreparedUpdate {
+    mode: PreparedUpdateMode,
+    material_states: BTreeMap<MaterialSourceKey, CommittedMaterialState>,
     model_owners: BTreeMap<ResourceVersion, SourceModelOwner>,
     stats: StaticSceneStats,
     draws: Vec<(RenderDraw, MaterialSourceKey)>,
@@ -471,6 +490,11 @@ impl StaticSceneRenderer {
             texture_pool,
             material_pool,
             resource_leases: Vec::new(),
+            material_owner: Arc::new(()),
+            material_states: BTreeMap::new(),
+            material_source_slots: BTreeMap::new(),
+            texture_users: BTreeMap::new(),
+            texture_physical_users: BTreeMap::new(),
             prepared_demand: cell_3d::display::ResourceDemand::FULL,
             device,
             queue,
@@ -493,6 +517,8 @@ impl StaticSceneRenderer {
             lines: Vec::new(),
             stats: StaticSceneStats::default(),
             diagnostics: Vec::new(),
+            diagnostic_keys: Vec::new(),
+            diagnostic_slots: BTreeMap::new(),
             streamed: None,
             streamed_generation: 0,
             streamed_last_status: Default::default(),
@@ -520,6 +546,9 @@ impl StaticSceneRenderer {
         }
         for material in self.materials.values() {
             pins.retain_resource(&material.allocation)?;
+            for dependency in &material.dependencies {
+                pins.retain_resource(dependency)?;
+            }
         }
         for (_, palette) in self.skin_palettes.values().flatten() {
             if let Some(lease) = &palette.allocation {
@@ -652,7 +681,14 @@ impl StaticSceneRenderer {
         let mut draws = Vec::with_capacity(input.len());
         let mut geometry_keys = BTreeSet::new();
         let mut material_keys = BTreeSet::new();
+        let mut material_geometry =
+            BTreeMap::<MaterialSourceKey, BTreeSet<GeometrySourceKey>>::new();
+        let mut draw_counter = FullDrawCounter {
+            renderer: self,
+            examined: 0,
+        };
         for draw in input {
+            draw_counter.examined = draw_counter.examined.saturating_add(1);
             let determinant = draw.world.determinant();
             if !draw.world.is_finite() || !determinant.is_finite() {
                 return Err(StaticRenderError::NonFinite);
@@ -684,6 +720,10 @@ impl StaticSceneRenderer {
             };
             geometry_keys.insert(draw.geometry.clone());
             material_keys.insert(material);
+            material_geometry
+                .entry(material)
+                .or_default()
+                .insert(draw.geometry.clone());
             // A zero-scale Model node is hidden at this pose. Keep its resources authorized and
             // resident, then admit its draw when an animation makes the transform invertible.
             if determinant != 0.0 {
@@ -921,6 +961,7 @@ impl StaticSceneRenderer {
             }
         }
         let mut new_materials = BTreeMap::new();
+        let mut material_states = BTreeMap::new();
         let mut texture_keys = BTreeSet::new();
         let mut diagnostics = Vec::new();
         for key in &material_keys {
@@ -949,6 +990,19 @@ impl StaticSceneRenderer {
             if let Some(diagnostic) = &cpu.diagnostic {
                 diagnostics.push(diagnostic.clone());
             }
+            let min_uv_sets = material_geometry[key]
+                .iter()
+                .map(|geometry| {
+                    candidate_geometry.get(geometry).map_or_else(
+                        || new_geometry[geometry].0.texcoords.len(),
+                        |value| value.uv_sets,
+                    )
+                })
+                .min();
+            material_states.insert(
+                *key,
+                CommittedMaterialState::new(key.version(), document, cpu.clone(), min_uv_sets),
+            );
             new_materials.insert(*key, cpu);
         }
         if texture_keys.len() > self.limits.max_textures {
@@ -963,6 +1017,9 @@ impl StaticSceneRenderer {
             let texture = source
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
+            self.preparation_work(|s| {
+                s.texture_descriptors_validated = s.texture_descriptors_validated.saturating_add(1)
+            });
             texture.validate()?;
             if texture.format != cell_3d::asset::PixelFormat::Rgba8Unorm {
                 return Err(StaticRenderError::UnsupportedTexture {
@@ -971,6 +1028,9 @@ impl StaticSceneRenderer {
                     reason: "RGBA16F material bindings are not supported by this preview profile; HDR texture storage/upload is available independently",
                 });
             }
+            self.preparation_work(|s| {
+                s.texture_fingerprints = s.texture_fingerprints.saturating_add(1)
+            });
             let physical = texture_key(texture)?;
             physical_textures.insert(*key, physical);
             let cached = self
@@ -1090,6 +1150,11 @@ impl StaticSceneRenderer {
                 });
                 sampler_signature(specs[index], mips).0
             });
+            self.preparation_work(|s| {
+                s.material_signature_bytes = s
+                    .material_signature_bytes
+                    .saturating_add(material_signature_bytes())
+            });
             physical_materials.insert(
                 *key,
                 material_key(
@@ -1103,6 +1168,8 @@ impl StaticSceneRenderer {
             );
         }
         Ok(PreparedUpdate {
+            mode: PreparedUpdateMode::Full,
+            material_states,
             model_owners,
             stats,
             draws,
@@ -1125,6 +1192,8 @@ impl StaticSceneRenderer {
     }
     fn commit_update(&mut self, prepared: PreparedUpdate) -> Result<(), StaticRenderError> {
         let PreparedUpdate {
+            mode,
+            material_states,
             model_owners: _,
             mut stats,
             draws,
@@ -1144,6 +1213,11 @@ impl StaticSceneRenderer {
             diagnostics,
             demand,
         } = prepared;
+        let next_generation = next_committed_generation(self.stats.update_generation)?;
+        if let PreparedUpdateMode::Materials(owner) = &mode {
+            self.check_material_owner(owner)?;
+        }
+        let materials_only = matches!(mode, PreparedUpdateMode::Materials(_));
         let resources = self.resources.clone();
         let transaction = resources.allocation_transaction();
         // Queued texture writes are flushed in one tracked upload submission below. All formal
@@ -1248,6 +1322,7 @@ impl StaticSceneRenderer {
         )?;
         let mut resource_leases = Vec::new();
         let mut samplers = BTreeMap::new();
+        let mut dependency_leases = BTreeMap::new();
         for (key, (spec, lod)) in sampler_specs {
             let reservation = reservations.remove(&key).unwrap();
             let sampler = self
@@ -1256,7 +1331,7 @@ impl StaticSceneRenderer {
                 .acquire_reserved::<StaticRenderError, _>(reservation, || {
                     Ok(create_sampler(&self.device, spec, lod))
                 })?;
-            resource_leases.push(sampler.lease);
+            dependency_leases.insert(key, sampler.lease);
             samplers.insert(key, sampler.resource);
         }
         let mut geometries = BTreeMap::new();
@@ -1317,7 +1392,7 @@ impl StaticSceneRenderer {
             } else {
                 stats.shared_texture_hits += 1;
             }
-            resource_leases.push(acquired.lease);
+            dependency_leases.insert(physical, acquired.lease);
             textures.insert(key, acquired.resource);
         }
         let mut materials = BTreeMap::new();
@@ -1395,6 +1470,17 @@ impl StaticSceneRenderer {
                     blend: cpu.blend,
                     double_sided: cpu.double_sided,
                     allocation,
+                    dependencies: std::iter::once((cpu.sampler, cpu.texture))
+                        .chain(cpu.map_samplers.into_iter().zip(cpu.maps))
+                        .flat_map(|(spec, version)| {
+                            let mips = version.map_or(1, |version| textures[&version].mips);
+                            let sampler = sampler_signature(spec, mips).0;
+                            std::iter::once(sampler).chain(version.map(|v| physical_textures[&v]))
+                        })
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .map(|key| dependency_leases[&key].clone())
+                        .collect(),
                 }),
             );
         }
@@ -1462,21 +1548,43 @@ impl StaticSceneRenderer {
                 Ok((draw, material, palette))
             })
             .collect::<Result<Vec<_>, StaticRenderError>>()?;
-        stats.geometries = geometries.len();
-        stats.materials = materials.len();
-        stats.textures = textures.len();
-        self.resource_leases = resource_leases;
-        self.geometries = geometries;
-        self.materials = materials;
-        self.textures = textures;
-        self.draws = draws;
-        self.skin_palettes = palette_cache;
-        self.lights = lights.to_vec();
-        self.lines = lines;
-        stats.update_generation = self.stats.update_generation.wrapping_add(1);
+        if materials_only {
+            self.install_material_states(material_states, &physical_textures);
+            for (key, material) in materials {
+                self.materials.insert(key, material);
+            }
+            for (key, texture) in textures {
+                if self.texture_users.contains_key(&key) {
+                    self.textures.insert(key, texture);
+                }
+            }
+
+            // The old accepted geometry, draw/skin arrays, lights, lines and their leases stay intact.
+        } else {
+            self.resource_leases = resource_leases;
+            self.geometries = geometries;
+            self.materials = materials;
+            self.textures = textures;
+            self.draws = draws;
+            self.skin_palettes = palette_cache;
+            self.lights = lights.to_vec();
+            self.lines = lines;
+            self.material_states.clear();
+            self.diagnostics.clear();
+            self.diagnostic_keys.clear();
+            self.diagnostic_slots.clear();
+            self.material_source_slots.clear();
+            self.texture_users.clear();
+            self.texture_physical_users.clear();
+            self.install_material_states(material_states, &physical_textures);
+            debug_assert_eq!(self.diagnostics.len(), diagnostics.len());
+        }
+        stats.geometries = self.geometries.len();
+        stats.materials = self.materials.len();
+        stats.textures = self.textures.len();
+        stats.update_generation = next_generation;
         self.stats = stats;
         self.prepared_demand = demand;
-        self.diagnostics = diagnostics;
         Ok(())
     }
 }

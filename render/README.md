@@ -10,6 +10,7 @@
 - [动画静态数据复用](docs/animation-preparation-cache.md)：不可变模型身份、验证缓存和逐帧准备计数。
 - [分帧高斯预览](docs/streamed-gaussian.md)：扫描、排序、共享上传及冻结相机。
 - [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
+- [已提交材质局部更新](docs/material-only-updates.md)：不透明资源身份、封闭纹理继承与原子替换，保留已提交几何。
 - [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
 - `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，
   可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。

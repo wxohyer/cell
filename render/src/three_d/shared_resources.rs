@@ -275,6 +275,26 @@ pub struct StaticPreparationStats {
     pub geometry_identity_hits: u64,
     pub decoded_source_queries: u64,
     pub pending_decoded_reuses: u64,
+    pub full_draws_examined: u64,
+    pub material_only_calls: u64,
+    pub material_slots_prepared: u64,
+    pub texture_descriptors_validated: u64,
+    /// Descriptor/mip identity hash operations, not a hardware texel fetch counter.
+    pub texture_fingerprints: u64,
+    pub material_signature_bytes: u64,
+}
+/// Count actual full-path draws once at scope exit, including failed preparation, without
+/// adding a preparation-cache lock to every draw.
+pub(super) struct FullDrawCounter<'a> {
+    pub renderer: &'a super::StaticSceneRenderer,
+    pub examined: u64,
+}
+impl Drop for FullDrawCounter<'_> {
+    fn drop(&mut self) {
+        self.renderer.preparation_work(|s| {
+            s.full_draws_examined = s.full_draws_examined.saturating_add(self.examined)
+        });
+    }
 }
 #[derive(Default)]
 pub(super) struct PreparationCache {

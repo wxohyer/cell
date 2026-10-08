@@ -45,6 +45,7 @@ pub use policy::{
 pub use preview_display::{PreviewBackground, PreviewDisplay};
 pub use preview_lighting::{PreparedPreviewLights, PreviewLight, PreviewLightPayload};
 pub use scene::{
+    MaterialBindingUpdate, MaterialReplacement, PreparedMaterialOwner, PreparedMaterialSlot,
     PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
     StreamedResourceError, StreamedResourceStatus,
 };

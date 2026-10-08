@@ -428,7 +428,7 @@ impl StaticSceneRenderer {
         let prepared = self.prepare_update(draws.into_iter(), &[], source, true)?;
         self.begin_streamed_prepared(prepared)
     }
-    fn begin_streamed_prepared(
+    pub(super) fn begin_streamed_prepared(
         &mut self,
         prepared: PreparedUpdate,
     ) -> Result<StreamedResourceStatus, StreamedResourceError> {
@@ -724,6 +724,9 @@ impl StaticSceneRenderer {
             })
             .count() as u64
             * std::mem::size_of::<MaterialUniform>() as u64;
+        if matches!(prepared.mode, PreparedUpdateMode::Materials(_)) {
+            return bytes;
+        }
         let mut seen: BTreeMap<PaletteKey, Vec<PaletteValues>> = BTreeMap::new();
         for (draw, _) in &prepared.draws {
             if let Some(values) = &draw.skin_palette {

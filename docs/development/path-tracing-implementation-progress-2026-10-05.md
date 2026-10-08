@@ -1100,3 +1100,48 @@ RT6独立数值矩阵统一更高采样后通过，近镜实际Job及法线矩�
 Model投影9项（原7＋新2）、物理灯10项、Scene投影23项通过，wasm6.88秒。
 新共享输入布局／mip与字符串可取消复制／树预算已完成CPU与wasm门，仍依赖当前RT6输入API，
 提交与正式ModelTrace桥、Arena委托及Host消费继续；基础API和CPU通过不代表正式窗口光追模式已接通。
+
+## 2026-10-08 当前批次验收检查点
+
+来源转换修复已提交为 `e95d2070`：NodeIO 前验证原始 IOR／Specular 与 TextureInfo，
+保留合法 f64 因子及派生纹理索引，非 8 位图片缩图明确拒绝。Node 六项回归通过，
+三项来源保真问题的独立审阅已关闭。未缩图 16 位 PNG 仍交正式导入器按精度政策拒绝，
+本提交不增加 16 位材质图支持。
+
+Core GPU30／IOR／Specular／MS、共享输入布局和 ModelTrace 桥仍保留在工作树，**未提交**。
+最终 MS 数值、真实作业、六槽加载、ABI、refit 及严格重放已有通过证据；
+重放限定为 builtin Cornell／材质球、MR patch 和实例 pose，四目录共 52 文件的来源
+关联已核对；Raw／samples／guides／PNG 在原始／重放及同 fixture 跨 ABI 逐字节一致，
+不扩称全部 glTF 或所有扩展材质重放。共享布局五项 CPU、实验调用方
+27 项 CPU（另一个 GPU 用例忽略）、wasm 通过。ModelTrace 桥七项 CPU、Native
+生产编译和 wasm 通过，预算临时分配漏计与灯定义数误作放置数的问题已修复并审阅。
+这些结果不代替正式 App／Arena consumer、窗口、浏览器或整体内存总账验收。
+
+### 性能门未关闭
+
+原固定矩阵已完整采集：八配置，每实现 30 次 warm 和 100 次 steady，50 个配对
+ABBA 块；另八配置各十对新进程 AB／BA，共 160 个进程。稳态结果为两组通过、
+三组环境未满足条件、三组不确定，整体不确定。部分没有观测到活跃编译的 Extended8
+配置，中位数点值或 95% CI 上界仍超出既定 5% 门，不能将问题只归为编译干扰。
+中位数 5%／p95 10% 的点值与区间上界门均未放宽。Cold 只有描述性统计，
+驱动缓存未清空，也没有逐对环境记录，不称冷启动性能通过。
+
+两个隔离候选均没有取得可采纳的性能改善证据，已经回退：Extended8 显式材质读取，
+以及纯金属度端点省略零贡献计算。其正确性和失格／无收益诊断原件保留；
+BSDF 与数值测试已恢复到原最终 MS 源码，没有保留候选改动。
+
+四次 20 秒 Metal System Trace 成功采集。按本任务 PID、Compute／raytrace tile
+及命令缓冲 ID 合并分段后，短跟踪没有观察到新版 Extended8 的 GPU tile 或提交
+间隙退步；未启用 occupancy／shader timeline，精确基准计时没有 trace 标记，
+不能由此裁定正式墙钟问题的根因或替代性能门。
+
+随后预先冻结的一次独立完整复验保持源码、二进制、四份脚本、采样预算和门不变。
+首配置收齐双方 100 次 steady，但记录到 40 个活跃编译观测点；按事前规则完成
+该配置后整轮标记 `environment_unqualified` 并退出，未开始第二配置、未重试，
+GPU 已释放。**当前环境阻碍性能验收；Core 及其依赖切片不据此获得提交许可。**
+
+本机生成物统一位于 `/Volumes/App/codex/Cell-raytrace-qa`。恢复入口为
+`current-continuation-2026-10-08.json`；原矩阵、候选、Metal 跟踪及独立复验分别位于
+`rt6/ior-specular-core/performance` 和 `performance-clean-v2`，布局与桥证据在 `rt8`。
+后续恢复应先检查 Git 状态、冻结源码与持续运行环境，再决定性能验收方案。
+正式 Host 接入和 RT6 其余能力、RT7–RT9 仍未完成；本检查点不宣称完整计划完成。

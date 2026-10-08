@@ -206,6 +206,26 @@ fn complete_preview_key_is_frozen_and_whole_owner_change_retires_scalar_draft() 
         author_fingerprint: key.author_fingerprint,
         lease,
     };
+    f.sync_source(None);
+    f.change("ma-author-ior", 2.5);
+    let no_pixels_draft = f.view.draft.clone().unwrap();
+    f.sync_source(Some(&proof));
+    assert_eq!(
+        f.view.draft.as_ref(),
+        Some(&no_pixels_draft),
+        "initial pixels do not cancel legal author edits on the same baseline"
+    );
+    assert!(
+        f.view.preview_source_key().is_none(),
+        "a Draft begun without pixels cannot acquire a later preview key"
+    );
+    assert_eq!(f.apply().source_key, None);
+    let baseline = f.baseline.clone();
+    assert!(f.view.complete(
+        &baseline,
+        MaterialSubmissionResult::Rejected("test remains unsubmitted".into())
+    ));
+    assert!(f.view.cancel_draft(&mut f.ui));
     f.sync_source(Some(&proof));
     f.change("ma-author-roughness", 0.83);
     assert_eq!(f.view.preview_source_key(), Some(key));

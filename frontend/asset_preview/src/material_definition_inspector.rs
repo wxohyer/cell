@@ -416,7 +416,16 @@ impl MaterialDefinitionInspector {
             }
             self.row_generation = self.row_generation.wrapping_add(1);
             self.generation = self.generation.wrapping_add(1);
-        } else if source_changed || (!self.blocked && blocked) {
+        } else if (source_changed
+            && !(self.draft.is_some()
+                && self.source.is_none()
+                && source.is_some()
+                && self.draft_source_key.is_none()))
+            || (!self.blocked && blocked)
+        {
+            // Initial pixels becoming available do not invalidate an author Draft
+            // begun without them. Its frozen preview key stays None; this cannot
+            // grant that Draft a later dependency qualification.
             // A changing dependency proof retires only unsubmitted Drafts. Host
             // continues consuming an already submitted command's actual outcome.
             self.draft = None;

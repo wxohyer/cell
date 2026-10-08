@@ -845,7 +845,15 @@ impl CellEditor {
 
     pub(super) fn update_application_run(&mut self, delta: f32) {
         self.service_application_run_preparation();
-        let source = self.project_controller.application_run_source();
+        // There is no runtime source to authorize without a live run. Keep
+        // preparation/receipt draining below, but do not contend with a preview
+        // worker for a revision that will never be consumed.
+        let source = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .is_some()
+            .then(|| self.project_controller.application_run_source());
         let mut visible_diagnostic = self
             .application_run_ui
             .shared
@@ -900,7 +908,7 @@ impl CellEditor {
         let mut shared = self.application_run_ui.shared.borrow_mut();
         if let Some(live) = shared.as_mut() {
             live.authorized = false;
-            if let Ok((session, revision, _)) = &source {
+            if let Some(Ok((session, revision, _))) = &source {
                 if *revision != live.run.frozen_input().project_revision
                     || session.author_cursor().ok() != Some(live.run.frozen_input().author_cursor)
                 {
@@ -1069,7 +1077,7 @@ impl CellEditor {
                     continue;
                 };
                 let sequence = request.sequence;
-                let result = if let Ok((session, _, _)) = &source {
+                let result = if let Some(Ok((session, _, _))) = &source {
                     let session = session.clone();
                     let cache = self.project_controller.application_resource_cache();
                     self.application_run_ui

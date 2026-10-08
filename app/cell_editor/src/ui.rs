@@ -4,6 +4,9 @@ mod application_run;
 #[path = "ui/application_run_preparation_tests.rs"]
 mod application_run_preparation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/application_run_query_tests.rs"]
+mod application_run_query_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
 #[cfg(not(target_arch = "wasm32"))]

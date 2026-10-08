@@ -3504,3 +3504,16 @@ fn ui_author_clone_allocates_grid_cells_and_dock_regions_atomically() {
         }
     }
 }
+
+/// Test-only transport instrumentation over the same real session and manifest.
+/// Does not open a second session or change the Project author/history authority.
+pub(crate) fn install_query_transport_for_ui_test(
+    controller: &mut ProjectController,
+    transport: ProjectSessionHandle,
+) {
+    assert_eq!(
+        controller.current_project_id(),
+        Some(transport.manifest().project_id)
+    );
+    controller.session = Some(transport);
+}

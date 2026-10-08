@@ -80,8 +80,42 @@ capacity 策略，另行形成已证明的 direct 布局组合；本片没有提
 
 ## 验证
 
+### 静态一服务布局分项
+
+Core 的 crate-private `static_one_service_registry_layout<T>()` 提供下一层事前组合所需的
+直接布局。它不构造 T、registry、Device 或 callback，也不读取运行中的登记表。假设由调用方
+证明：恰好一个已初始化的服务类型 T，scope 记录为空。
+
+返回分项包含外层 `Arc<DeviceResources>`、Instance/Device/Queue/DeviceBudget 的四个 Arc
+wrapper allocation、一份真实 SharedRegistration 树及其 Box/cell/value Arc、scope 保守空根，
+以及实际 device-lost callback 的 capture Box。domain Arc 已含 registry header 与各 Arc 句柄。
+其 device-lost callback 布局通过原生产注册使用的同一个 factory 返回类型 `Layout<F>` 获取，
+不执行 factory，也不以手写 mirror struct 或若干 usize 推测闭包捕获。
+
+`service_value_inline_bytes` 与 `budget_value_inline_bytes` 是**已经计入**相应 allocation 的说明字段，
+不能再次相加。T 中的 Pool header 已在 service value 内联；后续只加 Pool 自己的 heap/transient。
+DeviceBudget 内联也已在其 Arc 中；组合 ledger forecast 时只加该 forecast 的 heap/transient。
+
+这个入口没有完整 total、CallerBounded 或准入许可。服务 nested、ledger referent、初始化峰、
+外部强/弱 owner、普通析构尾，以及 callback 参数中 String 的来源/载荷仍需后续 owner/profile
+单独覆盖；runtime/backend/allocator 排除项不变。现 current 查询的六个固定 gaps 完全保留。
+
+### 帧门禁的窄观察值
+
+`DeviceBudget::submitted_frame_count()` 在原 state 锁内读取 `frames.len()`，
+`has_pending_frames()` 据此判断。它们不创建 `stats()` 所需的 by_class/inflight keys 临时树。
+未提交的 FramePins 不计为 submitted；移出表、仍由真实 retiring owner 保活的 pins 也不计为
+submitted。因此0不代表所有 metadata 或物理 owner 已经释放。
+
+DeviceResources 的两个帧门禁以及 AllocationTransaction 的已有 frame capacity 检查使用这个
+窄counter。valid 条件、比较方式与真正 submit 准入规则保持；观察值不是新 reservation。
+`stats()`、Debug、报告以及 eviction 的旧统计路径保留，相关临时树仍须单独预算。
+
+### 检查命令
+
 ```bash
 cargo test --locked -p render --lib core::device_resources::cpu_metadata::tests::
+cargo test --locked -p render --lib core::resource_budget::
 cargo test --locked -p render --lib core::shared_gpu_pool::
 cargo check --locked -p render --target wasm32-unknown-unknown
 ```
@@ -90,4 +124,6 @@ CPU 测试直接调用实际生产 SharedRegistry 和 scope query helper：空�
 已发布 Arc 布局、spare capacity 的 T 仍未知 nested、并发同类型只创建一次、不同类型初始化与
 查询重入、不等待正在初始化的 cell、真实 scope String capacity/dead Weak、外部强/弱生命期、
 overflow 不阻断创建、高 alignment 与既有树公式、panic 重试及 unused factory 锁外析构。
+静态入口另比较实际 registry 的一服务布局、真实 callback factory 类型，并核对 FramePins
+提交/完成/退休/失效过程中 counter 与既有 stats 的一致性和原准入限制。
 这些检查和 wasm 编译不代表 GPU、Native 或浏览器运行，也没有关闭完整 CPU 预算验收。

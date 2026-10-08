@@ -382,6 +382,15 @@ impl DeviceBudget {
     pub fn is_valid(&self) -> bool {
         lock(&self.inner.state).valid
     }
+    /// Observed submitted records only; excludes unsubmitted pins and explicit
+    /// retiring owners. Does not allocate the temporary trees used by stats().
+    /// This is not an admission reservation; submit still checks the limits.
+    pub fn submitted_frame_count(&self) -> usize {
+        lock(&self.inner.state).frames.len()
+    }
+    pub fn has_pending_frames(&self) -> bool {
+        self.submitted_frame_count() != 0
+    }
     pub fn owns_consumer(&self, lease: &ConsumerLease) -> bool {
         Arc::ptr_eq(&self.inner, &lease.owner.inner)
     }
@@ -1000,6 +1009,73 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn narrow_frame_counters_follow_real_submission_completion_and_retirement() {
+        let budget = device(8);
+        let owner = consumer(&budget, 8);
+        let value = resource(&budget, &owner, 1, 4);
+        let check = |expected| {
+            assert_eq!(budget.submitted_frame_count(), expected);
+            assert_eq!(budget.has_pending_frames(), expected != 0);
+            assert_eq!(budget.stats().submitted_frames, expected);
+        };
+        check(0);
+        let mut open = FramePins::new(&budget).unwrap();
+        open.retain_resource(&value).unwrap();
+        check(0);
+        let first = open.submit().unwrap();
+        let first_duplicate = first.clone();
+        check(1);
+        let second = FramePins::new(&budget).unwrap().submit().unwrap();
+        check(2);
+        // A removed record is no longer submitted, while its real retiring
+        // pins and physical owners can still be held outside the lock.
+        let retired = first.take_retired().unwrap();
+        check(1);
+        assert_eq!(budget.cpu_metadata().unwrap().retiring.frames, 1);
+        assert!(!first_duplicate.complete());
+        check(1);
+        drop(retired);
+        assert_eq!(budget.cpu_metadata().unwrap().retiring.frames, 0);
+        let second_duplicate = second.clone();
+        assert!(second.complete());
+        check(0);
+        assert!(!second_duplicate.complete());
+        check(0);
+        let pending = FramePins::new(&budget).unwrap().submit().unwrap();
+        check(1);
+        budget.invalidate();
+        check(0);
+        assert!(!budget.is_valid());
+        assert!(!pending.complete());
+        check(0);
+    }
+    #[test]
+    fn narrow_count_does_not_reserve_or_relax_frame_admission() {
+        let budget = DeviceBudget::new(
+            107,
+            DeviceBudgetLimits {
+                max_inflight_frames: 1,
+                ..DeviceBudgetLimits::default()
+            },
+        );
+        let first = FramePins::new(&budget).unwrap().submit().unwrap();
+        assert_eq!(budget.submitted_frame_count(), 1);
+        // Creating/opening an encoder's pins is distinct from actual submit.
+        let second = FramePins::new(&budget).unwrap();
+        assert_eq!(budget.submitted_frame_count(), 1);
+        assert!(matches!(
+            second.submit(),
+            Err(ResourceBudgetError::LimitExceeded(_))
+        ));
+        assert_eq!(
+            budget.submitted_frame_count(),
+            budget.stats().submitted_frames
+        );
+        assert_eq!(budget.submitted_frame_count(), 1);
+        assert!(first.complete());
+        assert!(!budget.has_pending_frames());
+    }
     #[test]
     fn same_key_is_physical_once_but_each_consumer_pays_its_full_unique_working_set() {
         let budget = device(8);

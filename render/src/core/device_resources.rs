@@ -18,6 +18,7 @@ pub use cpu_metadata::{
     DeviceRegistryCpuMetadata, RegistryCpuMetadataCoverageGaps, ScopedRegistryCpuMetadata,
     SharedRegistryCpuMetadata,
 };
+pub(crate) use cpu_metadata::{StaticOneServiceRegistryLayout, static_one_service_registry_layout};
 
 #[cfg(not(target_arch = "wasm32"))]
 type PoolEntry = dyn Any + Send + Sync;
@@ -83,6 +84,15 @@ pub struct DeviceResources {
     queue: Arc<wgpu::Queue>,
     budget: Arc<DeviceBudget>,
 }
+// Keep the concrete capture type shared by registration and static layout calculation.
+fn device_lost_callback(
+    budget: Arc<DeviceBudget>,
+) -> impl Fn(wgpu::DeviceLostReason, String) + Send + 'static {
+    move |_, _| {
+        // This is terminal device loss, not a surface resize/reconfiguration.
+        budget.invalidate();
+    }
+}
 impl DeviceResources {
     /// Use a newly requested device here. Share this Arc for additional contexts/views; do not
     /// clone raw wgpu handles into a second owner and thereby manufacture a second budget.
@@ -98,10 +108,7 @@ impl DeviceResources {
             .expect("device generation exhausted");
         let budget = Arc::new(DeviceBudget::new(generation, limits));
         let lost_budget = budget.clone();
-        device.set_device_lost_callback(move |_, _| {
-            // This is terminal device loss, not a surface resize/reconfiguration.
-            lost_budget.invalidate();
-        });
+        device.set_device_lost_callback(device_lost_callback(lost_budget));
         Arc::new(Self {
             pools: SharedRegistry::new(),
             allocation_gate: Mutex::new(()),
@@ -187,10 +194,10 @@ impl DeviceResources {
     /// Bounded offscreen producers need one free tracked slot, not a globally idle device.
     pub fn has_submission_capacity(&self) -> bool {
         self.budget.is_valid()
-            && self.budget.stats().submitted_frames < self.budget.limits().max_inflight_frames
+            && self.budget.submitted_frame_count() < self.budget.limits().max_inflight_frames
     }
     pub fn has_pending_frames(&self) -> bool {
-        self.budget.stats().submitted_frames != 0
+        self.budget.has_pending_frames()
     }
 }
 
@@ -211,7 +218,7 @@ pub struct AllocationTransaction<'a> {
 }
 impl AllocationTransaction<'_> {
     pub fn new_upload_frame(&self) -> Result<FramePins, ResourceBudgetError> {
-        if self.owner.budget.stats().submitted_frames
+        if self.owner.budget.submitted_frame_count()
             >= self.owner.budget.limits().max_inflight_frames
         {
             return Err(ResourceBudgetError::LimitExceeded(

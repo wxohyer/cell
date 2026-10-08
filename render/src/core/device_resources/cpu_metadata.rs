@@ -62,6 +62,79 @@ pub struct DeviceRegistryCpuMetadata {
     pub coverage_gaps: RegistryCpuMetadataCoverageGaps,
 }
 
+/// Direct layout ingredients for one fully initialized typed service and no
+/// scope records. This constructs no owner and invokes no callback. It does not
+/// include service nested heaps, the ledger, initialization/retirement/external
+/// lifetimes or opaque allocator/platform/runtime/backend allocations.
+/// The caller must establish that the actual service set is exactly this T.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaticOneServiceRegistryLayout {
+    /// Includes DeviceResources inline, all registry headers and handle fields once.
+    pub domain_arc_allocation_bytes: u64,
+    pub instance_arc_allocation_bytes: u64,
+    pub device_arc_allocation_bytes: u64,
+    pub queue_arc_allocation_bytes: u64,
+    pub budget_arc_allocation_bytes: u64,
+    /// One actual registration tree, boxed cell handle, cell Arc and Arc<T>.
+    pub service_registry_heap_upper_bytes: u64,
+    /// A possible retained empty root, not any String or Weak referent.
+    pub empty_scope_registry_heap_upper_bytes: u64,
+    /// Concrete capture Box only. Its budget Arc referent is already counted above.
+    pub device_lost_callback_box_bytes: u64,
+    /// Informational subset already included in the service Arc, never add again.
+    /// In particular, pools inside T have already had their inline bytes counted.
+    pub service_value_inline_bytes: u64,
+    /// Informational subset already included in budget_arc_allocation_bytes.
+    /// Compose DeviceBudget's forecast using its heap/transient, not its inline again.
+    pub budget_value_inline_bytes: u64,
+}
+pub(crate) fn static_one_service_registry_layout<T: DeviceResourceValue>()
+-> Result<StaticOneServiceRegistryLayout> {
+    let service = registration_layout::<T>()?;
+    let layout = StaticOneServiceRegistryLayout {
+        domain_arc_allocation_bytes: arc_layout::<DeviceResources>()?,
+        instance_arc_allocation_bytes: arc_layout::<wgpu::Instance>()?,
+        device_arc_allocation_bytes: arc_layout::<wgpu::Device>()?,
+        queue_arc_allocation_bytes: arc_layout::<wgpu::Queue>()?,
+        budget_arc_allocation_bytes: arc_layout::<DeviceBudget>()?,
+        service_registry_heap_upper_bytes: add(
+            tree::<TypeId, SharedRegistration>(1)?,
+            add(
+                add(
+                    service.box_allocation_bytes,
+                    service.cell_arc_allocation_bytes,
+                )?,
+                service.value_arc_allocation_bytes,
+            )?,
+        )?,
+        empty_scope_registry_heap_upper_bytes: tree::<String, WeakConsumerLease>(0)?,
+        device_lost_callback_box_bytes: device_lost_callback_layout(device_lost_callback)?,
+        service_value_inline_bytes: direct::<T>()?,
+        budget_value_inline_bytes: direct::<DeviceBudget>()?,
+    };
+    // Check the composed direct subset, but expose only its ingredients. The
+    // two informational inline subsets must not be added a second time.
+    [
+        layout.domain_arc_allocation_bytes,
+        layout.instance_arc_allocation_bytes,
+        layout.device_arc_allocation_bytes,
+        layout.queue_arc_allocation_bytes,
+        layout.budget_arc_allocation_bytes,
+        layout.service_registry_heap_upper_bytes,
+        layout.empty_scope_registry_heap_upper_bytes,
+        layout.device_lost_callback_box_bytes,
+    ]
+    .into_iter()
+    .try_fold(0, add)?;
+    Ok(layout)
+}
+fn device_lost_callback_layout<F>(_: fn(Arc<DeviceBudget>) -> F) -> Result<u64>
+where
+    F: Fn(wgpu::DeviceLostReason, String) + Send + 'static,
+{
+    bytes(Layout::new::<F>().size())
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SharedRegistrationDirectLayout {
     box_allocation_bytes: u64,
@@ -212,6 +285,121 @@ mod tests {
 
     fn scopes() -> Mutex<BTreeMap<String, WeakConsumerLease>> {
         Mutex::new(BTreeMap::new())
+    }
+    #[test]
+    fn static_service_layout_constructs_no_value_and_matches_actual_registry_heap() {
+        static CONSTRUCTIONS: AtomicUsize = AtomicUsize::new(0);
+        static DROPS: AtomicUsize = AtomicUsize::new(0);
+        struct Value([u8; 91]);
+        impl Value {
+            fn new() -> Self {
+                CONSTRUCTIONS.fetch_add(1, Ordering::Relaxed);
+                Self([5; 91])
+            }
+        }
+        impl Drop for Value {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let plan: crate::core::device_resources::StaticOneServiceRegistryLayout =
+            crate::core::device_resources::static_one_service_registry_layout::<Value>().unwrap();
+        assert_eq!(CONSTRUCTIONS.load(Ordering::Relaxed), 0);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+        let registry = SharedRegistry::new();
+        let value = registry.shared(Value::new);
+        assert_eq!(value.0[0], 5);
+        assert_eq!(CONSTRUCTIONS.load(Ordering::Relaxed), 1);
+        let observed = registry.cpu_metadata().unwrap();
+        assert_eq!(observed.registered_types, 1);
+        assert_eq!(observed.initialized_types, 1);
+        assert_eq!(
+            plan.service_registry_heap_upper_bytes,
+            observed.owned_direct_heap_upper_bytes
+        );
+        assert_eq!(plan.service_value_inline_bytes, size_of::<Value>() as u64);
+        assert_eq!(
+            plan.empty_scope_registry_heap_upper_bytes,
+            scoped_registry_cpu_metadata(&scopes())
+                .unwrap()
+                .owned_direct_heap_upper_bytes
+        );
+        drop(value);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 0);
+        drop(registry);
+        assert_eq!(DROPS.load(Ordering::Relaxed), 1);
+    }
+    #[test]
+    fn static_domain_breakdown_uses_aligned_arcs_without_readding_inline_subsets() {
+        #[repr(align(64))]
+        struct Aligned([u8; 64]);
+        let value = Aligned([11; 64]);
+        assert_eq!(value.0[0], 11);
+        let plan = static_one_service_registry_layout::<Aligned>().unwrap();
+        let service = registration_layout::<Aligned>().unwrap();
+        assert_eq!(service.value_arc_allocation_bytes, 128);
+        assert_eq!(plan.service_value_inline_bytes, 64);
+        assert_eq!(
+            plan.service_registry_heap_upper_bytes,
+            tree::<TypeId, SharedRegistration>(1).unwrap()
+                + service.box_allocation_bytes
+                + service.cell_arc_allocation_bytes
+                + 128
+        );
+        assert_eq!(
+            plan.domain_arc_allocation_bytes,
+            arc_layout::<DeviceResources>().unwrap()
+        );
+        assert_eq!(
+            plan.instance_arc_allocation_bytes,
+            arc_layout::<wgpu::Instance>().unwrap()
+        );
+        assert_eq!(
+            plan.device_arc_allocation_bytes,
+            arc_layout::<wgpu::Device>().unwrap()
+        );
+        assert_eq!(
+            plan.queue_arc_allocation_bytes,
+            arc_layout::<wgpu::Queue>().unwrap()
+        );
+        assert_eq!(
+            plan.budget_arc_allocation_bytes,
+            arc_layout::<DeviceBudget>().unwrap()
+        );
+        assert_eq!(
+            plan.budget_value_inline_bytes,
+            size_of::<DeviceBudget>() as u64
+        );
+        assert!(plan.domain_arc_allocation_bytes > size_of::<DeviceResources>() as u64);
+        assert!(plan.budget_arc_allocation_bytes > plan.budget_value_inline_bytes);
+        assert_eq!(
+            plan.empty_scope_registry_heap_upper_bytes,
+            tree_node::<String, WeakConsumerLease>().unwrap()
+        );
+    }
+    #[test]
+    fn static_callback_layout_is_the_actual_registered_factory_type() {
+        let budget = Arc::new(DeviceBudget::new(103, DeviceBudgetLimits::default()));
+        let receipt = FramePins::new(&budget).unwrap().submit().unwrap();
+        assert_eq!(budget.submitted_frame_count(), 1);
+        let callback = device_lost_callback(budget.clone());
+        let plan = static_one_service_registry_layout::<()>().unwrap();
+        assert_eq!(
+            plan.device_lost_callback_box_bytes,
+            Layout::for_value(&callback).size() as u64
+        );
+        assert_eq!(
+            plan.device_lost_callback_box_bytes,
+            device_lost_callback_layout(device_lost_callback).unwrap()
+        );
+        assert_eq!(Arc::strong_count(&budget), 2);
+        callback(wgpu::DeviceLostReason::Unknown, String::new());
+        assert!(!budget.is_valid());
+        assert_eq!(budget.submitted_frame_count(), 0);
+        assert!(!budget.has_pending_frames());
+        assert!(!receipt.complete());
+        drop(callback);
+        assert_eq!(Arc::strong_count(&budget), 1);
     }
     #[test]
     fn empty_registry_keeps_possible_roots_and_all_lifetime_gaps() {

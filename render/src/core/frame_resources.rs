@@ -6,7 +6,10 @@ use super::resource_budget::ResourceBudgetError;
 use std::{
     alloc::Layout,
     mem::size_of,
-    sync::{Arc, Mutex, atomic::AtomicUsize},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
 };
 
 const MAX_FRAME_READBACKS: usize = 256;
@@ -39,6 +42,77 @@ fn arc_layout_bytes<T>() -> Result<u64, ResourceBudgetError> {
 type ReadbackWake = dyn FnOnce() + Send + 'static;
 #[cfg(target_arch = "wasm32")]
 type ReadbackWake = dyn FnOnce() + 'static;
+/// Only a trusted in-crate owner constructs this policy. Public limits or a
+/// boolean cannot turn an existing FrameResourceBudget or signal into it.
+/// The Job owns one allocation; frame serials and signal aliases add no owner heap.
+pub(crate) struct FixedNoWakeFrameQualification {
+    limits: FrameResourceLimits,
+    next_frame: AtomicU64,
+}
+impl FixedNoWakeFrameQualification {
+    pub(crate) fn new(limits: FrameResourceLimits) -> Arc<Self> {
+        Arc::new(Self {
+            limits,
+            next_frame: AtomicU64::new(0),
+        })
+    }
+    pub(crate) fn limits(&self) -> FrameResourceLimits {
+        self.limits
+    }
+    pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
+        arc_layout_bytes::<Self>()
+    }
+    pub(crate) fn create_frame(
+        self: &Arc<Self>,
+    ) -> Result<FrameResourceBudget, FrameResourceError> {
+        // Burn failed construction identities rather than ever reuse one.
+        let serial = self
+            .next_frame
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+                value.checked_add(1)
+            })
+            .map_err(|_| FrameResourceError::ReadbackIdentityExhausted)?;
+        let mut frame = FrameResourceBudget::try_with_readback_capacity(self.limits, 1)?;
+        frame.fixed_no_wake = Some(FixedNoWakeFrame {
+            identity: ReadbackFrameIdentity {
+                owner: self.clone(),
+                serial,
+            },
+            signal_issued: false,
+        });
+        Ok(frame)
+    }
+    pub(crate) fn matches_frame(self: &Arc<Self>, frame: &FrameResourceBudget) -> bool {
+        frame.limits == self.limits
+            && matches!(
+                frame.readback_policy,
+                ReadbackPolicy::Fixed {
+                    limit: 1,
+                    taken: false
+                }
+            )
+            && frame.readbacks.capacity() == 1
+            && frame
+                .fixed_no_wake
+                .as_ref()
+                .is_some_and(|bound| Arc::ptr_eq(&bound.identity.owner, self))
+    }
+}
+#[derive(Clone)]
+struct ReadbackFrameIdentity {
+    owner: Arc<FixedNoWakeFrameQualification>,
+    serial: u64,
+}
+impl ReadbackFrameIdentity {
+    fn matches(&self, other: &Self) -> bool {
+        self.serial == other.serial && Arc::ptr_eq(&self.owner, &other.owner)
+    }
+}
+struct FixedNoWakeFrame {
+    identity: ReadbackFrameIdentity,
+    signal_issued: bool,
+}
+
 #[derive(Default)]
 struct ReadbackSignalState {
     completed: bool,
@@ -50,6 +124,11 @@ struct ReadbackSignalState {
 #[derive(Default)]
 pub struct GpuReadbackSignal {
     state: Mutex<ReadbackSignalState>,
+    // Immutable origin also prevents installing a wake after take/drop/frame reuse.
+    fixed_no_wake: Option<ReadbackFrameIdentity>,
+    // Keep this allocation immutable through safe Arc::get_mut, even after the
+    // last Frame/Ticket alias is gone. This Weak adds no separate allocation.
+    immutable_arc: Option<Weak<GpuReadbackSignal>>,
 }
 impl GpuReadbackSignal {
     /// Direct Arc only. A subscriber can still allocate an arbitrary wake Box;
@@ -59,6 +138,13 @@ impl GpuReadbackSignal {
     }
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+    fn new_fixed_no_wake(identity: ReadbackFrameIdentity) -> Arc<Self> {
+        Arc::new_cyclic(|this| Self {
+            state: Mutex::new(ReadbackSignalState::default()),
+            fixed_no_wake: Some(identity),
+            immutable_arc: Some(this.clone()),
+        })
     }
     pub fn complete(&self) {
         let wake = {
@@ -84,13 +170,24 @@ impl GpuReadbackSignal {
     }
     #[cfg(not(target_arch = "wasm32"))]
     pub fn on_complete(&self, wake: impl FnOnce() + Send + 'static) -> bool {
+        // Do not allocate a wake Box even when subscription is rejected.
+        if self.fixed_no_wake.is_some() || self.immutable_arc.is_some() {
+            return false;
+        }
         self.subscribe(Box::new(wake))
     }
     #[cfg(target_arch = "wasm32")]
     pub fn on_complete(&self, wake: impl FnOnce() + 'static) -> bool {
+        // Do not allocate a wake Box even when subscription is rejected.
+        if self.fixed_no_wake.is_some() || self.immutable_arc.is_some() {
+            return false;
+        }
         self.subscribe(Box::new(wake))
     }
     fn subscribe(&self, wake: Box<ReadbackWake>) -> bool {
+        if self.fixed_no_wake.is_some() || self.immutable_arc.is_some() {
+            return false;
+        }
         let wake = {
             let mut state = self
                 .state
@@ -173,6 +270,10 @@ pub enum FrameResourceError {
     ReadbackMetadataAllocation,
     #[error("readback metadata capacity differs from declared layout")]
     ReadbackMetadataCapacity,
+    #[error("readback signal does not originate from this restricted frame")]
+    ReadbackQualification,
+    #[error("restricted readback frame identities exhausted")]
+    ReadbackIdentityExhausted,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +293,7 @@ pub struct FrameResourceBudget {
     scheduler_upload_reserve: u64,
     readbacks: Vec<Arc<GpuReadbackSignal>>,
     readback_policy: ReadbackPolicy,
+    fixed_no_wake: Option<FixedNoWakeFrame>,
 }
 impl FrameResourceBudget {
     pub fn new(limits: FrameResourceLimits) -> Self {
@@ -202,6 +304,7 @@ impl FrameResourceBudget {
             scheduler_upload_reserve: 0,
             readbacks: Vec::new(),
             readback_policy: ReadbackPolicy::Dynamic,
+            fixed_no_wake: None,
         }
     }
     /// A single registration phase with exact managed Vec capacity. First take
@@ -268,6 +371,29 @@ impl FrameResourceBudget {
             ],
         })
     }
+    /// Production readbacks obtain their signal from the actual frame. A
+    /// restricted frame issues at most one signal, checked before Arc allocation.
+    pub(crate) fn create_readback_signal(
+        &mut self,
+    ) -> Result<Arc<GpuReadbackSignal>, FrameResourceError> {
+        if let Some(bound) = &mut self.fixed_no_wake {
+            if !matches!(
+                self.readback_policy,
+                ReadbackPolicy::Fixed {
+                    limit: 1,
+                    taken: false
+                }
+            ) || self.readbacks.capacity() != 1
+                || bound.signal_issued
+            {
+                return Err(FrameResourceError::ReadbackLimit);
+            }
+            bound.signal_issued = true;
+            return Ok(GpuReadbackSignal::new_fixed_no_wake(bound.identity.clone()));
+        }
+        Ok(GpuReadbackSignal::new())
+    }
+
     pub fn limits(&self) -> FrameResourceLimits {
         self.limits
     }
@@ -280,6 +406,16 @@ impl FrameResourceBudget {
         &mut self,
         signal: Arc<GpuReadbackSignal>,
     ) -> Result<(), FrameResourceError> {
+        if let Some(bound) = &self.fixed_no_wake {
+            if !bound.signal_issued
+                || !signal
+                    .fixed_no_wake
+                    .as_ref()
+                    .is_some_and(|identity| bound.identity.matches(identity))
+            {
+                return Err(FrameResourceError::ReadbackQualification);
+            }
+        }
         let limit = match self.readback_policy {
             ReadbackPolicy::Fixed { taken: true, .. } => {
                 return Err(FrameResourceError::ReadbackLimit);
@@ -728,5 +864,115 @@ mod tests {
         next.finish_upload_pump(256, 128, false).unwrap();
         assert!(next.should_continue(FrameDemand::default(), true));
         assert!(!next.should_continue(FrameDemand::default(), false));
+    }
+}
+
+#[cfg(test)]
+mod fixed_no_wake_tests {
+    use super::*;
+    #[test]
+    fn qualification_checks_actual_owner_limits_capacity_and_taken_state() {
+        let limits = FrameResourceLimits::default();
+        let owner = FixedNoWakeFrameQualification::new(limits);
+        let other = FixedNoWakeFrameQualification::new(limits);
+        let mut frame = owner.create_frame().unwrap();
+        assert!(owner.matches_frame(&frame));
+        assert!(!other.matches_frame(&frame));
+        assert!(!owner.matches_frame(&FrameResourceBudget::new(limits)));
+        assert!(
+            !owner.matches_frame(
+                &FrameResourceBudget::try_with_readback_capacity(limits, 1).unwrap()
+            )
+        );
+        frame.limits.cpu_prepare_bytes += 1;
+        assert!(!owner.matches_frame(&frame));
+        frame.limits = limits;
+        drop(frame.take_readback_signals());
+        assert!(!owner.matches_frame(&frame));
+        assert!(frame.create_readback_signal().is_err());
+    }
+    #[test]
+    fn signal_is_from_same_frame_and_only_one_is_issued_before_allocation() {
+        let owner = FixedNoWakeFrameQualification::new(FrameResourceLimits::default());
+        let mut first = owner.create_frame().unwrap();
+        let mut second = owner.create_frame().unwrap();
+        let first_signal = first.create_readback_signal().unwrap();
+        let second_signal = second.create_readback_signal().unwrap();
+        assert!(first.create_readback_signal().is_err());
+        assert!(matches!(
+            first.register_readback(second_signal),
+            Err(FrameResourceError::ReadbackQualification)
+        ));
+        assert!(matches!(
+            first.register_readback(GpuReadbackSignal::new()),
+            Err(FrameResourceError::ReadbackQualification)
+        ));
+        first.register_readback(first_signal.clone()).unwrap();
+        first.register_readback(first_signal).unwrap(); // same owner is not charged twice
+        assert_eq!(first.take_readback_signals().len(), 1);
+    }
+    #[test]
+    fn restricted_signals_never_install_wakes_even_after_frame_or_owner_drop() {
+        let owner = FixedNoWakeFrameQualification::new(FrameResourceLimits::default());
+        let mut frame = owner.create_frame().unwrap();
+        let mut signal = frame.create_readback_signal().unwrap();
+        frame.register_readback(signal.clone()).unwrap();
+        assert!(!signal.on_complete(|| panic!("restricted wake must not run")));
+        drop(frame.take_readback_signals());
+        drop(frame);
+        drop(owner);
+        assert_eq!(Arc::strong_count(&signal), 1);
+        assert!(Arc::get_mut(&mut signal).is_none());
+        signal.complete();
+        assert!(!signal.on_complete(|| panic!("completed restricted wake must not run")));
+        let state = signal.state.lock().unwrap();
+        assert!(state.completed);
+        assert!(!state.subscribed && state.wake.is_none());
+    }
+    #[test]
+    fn try_unwrap_and_rewrap_cannot_reuse_a_sealed_or_foreign_frame_identity() {
+        let owner = FixedNoWakeFrameQualification::new(FrameResourceLimits::default());
+        let mut first = owner.create_frame().unwrap();
+        let signal = first.create_readback_signal().unwrap();
+        first.register_readback(signal.clone()).unwrap();
+        // Public Host access comes from take: the original frame is sealed.
+        drop(first.take_readback_signals());
+        assert_eq!(Arc::strong_count(&signal), 1);
+        let value = match Arc::try_unwrap(signal) {
+            Ok(value) => value,
+            Err(_) => panic!("the moved signal must have one strong owner"),
+        };
+        let mut rewrapped = Arc::new(value);
+        assert!(!rewrapped.on_complete(|| panic!("rewrapping must not enable wake")));
+        assert!(matches!(
+            first.register_readback(rewrapped.clone()),
+            Err(FrameResourceError::ReadbackLimit)
+        ));
+        let mut second = owner.create_frame().unwrap();
+        let second_signal = second.create_readback_signal().unwrap();
+        assert!(matches!(
+            second.register_readback(rewrapped.clone()),
+            Err(FrameResourceError::ReadbackQualification)
+        ));
+        // A new Arc allocation can be replaced with an ordinary value, but that
+        // removes the qualifier; it cannot acquire this new frame's identity.
+        *Arc::get_mut(&mut rewrapped).expect("new allocation has no self Weak") =
+            GpuReadbackSignal::default();
+        assert!(matches!(
+            second.register_readback(rewrapped),
+            Err(FrameResourceError::ReadbackQualification)
+        ));
+        second.register_readback(second_signal).unwrap();
+        assert_eq!(second.take_readback_signals().len(), 1);
+    }
+    #[test]
+    fn frame_identity_exhaustion_rejects_without_wrap_or_new_frame() {
+        let owner = FixedNoWakeFrameQualification::new(FrameResourceLimits::default());
+        owner.next_frame.store(u64::MAX, Ordering::Release);
+        assert!(matches!(
+            owner.create_frame(),
+            Err(FrameResourceError::ReadbackIdentityExhausted)
+        ));
+        assert_eq!(owner.next_frame.load(Ordering::Acquire), u64::MAX);
     }
 }

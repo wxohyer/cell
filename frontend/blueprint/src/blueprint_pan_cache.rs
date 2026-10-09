@@ -172,7 +172,7 @@ impl PanCache {
                         ) else {
                             continue;
                         };
-                        BlueprintPaint::draw_wire(r, a, b, edge.data_type, 1.);
+                        BlueprintPaint::draw_wire_at_scale(r, a, b, edge.data_type, 1., scale);
                     }
                 }));
                 self.wire_rebuilds += 1;

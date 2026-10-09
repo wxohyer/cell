@@ -3,7 +3,6 @@
   <Button id="org-layout" text="布局" icon-ref="cell/editor/auto-layout"/>
   <Button id="org-layout-confirm" text="确认"/>
   <Button id="org-layout-cancel" text="取消"/>
-  <Checkbox id="org-comment-members" text="注释带成员"/>
   <Button id="org-back" text="返回上层"/>
 </HBox><HBox spacing="4">
   <Button id="org-align" text="对齐" icon-ref="cell/editor/align-left"/>

@@ -143,11 +143,6 @@ impl OrganizationControls {
                 button.set_enabled(enabled);
                 button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
             }
-            if let Some(checkbox) = widget.as_any_mut().downcast_mut::<eui::Checkbox>() {
-                if Some(id) == template.id("org-comment-members") {
-                    checkbox.set_checked(state.organization_move_comment_members);
-                }
-            }
             widget.visit_children_mut(&mut |child| update(child, state, template));
         }
         update(&mut *self.root, state, &self.template);
@@ -437,12 +432,6 @@ impl BlueprintViews {
             }
         }
         if action.kind != UiActionKind::Activated {
-            if key == "org-comment-members" && action.kind == UiActionKind::ValueChanged {
-                if let UiActionValue::Bool(value) = &action.value {
-                    state.organization_move_comment_members = *value;
-                    return true;
-                }
-            }
             return false;
         }
         let Some(document) = state.document.clone() else {

@@ -279,7 +279,7 @@ pub fn route_points(
     anchors.push(end);
     let mut result = Vec::new();
     for segment in anchors.windows(2) {
-        let points = BlueprintPaint::wire_points(segment[0], segment[1]);
+        let points = BlueprintPaint::wire_points_at_scale(segment[0], segment[1], scale);
         result.extend(points.into_iter().skip(usize::from(!result.is_empty())));
     }
     result
@@ -295,8 +295,8 @@ pub fn wire_paths(
     if route.is_some_and(|route| route.name.is_some()) {
         let length = 54. * scale;
         vec![
-            BlueprintPaint::wire_points(start, start + Vec2::new(length, 0.)),
-            BlueprintPaint::wire_points(end - Vec2::new(length, 0.), end),
+            BlueprintPaint::wire_points_at_scale(start, start + Vec2::new(length, 0.), scale),
+            BlueprintPaint::wire_points_at_scale(end - Vec2::new(length, 0.), end, scale),
         ]
     } else {
         vec![route_points(start, end, route, origin, scale)]

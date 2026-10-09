@@ -12,10 +12,7 @@ pub(crate) struct OrganizationLayoutDraft {
 }
 enum RegionTarget {
     Group(PresentationId),
-    Comment {
-        id: PresentationId,
-        move_members: bool,
-    },
+    Comment(PresentationId),
 }
 pub(crate) struct OrganizationRegionDraft {
     target: RegionTarget,
@@ -193,7 +190,7 @@ impl View {
     }
     pub(crate) fn presented_comment(&self, comment: &CommentBox) -> [f32; 2] {
         if let Some(draft) = &self.organization_region_draft {
-            if matches!(draft.target, RegionTarget::Comment { id, .. } if id == comment.id) {
+            if matches!(draft.target, RegionTarget::Comment(id) if id == comment.id) {
                 return [
                     comment.position[0] + draft.delta.x,
                     comment.position[1] + draft.delta.y,
@@ -282,18 +279,9 @@ impl View {
         point: Vec2,
         document: &BlueprintEditor,
     ) {
-        let move_members = self.state.borrow().organization_move_comment_members;
-        let members = if move_members {
-            comment.members.as_slice()
-        } else {
-            &[]
-        };
         self.begin_region(
-            RegionTarget::Comment {
-                id: comment.id,
-                move_members,
-            },
-            members,
+            RegionTarget::Comment(comment.id),
+            &comment.members,
             point,
             document,
         );
@@ -346,13 +334,13 @@ impl View {
                                 });
                                 draft.submitted = true;
                             }
-                            RegionTarget::Comment { id, move_members } => {
+                            RegionTarget::Comment(id) => {
                                 state.queue_organization(
                                     draft.context,
                                     OrganizationOperation::TranslateComment {
                                         id,
                                         delta: [draft.delta.x, draft.delta.y],
-                                        move_members,
+                                        move_members: true,
                                     },
                                 );
                             }

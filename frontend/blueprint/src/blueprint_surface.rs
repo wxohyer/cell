@@ -61,7 +61,6 @@ struct State {
     organization_properties_lease: Option<OrganizationPropertiesLease>,
     organization_layout: Option<OrganizationLayoutDraft>,
     organization_layout_generation: u64,
-    organization_move_comment_members: bool,
     organization_region_active: bool,
     organization_point_draft: bool,
     group_scope: Option<blueprint_editor::PresentationId>,
@@ -4150,7 +4149,9 @@ impl Widget for View {
                         self.draw_connections(r, d, origin, scale, None, true, release);
                         if let Some(effect) = release {
                             let (from, to) = effect.wire_ends();
-                            BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
+                            BlueprintPaint::draw_wire_at_scale(
+                                r, from, to, effect.data_type, 1., scale,
+                            );
                         }
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
@@ -4212,12 +4213,13 @@ impl Widget for View {
                                     } else {
                                         (*pointer, fixed)
                                     };
-                                    BlueprintPaint::draw_wire(
+                                    BlueprintPaint::draw_wire_at_scale(
                                         r,
                                         from,
                                         to,
                                         definition.data_type,
                                         0.9,
+                                        scale,
                                     );
                                     wire_overlay = Some((
                                         *pointer,

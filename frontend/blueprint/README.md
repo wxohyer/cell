@@ -45,6 +45,10 @@ Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and
 command submission remain independent.
+Wire endpoints and Bezier handle lengths use the same canvas zoom. Cached drawing,
+ordinary/routed wires, named stubs, drag previews and hit geometry share the
+scale-aware curve sampler; zoom changes tessellation density, not curve shape.
+Stroke widths and pointer hit tolerances remain screen-space interaction values.
 
 ## 当前画布组织入口
 
@@ -55,8 +59,9 @@ command submission remain independent.
 - 多选节点后，工具栏提供左对齐和水平等距；右键菜单提供六种对齐、水平／垂直等距。
 - “布局”预览选区；没有节点选区时预览整个图。菜单也可明确选择整理选区或整个图。
   “确认”才发出一次组织 intent；“取消”或 Escape 丢弃预览，不提交作者修改。
-- “注释”使用选区创建带真实成员引用的注释框；拖动注释标题移动框本身，勾选
-  “注释带成员”才连同成员移动。
+- “注释”使用选区创建带真实成员引用的注释框；拖动注释标题时，框与成员节点始终按
+  同一画布增量平移，无需额外开关。拖动仅更新 Draft，释放通过一次 `TranslateComment`
+  命令原子移动注释框、成员及完整包含的折叠组；逻辑节点与连接不变。
 - “折叠”创建引用真实节点的组，隐藏组内节点并将跨组 wire 投影到边界 sockets，
   不创建运行逻辑包装节点。拖动组产生一条包含真实成员位置的 `MoveMany` intent。
   双击组进入其内部图视图，面包屑显示父链，“返回上层”离开；“展开”移除组容器。

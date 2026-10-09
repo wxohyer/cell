@@ -139,7 +139,13 @@ impl BlueprintPaint {
     }
 
     pub fn wire_points(start: Vec2, end: Vec2) -> Vec<Vec2> {
-        let distance = (end.x - start.x).abs().max(90.) * 0.52;
+        Self::wire_points_at_scale(start, end, 1.)
+    }
+
+    /// Endpoints are screen positions; the minimum handle length is in canvas units.
+    /// Scaling all four Bezier points equally preserves the curve under camera zoom.
+    pub fn wire_points_at_scale(start: Vec2, end: Vec2, scale: f32) -> Vec<Vec2> {
+        let distance = (end.x - start.x).abs().max(90. * scale) * 0.52;
         sample_wire_curve(
             start,
             Vec2::new(start.x + distance, start.y),
@@ -155,7 +161,18 @@ impl BlueprintPaint {
         data_type: PinType,
         opacity: f32,
     ) {
-        let points = Self::wire_points(start, end);
+        Self::draw_wire_at_scale(renderer, start, end, data_type, opacity, 1.);
+    }
+
+    pub fn draw_wire_at_scale(
+        renderer: &mut Renderer<'_>,
+        start: Vec2,
+        end: Vec2,
+        data_type: PinType,
+        opacity: f32,
+        scale: f32,
+    ) {
+        let points = Self::wire_points_at_scale(start, end, scale);
         let base = pin_color(data_type);
         let clamped_opacity = opacity.clamp(0.0, 1.0);
         let base_alpha = (base.a() as f32 * clamped_opacity).round() as u8;
@@ -201,7 +218,7 @@ impl BlueprintPaint {
         hover: bool,
     ) {
         if route.is_none() && !hover {
-            Self::draw_wire(renderer, start, end, data_type, 1.);
+            Self::draw_wire_at_scale(renderer, start, end, data_type, 1., scale);
             return;
         }
         let color = pin_color(data_type);

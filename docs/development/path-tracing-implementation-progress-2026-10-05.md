@@ -1394,3 +1394,31 @@ StaticRecipe公开owner置换另用独立实际Metal目标补验，2.69秒：首
 独立33项身份尾核通过。CPU组10项通过；终版只新增测试观测后单项RAII回归与完整testbin
 编译通过，中间日志format实参遗漏的编译失败保留。此片只新增测试路径和语义等价闭包
 包装，不减少ManagedPlan的12项Missing，不据两例声称全部Native生命周期已资格化。
+
+受控薄片 Optical helper 的16场景、两ABI诊断已实际通过，0.57秒。首次GPU失败是旧
+opaque锚点参考误用max RGB代理；实际旧proposal使用Rec.709亮度。只修独立参考后，
+418份执行输入、shader及raw输出与原失败运行逐字节相同，原FAIL保留，误差门未放宽。
+通过覆盖物理Tr、log策略链、有限深度、32/33保护、零贡献、三种delta灯和锚点关系；
+rough BSDF部分是完整PDF身份／端点关系门，不作为独立物理精度证明。
+
+随后统一接入正式材质cap/几何owner、同一mixed积分器、诊断位、实际settings借读门、
+Ticket私有同快照证明、Job发布屏障与正式预览/CLI反馈。Root整组落源，未单独翻开材质
+guard；中性材料记录/digest域保留，薄片域与新renderer身份显式登记，旧v5快照拒绝。
+CPU首次两个新增类型/路径错误已修；Render149项、Image/BSDF/Scalar14项、Frontend7项、
+CLI10项、shared wasm及快照负例通过。新Image字段所需Arena六处中性测试literal已补，
+首次遗漏导致的编译失败保留。文档与格式登记门通过。
+
+新shader严格旧compiled raw对照仍有开放项：四场景中case0两颜色分量各差1 ULP，
+其余完整记录相同、两ABI结果相同、counts/invalid/scopes均正常。恢复旧PathSample返回
+ABI和完整旧integrate正文后再次运行仍同差异；两次FAIL及原始输入/输出保留，不能据此
+断言FMA根因或记严格门通过。实际薄片Job/同快照发布/输出图与Native作品验收继续，
+性能、完整CPU生命周期预算和后续材质阶段未因此完成。
+
+正式薄片Job随后用新独立目标实际通过，0.98秒、四场景×两ABI。输入经过真实正材质
+prepare，未patch GPU材质：匹配IOR的完全透射精确得到HDR白色1；带色混合有限非黑；
+相同t不同primitive返回coincident诊断且无front；RR不足在上传前拒绝、0提交。已验证
+SPP1同快照发布、暂停不采样、恢复SPP2、reset新epoch，再丢弃已提交但Job回执未消费的
+任务并排空。该drop阶段已wait GPU，不声明GPU尚在运行的取消专项通过。
+Root独立解析12份CPU图像捕获／3,072像素，计数及有限值正确、匹配IOR每像素RGBA全1，
+两ABI对应捕获逐字节相同。GPU scope清空、26项源／binary身份不变。正式Project/CLI
+薄片来源、保存重开及输出PNG/report还需接入验收；旧场景严格1 ULP差异仍开放。

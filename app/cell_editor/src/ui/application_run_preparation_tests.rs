@@ -73,10 +73,36 @@ fn host_work_alone_consumes_preparation_without_ui_frame_vm_step_or_author_write
     assert!(app.application_run_ui.preparing.is_some());
     assert!(app.application_run_ui.shared.borrow().is_none());
     assert!(app.application_run_ui.tasks.is_pending());
-    assert!(
-        EuiApplication::service_host_work(&mut app),
-        "ready runtime work must request Host advancement"
-    );
+    let sequence = app.application_run_ui.preparing.as_ref().unwrap().sequence;
+    let deadline = web_time::Instant::now() + Duration::from_secs(30);
+    let mut advanced = false;
+    let mut services = 0usize;
+    // A resolver wake is not proof that the owning Host consumed every receipt.
+    // Only service the actual Host; do not inject a UI frame or advance the VM.
+    while app.application_run_ui.preparing.is_some() || app.application_run_ui.tasks.is_pending() {
+        advanced |= EuiApplication::service_host_work(&mut app);
+        services += 1;
+        if let Some((completed, Err(error))) = &app.application_run_ui.automation_start_outcome {
+            assert_ne!(
+                *completed, sequence,
+                "Host preparation failed: sequence={sequence} services={services} error={error:?}"
+            );
+        }
+        assert!(
+            web_time::Instant::now() < deadline,
+            "Host preparation receipt not consumed: sequence={sequence} services={services} preparing={:?} task_pending={} outcome={:?}",
+            app.application_run_ui
+                .preparing
+                .as_ref()
+                .map(|preparing| preparing.sequence),
+            app.application_run_ui.tasks.is_pending(),
+            app.application_run_ui.automation_start_outcome,
+        );
+        if app.application_run_ui.preparing.is_some() || app.application_run_ui.tasks.is_pending() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(advanced, "ready runtime work must request Host advancement");
     assert!(app.application_run_ui.preparing.is_none());
     assert!(!app.application_run_ui.tasks.is_pending());
     let initial = app

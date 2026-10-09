@@ -69,6 +69,10 @@ impl ProjectController {
         if self.current_project_id() != Some(selected.project) {
             return outcome("项目已改变，未导入此前选择的资源包");
         }
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
         let target = ProjectBrowserEntryRef {
             source_id: PROJECT_BROWSER_SOURCE_ID.into(),
             entry_key: entry_key(&selected.destination),
@@ -77,6 +81,15 @@ impl ProjectController {
             return error;
         }
         let session = self.session.as_ref().unwrap().clone();
+        #[cfg(feature = "memory-authoring-test")]
+        let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
+            match session.edit_cursor() {
+                Ok(cursor) => Some(cursor),
+                Err(error) => return scene_port_outcome(error),
+            }
+        } else {
+            None
+        };
         self.dispatch_task(
             move || async move {
                 if let Err(error) = cell_project::validate_resource_package(&selected.bytes) {
@@ -95,14 +108,52 @@ impl ProjectController {
                         ),
                     ));
                 }
-                let result = cell_project::import_resource_package(
+                let (run, prepared) = match cell_project::prepare_resource_package_import(
                     session.as_ref(),
                     &selected.bytes,
                     selected.destination,
                     selected.revision,
                     OperationContext::default(),
                 )
-                .await;
+                .await {
+                    Ok(prepared) => prepared,
+                    Err(error) => return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                };
+                let command_id = prepared.preview().command_id;
+                #[cfg(feature = "memory-authoring-test")]
+                if let Some(cursor) = author_cursor {
+                    return match session.accept_prepared_session_edit(prepared, cursor).await {
+                        Ok(accepted) => {
+                            if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession {
+                                if let Err(cleanup) = session.cancel_import(&run, OperationContext::default()).await {
+                                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
+                                        cleanup.code(), "import resource package",
+                                        format!("资源包未被会话接受，暂存清理失败：{cleanup}"),
+                                    )));
+                                }
+                            }
+                            ProjectTaskEvent::SessionHistoryCompleted {
+                                project: selected.project,
+                                session,
+                                label: "导入资源包".into(),
+                                result: Ok(accepted),
+                                blueprint: None,
+                                scene_selection: None,
+                                effects: CommandCompletionEffects::default(),
+                            }
+                        }
+                        Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(
+                            error.code(), "import resource package",
+                            format!("{error}；命令 {command_id} 的资源包导入结果尚未确认，请刷新项目检查，未自动重试"),
+                        ))),
+                    };
+                }
+                let result = session.apply_prepared(prepared).await.map_err(|error| {
+                    ProjectSessionPortError::new(
+                        error.code(), "import resource package",
+                        format!("{error}；命令 {command_id} 的发布结果尚未确认，请刷新项目检查，未自动重试"),
+                    )
+                });
                 ProjectTaskEvent::PackageImportCompleted { result }
             },
             "正在校验并导入资源包…".into(),
@@ -178,6 +229,14 @@ mod tests {
                 .unwrap()
                 .generation,
         );
+        #[cfg(feature = "memory-authoring-test")]
+        let before_accept = {
+            let session = controller.session.as_ref().unwrap();
+            (
+                session.edit_cursor().unwrap(),
+                session.history_state().unwrap(),
+            )
+        };
         let mut corrupt = bytes.clone();
         *corrupt.last_mut().unwrap() ^= 0x80;
         let initial =
@@ -211,6 +270,20 @@ mod tests {
             controller.current_catalog().unwrap().assets.len(),
             before.assets.len() + 1
         );
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let session = controller.session.as_ref().unwrap();
+            assert_eq!(
+                session.current_explorer_snapshot().unwrap().generation,
+                selected_revision.value()
+            );
+            assert_eq!(session.edit_cursor().unwrap().seq, before_accept.0.seq + 1);
+            assert_eq!(
+                session.history_state().unwrap().undo_len,
+                before_accept.1.undo_len + 1
+            );
+            assert!(controller.model.can_undo);
+        }
         let initial = controller.execute(
             ProjectCommand::Undo,
             "undo package",
@@ -218,6 +291,31 @@ mod tests {
         );
         finish(&mut controller, initial);
         assert_eq!(controller.current_catalog().unwrap().assets, before.assets);
+        // Session Undo changes EditSeq, not PublishedRevision. Establish a real
+        // newer publication before checking the old picker revision below.
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            use cell_id::IdGeneratorExt;
+            let session = controller.session.as_ref().unwrap();
+            let cursor = session.edit_cursor().unwrap();
+            let saved = pollster::block_on(session.save_all_session_edits(
+                cell_id::SystemIdGenerator.generate(),
+                "Publish a newer picker baseline".into(),
+                selected_revision,
+                cursor,
+            ))
+            .unwrap();
+            assert_eq!(
+                saved.command.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                saved.command.diagnostics
+            );
+            assert_eq!(saved.saved_through, cursor);
+            assert!(
+                session.current_explorer_snapshot().unwrap().generation > selected_revision.value()
+            );
+        }
         let current = controller.current_catalog().unwrap();
         let initial =
             controller.import_resource_package(crate::resource_package_picker::SelectedPackage {
@@ -226,7 +324,8 @@ mod tests {
                 bytes: stale_bytes,
                 revision: selected_revision,
             });
-        assert!(settle(&mut controller, initial).error_code.is_some());
+        let rejected = settle(&mut controller, initial);
+        assert!(rejected.error_code.is_some(), "{rejected:?}");
         assert_eq!(controller.current_catalog().unwrap(), current);
     }
 

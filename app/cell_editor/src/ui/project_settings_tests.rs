@@ -2,6 +2,8 @@ use super::super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
 use crate::project_controller::ProjectAssetTemplate;
+#[cfg(feature = "memory-authoring-test")]
+use cell_project::ProjectSessionQueryPort;
 use eui::TextInput;
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
 fn pump(app: &mut CellEditor) {
@@ -20,6 +22,13 @@ fn wait_settings(app: &mut CellEditor) {
     }
     settle(app, None);
     pump(app);
+    eprintln!(
+        "settings read/write: open={} stale={} status={} draft={:?}",
+        app.project_settings.opened,
+        app.project_settings.stale,
+        app.project_settings.status,
+        app.project_settings.draft.as_ref().map(|d| &d.name)
+    );
     assert!(
         app.project_settings.snapshot.is_some(),
         "settings must load authorized current entrypoint and choices: {}",
@@ -38,6 +47,11 @@ fn wait_settings(app: &mut CellEditor) {
             .unwrap_or_default()
     );
 }
+fn publish_fixture(app: &mut CellEditor) {
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
+}
+
 fn current_main(app: &CellEditor) -> ProjectEntrypointView {
     let (session, revision, _) = app.project_controller.application_run_source().unwrap();
     pollster::block_on(session.query_entrypoint(ProjectEntrypointQuery {
@@ -121,6 +135,7 @@ fn settings_picker_confirms_three_main_types_once_without_saving_dirty_author() 
     let (_temp, mut app, bp) = fixture();
     let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
+    publish_fixture(&mut app);
     open(&mut app, bp);
     let context = app.project_controller.blueprint_edit_context().unwrap();
     app.apply_blueprint_action(BlueprintEditAction {
@@ -354,16 +369,51 @@ fn settings_reject_pending_author_and_discard_a_cancelled_late_query() {
 #[test]
 fn readonly_project_settings_are_queryable_but_cannot_apply_main() {
     let (temp, mut app, bp) = fixture();
+    // This case needs a published fixture, not an implicit product save on mode change.
+    let initialized = app.project_controller.save_project();
+    settle(&mut app, Some(initialized));
+    #[cfg(feature = "memory-first-authoring")]
+    {
+        let (source, _) = app.project_controller.project_settings_source().unwrap();
+        let cursor = source.edit_cursor().unwrap();
+        assert!(
+            source
+                .session_is_fully_published(source.manifest().project_id, cursor)
+                .unwrap()
+        );
+    }
     let closed = app.project_controller.close_project();
     settle(&mut app, Some(closed));
+    drop(app);
+    let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+        eui_winit::PlatformKind::Windows,
+    ));
+    app.project_controller
+        .set_user_state_root_for_test(temp.path().join("readonly-user-state"));
     let opened = app.project_controller.open_project_path_with_access(
         &temp.path().join("blueprint.cell"),
         "只读入口设置",
         cell_project::ProjectAccessMode::ReadOnly,
     );
     settle(&mut app, Some(opened));
+    {
+        let (source, _) = app.project_controller.project_settings_source().unwrap();
+        assert_eq!(
+            source.access_mode().unwrap(),
+            cell_project::ProjectAccessMode::ReadOnly
+        );
+    }
+    assert!(!app.project_controller.has_project_write_access());
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
+    assert!(
+        app.project_settings
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .settings
+            .read_only
+    );
     let choice = app.project_settings.form.unwrap().choice;
     app.handle_project_settings_action(
         &UiAction::new(choice, UiActionKind::SelectionChanged).with_value(
@@ -385,6 +435,7 @@ fn readonly_project_settings_are_queryable_but_cannot_apply_main() {
     assert!(
         app.handle_project_settings_action(&UiAction::new(form.apply, UiActionKind::Activated))
     );
+    wait_settings(&mut app);
     assert_eq!(current_main(&app), before);
     assert!(app.project_settings.is_open());
 }
@@ -395,6 +446,7 @@ fn metadata_busy_retry_preserves_successful_phase_and_original_revision() {
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
     let snapshot = app.project_settings.snapshot.take().unwrap();
+    app.project_settings.read_session = Some(snapshot.source.clone());
     let mut lease = snapshot.lease;
     let entry = current_main(&app);
     app.project_settings.read_progress = Some(ReadProgress {
@@ -491,6 +543,7 @@ fn request_settings_close(app: &mut CellEditor) {
 #[test]
 fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
     let (temp, mut app, bp) = fixture();
+    publish_fixture(&mut app);
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
     let ids = app.project_settings.form.unwrap();
@@ -587,6 +640,7 @@ fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
 #[test]
 fn external_project_json_refresh_preserves_draft_on_conflict_then_imports_explicitly() {
     let (temp, mut app, _) = fixture();
+    publish_fixture(&mut app);
     app.open_project_settings().unwrap();
     wait_settings(&mut app);
     let ids = app.project_settings.form.unwrap();
@@ -646,6 +700,7 @@ fn external_project_json_refresh_preserves_draft_on_conflict_then_imports_explic
 fn repeated_external_changes_require_a_fresh_query_and_a_new_explicit_acceptance() {
     for retry_via_reload in [false, true] {
         let (temp, mut app, _) = fixture();
+        publish_fixture(&mut app);
         app.open_project_settings().unwrap();
         wait_settings(&mut app);
         let ids = app.project_settings.form.unwrap();
@@ -805,4 +860,225 @@ fn capture_project_settings_tabs_gpu() {
             temp.keep().join("blueprint.cell").display()
         );
     }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn settings_author(app: &CellEditor, asset: db::AssetId) -> cell_project::ProjectAuthorDocument {
+    let (source, _) = app.project_controller.project_settings_source().unwrap();
+    pollster::block_on(crate::run_input::read_with_backoff(
+        &Default::default(),
+        || {
+            let revision = cell_project::ProjectRevision::new(
+                source.current_explorer_snapshot().unwrap().generation,
+            );
+            source.read_author_document(
+                cell_project::ProjectAuthorDocumentRequest {
+                    project: source.manifest().project_id,
+                    asset,
+                    expected_project_revision: revision,
+                    max_bytes: 32 * 1024 * 1024,
+                },
+                Default::default(),
+            )
+        },
+    ))
+    .unwrap()
+}
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn settings_scoped_gui_keeps_graph_ui_pending_catalog_and_real_published_main() {
+    use cell_id::IdGeneratorExt;
+    let (temp, mut app, bp) = fixture();
+    let ui = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    publish_fixture(&mut app);
+    open(&mut app, bp);
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: Vec2::new(80., 30.),
+        },
+    });
+    settle(&mut app, None);
+    let (source, _) = app.project_controller.project_settings_source().unwrap();
+    let project = source.manifest().project_id;
+    let request = cell_semantics::SemanticActionRequest {
+        request_id: cell_id::SystemIdGenerator.generate(),
+        target: ui_editor::widget_ref(ui, ui_editor::UiProjectAdapter::initial_root(ui)),
+        operation: "ui.widget_create".parse().unwrap(),
+        arguments: std::collections::BTreeMap::from([(
+            "ui.widget_kind".parse().unwrap(),
+            cell_semantics::SemanticValue::Text("label".into()),
+        )]),
+        expected_revision: Some(settings_author(&app, ui).document.revision),
+        dry_run: false,
+    };
+    let changed = resource_browser::BrowserProjectPort::execute(
+        &mut app.project_controller,
+        cell_project::ProjectCommand::ApplySemanticAction { asset: ui, request },
+        "Dirty UI fixture",
+        resource_browser::BrowserCompletion::None,
+    );
+    settle(&mut app, Some(changed));
+    let pending = resource_browser::BrowserProjectPort::execute(
+        &mut app.project_controller,
+        cell_project::ProjectCommand::CreateFolder {
+            parent: cell_project::ProjectEntryRef::Project { id: project },
+            name: "Still pending".into(),
+        },
+        "Pending catalog",
+        resource_browser::BrowserCompletion::None,
+    );
+    settle(&mut app, Some(pending));
+    let before_bp = settings_author(&app, bp);
+    let before_ui = settings_author(&app, ui);
+    assert!(before_bp.document.dirty && before_ui.document.dirty);
+    let before_catalog = source.current_catalog().unwrap();
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    select(&mut app, bp);
+    let form = app.project_settings.form.unwrap();
+    app.set_settings_page("basic");
+    pump(&mut app);
+    edit_text(&mut app, form.name, "Scoped GUI settings");
+    activate(&mut app, form.apply);
+    assert!(app.project_settings.is_open());
+    assert!(
+        app.project_settings.dirty(),
+        "accepting authorship is not Saved"
+    );
+    wait_settings(&mut app);
+    assert!(
+        !app.project_settings.dirty(),
+        "{}",
+        app.project_settings.status
+    );
+    for (asset, before) in [(bp, before_bp), (ui, before_ui)] {
+        let after = settings_author(&app, asset);
+        assert_eq!(after.document, before.document);
+        assert_eq!(after.saved_revision, before.saved_revision);
+    }
+    assert_eq!(
+        source.current_catalog().unwrap().assets,
+        before_catalog.assets
+    );
+    let manifest: db::ProjectManifest = serde_json::from_slice(
+        &std::fs::read(temp.path().join("blueprint.cell/project.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest.name, "Scoped GUI settings");
+    assert_eq!(manifest.entrypoints.get("main"), Some(&bp));
+    // A separate read-only Core verifies persisted author state without changing the GUI source.
+    let reopened = pollster::block_on(cell_project::DesktopProjectSession::open(
+        temp.path().join("blueprint.cell"),
+        cell_project::ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    reopened
+        .register_domain_adapter(std::sync::Arc::new(
+            blueprint_editor::BlueprintProjectAdapter::new(),
+        ))
+        .unwrap();
+    reopened
+        .register_domain_adapter(std::sync::Arc::new(ui_editor::UiProjectAdapter::new()))
+        .unwrap();
+    for asset in [bp, ui] {
+        let doc = pollster::block_on(reopened.read_author_document(
+            cell_project::ProjectAuthorDocumentRequest {
+                project,
+                asset,
+                expected_project_revision: reopened.revision(),
+                max_bytes: 32 * 1024 * 1024,
+            },
+            Default::default(),
+        ))
+        .unwrap();
+        assert!(doc.document.dirty);
+        let original = settings_author(&app, asset);
+        assert_eq!(doc.document, original.document);
+        assert_eq!(doc.saved_revision, original.saved_revision);
+    }
+    let mut expected = source.current_explorer_snapshot().unwrap();
+    let actual = reopened.current_explorer_snapshot();
+    // Access-mode presentation differs, but every retained catalog identity,
+    // path, parent, name, kind and published generation must be identical.
+    assert!(
+        actual
+            .entries
+            .iter()
+            .all(|entry| entry.state == cell_project::ProjectEntryState::ReadOnly)
+    );
+    for entry in &mut expected.entries {
+        entry.state = cell_project::ProjectEntryState::ReadOnly;
+    }
+    assert_eq!(actual, expected);
+}
+#[cfg(feature = "memory-authoring-test")]
+#[test]
+fn settings_gui_unpublished_main_and_stale_full_cursor_reject_keep_draft() {
+    use cell_id::IdGeneratorExt;
+    let (temp, mut app, _bp) = fixture();
+    publish_fixture(&mut app);
+    let pending = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    select(&mut app, pending);
+    let draft = app.project_settings.draft.clone();
+    let before = std::fs::read(temp.path().join("blueprint.cell/project.json")).unwrap();
+    let form = app.project_settings.form.unwrap();
+    activate(&mut app, form.apply);
+    wait_settings(&mut app);
+    assert_eq!(app.project_settings.draft, draft);
+    assert!(app.project_settings.is_open());
+    assert!(app.project_settings.dirty());
+    assert!(
+        app.project_settings.status.contains("unpublished"),
+        "{}",
+        app.project_settings.status
+    );
+    assert_eq!(
+        std::fs::read(temp.path().join("blueprint.cell/project.json")).unwrap(),
+        before
+    );
+
+    let (temp, mut app, _) = fixture();
+    publish_fixture(&mut app);
+    app.open_project_settings().unwrap();
+    wait_settings(&mut app);
+    let form = app.project_settings.form.unwrap();
+    edit_text(&mut app, form.name, "Keep stale GUI draft");
+    let original = app.project_settings.snapshot.as_ref().unwrap();
+    let source = original.source.clone();
+    let mut settings = original.settings.settings.clone();
+    settings.author = "Independent accepted author".into();
+    let plan = pollster::block_on(source.prepare_session_edit(
+        cell_id::SystemIdGenerator.generate(),
+        cell_project::ProjectCommand::UpdateProjectSettings {
+            settings,
+            expected_manifest: original.settings.manifest_hash,
+        },
+        "Independent settings acceptance".into(),
+        original.lease.revision,
+        original.lease.edit.unwrap(),
+    ))
+    .unwrap();
+    let accepted = pollster::block_on(source.apply_prepared_session_edit(plan)).unwrap();
+    assert_eq!(
+        accepted.status,
+        cell_project::ProjectSessionEditStatus::AcceptedInSession
+    );
+    let before = std::fs::read(temp.path().join("blueprint.cell/project.json")).unwrap();
+    activate(&mut app, form.apply);
+    wait_settings(&mut app);
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        "Keep stale GUI draft"
+    );
+    assert!(app.project_settings.stale && app.project_settings.dirty());
+    assert_eq!(source.author_cursor().unwrap(), Some(accepted.to));
+    assert_eq!(
+        std::fs::read(temp.path().join("blueprint.cell/project.json")).unwrap(),
+        before
+    );
 }

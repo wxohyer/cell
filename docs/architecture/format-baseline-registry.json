@@ -1854,6 +1854,14 @@
       "families": []
     },
     {
+      "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
+      "function": "project_scalar_receipt",
+      "serde_call": "serde_json::from_str",
+      "count": 16,
+      "review": "nested_dto_or_third_party; reads before/after group presentation, variable name/default, interface name and node title/enabled/property/presentation DTOs from confirmed semantic receipts; exact owner/graph/member and before-image checks guard view projection, with full-read fallback",
+      "families": []
+    },
+    {
       "owner": "app/cell_editor/src/run_compile.rs",
       "function": "prepare_run_internal",
       "serde_call": "serde_json::to_vec",

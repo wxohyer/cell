@@ -194,6 +194,38 @@ struct GatedReadPort {
     gate: Arc<ReadGate>,
 }
 impl ProjectSessionQueryPort for GatedReadPort {
+    fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
+        self.inner.access_mode()
+    }
+    fn author_cursor(
+        &self,
+    ) -> Result<Option<cell_project::ProjectEditCursor>, ProjectSessionPortError> {
+        self.inner.author_cursor()
+    }
+    fn authorize_asset_views(
+        &self,
+        project: ProjectId,
+        assets: &[AssetId],
+        revision: cell_project::ProjectRevision,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.authorize_asset_views(project, assets, revision)
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn edit_cursor(&self) -> Result<cell_project::ProjectEditCursor, ProjectSessionPortError> {
+        self.inner.edit_cursor()
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn session_author_image(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: cell_project::ProjectRevision,
+        cursor: cell_project::ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<cell_project::ProjectSessionAuthorImage, ProjectSessionPortError> {
+        self.inner
+            .session_author_image(project, asset, revision, cursor, max_bytes)
+    }
     fn manifest(&self) -> &db::ProjectManifest {
         self.inner.manifest()
     }
@@ -254,6 +286,33 @@ impl ProjectSessionAdapterPort for GatedReadPort {
     }
 }
 impl ProjectSessionCommandPort for GatedReadPort {
+    #[cfg(feature = "memory-authoring-test")]
+    fn accept_session_edit(
+        &self,
+        id: cell_project::ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        revision: cell_project::ProjectRevision,
+        cursor: cell_project::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionEditResult> {
+        self.inner
+            .accept_session_edit(id, command, label, revision, cursor)
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn save_all_session_edits(
+        &self,
+        id: cell_project::ProjectCommandId,
+        label: String,
+        revision: cell_project::ProjectRevision,
+        cursor: cell_project::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectSessionSaveResult> {
+        self.inner
+            .save_all_session_edits(id, label, revision, cursor)
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        self.inner.flush_session_recovery()
+    }
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -470,6 +529,14 @@ fn completion_from_an_old_project_is_consumed_and_the_new_queue_resumes() {
 fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_revision() {
     let (_dir, mut controller) = controller_fixture("ImageReadRevision");
     let asset = import(&mut controller, &["image.png"])[0];
+    // Publish the imported fixture before exercising a separate durable command.
+    let saved = controller.save_project();
+    assert!(
+        drain_scene_tasks(&mut controller, saved)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    assert!(!controller.has_pending_publication());
     let (inner, gate) = block_first_read(&mut controller, asset);
     let before = controller.image_authority_for_test().0;
     let changed = pollster::block_on(inner.execute_command(

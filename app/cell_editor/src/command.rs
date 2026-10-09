@@ -56,6 +56,7 @@ pub enum CellEditorCommand {
     UiHierarchy,
     BlueprintHierarchy,
     BlueprintVariables,
+    BlueprintFunctions,
     BlueprintMaximize,
     OutputConsole,
     Documentation,
@@ -101,6 +102,7 @@ impl CellEditorCommand {
             Self::UiHierarchy => "view.ui-hierarchy",
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
             Self::BlueprintVariables => "view.blueprint-variables",
+            Self::BlueprintFunctions => "view.blueprint-functions",
             Self::BlueprintMaximize => "view.blueprint-maximize",
             Self::OutputConsole => "view.output-console",
             Self::Documentation => "help.documentation",
@@ -146,6 +148,7 @@ impl CellEditorCommand {
             Self::UiHierarchy => "UI 层级",
             Self::BlueprintHierarchy => "蓝图层级",
             Self::BlueprintVariables => "当前蓝图变量",
+            Self::BlueprintFunctions => "当前蓝图函数",
             Self::BlueprintMaximize => "蓝图全屏 / 恢复",
             Self::OutputConsole => "输出控制台",
             Self::Documentation => "Cell 文档",
@@ -192,6 +195,7 @@ impl CellEditorCommand {
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
             | Self::BlueprintVariables
+            | Self::BlueprintFunctions
             | Self::OutputConsole
             | Self::Documentation
             | Self::About => None,
@@ -237,6 +241,7 @@ impl CellEditorCommand {
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
             | Self::BlueprintVariables
+            | Self::BlueprintFunctions
             | Self::OutputConsole
             | Self::Documentation
             | Self::About => None,
@@ -288,6 +293,7 @@ pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::UiHierarchy,
     CellEditorCommand::BlueprintHierarchy,
     CellEditorCommand::BlueprintVariables,
+    CellEditorCommand::BlueprintFunctions,
     CellEditorCommand::BlueprintMaximize,
     CellEditorCommand::OutputConsole,
 ];
@@ -350,6 +356,7 @@ pub enum CellEditorCommandExecution {
     NeedsGlbSelection,
     OpenHierarchy(EditorKind),
     OpenVariables,
+    OpenFunctions,
     ToggleOutputConsole,
     ToggleBlueprintMaximize,
     ApplicationRuntime(CellEditorCommand),
@@ -451,6 +458,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::UiHierarchy
             | CellEditorCommand::BlueprintHierarchy
             | CellEditorCommand::BlueprintVariables
+            | CellEditorCommand::BlueprintFunctions
             | CellEditorCommand::OutputConsole
             | CellEditorCommand::Documentation
             | CellEditorCommand::About => true,
@@ -571,6 +579,9 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::BlueprintMaximize => {
                 return CellEditorCommandExecution::ToggleBlueprintMaximize;
+            }
+            CellEditorCommand::BlueprintFunctions => {
+                return CellEditorCommandExecution::OpenFunctions;
             }
             CellEditorCommand::BlueprintVariables => {
                 return CellEditorCommandExecution::OpenVariables;

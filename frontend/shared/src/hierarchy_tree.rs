@@ -1280,7 +1280,7 @@ impl Widget for Hierarchy {
             self.cancel();
             self.bounds = r;
         }
-        self.scroll.layout(r.min, r.size());
+        self.scroll.arrange_in_slot(r);
         if self.rename_key.is_some() {
             self.rename_input
                 .layout(self.rename_bounds.min, self.rename_bounds.size());
@@ -1428,6 +1428,55 @@ mod tests {
             TreeNode::new("B").with_key("b"),
             TreeNode::new("C").with_key("c"),
         ]
+    }
+    #[test]
+    fn blueprint_hierarchy_scroll_viewport_stays_in_slot_and_keeps_all_rows() {
+        let views = HierarchyViews::new();
+        let mut widget = Hierarchy::new(HierarchyKind::Blueprint, views.shared.clone());
+        let context = context();
+        let nodes: Vec<_> = (0..200)
+            .map(|index| TreeNode::new("Print String").with_key(format!("node-{index}")))
+            .collect();
+        widget.sync(Some(context), &nodes, None, false, Default::default());
+        let mut scene = eui::UiScene::new(widget);
+        let widget = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<Hierarchy>()
+            .unwrap();
+
+        // These are section content slots, deliberately smaller than the
+        // preferred height. Resizing must not grow the viewport with the rows.
+        for slot in [
+            Rect::from_min_max(Vec2::new(32., 96.), Vec2::new(272., 416.)),
+            Rect::from_min_max(Vec2::new(32., 128.), Vec2::new(272., 272.)),
+        ] {
+            widget.scroll.set_scroll_offset(Vec2::ZERO);
+            widget.arrange_in_slot(slot);
+            let viewport = widget.scroll.viewport_rect();
+            assert_eq!(widget.bounds(), slot);
+            assert_eq!(widget.scroll.bounds(), slot);
+            assert!(viewport.width() > 0. && viewport.height() > 0.);
+            assert!(contains(slot, viewport.min) && contains(slot, viewport.max));
+            assert!(same_roots(widget.tree().roots(), &nodes));
+            assert_eq!(widget.tree().roots().len(), 200);
+            let content_bounds = widget.tree().bounds();
+            assert!(content_bounds.height() > viewport.height());
+            let last = widget.tree().row_bounds_for_key("node-199").unwrap();
+            assert!(last.max.y > viewport.max.y);
+
+            widget
+                .scroll
+                .set_scroll_offset(Vec2::new(0., content_bounds.height()));
+            let offset = widget.scroll.scroll_offset();
+            assert!(offset.y > 0.);
+            assert_eq!(widget.scroll.viewport_rect(), viewport);
+            assert_eq!(widget.tree().bounds(), content_bounds);
+            assert!(last.min.y - offset.y >= viewport.min.y);
+            assert!(last.max.y - offset.y <= viewport.max.y);
+            assert_eq!(widget.context, Some(context));
+            assert!(views.take_actions().is_empty());
+        }
     }
     fn fixture(kind: HierarchyKind) -> (HierarchyViews, eui::UiScene, HierarchyContext) {
         let views = HierarchyViews::new();

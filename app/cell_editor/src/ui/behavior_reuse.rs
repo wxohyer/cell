@@ -427,6 +427,10 @@ impl CellEditor {
         let result = self.behavior_reuse.form.as_mut().unwrap().action(action);
         match result {
             Ok(None) => false,
+            Ok(Some(MemberFormEvent::OpenGraph(graph))) => {
+                self.project_controller.select_blueprint_graph_target(graph);
+                true
+            }
             Err(error) => {
                 self.behavior_reuse.status = error;
                 self.sync_behavior_form();

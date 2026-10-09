@@ -64,6 +64,10 @@ impl ProjectController {
         bytes: Vec<u8>,
         aliases: BTreeMap<String, ImportAssetTarget>,
     ) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
@@ -147,6 +151,15 @@ impl ProjectController {
                 return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, error);
             }
         };
+        #[cfg(feature = "memory-authoring-test")]
+        let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
+            match session.edit_cursor() {
+                Ok(cursor) => Some(cursor),
+                Err(error) => return scene_port_outcome(error),
+            }
+        } else {
+            None
+        };
         let context = OperationContext::default();
         self.scene_import_cancel = Some(context.cancellation.clone());
         let label = format!("导入特效 {name}");
@@ -161,6 +174,28 @@ impl ProjectController {
             }.await;
             let prepared=match prepare {Ok(prepared)=>prepared,Err(error)=>return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(cancel_failed_import(session.as_ref(),&run,error).await))};
             let command_id=prepared.preview().command_id;
+            #[cfg(feature = "memory-authoring-test")]
+            if let Some(cursor) = author_cursor {
+                return match session.accept_prepared_session_edit(prepared, cursor).await {
+                    Ok(accepted) => {
+                        if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession {
+                            if let Err(error) = session.cancel_import(&run, OperationContext::default()).await {
+                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(), OP, format!("特效未被会话接受，暂存清理失败：{error}"))));
+                            }
+                        }
+                        ProjectTaskEvent::SessionHistoryCompleted {
+                            project,
+                            session,
+                            label,
+                            result: Ok(accepted),
+                            blueprint: None,
+                            scene_selection: None,
+                            effects: CommandCompletionEffects::default(),
+                        }
+                    }
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(), OP, format!("{error}；命令 {command_id} 的会话导入结果尚未确认，请刷新项目检查，未自动重试")))),
+                };
+            }
             match session.apply_prepared(prepared).await {
                 Ok(applied)=>{
                     // Cancellation after a successful publication must not hide Applied.

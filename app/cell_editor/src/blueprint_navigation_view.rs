@@ -35,6 +35,12 @@ impl Widget for BlueprintNavigationView {
     fn preferred_size(&self) -> Vec2 {
         self.canvas.preferred_size()
     }
+    fn layout_support(&self) -> eui::layout::LayoutSupport {
+        eui::layout::LayoutSupport::Slot
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout(rect.min, rect.size());
+    }
     fn layout(&mut self, origin: Vec2, size: Vec2) {
         self.bounds = Rect::from_min_max(origin, origin + size);
         let height = 32_f32.min(size.y.max(0.));
@@ -70,6 +76,15 @@ impl Widget for BlueprintNavigationView {
     fn is_dirty(&self) -> bool {
         self.dirty || self.breadcrumb.is_dirty() || self.open.is_dirty() || self.canvas.is_dirty()
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // The scene visits child invalidations independently. A panned canvas
+        // changes paint, not this chrome's preferred size or arranged slot.
+        if self.dirty {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
+    }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.visit_children_mut(&mut |child| child.mark_clean());
@@ -79,5 +94,82 @@ impl Widget for BlueprintNavigationView {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    struct PaintCanvas {
+        id: WidgetId,
+        bounds: Rect,
+        dirty: Rc<Cell<bool>>,
+    }
+    impl Widget for PaintCanvas {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(400., 240.)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            self.dirty.get()
+        }
+        fn invalidation(&self) -> eui::WidgetInvalidation {
+            if self.dirty.get() {
+                eui::WidgetInvalidation::Paint
+            } else {
+                eui::WidgetInvalidation::Clean
+            }
+        }
+        fn mark_clean(&mut self) {
+            self.dirty.set(false);
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn canvas_paint_does_not_invalidate_navigation_layout() {
+        let dirty = Rc::new(Cell::new(true));
+        let mut view = BlueprintNavigationView::wrap(Box::new(PaintCanvas {
+            id: WidgetId::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            dirty: dirty.clone(),
+        }));
+        let slot = Rect::from_min_max(Vec2::new(20., 40.), Vec2::new(520., 340.));
+        view.arrange_in_slot(slot);
+        view.mark_clean();
+        dirty.set(true);
+        assert!(view.is_dirty());
+        assert!(!view.invalidation().needs_layout());
+        assert_eq!(view.bounds(), slot);
+        assert_eq!(view.layout_support(), eui::layout::LayoutSupport::Slot);
+        let navigation = view
+            .as_any()
+            .downcast_ref::<BlueprintNavigationView>()
+            .unwrap();
+        assert_eq!(
+            navigation.canvas.bounds().min,
+            slot.min + Vec2::new(0., 32.)
+        );
+        assert_eq!(navigation.canvas.bounds().max, slot.max);
+        assert_eq!(
+            navigation.canvas.invalidation(),
+            eui::WidgetInvalidation::Paint
+        );
     }
 }

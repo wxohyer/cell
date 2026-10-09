@@ -1,4 +1,6 @@
-use super::hosted_behavior_protocol_tests::{author, query, run};
+use super::hosted_behavior_protocol_tests::{
+    assert_author_apply, author, author_baseline, query, run,
+};
 use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectCommand, ProjectStoreProvider};
@@ -46,6 +48,7 @@ fn create(
             expected_revision: revision,
         },
     );
+    let before = author_baseline(session);
     let result = run(
         app,
         session,
@@ -53,7 +56,7 @@ fn create(
             prepared: ticket["prepared"].as_str().unwrap().into(),
         },
     );
-    assert_eq!(result["status"], "applied", "{result}");
+    assert_author_apply(session, revision, before, &result);
     pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
         session.manifest().project_id,
     )))
@@ -154,6 +157,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
             _ => panic!("extraction must publish complete owner-qualified mapping"),
         }
     }
+    let before = author_baseline(&session);
     let result = run(
         &mut app,
         &session,
@@ -161,7 +165,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
             prepared: ticket["prepared"].as_str().unwrap().into(),
         },
     );
-    assert_eq!(result["status"], "applied", "{result}");
+    assert_author_apply(&session, view.project_revision, before, &result);
     let view = query(&mut app, &session, library);
     assert_eq!(view.schema.domain.as_str(), "cell.blueprint_library");
     author(
@@ -352,10 +356,15 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
             expected_revision: revision,
         },
     );
-    assert!(
-        matches!(saved["status"].as_str(), Some("applied" | "validated")),
-        "{saved}"
+    assert_eq!(saved["command"]["status"], "applied", "{saved}");
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        revision.value() + 1,
+        "SaveAll publishes the accepted batch in one revision"
     );
+    for asset in [first, library, second] {
+        assert!(!query(&mut app, &session, asset).dirty);
+    }
     assert!(app.prepared.is_empty());
     assert!(app.receipts.is_empty());
     assert_eq!(

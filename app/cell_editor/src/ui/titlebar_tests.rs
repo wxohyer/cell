@@ -474,6 +474,12 @@ fn titlebar_ui_save_uses_existing_command_and_survives_reopen() {
     let save = action_id(&mut app, PrimaryAction::UiSave);
     assert!(enabled(&app, save));
     assert!(activate(&mut app, save));
+    #[cfg(feature = "memory-authoring-test")]
+    assert!(
+        app.project_controller.has_pending_publication(),
+        "Session save must enter its publication lane before a later same-frame document action"
+    );
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert!(
         app.project_controller.has_pending_operation(),
         "saving must enter ProjectSession before a later same-frame document action"

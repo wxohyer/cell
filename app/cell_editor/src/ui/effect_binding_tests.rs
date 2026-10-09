@@ -125,21 +125,46 @@ fn wait_definition(app: &mut CellEditor, effect: db::AssetId) {
         std::thread::yield_now();
     }
 }
-fn author_state(
-    app: &CellEditor,
-) -> (
+type AuthorState = (
     u64,
     u64,
     cell_project::ProjectHistoryState,
     cell_3d::document::SceneDocument,
-) {
+    Option<cell_project::ProjectEditCursor>,
+);
+fn author_state(app: &CellEditor) -> AuthorState {
     let snapshot = app.project_controller.scene_snapshot().unwrap();
+    #[cfg(feature = "memory-authoring-test")]
+    let cursor = Some(
+        app.project_controller
+            .recovery_ui_source()
+            .expect("Scene fixture must retain its bound ProjectSession")
+            .1
+            .edit_cursor()
+            .unwrap(),
+    );
+    #[cfg(not(feature = "memory-authoring-test"))]
+    let cursor = None;
     (
         snapshot.project_revision.value(),
         snapshot.author_revision,
         app.project_controller.history_state_for_test(),
         snapshot.scene.clone(),
+        cursor,
     )
+}
+fn assert_one_accepted_edit(before: &AuthorState, after: &AuthorState) {
+    assert_eq!(after.0, before.0, "acceptance must not publish the Scene");
+    assert_eq!(after.1, before.1 + 1, "one confirmed Scene document edit");
+    let before_cursor = before.4.expect("memory-first Scene author cursor");
+    let after_cursor = after.4.expect("accepted Scene author cursor");
+    assert_eq!(after_cursor.session, before_cursor.session);
+    assert_eq!(after_cursor.seq, before_cursor.seq + 1);
+    assert_eq!(
+        after.2.undo_len,
+        before.2.undo_len + 1,
+        "the complete confirmed edit must be one author transaction"
+    );
 }
 fn bindings(app: &CellEditor, entity: SceneEntityId) -> Vec<EffectComponent> {
     app.project_controller
@@ -338,16 +363,7 @@ fn effect_resource_drop_creates_playable_scene_instance_in_one_command() {
     assert_eq!(snapshot.scene.entities[&entity].name, "Binding Test Flow");
     assert_eq!(binding.anchors.len(), 1);
     assert!(binding.enabled);
-    assert!(snapshot.project_revision.value() > before.0);
-    assert_eq!(
-        fixture
-            .app
-            .project_controller
-            .history_state_for_test()
-            .undo_len,
-        before.2.undo_len + 1,
-        "entity, Transform and Effect component must be one author transaction"
-    );
+    assert_one_accepted_edit(&before, &author_state(&fixture.app));
 }
 fn edit_draft(app: &mut CellEditor) {
     let actions = vec![
@@ -574,9 +590,7 @@ fn effect_binding_confirm_is_one_transaction_and_saved_binding_reopens_exactly()
     settle(&mut fixture.app, None);
     assert!(!visible(&fixture.app));
     let after = author_state(&fixture.app);
-    assert_eq!(after.0, before.0 + 1);
-    assert_eq!(after.1, before.1 + 1);
-    assert_eq!(after.2.undo_len, before.2.undo_len + 1);
+    assert_one_accepted_edit(&before, &after);
     let effect = bindings(&fixture.app, fixture.first);
     assert_eq!(effect.len(), 1);
     let effect = effect[0].clone();
@@ -755,7 +769,7 @@ fn effect_binding_shared_clip_switch_retires_old_fields_and_saves_visible_mappin
     assert_eq!(binding.clip_phase_maps.len(), 1);
     assert_eq!(binding.clip_phase_maps[0].phase_start_tick, 20);
     assert_eq!(binding.clip_phase_maps[0].phase_end_tick, 120);
-    assert_eq!(author_state(&fixture.app).2.undo_len, before.2.undo_len + 1);
+    assert_one_accepted_edit(&before, &author_state(&fixture.app));
     let scene = fixture.app.project_controller.active_scene_asset().unwrap();
     let saved = fixture.app.project_controller.scene_save();
     settle(&mut fixture.app, Some(saved));
@@ -793,13 +807,25 @@ fn effect_binding_stale_selection_and_changed_permissions_reject_confirmation() 
     );
     let cancel = modal_button(&fixture.app, "取消");
     press(&mut fixture.app, cancel);
-    let saved = fixture.app.project_controller.scene_save();
+    // The permission test reopens the complete imported fixture. A Scene-only
+    // save deliberately leaves other author roots unpublished and still owned.
+    let saved = fixture.app.project_controller.save_project();
     settle(&mut fixture.app, Some(saved));
     open_dialog(&mut fixture.app);
     wait_definition(&mut fixture.app, effect);
     edit_draft(&mut fixture.app);
     let old_confirm = modal_button(&fixture.app, "确认绑定");
     let scene = fixture.app.project_controller.active_scene_asset().unwrap();
+    let (project, source, _, _) = fixture.app.project_controller.recovery_ui_source().unwrap();
+    let cursor = source.edit_cursor().unwrap();
+    eprintln!(
+        "effect readonly boundary: cursor={cursor:?} fully_published={:?} publication={} source_refs={}",
+        source.session_is_fully_published(project, cursor),
+        fixture.app.project_controller.has_pending_publication(),
+        std::sync::Arc::strong_count(&source),
+    );
+    assert!(source.session_is_fully_published(project, cursor).unwrap());
+    drop(source);
     reopen(&mut fixture, name, ProjectAccessMode::ReadOnly, scene);
     let readonly = author_state(&fixture.app);
     assert!(!fixture.app.project_controller.has_project_write_access());

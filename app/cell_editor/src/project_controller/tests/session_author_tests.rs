@@ -141,6 +141,12 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
             .all(|outcome| outcome.error_code.is_none())
     );
     let baseline = controller.blueprint_snapshot().unwrap().project_revision;
+    let baseline_cursor = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .edit_cursor
+        .unwrap();
+    let baseline_author_revision = controller.blueprint_snapshot().unwrap().document_revision;
     assert!(
         controller
             .blueprint_snapshot()
@@ -181,7 +187,12 @@ fn blueprint_controller_session_edit_reprojects_before_explicit_save() {
         "Immediate title"
     );
     assert_eq!(displayed.project_revision, baseline);
-    assert_eq!(displayed.edit_cursor.unwrap().seq, 2);
+    assert_eq!(
+        displayed.edit_cursor.unwrap().session,
+        baseline_cursor.session
+    );
+    assert_eq!(displayed.edit_cursor.unwrap().seq, baseline_cursor.seq + 2);
+    assert_eq!(displayed.document_revision, baseline_author_revision + 2);
     assert_eq!(
         controller
             .session
@@ -319,11 +330,12 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
         "recovery must not occupy the author task gate"
     );
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    // Recovery acknowledges the accepted prefix; it does not publish dirty work.
+    // A recovery acknowledgment does not publish the dirty author prefix.
+    // Waiting for all work would also wait for autosave and change its base Head.
     while controller
         .session_recovery
         .synced_seq(project, cursor.session)
-        != Some(cursor.seq)
+        .is_none_or(|synced| synced < cursor.seq)
     {
         controller.poll_async();
         assert!(
@@ -343,8 +355,11 @@ fn accepted_blueprint_edit_flushes_recovery_on_independent_task_lane() {
         session.current_explorer_snapshot().unwrap().generation,
         before.project_revision.value()
     );
-    assert!(controller.session_recovery.has_work());
     assert!(!session.session_is_fully_published(project, cursor).unwrap());
+    assert!(
+        controller.session_recovery.has_work(),
+        "synced recovery must retain the unpublished author prefix"
+    );
     let candidates = pollster::block_on(session.recovery_candidates()).unwrap();
     assert!(
         candidates
@@ -721,6 +736,8 @@ fn ui_controller_session_edits_reproject_undo_and_save_once() {
             .all(|outcome| outcome.error_code.is_none())
     );
     let baseline = controller.ui_snapshot().unwrap().project_revision;
+    let baseline_cursor = controller.ui_snapshot().unwrap().edit_cursor.unwrap();
+    let baseline_author_revision = controller.ui_snapshot().unwrap().document_revision;
     assert!(controller.ui_snapshot().unwrap().edit_cursor.is_some());
     let root = controller
         .ui_snapshot()
@@ -760,7 +777,12 @@ fn ui_controller_session_edits_reproject_undo_and_save_once() {
         "Session Button"
     );
     assert_eq!(snapshot.project_revision, baseline);
-    assert_eq!(snapshot.edit_cursor.unwrap().seq, 2);
+    assert_eq!(
+        snapshot.edit_cursor.unwrap().session,
+        baseline_cursor.session
+    );
+    assert_eq!(snapshot.edit_cursor.unwrap().seq, baseline_cursor.seq + 2);
+    assert_eq!(snapshot.document_revision, baseline_author_revision + 2);
     assert_eq!(
         controller
             .session
@@ -957,25 +979,25 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
         .unwrap();
     let project = controller.current_project_id().unwrap();
     let opened = controller.open_document(project, scene);
+    let outcomes = drain_scene_tasks(&mut controller, opened);
     assert!(
-        drain_scene_tasks(&mut controller, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller opened: {outcomes:?}"
     );
     let created = controller.scene_create_entity();
+    let outcomes = drain_scene_tasks(&mut controller, created);
     assert!(
-        drain_scene_tasks(&mut controller, created)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller created: {outcomes:?}"
     );
     let scene_entity = controller.scene_selected_entity().unwrap();
     controller.enable_blueprint_session_edits_for_test();
     controller.enable_ui_session_edits_for_test();
     let opened = controller.open_document(project, blueprint);
+    let outcomes = drain_scene_tasks(&mut controller, opened);
     assert!(
-        drain_scene_tasks(&mut controller, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller opened: {outcomes:?}"
     );
     let created = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
@@ -984,10 +1006,10 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
             position: math::Vec2::ZERO,
         },
     });
+    let outcomes = drain_scene_tasks(&mut controller, created);
     assert!(
-        drain_scene_tasks(&mut controller, created)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller created: {outcomes:?}"
     );
     let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
     let edited = controller.apply_blueprint_edit(BlueprintEditAction {
@@ -998,18 +1020,18 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
             value: SemanticValue::Text("Shared save BP".into()),
         },
     });
+    let outcomes = drain_scene_tasks(&mut controller, edited);
     assert!(
-        drain_scene_tasks(&mut controller, edited)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller edited: {outcomes:?}"
     );
     let published = controller.blueprint_snapshot().unwrap().project_revision;
 
     let opened = controller.open_document(project, ui);
+    let outcomes = drain_scene_tasks(&mut controller, opened);
     assert!(
-        drain_scene_tasks(&mut controller, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller opened: {outcomes:?}"
     );
     let root = controller
         .ui_snapshot()
@@ -1021,55 +1043,97 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
     let edited = controller.ui_select_node(root);
     assert!(edited.error_code.is_none());
     let edited = controller.ui_set_property("name", SemanticValue::Text("Shared save UI".into()));
+    let outcomes = drain_scene_tasks(&mut controller, edited);
     assert!(
-        drain_scene_tasks(&mut controller, edited)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller edited: {outcomes:?}"
     );
     assert_eq!(
         controller.ui_snapshot().unwrap().project_revision,
         published
     );
     let opened = controller.open_document(project, scene);
+    let outcomes = drain_scene_tasks(&mut controller, opened);
     assert!(
-        drain_scene_tasks(&mut controller, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller opened: {outcomes:?}"
     );
     controller.enable_scene_session_edits_for_test().unwrap();
     let renamed = controller.scene_rename_entity(scene_entity, "Shared save Scene");
+    let outcomes = drain_scene_tasks(&mut controller, renamed);
     assert!(
-        drain_scene_tasks(&mut controller, renamed)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor controller renamed: {outcomes:?}"
     );
     assert_eq!(
         controller.scene_snapshot().unwrap().project_revision,
         published
     );
+    let source = controller.session.as_ref().unwrap().clone();
+    let save_cursor = source.edit_cursor().unwrap();
     let saved = controller.save_project();
+    let save_outcomes = drain_scene_tasks(&mut controller, saved);
     assert!(
-        drain_scene_tasks(&mut controller, saved)
+        save_outcomes
             .iter()
-            .all(|outcome| outcome.error_code.is_none())
+            .all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor Save failed: {save_outcomes:?}"
     );
+    // Publication and remaining original-source host receipts must settle before cold Open.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while controller.needs_background_poll() {
+        if let Some(outcome) = controller.poll_async_without_publication() {
+            assert!(
+                outcome.error_code.is_none(),
+                "mixed-editor post-Save drain: {outcome:?}"
+            );
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mixed-editor post-Save drain timed out: author={} publication={}",
+            controller.has_pending_operation(),
+            controller.has_pending_publication(),
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(source.edit_cursor().unwrap(), save_cursor);
+    assert!(
+        source
+            .session_is_fully_published(project, save_cursor)
+            .unwrap_or_else(|error| panic!("mixed-editor publication proof: {error:?}")),
+        "mixed-editor fixture still has unpublished accepted author state"
+    );
+    let closed = controller.close_project();
+    let close_outcomes = drain_scene_tasks(&mut controller, closed);
+    assert!(
+        close_outcomes
+            .iter()
+            .all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor Close failed: {close_outcomes:?}"
+    );
+    assert_eq!(controller.current_project_id(), None);
     drop(controller);
+    drop(source);
 
     let mut reopened = ProjectController::new();
     let path = temporary.path().join("MemoryMixedEditors.cell");
     let opened = reopened.open_project(ProjectSelection::NativePath(
         path.to_string_lossy().into_owned(),
     ));
+    let open_outcomes = drain_scene_tasks(&mut reopened, opened);
     assert!(
-        drain_scene_tasks(&mut reopened, opened)
+        open_outcomes
             .iter()
-            .all(|outcome| outcome.error_code.is_none())
+            .all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor cold Open path={} project={project}: {open_outcomes:?}",
+        path.display(),
     );
+    assert_eq!(reopened.current_project_id(), Some(project));
     let opened = reopened.open_document(project, blueprint);
+    let outcomes = drain_scene_tasks(&mut reopened, opened);
     assert!(
-        drain_scene_tasks(&mut reopened, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor reopened opened: {outcomes:?}"
     );
     assert_eq!(
         reopened
@@ -1082,10 +1146,10 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
         "Shared save BP"
     );
     let opened = reopened.open_document(project, ui);
+    let outcomes = drain_scene_tasks(&mut reopened, opened);
     assert!(
-        drain_scene_tasks(&mut reopened, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor reopened opened: {outcomes:?}"
     );
     assert_eq!(
         reopened
@@ -1099,10 +1163,10 @@ fn three_editors_share_one_session_save_all_without_cross_tab_loss() {
         "Shared save UI"
     );
     let opened = reopened.open_document(project, scene);
+    let outcomes = drain_scene_tasks(&mut reopened, opened);
     assert!(
-        drain_scene_tasks(&mut reopened, opened)
-            .iter()
-            .all(|outcome| outcome.error_code.is_none())
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "mixed-editor reopened opened: {outcomes:?}"
     );
     assert_eq!(
         reopened.scene_snapshot().unwrap().scene.entities[&scene_entity].name,

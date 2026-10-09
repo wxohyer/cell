@@ -3,6 +3,7 @@ use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
 mod import_engine;
 #[path = "lifecycle_engine.rs"]
 mod lifecycle_engine;
+use cell_id::IdGeneratorExt;
 use import_engine::ImportLease;
 #[path = "private_readback.rs"]
 mod private_readback;
@@ -47,11 +48,133 @@ struct Tombstone {
     terminal_at: Instant,
     summary: Value,
 }
+#[derive(Clone)]
+struct SourceLease {
+    session: ProjectSessionHandle,
+    project: db::ProjectId,
+    generation: u64,
+    published_revision: cell_project::ProjectRevision,
+    author_cursor: Option<cell_project::ProjectEditCursor>,
+}
+impl SourceLease {
+    fn capture(session: ProjectSessionHandle, generation: u64) -> Result<Self, BridgeError> {
+        Ok(Self {
+            project: session.manifest().project_id,
+            generation,
+            published_revision: cell_project::ProjectRevision::new(
+                session
+                    .current_explorer_snapshot()
+                    .map_err(BridgeError::from)?
+                    .generation,
+            ),
+            author_cursor: session.author_cursor().map_err(BridgeError::from)?,
+            session,
+        })
+    }
+    fn check(&self, ctx: &HostContext<'_>) -> Result<(), BridgeError> {
+        if self.generation != ctx.session_generation
+            || ctx.session.as_ref().is_none_or(|session| {
+                session.manifest().project_id != self.project
+                    || !ProjectSessionHandle::ptr_eq(session, &self.session)
+            })
+        {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "prepared source is no longer bound",
+            ));
+        }
+        if self.session.author_cursor().map_err(BridgeError::from)? != self.author_cursor
+            || self
+                .session
+                .current_explorer_snapshot()
+                .map_err(BridgeError::from)?
+                .generation
+                != self.published_revision.value()
+        {
+            return Err(BridgeError::new(
+                "revision_conflict",
+                "original author lease changed",
+            ));
+        }
+        Ok(())
+    }
+}
+enum PreparedPlan {
+    Durable(ProjectPreparedCommand),
+    #[cfg(feature = "memory-authoring-test")]
+    Author(cell_project::ProjectPreparedSessionEdit),
+    #[cfg(feature = "memory-authoring-test")]
+    Save(cell_project::ProjectPreparedSessionSave),
+}
+impl PreparedPlan {
+    fn preview(&self) -> &cell_project::ProjectCommandPreview {
+        match self {
+            Self::Durable(plan) => plan.preview(),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Author(plan) => plan.preview(),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Save(plan) => plan.preview(),
+        }
+    }
+    fn authorization_requirements(&self) -> Result<&[AuthorizationRequirement], BridgeError> {
+        match self {
+            Self::Durable(plan) => plan.authorization_requirements().map_err(Into::into),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Author(plan) => Ok(plan.authorization_requirements()),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Save(plan) => Ok(plan.authorization_requirements()),
+        }
+    }
+    fn encode_review(&self, source: &SourceLease) -> Result<Vec<u8>, BridgeError> {
+        #[derive(serde::Serialize)]
+        struct Review<'a> {
+            #[serde(flatten)]
+            preview: &'a cell_project::ProjectCommandPreview,
+            project: db::ProjectId,
+            expected_edit: Option<cell_project::ProjectEditCursor>,
+            authorization_requirements: &'a [AuthorizationRequirement],
+            asset: Option<db::AssetId>,
+            is_reconciliation: bool,
+        }
+        let (asset, is_reconciliation) = match self {
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Save(plan) => (plan.asset(), plan.is_reconciliation()),
+            _ => (None, false),
+        };
+        encode_bounded(
+            &Review {
+                preview: self.preview(),
+                project: source.project,
+                expected_edit: source.author_cursor,
+                authorization_requirements: self.authorization_requirements()?,
+                asset,
+                is_reconciliation,
+            },
+            MAX_RESULT_BYTES / 2,
+        )
+    }
+    fn apply(self, session: &ProjectSessionHandle) -> Result<CompletedProjectOutcome, BridgeError> {
+        match self {
+            Self::Durable(plan) => pollster::block_on(session.apply_prepared(plan))
+                .map(CompletedProjectOutcome::Command)
+                .map_err(Into::into),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Author(plan) => pollster::block_on(session.apply_prepared_session_edit(plan))
+                .map(CompletedProjectOutcome::SessionEdit)
+                .map_err(Into::into),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::Save(plan) => pollster::block_on(session.apply_prepared_session_save(plan))
+                .map(CompletedProjectOutcome::SessionSave)
+                .map_err(Into::into),
+        }
+    }
+}
 struct Prepared {
     bytes: usize,
     generation: u64,
     operation: String,
-    plan: ProjectPreparedCommand,
+    source: SourceLease,
+    plan: PreparedPlan,
     created: Instant,
 }
 
@@ -75,6 +198,10 @@ enum Finished {
         check: Result<(), BridgeError>,
     },
     Value(Reply),
+    Project {
+        source: SourceLease,
+        result: Result<CompletedProjectOutcome, BridgeError>,
+    },
     View {
         intent: ViewIntent,
         asset: db::AssetId,
@@ -82,7 +209,8 @@ enum Finished {
         check: Result<(), BridgeError>,
     },
     Prepared {
-        plan: Result<ProjectPreparedCommand, BridgeError>,
+        source: SourceLease,
+        plan: Result<PreparedPlan, BridgeError>,
         apply_after: bool,
     },
 }
@@ -97,7 +225,34 @@ struct Completion {
 pub struct CompletedProjectResult {
     pub project: db::ProjectId,
     pub session_generation: u64,
-    pub result: cell_project::ProjectCommandResult,
+    pub source: ProjectSessionHandle,
+    pub result: CompletedProjectOutcome,
+}
+/// Typed Core receipts. Accepted author edits never claim durable Applied status.
+pub enum CompletedProjectOutcome {
+    Command(cell_project::ProjectCommandResult),
+    #[cfg(feature = "memory-authoring-test")]
+    SessionEdit(cell_project::ProjectSessionEditResult),
+    #[cfg(feature = "memory-authoring-test")]
+    SessionSave(cell_project::ProjectSessionSaveResult),
+}
+impl CompletedProjectOutcome {
+    fn wire_value(&self) -> Result<Value, BridgeError> {
+        let value = match self {
+            Self::Command(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionEdit(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
+            #[cfg(feature = "memory-authoring-test")]
+            Self::SessionSave(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
+        };
+        value
+            .and_then(|bytes| {
+                serde_json::from_slice(&bytes).map_err(|_| {
+                    BridgeError::new("unknown", "receipt decoding failed; do not replay")
+                })
+            })
+            .map_err(|_| BridgeError::new("unknown", "receipt encoding failed; do not replay"))
+    }
 }
 pub struct Automation {
     server: Server,
@@ -114,6 +269,8 @@ pub struct Automation {
     in_flight: bool,
     mutating: bool,
     completed_results: Vec<CompletedProjectResult>,
+    // Uncertain writes retain their original authority, without polling or replaying it.
+    unresolved_sources: HashMap<String, SourceLease>,
     runtime_pending: HashMap<String, (u64, u64)>,
     runtime_preflights: HashMap<
         String,
@@ -147,6 +304,7 @@ impl Automation {
             in_flight: false,
             mutating: false,
             completed_results: Vec::new(),
+            unresolved_sources: HashMap::new(),
             runtime_pending: HashMap::new(),
             runtime_preflights: HashMap::new(),
             lifecycle_pending: HashMap::new(),
@@ -247,17 +405,6 @@ impl Automation {
             if let Finished::Value(result) = &completion.result {
                 self.finish_import_apply(&completion.id, result);
             }
-            if let Finished::Value(Ok(value)) = &completion.result {
-                if let Ok(result) =
-                    serde_json::from_value::<cell_project::ProjectCommandResult>(value.clone())
-                {
-                    self.completed_results.push(CompletedProjectResult {
-                        project: completion.project,
-                        session_generation: completion.generation,
-                        result,
-                    });
-                }
-            }
             let state = match completion.result {
                 Finished::PrivateReadback { .. } => {
                     unreachable!("private reads never replace original receipts")
@@ -312,6 +459,28 @@ impl Automation {
                     })
                 })),
                 Finished::Value(result) => terminal(result),
+                Finished::Project { source, result } => {
+                    let reply = match result {
+                        Ok(result) => {
+                            let reply = result.wire_value();
+                            self.completed_results.push(CompletedProjectResult {
+                                project: source.project,
+                                session_generation: source.generation,
+                                source: source.session.clone(),
+                                result,
+                            });
+                            reply
+                        }
+                        Err(error) => Err(error),
+                    };
+                    self.finish_import_apply(&completion.id, &reply);
+                    let state = terminal(reply);
+                    if !is_acknowledgeable(&state) {
+                        self.unresolved_sources
+                            .insert(completion.id.clone(), source);
+                    }
+                    state
+                }
                 Finished::View {
                     intent,
                     asset,
@@ -365,18 +534,21 @@ impl Automation {
                     view(intent)
                 })),
                 Finished::Prepared {
+                    source,
                     plan: result,
                     apply_after,
                 } => match result {
                     Err(error) => OperationState::Failed { error },
                     Ok(plan) => {
-                        if completion.generation != ctx.session_generation {
+                        if ctx.busy {
                             OperationState::Failed {
                                 error: BridgeError::new(
-                                    "instance_changed",
-                                    "project session changed during preparation",
+                                    "busy",
+                                    "Host became busy during command review",
                                 ),
                             }
+                        } else if let Err(error) = source.check(&ctx) {
+                            OperationState::Failed { error }
                         } else if !apply_after && self.prepared.len() >= MAX_PREPARED {
                             OperationState::Failed {
                                 error: BridgeError::new(
@@ -385,11 +557,10 @@ impl Automation {
                                 ),
                             }
                         } else if let Err(error) = plan.authorization_requirements() {
-                            OperationState::Failed {
-                                error: error.into(),
-                            }
+                            OperationState::Failed { error }
                         } else if !plan.authorization_requirements().is_ok_and(|requirements| {
                             (ctx.authorize)(&completion.operation, requirements)
+                                && (!apply_after || (ctx.authorize)("command.apply", requirements))
                         }) {
                             OperationState::Failed {
                                 error: BridgeError::new(
@@ -397,7 +568,7 @@ impl Automation {
                                     "grant excludes affected capabilities or scope",
                                 ),
                             }
-                        } else if encode_bounded(plan.preview(), MAX_RESULT_BYTES / 2).is_err() {
+                        } else if plan.encode_review(&source).is_err() {
                             OperationState::Failed {
                                 error: BridgeError::new(
                                     "budget_exceeded",
@@ -412,19 +583,14 @@ impl Automation {
                                 completion.generation,
                                 completion.operation.clone(),
                             );
-                            let session = ctx
-                                .session
-                                .clone()
-                                .expect("session generation remains active");
+                            let session = source.session.clone();
                             let project = completion.project;
                             self.in_flight = true;
                             self.mutating = true;
                             std::thread::spawn(move || {
                                 let result =
                                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                        pollster::block_on(session.apply_prepared(plan))
-                                            .map(|v| serde_json::to_value(v).unwrap())
-                                            .map_err(Into::into)
+                                        plan.apply(&session)
                                     }))
                                     .unwrap_or_else(|_| {
                                         Err(BridgeError::new(
@@ -437,14 +603,14 @@ impl Automation {
                                     project,
                                     generation,
                                     operation,
-                                    result: Finished::Value(result),
+                                    result: Finished::Project { source, result },
                                 });
                                 wake();
                             });
                             OperationState::Pending
                         } else {
-                            let encoded = encode_bounded(plan.preview(), MAX_RESULT_BYTES / 2)
-                                .expect("review budget checked");
+                            let encoded =
+                                plan.encode_review(&source).expect("review budget checked");
                             let review: Value = serde_json::from_slice(&encoded).unwrap();
                             if encoded.len()
                                 + self.prepared.values().map(|v| v.bytes).sum::<usize>()
@@ -464,6 +630,7 @@ impl Automation {
                                         bytes: encoded.len(),
                                         generation: completion.generation,
                                         operation: completion.operation,
+                                        source,
                                         plan,
                                         created: Instant::now(),
                                     },
@@ -877,15 +1044,20 @@ impl Automation {
                     "prepared handle expired, consumed or belongs to another startup",
                 )
             })?;
+            if plan.created.elapsed() >= Duration::from_secs(300) {
+                return Err(BridgeError::new(
+                    "unknown",
+                    "prepared handle expired; review a new request",
+                ));
+            }
             if plan.generation != ctx.session_generation {
                 return Err(BridgeError::new(
                     "instance_changed",
                     "prepared handle belongs to a retired project",
                 ));
             }
-            plan.plan
-                .authorization_requirements()
-                .map_err(BridgeError::from)?;
+            plan.source.check(ctx)?;
+            plan.plan.authorization_requirements()?;
             if !plan
                 .plan
                 .authorization_requirements()
@@ -897,7 +1069,7 @@ impl Automation {
                 return denied();
             }
             self.mark_import_apply(prepared, &request_id);
-            Some(self.prepared.remove(prepared).unwrap().plan)
+            Some(self.prepared.remove(prepared).unwrap())
         } else {
             None
         };
@@ -913,6 +1085,19 @@ impl Automation {
         let id = request_id;
         let generation = ctx.session_generation;
         let project = session.manifest().project_id;
+        let source = if let Some(prepared) = &prepared {
+            Some(prepared.source.clone())
+        } else if matches!(
+            &request,
+            Request::Prepare { .. }
+                | Request::SaveAll { .. }
+                | Request::SaveDocument { .. }
+                | Request::History { .. }
+        ) {
+            Some(SourceLease::capture(session.clone(), generation)?)
+        } else {
+            None
+        };
         self.receipts.insert(
             id.clone(),
             Receipt {
@@ -930,13 +1115,19 @@ impl Automation {
             // Future is constructed and driven on this worker; the GUI never blocks on I/O.
             // Catching a provider panic preserves Unknown instead of encouraging a replay.
             let completed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(session, request, prepared)
+                run(session, request, prepared, source.clone())
             }));
             let result = completed.unwrap_or_else(|_| {
-                Finished::Value(Err(BridgeError::new(
-                    "unknown",
-                    "provider panicked; do not replay the operation",
-                )))
+                let error =
+                    BridgeError::new("unknown", "provider panicked; do not replay the operation");
+                if mutating {
+                    Finished::Project {
+                        source: source.expect("writes retain original source"),
+                        result: Err(error),
+                    }
+                } else {
+                    Finished::Value(Err(error))
+                }
             });
             let _ = tx.send(Completion {
                 id: completion_id,
@@ -968,6 +1159,10 @@ fn is_acknowledgeable(state: &OperationState) -> bool {
         OperationState::Completed { result } => {
             // A resolved future can still report an indeterminate durable write through
             // ProjectCommandResult::Rejected diagnostics. Completion alone is not certainty.
+            let result = result
+                .get("command")
+                .filter(|command| command.is_object())
+                .unwrap_or(result);
             !result
                 .get("status")
                 .and_then(Value::as_str)
@@ -993,6 +1188,10 @@ fn terminal_summary(state: &OperationState) -> Value {
     match state {
         OperationState::Completed { result } => {
             let mut summary = json!({"state":"completed"});
+            let result = result
+                .get("command")
+                .filter(|command| command.is_object())
+                .unwrap_or(result);
             // Only bounded scalar command metadata, never query bodies, secrets or prepared handles.
             for key in ["command_id", "status", "revision"] {
                 if let Some(value) = result
@@ -1085,6 +1284,8 @@ fn command_operation(command: &cell_project::ProjectCommand) -> &'static str {
         DuplicateAssets { .. } => "command.prepare.duplicate",
         CommitWorkingCopy { .. } => "document.save",
         SaveAll => "project.save_all",
+        Undo => "history.undo",
+        Redo => "history.redo",
         SetEntrypoint { .. } => "command.prepare.set_entrypoint",
         _ => "command.prepare.unsupported",
     }
@@ -1153,16 +1354,94 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
         | DuplicateAssets { .. }
         | CommitWorkingCopy { .. }
         | SaveAll
+        | Undo
+        | Redo
         | SetEntrypoint { .. } => Ok(()),
         _ => Err(BridgeError::unsupported(
             "use a declared bounded operation; filesystem and lifecycle commands are unavailable",
         )),
     }
 }
+fn prepare_plan(
+    source: &SourceLease,
+    command: cell_project::ProjectCommand,
+    label: String,
+    expected_revision: cell_project::ProjectRevision,
+) -> Result<PreparedPlan, BridgeError> {
+    if expected_revision != source.published_revision {
+        return Err(BridgeError::new(
+            "revision_conflict",
+            "request differs from its original published lease",
+        ));
+    }
+    let session = &source.session;
+    #[cfg(feature = "memory-authoring-test")]
+    if let Some(expected_edit) = source.author_cursor {
+        let asset = match &command {
+            cell_project::ProjectCommand::SaveAll => Some(None),
+            cell_project::ProjectCommand::CommitWorkingCopy { asset, .. } => Some(Some(*asset)),
+            _ => None,
+        };
+        if let Some(asset) = asset {
+            let plan = pollster::block_on(session.prepare_session_save(
+                cell_id::SystemIdGenerator.generate(),
+                asset,
+                label,
+                expected_revision,
+                expected_edit,
+            ))
+            .map_err(BridgeError::from)?;
+            if plan.project() != source.project
+                || plan.expected_edit() != expected_edit
+                || plan.expected_published_revision() != expected_revision
+                || plan.asset() != asset
+            {
+                return Err(BridgeError::new(
+                    "instance_changed",
+                    "provider returned a foreign save plan",
+                ));
+            }
+            if plan.is_reconciliation() {
+                return Err(BridgeError::new(
+                    "recovery_required",
+                    "reconcile the original save; do not submit a new write",
+                ));
+            }
+            return Ok(PreparedPlan::Save(plan));
+        }
+        let plan = pollster::block_on(session.prepare_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            label,
+            expected_revision,
+            expected_edit,
+        ))
+        .map_err(BridgeError::from)?;
+        if plan.project() != source.project
+            || plan.expected_edit() != expected_edit
+            || plan.expected_published_revision() != expected_revision
+        {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "provider returned a foreign author plan",
+            ));
+        }
+        return Ok(PreparedPlan::Author(plan));
+    }
+    if source.author_cursor.is_some() {
+        return Err(BridgeError::unsupported(
+            "reviewed author protocol is unavailable in this build",
+        ));
+    }
+    pollster::block_on(session.prepare_command(command, label, expected_revision))
+        .map(PreparedPlan::Durable)
+        .map_err(Into::into)
+}
 fn run(
     session: ProjectSessionHandle,
     request: Request,
-    prepared: Option<ProjectPreparedCommand>,
+    prepared: Option<Prepared>,
+    source: Option<SourceLease>,
 ) -> Finished {
     let result: Reply = match request {
         Request::Entrypoint { query } => pollster::block_on(session.query_entrypoint(query))
@@ -1181,29 +1460,33 @@ fn run(
             label,
             expected_revision,
         } => {
+            let source = source.expect("preparation captures its original source");
+            let plan = prepare_plan(&source, command, label, expected_revision);
             return Finished::Prepared {
-                plan: pollster::block_on(session.prepare_command(
-                    command,
-                    label,
-                    expected_revision,
-                ))
-                .map_err(Into::into),
+                source,
+                plan,
                 apply_after: false,
             };
         }
         Request::Apply { .. } => {
-            pollster::block_on(session.apply_prepared(prepared.expect("validated opaque prepared")))
-                .map(|v| serde_json::to_value(v).unwrap())
-                .map_err(Into::into)
+            let prepared = prepared.expect("validated opaque prepared");
+            let result = prepared.plan.apply(&prepared.source.session);
+            return Finished::Project {
+                source: prepared.source,
+                result,
+            };
         }
         Request::SaveAll { expected_revision } => {
+            let source = source.expect("save preparation captures source");
+            let plan = prepare_plan(
+                &source,
+                cell_project::ProjectCommand::SaveAll,
+                "AI 保存全部作者文档".into(),
+                expected_revision,
+            );
             return Finished::Prepared {
-                plan: pollster::block_on(session.prepare_command(
-                    cell_project::ProjectCommand::SaveAll,
-                    "AI 保存全部作者文档".into(),
-                    expected_revision,
-                ))
-                .map_err(Into::into),
+                source,
+                plan,
                 apply_after: true,
             };
         }
@@ -1211,33 +1494,44 @@ fn run(
             asset,
             expected_revision,
         } => {
+            let source = source.expect("save preparation captures source");
+            let plan = prepare_plan(
+                &source,
+                cell_project::ProjectCommand::CommitWorkingCopy {
+                    asset,
+                    message: "AI 保存作者文档".into(),
+                },
+                "AI 保存作者文档".into(),
+                expected_revision,
+            );
             return Finished::Prepared {
-                plan: pollster::block_on(session.prepare_command(
-                    cell_project::ProjectCommand::CommitWorkingCopy {
-                        asset,
-                        message: "AI 保存作者文档".into(),
-                    },
-                    "AI 保存作者文档".into(),
-                    expected_revision,
-                ))
-                .map_err(Into::into),
+                source,
+                plan,
                 apply_after: true,
             };
         }
         Request::History {
             redo,
             expected_revision,
-        } => pollster::block_on(session.execute_command_at_revision(
-            if redo {
+        } => {
+            let source = source.expect("history preparation captures source");
+            let command = if redo {
                 cell_project::ProjectCommand::Redo
             } else {
                 cell_project::ProjectCommand::Undo
-            },
-            if redo { "AI 重做" } else { "AI 撤销" }.into(),
-            expected_revision,
-        ))
-        .map(|v| serde_json::to_value(v).unwrap())
-        .map_err(Into::into),
+            };
+            let plan = prepare_plan(
+                &source,
+                command,
+                if redo { "AI 重做" } else { "AI 撤销" }.into(),
+                expected_revision,
+            );
+            return Finished::Prepared {
+                source,
+                plan,
+                apply_after: true,
+            };
+        }
         _ => Err(BridgeError::unsupported("no project task")),
     };
     Finished::Value(result)
@@ -1332,6 +1626,13 @@ mod tests {
             expected_revision: revision,
         }
     }
+    fn author_status() -> &'static str {
+        if cfg!(feature = "memory-authoring-test") {
+            "accepted_in_session"
+        } else {
+            "applied"
+        }
+    }
     #[test]
     fn real_session_prepare_apply_single_consumption_stale_revision_history_and_receipts() {
         let (_temp, session, mut app) = fixture();
@@ -1361,19 +1662,37 @@ mod tests {
         .unwrap();
         assert!(app.is_mutating());
         let result = finish(&mut app, &session, applied["operation"].as_str().unwrap());
-        assert_eq!(result["receipt"]["result"]["status"], "applied", "{result}");
+        assert_eq!(
+            result["receipt"]["result"]["status"],
+            author_status(),
+            "{result}"
+        );
         assert!(dispatch(&mut app, &session, Request::Apply { prepared: handle }).is_err());
         let completed = app.take_completed_results();
         assert_eq!(completed.len(), 1);
         assert_eq!(completed[0].project, session.manifest().project_id);
-        assert_eq!(
-            completed[0].result.status,
-            cell_project::ProjectCommandStatus::Applied
+        #[cfg(not(feature = "memory-authoring-test"))]
+        assert!(
+            matches!(&completed[0].result, CompletedProjectOutcome::Command(result)
+            if result.status == cell_project::ProjectCommandStatus::Applied)
+        );
+        #[cfg(feature = "memory-authoring-test")]
+        assert!(
+            matches!(&completed[0].result, CompletedProjectOutcome::SessionEdit(result)
+            if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession)
         );
         let stale = dispatch(
             &mut app,
             &session,
-            create_request(&session, "Stale", initial),
+            create_request(
+                &session,
+                "Stale",
+                if cfg!(feature = "memory-authoring-test") {
+                    ProjectRevision::new(initial.value() + 1)
+                } else {
+                    initial
+                },
+            ),
         )
         .unwrap();
         let rejected = finish(&mut app, &session, stale["operation"].as_str().unwrap());
@@ -1390,7 +1709,11 @@ mod tests {
         )
         .unwrap();
         let undone = finish(&mut app, &session, undo["operation"].as_str().unwrap());
-        assert_eq!(undone["receipt"]["result"]["status"], "applied", "{undone}");
+        assert_eq!(
+            undone["receipt"]["result"]["status"],
+            author_status(),
+            "{undone}"
+        );
         let unknown = dispatch(
             &mut app,
             &session,
@@ -1424,6 +1747,357 @@ mod tests {
         assert_eq!(revision(&session), before);
         assert!(app.prepared.is_empty());
         assert!(app.receipts.is_empty());
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn reviewed_author_completion_keeps_original_source_cursor_and_unpublished_root() {
+        let (_temp, session, mut app) = fixture();
+        let published = revision(&session);
+        let cursor = session.edit_cursor().unwrap();
+        let history = session.history_state().unwrap();
+        let started = dispatch(
+            &mut app,
+            &session,
+            create_request(&session, "AuthorReviewed", published),
+        )
+        .unwrap();
+        let review = finish(&mut app, &session, started["operation"].as_str().unwrap());
+        assert_eq!(review["receipt"]["state"], "completed", "{review}");
+        assert_eq!(session.edit_cursor().unwrap(), cursor);
+        assert_eq!(session.history_state().unwrap(), history);
+        let handle = review["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let applied = dispatch(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: handle.clone(),
+            },
+        )
+        .unwrap();
+        let receipt = finish(&mut app, &session, applied["operation"].as_str().unwrap());
+        assert_eq!(
+            receipt["receipt"]["result"]["status"], "accepted_in_session",
+            "{receipt}"
+        );
+        let results = app.take_completed_results();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].project, session.manifest().project_id);
+        assert_eq!(results[0].session_generation, 0);
+        assert!(ProjectSessionHandle::ptr_eq(&results[0].source, &session));
+        let CompletedProjectOutcome::SessionEdit(result) = &results[0].result else {
+            panic!("ordinary author completion must not be durable Applied");
+        };
+        assert_eq!(
+            result.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        assert_eq!(result.from, cursor);
+        assert_eq!(result.to, session.edit_cursor().unwrap());
+        assert_eq!(result.to.session, cursor.session);
+        assert_eq!(result.to.seq, cursor.seq + 1);
+        assert_eq!(result.published_revision, published);
+        assert_eq!(revision(&session), published);
+        assert!(
+            !session
+                .session_is_fully_published(session.manifest().project_id, result.to)
+                .unwrap()
+        );
+        assert!(dispatch(&mut app, &session, Request::Apply { prepared: handle }).is_err());
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    fn dirty_ui_command(session: &ProjectSessionHandle) -> ProjectCommand {
+        session
+            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
+            .unwrap();
+        let created = pollster::block_on(session.execute_command_at_revision(
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+                name: "Reviewed UI".into(),
+                kind: db::AssetKind::Custom("ui".into()),
+            },
+            "Create published save fixture".into(),
+            revision(session),
+        ))
+        .unwrap();
+        assert_eq!(created.status, cell_project::ProjectCommandStatus::Applied);
+        let assets = pollster::block_on(session.query_assets(
+            cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        ))
+        .unwrap();
+        let asset = assets.assets[0].asset;
+        let document =
+            pollster::block_on(session.query_domain(cell_project::ProjectDomainQuery::new(asset)))
+                .unwrap();
+        let root = ui_editor::UiProjectAdapter::initial_root(asset);
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: cell_semantics::SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: cell_semantics::SemanticRef::document_path(
+                    "ui.widget".parse().unwrap(),
+                    asset.into_raw(),
+                    cell_semantics::SemanticPath::new(format!("ui/widget/{root}")).unwrap(),
+                ),
+                operation: "ui.widget_create".parse().unwrap(),
+                arguments: std::collections::BTreeMap::from([(
+                    "ui.widget_kind".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text("button".into()),
+                )]),
+                expected_revision: Some(document.document_revision),
+                dry_run: false,
+            },
+        }
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn author_history_and_opaque_save_use_reviewed_plans_and_original_receipts() {
+        let (_temp, session, mut app) = fixture();
+        let command = dirty_ui_command(&session);
+        let published = revision(&session);
+        let cursor = session.edit_cursor().unwrap();
+        let history = session.history_state().unwrap();
+        let start = dispatch(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command,
+                label: "Review author UI".into(),
+                expected_revision: published,
+            },
+        )
+        .unwrap();
+        let reviewed = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        let handle = reviewed["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let start = dispatch(&mut app, &session, Request::Apply { prepared: handle }).unwrap();
+        let accepted = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        assert_eq!(
+            accepted["receipt"]["result"]["status"], "accepted_in_session",
+            "{accepted}"
+        );
+        assert_eq!(session.edit_cursor().unwrap().seq, cursor.seq + 1);
+        assert_eq!(
+            session.history_state().unwrap().undo_len,
+            history.undo_len + 1
+        );
+        for (redo, seq, undo_len, redo_len) in [
+            (false, cursor.seq + 2, history.undo_len, 1),
+            (true, cursor.seq + 3, history.undo_len + 1, 0),
+        ] {
+            let start = dispatch(
+                &mut app,
+                &session,
+                Request::History {
+                    redo,
+                    expected_revision: published,
+                },
+            )
+            .unwrap();
+            let receipt = finish(&mut app, &session, start["operation"].as_str().unwrap());
+            assert_eq!(
+                receipt["receipt"]["result"]["status"], "accepted_in_session",
+                "{receipt}"
+            );
+            assert_eq!(session.edit_cursor().unwrap().seq, seq);
+            assert_eq!(session.history_state().unwrap().undo_len, undo_len);
+            assert_eq!(session.history_state().unwrap().redo_len, redo_len);
+            assert_eq!(revision(&session), published);
+        }
+        let expected = session.edit_cursor().unwrap();
+        let before_save_history = session.history_state().unwrap();
+        let start = dispatch(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::SaveAll,
+                label: "Review save".into(),
+                expected_revision: published,
+            },
+        )
+        .unwrap();
+        let reviewed = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        assert_eq!(reviewed["receipt"]["state"], "completed", "{reviewed}");
+        assert_eq!(
+            reviewed["receipt"]["result"]["review"]["expected_edit"],
+            json!(expected)
+        );
+        assert!(
+            !reviewed["receipt"]["result"]["review"]["authorization_requirements"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(session.edit_cursor().unwrap(), expected);
+        assert_eq!(session.history_state().unwrap(), before_save_history);
+        assert_eq!(revision(&session), published);
+        let handle = reviewed["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(matches!(app.prepared[&handle].plan, PreparedPlan::Save(_)));
+        let start = dispatch(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: handle.clone(),
+            },
+        )
+        .unwrap();
+        let saved = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        assert_eq!(
+            saved["receipt"]["result"]["command"]["status"], "applied",
+            "{saved}"
+        );
+        assert_eq!(saved["receipt"]["result"]["saved_through"], json!(expected));
+        assert_eq!(session.edit_cursor().unwrap(), expected);
+        assert!(revision(&session) > published);
+        assert!(app.prepared.is_empty());
+        assert!(dispatch(&mut app, &session, Request::Apply { prepared: handle }).is_err());
+        let completed = app.take_completed_results();
+        assert_eq!(completed.len(), 4);
+        assert!(
+            completed
+                .iter()
+                .all(|result| ProjectSessionHandle::ptr_eq(&result.source, &session))
+        );
+        assert!(
+            matches!(&completed[3].result, CompletedProjectOutcome::SessionSave(save)
+            if save.saved_through == expected)
+        );
+        eprintln!(
+            "author counters: published={} -> {}, seq={} -> {}, undo={} -> {}, prepared={}, live_sources={}",
+            published.value(),
+            revision(&session).value(),
+            cursor.seq,
+            expected.seq,
+            history.undo_len,
+            session.history_state().unwrap().undo_len,
+            app.prepared.len(),
+            completed.len()
+        );
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    #[test]
+    fn author_history_and_save_review_recheck_grants_cursor_ttl_and_budgets() {
+        let (_temp, session, mut app) = fixture();
+        let command = dirty_ui_command(&session);
+        let published = revision(&session);
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let edit = prepare_plan(&source, command, "Seed accepted state".into(), published).unwrap();
+        let CompletedProjectOutcome::SessionEdit(accepted) = edit.apply(&session).unwrap() else {
+            panic!("author edit expected")
+        };
+        let cursor = accepted.to;
+        let history = session.history_state().unwrap();
+        for request in [
+            Request::SaveAll {
+                expected_revision: published,
+            },
+            Request::History {
+                redo: false,
+                expected_revision: published,
+            },
+        ] {
+            let start = dispatch(&mut app, &session, request).unwrap();
+            let done = app.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let Finished::Prepared { plan: Ok(plan), .. } = &done.result else {
+                panic!("expected reviewed plan")
+            };
+            assert!(!plan.authorization_requirements().unwrap().is_empty());
+            app.tx.send(done).unwrap();
+            let deny_affected =
+                |_: &str, requirements: &[AuthorizationRequirement]| requirements.is_empty();
+            app.pump(
+                HostContext {
+                    authorize: &deny_affected,
+                    ..context(&session, 0)
+                },
+                &mut |_| panic!("no view"),
+            );
+            let id = start["operation"].as_str().unwrap();
+            assert!(
+                matches!(&app.receipts[id].state, OperationState::Failed { error } if error.code == "permission_denied")
+            );
+            assert_eq!(session.edit_cursor().unwrap(), cursor);
+            assert_eq!(session.history_state().unwrap(), history);
+            assert_eq!(revision(&session), published);
+        }
+        let start = dispatch(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::SaveAll,
+                label: "Frozen save".into(),
+                expected_revision: published,
+            },
+        )
+        .unwrap();
+        let reviewed = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        let handle = reviewed["receipt"]["result"]["prepared"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        app.prepared.get_mut(&handle).unwrap().created = Instant::now() - Duration::from_secs(301);
+        assert_eq!(
+            dispatch(
+                &mut app,
+                &session,
+                Request::Apply {
+                    prepared: handle.clone()
+                }
+            )
+            .unwrap_err()
+            .code,
+            "unknown"
+        );
+        app.prepared.get_mut(&handle).unwrap().created = Instant::now();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        prepare_plan(
+            &source,
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: source.project },
+                name: "Later".into(),
+            },
+            "Later author edit".into(),
+            published,
+        )
+        .unwrap()
+        .apply(&session)
+        .unwrap();
+        assert_eq!(
+            dispatch(&mut app, &session, Request::Apply { prepared: handle })
+                .unwrap_err()
+                .code,
+            "revision_conflict"
+        );
+        let before = session.edit_cursor().unwrap();
+        let start = dispatch(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::SaveAll,
+                label: "Budgeted save".into(),
+                expected_revision: published,
+            },
+        )
+        .unwrap();
+        let reserved = app.prepared.values().map(|plan| plan.bytes).sum::<usize>();
+        app.prepared.values_mut().next().unwrap().bytes += MAX_PREPARED_BYTES - reserved;
+        let rejected = finish(&mut app, &session, start["operation"].as_str().unwrap());
+        assert_eq!(
+            rejected["receipt"]["error"]["code"], "budget_exceeded",
+            "{rejected}"
+        );
+        assert_eq!(session.edit_cursor().unwrap(), before);
+        assert_eq!(revision(&session), published);
+        assert!(app.take_completed_results().is_empty());
     }
     #[test]
     fn grants_busy_capacity_and_original_scope_are_checked_before_apply() {
@@ -1712,7 +2386,12 @@ mod tests {
         )
         .unwrap();
         let result = finish(&mut app, &session, started["operation"].as_str().unwrap());
-        assert_eq!(result["receipt"]["result"]["status"], "applied", "{result}");
+        let saved = &result["receipt"]["result"];
+        assert_eq!(
+            saved.get("command").unwrap_or(saved)["status"],
+            "applied",
+            "{result}"
+        );
         assert!(
             app.prepared.is_empty(),
             "save must execute instead of handing out a new plan"
@@ -1814,12 +2493,8 @@ mod failure_tests {
         ))
         .unwrap()
         .project_revision;
-        let plan = pollster::block_on(session.prepare_command(
-            command.clone(),
-            "断连测试".into(),
-            revision,
-        ))
-        .unwrap();
+        let source = SourceLease::capture(session.clone(), 0).unwrap();
+        let plan = prepare_plan(&source, command.clone(), "断连测试".into(), revision).unwrap();
         let handle = uuid::Uuid::new_v4().to_string();
         app.prepared.insert(
             handle.clone(),
@@ -1827,6 +2502,7 @@ mod failure_tests {
                 bytes: 0,
                 generation: 0,
                 operation: "command.prepare.create".into(),
+                source,
                 plan,
                 created: Instant::now(),
             },
@@ -1877,9 +2553,15 @@ mod failure_tests {
             app.receipts[&id].state,
             OperationState::Completed { .. }
         ));
-        assert_eq!(
-            app.take_completed_results()[0].result.status,
-            cell_project::ProjectCommandStatus::Applied
+        let completed = app.take_completed_results();
+        #[cfg(not(feature = "memory-authoring-test"))]
+        assert!(matches!(&completed[0].result,
+            CompletedProjectOutcome::Command(result)
+                if result.status == cell_project::ProjectCommandStatus::Applied));
+        #[cfg(feature = "memory-authoring-test")]
+        assert!(
+            matches!(&completed[0].result, CompletedProjectOutcome::SessionEdit(result)
+            if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession)
         );
         let repeat = Envelope {
             format_generation: db::CELL_FORMAT_GENERATION.into(),
@@ -2234,6 +2916,64 @@ mod acknowledgement_tests {
         assert!(is_acknowledgeable(&safe));
     }
     #[test]
+    fn nested_save_unknowns_retain_original_source_and_never_allow_ack_or_retry() {
+        let (_temp, session, mut app) = fixture();
+        for code in [
+            "unknown",
+            "transport",
+            "storage_unavailable",
+            "recovery_required",
+            "faulted_session",
+        ] {
+            let id = uuid::Uuid::new_v4().to_string();
+            let source = SourceLease::capture(session.clone(), 0).unwrap();
+            let state = OperationState::Completed {
+                result: json!({
+                    "command":{"status":"rejected","diagnostics":[{"code":code}]},
+                    "saved_through":{"session":"retained","seq":1},
+                }),
+            };
+            assert!(!is_acknowledgeable(&state));
+            app.unresolved_sources.insert(id.clone(), source);
+            app.receipts.insert(
+                id.clone(),
+                Receipt {
+                    bytes: 0,
+                    generation: 0,
+                    state,
+                    changed: Instant::now() - Duration::from_secs(601),
+                },
+            );
+            assert_eq!(app.acknowledge(&id, 0).unwrap_err().code, "not_terminal");
+            let envelope = Envelope {
+                format_generation: db::CELL_FORMAT_GENERATION.into(),
+                schema_id: REQUEST_SCHEMA_ID.into(),
+                version: PROTOCOL_VERSION,
+                instance: app.instance().instance.clone(),
+                request_id: id.clone(),
+                grant: Some(app.grant.clone()),
+                request: Request::SaveAll {
+                    expected_revision: ProjectRevision::INITIAL,
+                },
+            };
+            assert_eq!(
+                app.dispatch(envelope, &context(&session, 0), &mut |_| panic!("no view"))
+                    .unwrap_err()
+                    .code,
+                "already_submitted"
+            );
+        }
+        app.pump(context(&session, 0), &mut |_| panic!("no view"));
+        assert_eq!(app.receipts.len(), 5);
+        assert_eq!(app.unresolved_sources.len(), 5);
+        assert!(
+            app.unresolved_sources
+                .values()
+                .all(|source| ProjectSessionHandle::ptr_eq(&source.session, &session))
+        );
+        assert!(app.tombstones.is_empty());
+    }
+    #[test]
     fn tombstones_reject_old_ids_across_generations_without_disclosing_payload() {
         let (_temp, session, mut app) = fixture();
         let id = uuid::Uuid::new_v4().to_string();
@@ -2424,14 +3164,25 @@ mod acknowledgement_tests {
             },
         );
         ack(&mut app, &session, &id);
-        assert_eq!(result["status"], "applied");
+        assert_eq!(
+            result["status"],
+            if cfg!(feature = "memory-authoring-test") {
+                "accepted_in_session"
+            } else {
+                "applied"
+            }
+        );
+        let published = result
+            .get("published_revision")
+            .unwrap_or(&result["revision"])
+            .clone();
         let (id, entry) = run(
             &mut app,
             &session,
             Request::Entrypoint {
                 query: cell_project::ProjectEntrypointQuery {
                     project: session.manifest().project_id,
-                    expected_revision: ProjectRevision::new(result["revision"].as_u64().unwrap()),
+                    expected_revision: ProjectRevision::new(published.as_u64().unwrap()),
                     role: "main".into(),
                 },
             },
@@ -2441,7 +3192,7 @@ mod acknowledgement_tests {
             entry["entry"]["asset"],
             serde_json::to_value(asset).unwrap()
         );
-        assert_eq!(entry["project_revision"], result["revision"]);
+        assert_eq!(entry["project_revision"], published);
         assert_eq!(entry["policy"]["allowed_kinds"], json!([{"custom":"ui"}]));
     }
     #[test]
@@ -2540,7 +3291,14 @@ mod acknowledgement_tests {
                     prepared: handle.clone(),
                 },
             );
-            assert_eq!(applied["status"], "applied");
+            assert_eq!(
+                applied["status"],
+                if cfg!(feature = "memory-authoring-test") {
+                    "accepted_in_session"
+                } else {
+                    "applied"
+                }
+            );
             ack(&mut app, &session, &applied_id);
             consumed = Some(handle);
             assert!(app.receipts.is_empty());

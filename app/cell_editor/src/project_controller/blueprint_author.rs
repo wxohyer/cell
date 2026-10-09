@@ -94,8 +94,12 @@ pub(super) struct BlueprintControllerState {
     applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
     #[cfg(feature = "memory-authoring-test")]
     pub(super) session_edits: bool,
+    #[cfg(feature = "memory-authoring-test")]
+    spatial_pending: Option<cell_project::ProjectCommandId>,
 }
 pub(super) enum BlueprintTaskEvent {
+    #[cfg(feature = "memory-authoring-test")]
+    SpatialReady(SpatialReadyCompletion),
     Loaded {
         key: (ProjectId, AssetId, u64, Option<GraphTarget>),
         session: Option<ProjectSessionHandle>,
@@ -117,6 +121,7 @@ pub(super) enum BlueprintTaskEvent {
         label: String,
         result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
         delivery: Option<Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>>,
+        incremental: bool,
     },
     #[cfg(feature = "memory-authoring-test")]
     SessionSaved {
@@ -126,7 +131,414 @@ pub(super) enum BlueprintTaskEvent {
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
 }
+
+#[cfg(feature = "memory-authoring-test")]
+#[derive(Clone)]
+pub(super) struct SpatialReadySource {
+    session: ProjectSessionHandle,
+    binding_generation: u64,
+    view_generation: u64,
+    view_guard: Arc<AtomicU64>,
+    project: ProjectId,
+    asset: AssetId,
+    kind: EditorKind,
+    graph: Option<GraphTarget>,
+    published: ProjectRevision,
+    cursor: cell_project::ProjectEditCursor,
+    command_id: cell_project::ProjectCommandId,
+    document_revision: Option<u64>,
+}
+
+#[cfg(feature = "memory-authoring-test")]
+pub(super) struct SpatialReadyCompletion {
+    source: SpatialReadySource,
+    result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
+    delivery: Option<Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>>,
+}
+
+#[cfg(feature = "memory-authoring-test")]
+impl SpatialReadySource {
+    fn key(&self) -> (ProjectId, AssetId, u64, Option<GraphTarget>) {
+        (self.project, self.asset, self.published.value(), self.graph)
+    }
+
+    fn host_event(&self) -> &'static str {
+        if self.kind == EditorKind::Prefab {
+            "prefab.ready"
+        } else {
+            "scene.ready"
+        }
+    }
+
+    fn validate_before_apply(&self) -> Result<(), ProjectSessionPortError> {
+        if self.view_guard.load(Ordering::Acquire) != self.view_generation {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::Cancelled,
+                "Spatial author view retired before acceptance",
+            ));
+        }
+        let current = self.session.current_explorer_snapshot()?;
+        if self.session.manifest().project_id != self.project
+            || current.project_id != self.project
+            || current.generation != self.published.value()
+            || self.session.author_cursor()? != Some(self.cursor)
+        {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "Spatial author source changed before acceptance",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+async fn prepare_spatial_ready_completion(
+    mut source: SpatialReadySource,
+) -> SpatialReadyCompletion {
+    #[cfg(target_arch = "wasm32")]
+    yield_blueprint_feedback_frame().await;
+    let result = async {
+        source.validate_before_apply()?;
+        let owner = source
+            .session
+            .read_author_document(
+                ProjectAuthorDocumentRequest {
+                    project: source.project,
+                    asset: source.asset,
+                    expected_project_revision: source.published,
+                    max_bytes: 32 * 1024 * 1024,
+                },
+                cell_storage::OperationContext::default(),
+            )
+            .await?;
+        source.validate_before_apply()?;
+        if owner.project != source.project
+            || owner.asset != source.asset
+            || owner.project_revision != source.published
+        {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Spatial owner read does not match the frozen source",
+            ));
+        }
+        source.document_revision = Some(owner.document.revision);
+        let prepared = source
+            .session
+            .prepare_session_edit(
+                source.command_id,
+                ProjectCommand::ApplySemanticAction {
+                    asset: source.asset,
+                    request: SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target: blueprint_editor::behavior::behavior_owner_ref(
+                            source.asset.into_raw(),
+                        ),
+                        operation: blueprint_name("behavior.event_handler_ensure"),
+                        arguments: BTreeMap::from([(
+                            blueprint_name("behavior.host_event"),
+                            SemanticValue::Text(source.host_event().into()),
+                        )]),
+                        expected_revision: source.document_revision,
+                        dry_run: false,
+                    },
+                },
+                "Create owned spatial ready logic".into(),
+                source.published,
+                source.cursor,
+            )
+            .await?;
+        source.validate_before_apply()?;
+        // Consume this exact review once; no durable fallback or replan.
+        source.session.apply_prepared_session_edit(prepared).await
+    }
+    .await;
+    let delivery = match &result {
+        Ok(accepted)
+            if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+        {
+            Some(spatial_ready_delivery(&source, accepted.to).await)
+        }
+        _ => None,
+    };
+    SpatialReadyCompletion {
+        source,
+        result,
+        delivery,
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+async fn spatial_ready_delivery(
+    source: &SpatialReadySource,
+    cursor: cell_project::ProjectEditCursor,
+) -> Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError> {
+    let first = read_blueprint_session_snapshot(
+        source.session.as_ref(),
+        (source.project, source.asset, source.published.value(), None),
+        Some(cursor),
+        true,
+    )
+    .await?;
+    let definition = first.author_definition.as_ref().ok_or_else(|| {
+        blueprint_failure(
+            ProjectSessionErrorCode::InvalidTarget,
+            "Accepted spatial owner has no inline definition",
+        )
+    })?;
+    let handler = definition
+        .handlers
+        .iter()
+        .find(|handler| handler.host_event == source.host_event() && handler.target.is_none())
+        .ok_or_else(|| {
+            blueprint_failure(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Accepted spatial owner has no matching ready handler",
+            )
+        })?;
+    let graph = GraphTarget::Definition {
+        definition: definition.id,
+        graph: handler.graph,
+    };
+    if first.graph == graph {
+        return Ok(first);
+    }
+    read_blueprint_session_snapshot(
+        source.session.as_ref(),
+        (
+            source.project,
+            source.asset,
+            source.published.value(),
+            Some(graph),
+        ),
+        Some(cursor),
+        false,
+    )
+    .await
+}
+
 impl ProjectController {
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn session_blueprint_projection(&self) -> Option<Arc<BlueprintAuthorSnapshot>> {
+        self.blueprint_author.snapshot.clone().filter(|snapshot| {
+            Some(snapshot.project) == self.current_project_id() && snapshot.edit_cursor.is_some()
+        })
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn retire_session_blueprint_for_changes(
+        &mut self,
+        changes: &[cell_project::ProjectChange],
+    ) {
+        if self
+            .blueprint_author
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| {
+                super::production_authoring::author_body_changed(changes, snapshot.asset)
+            })
+        {
+            self.retire_blueprint_projection();
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn advance_session_blueprint_cursor(
+        &mut self,
+        accepted: &cell_project::ProjectSessionEditResult,
+    ) {
+        let Some(snapshot) = self.blueprint_author.snapshot.as_mut() else {
+            return;
+        };
+        if snapshot.edit_cursor != Some(accepted.from)
+            || super::production_authoring::author_body_changed(&accepted.changes, snapshot.asset)
+        {
+            return;
+        }
+        let snapshot = Arc::make_mut(snapshot);
+        snapshot.edit_cursor = Some(accepted.to);
+        if self.blueprint_author.read_lease
+            == Some((self.session_binding_generation, Some(accepted.from)))
+        {
+            self.blueprint_author.read_lease =
+                Some((self.session_binding_generation, Some(accepted.to)));
+        }
+        for change in &accepted.changes {
+            if let cell_project::ProjectChange::WorkingCopyChanged { asset, dirty } = change
+                && *asset == snapshot.asset
+            {
+                snapshot.dirty = *dirty;
+            }
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn install_session_blueprint_receipt(
+        &mut self,
+        accepted: &cell_project::ProjectSessionEditResult,
+        delivery: Option<Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>>,
+    ) {
+        let Some(previous) = self.blueprint_author.snapshot.as_ref() else {
+            return;
+        };
+        if !super::production_authoring::author_body_changed(&accepted.changes, previous.asset) {
+            return;
+        }
+        match delivery {
+            Some(Ok(mut next))
+                if next.project == previous.project
+                    && next.asset == previous.asset
+                    && next.graph == previous.graph
+                    && next.edit_cursor == Some(accepted.to) =>
+            {
+                let revision = self.document_revision.unwrap_or(next.project_revision);
+                if !self.publication_bridge(next.project_revision, revision, accepted.to.session) {
+                    self.retire_blueprint_projection();
+                    return;
+                }
+                Arc::make_mut(&mut next).project_revision = revision;
+                self.blueprint_author.snapshot = Some(next);
+                self.blueprint_author.error = None;
+                self.blueprint_author.attempted = self.blueprint_key();
+            }
+            _ => self.retire_blueprint_projection(),
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn rebase_session_blueprint_revision(
+        &mut self,
+        from: ProjectRevision,
+        to: ProjectRevision,
+    ) {
+        if let Some(snapshot) = self.blueprint_author.snapshot.as_mut()
+            && snapshot.project_revision == from
+        {
+            Arc::make_mut(snapshot).project_revision = to;
+        }
+        if let Some(key) = self.blueprint_author.attempted.as_mut()
+            && key.2 == from.value()
+        {
+            key.2 = to.value();
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn rebase_session_blueprint_publication(
+        &mut self,
+        saved: &cell_project::ProjectSessionSaveResult,
+    ) {
+        let Some(snapshot) = self.blueprint_author.snapshot.clone() else {
+            return;
+        };
+        if snapshot.project_revision != saved.command.diff.from_revision
+            && snapshot.project_revision != saved.command.revision
+        {
+            return;
+        }
+        let old_key = (
+            snapshot.project,
+            snapshot.asset,
+            snapshot.project_revision.value(),
+            Some(snapshot.graph),
+        );
+        // A retained but invisible graph is not a current publication delivery.
+        if self.blueprint_key() != Some(old_key) {
+            return;
+        }
+        if self.blueprint_author.pending_edit {
+            // The original command/result still owns its lease and must be consumed.
+            return;
+        }
+        if self.blueprint_author.error.is_some() || self.blueprint_author.read_retry_requested {
+            self.invalidate_blueprint_publication_read();
+            return;
+        }
+        let verified = (|| {
+            let session = self.session.as_ref()?;
+            let cursor = snapshot.edit_cursor?;
+            let (asset, kind) = self.active_document()?;
+            let expected_kind = match kind {
+                EditorKind::Blueprint => db::AssetKind::Blueprint,
+                EditorKind::Ui => db::AssetKind::Custom("ui".into()),
+                EditorKind::Scene => db::AssetKind::Scene,
+                EditorKind::Prefab => db::AssetKind::Prefab,
+                _ => return None,
+            };
+            if asset != snapshot.asset
+                || self.active_editor != kind
+                || !self.blueprint_author.session_edits
+                || !self
+                    .production_authoring_mode()
+                    .is_ok_and(|mode| mode == ProjectAuthoringMode::Session)
+                || !self
+                    .scene
+                    .authoring_binding
+                    .as_ref()
+                    .is_some_and(|binding| ProjectSessionHandle::ptr_eq(binding, session))
+                || self.blueprint_author.read_lease
+                    != Some((self.session_binding_generation, Some(cursor)))
+                || self.blueprint_author.attempted != Some(old_key)
+                || session.manifest().project_id != snapshot.project
+                || session.author_cursor().ok()? != Some(cursor)
+                || cursor.session != saved.saved_through.session
+                || cursor.seq < saved.saved_through.seq
+            {
+                return None;
+            }
+            let current = session.current_explorer_snapshot().ok()?;
+            let catalog = session.current_catalog().ok()?;
+            if current.project_id != snapshot.project
+                || current.generation != saved.command.revision.value()
+                || catalog.project_id != snapshot.project
+                || catalog
+                    .assets
+                    .get(&asset)
+                    .is_none_or(|record| record.id != asset || record.kind != expected_kind)
+            {
+                return None;
+            }
+            let actual = self.current_session_author_metadata(asset, saved.command.revision)?;
+            (actual.cursor == cursor
+                && actual.document_revision == snapshot.document_revision
+                && session.author_cursor().ok()? == Some(cursor))
+            .then_some(actual)
+        })();
+        let Some(actual) = verified else {
+            self.invalidate_blueprint_publication_read();
+            return;
+        };
+        let next = Arc::make_mut(
+            self.blueprint_author
+                .snapshot
+                .as_mut()
+                .expect("verified projection"),
+        );
+        next.project_revision = saved.command.revision;
+        next.dirty = actual.dirty;
+        next.edit_cursor = Some(actual.cursor);
+        self.blueprint_author.attempted = Some((
+            next.project,
+            next.asset,
+            saved.command.revision.value(),
+            Some(next.graph),
+        ));
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn invalidate_blueprint_publication_read(&mut self) {
+        // Use the formal view invalidation entry, not a replay of an author command.
+        self.invalidate_blueprint_work();
+        self.blueprint_author.read_lease = None;
+        self.blueprint_author.read_retries = 0;
+        self.blueprint_author.read_retry_requested = false;
+        // The caller installs the new Published revision after this hook. The normal
+        // poll/start entry then dispatches its first read with a fresh bounded budget.
+    }
+    pub(super) fn retire_blueprint_projection(&mut self) {
+        self.blueprint_author.attempted = None;
+        self.blueprint_author.snapshot = None;
+    }
     /// View-only request to discover the canonical graph from the complete owner body.
     /// Prefab reads its definition asset, never a projected Scene instance.
     pub fn request_owned_blueprint_graph(&mut self) {
@@ -139,7 +551,180 @@ impl ProjectController {
         }
     }
 
+    #[cfg(feature = "memory-authoring-test")]
+    fn freeze_spatial_ready_source(
+        &self,
+        asset: AssetId,
+        kind: EditorKind,
+    ) -> Result<SpatialReadySource, ProjectSessionPortError> {
+        let session = self.session.as_ref().ok_or_else(|| {
+            blueprint_failure(
+                ProjectSessionErrorCode::NotFound,
+                "Spatial project is closed",
+            )
+        })?;
+        let published = self.document_revision.ok_or_else(|| {
+            blueprint_failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "Spatial revision is absent",
+            )
+        })?;
+        let project = session.manifest().project_id;
+        let catalog = session.current_catalog()?;
+        let expected_kind = if kind == EditorKind::Prefab {
+            db::AssetKind::Prefab
+        } else {
+            db::AssetKind::Scene
+        };
+        if !matches!(kind, EditorKind::Scene | EditorKind::Prefab)
+            || self.active_document() != Some((asset, kind))
+            || catalog.project_id != project
+            || catalog
+                .assets
+                .get(&asset)
+                .is_none_or(|record| record.kind != expected_kind)
+        {
+            return Err(blueprint_failure(
+                ProjectSessionErrorCode::InvalidTarget,
+                "Spatial owner identity or kind changed",
+            ));
+        }
+        let source = SpatialReadySource {
+            session: session.clone(),
+            binding_generation: self.session_binding_generation,
+            view_generation: self.blueprint_author.generation.load(Ordering::Acquire),
+            view_guard: self.blueprint_author.generation.clone(),
+            project,
+            asset,
+            kind,
+            graph: self.blueprint_graph_target(),
+            published,
+            cursor: session.edit_cursor()?,
+            command_id: cell_id::SystemIdGenerator.generate(),
+            document_revision: None,
+        };
+        source.validate_before_apply()?;
+        Ok(source)
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn spatial_ready_source_is_current(&self, source: &SpatialReadySource) -> bool {
+        self.session_binding_generation == source.binding_generation
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source.session))
+            && Arc::ptr_eq(&self.blueprint_author.generation, &source.view_guard)
+            && source.view_guard.load(Ordering::Acquire) == source.view_generation
+            && self.current_project_id() == Some(source.project)
+            && self.active_document() == Some((source.asset, source.kind))
+            && self.blueprint_key() == Some(source.key())
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn apply_spatial_ready_completion(
+        &mut self,
+        completion: SpatialReadyCompletion,
+    ) -> ProjectControllerOutcome {
+        let SpatialReadyCompletion {
+            source,
+            result,
+            delivery,
+        } = completion;
+        if self.blueprint_author.spatial_pending == Some(source.command_id) {
+            self.blueprint_author.spatial_pending = None;
+            self.blueprint_author.pending_edit = false;
+        }
+        let accepted = match result {
+            Ok(accepted)
+                if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+            {
+                accepted
+            }
+            Ok(result) => {
+                if !self.spatial_ready_source_is_current(&source) {
+                    return outcome("Original spatial command was not accepted");
+                }
+                return scene_controller_error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    format!(
+                        "Spatial command was not accepted: {:?}: {:?}",
+                        result.status, result.diagnostics
+                    ),
+                );
+            }
+            Err(error) => {
+                if !self.spatial_ready_source_is_current(&source) {
+                    return outcome("Original spatial source retired; no current view was changed");
+                }
+                return scene_port_outcome(error);
+            }
+        };
+        // Recovery owns the original accepted result even if its display lease retired.
+        self.record_session_accepted(source.project, source.session.clone(), &accepted);
+        if !self.spatial_ready_source_is_current(&source)
+            || accepted.command_id != source.command_id
+            || accepted.from != source.cursor
+            || accepted.published_revision != source.published
+            || source.session.author_cursor().ok().flatten() != Some(accepted.to)
+        {
+            return outcome("Original spatial command accepted; current display was not changed");
+        }
+        self.model.can_undo = accepted.history.can_undo;
+        self.model.can_redo = accepted.history.can_redo;
+        if let Some(item) = self
+            .model
+            .items
+            .iter_mut()
+            .find(|item| item.key == source.asset.to_string())
+        {
+            item.state = eui_components::ProjectExplorerItemState::Dirty;
+        }
+        self.invalidate_scene_snapshot();
+        match delivery {
+            Some(Ok(snapshot))
+                if snapshot.project == source.project
+                    && snapshot.asset == source.asset
+                    && snapshot.project_revision == source.published
+                    && snapshot.edit_cursor == Some(accepted.to) =>
+            {
+                self.blueprint_author
+                    .graph_targets
+                    .insert((source.project, source.asset), snapshot.graph);
+                let key = (
+                    source.project,
+                    source.asset,
+                    source.published.value(),
+                    Some(snapshot.graph),
+                );
+                let loaded = self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
+                    key,
+                    session: Some(source.session),
+                    cursor: Some(accepted.to),
+                    result: Ok(snapshot),
+                });
+                ProjectControllerOutcome {
+                    model_changed: true,
+                    ..loaded
+                }
+            }
+            _ => {
+                self.blueprint_author.attempted = None;
+                self.blueprint_author.error =
+                    Some("Spatial command accepted; projection needs an authorized refresh".into());
+                ProjectControllerOutcome {
+                    model_changed: true,
+                    ..outcome("Spatial command accepted; projection needs an authorized refresh")
+                }
+            }
+        }
+    }
+
     pub fn ensure_spatial_ready_handler(&mut self) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
         let Some((asset, kind @ (EditorKind::Scene | EditorKind::Prefab))) = self.active_document()
         else {
             return scene_controller_error(
@@ -169,7 +754,13 @@ impl ProjectController {
             self.select_blueprint_graph_target(graph);
             return outcome("已定位所属资源就绪逻辑");
         }
-        if !self.can_modify_project() || self.has_pending_author_operation() {
+        if !self.has_project_write_access() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::ReadOnly,
+                "Spatial project is not writable",
+            );
+        }
+        if self.has_pending_author_operation() {
             return scene_controller_error(ProjectSessionErrorCode::Busy, "请等待当前作者操作完成");
         }
         let Some(session) = self.session.clone() else {
@@ -180,6 +771,23 @@ impl ProjectController {
         };
         let project = session.manifest().project_id;
         self.request_owned_blueprint_graph();
+        #[cfg(feature = "memory-authoring-test")]
+        if self.blueprint_author.session_edits {
+            let source = match self.freeze_spatial_ready_source(asset, kind) {
+                Ok(source) => source,
+                Err(error) => return scene_port_outcome(error),
+            };
+            self.blueprint_author.pending_edit = true;
+            self.blueprint_author.spatial_pending = Some(source.command_id);
+            return self.dispatch_task(
+                move || async move {
+                    ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SpatialReady(
+                        prepare_spatial_ready_completion(source).await,
+                    ))
+                },
+                "Preparing owned spatial ready logic".into(),
+            );
+        }
         self.dispatch_task(
             move || async move {
                 let result = async {
@@ -267,58 +875,36 @@ impl ProjectController {
                 "局部引用选择已过期或不可编辑",
             );
         }
-        let Some(session) = self.session.clone() else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidTarget,
-                "项目会话已关闭",
-            );
-        };
-        self.dispatch_task(
-            move || async move {
-                let result = session
-                    .execute_command_at_revision(
-                        ProjectCommand::ApplySemanticAction {
-                            asset: context.asset,
-                            request: SemanticActionRequest {
-                                request_id: cell_id::SystemIdGenerator.generate(),
-                                target: blueprint_editor::graph_semantic_ref(
-                                    context.asset.into_raw(),
-                                    context.graph,
-                                ),
-                                operation: blueprint_name("behavior.local_reference_create"),
-                                arguments: BTreeMap::from([
-                                    (blueprint_name("behavior.name"), SemanticValue::Text(name)),
-                                    (
-                                        blueprint_name("behavior.target"),
-                                        SemanticValue::Reference(Box::new(target)),
-                                    ),
-                                    (
-                                        blueprint_name("blueprint.position_x"),
-                                        SemanticValue::Number(f64::from(position.x)),
-                                    ),
-                                    (
-                                        blueprint_name("blueprint.position_y"),
-                                        SemanticValue::Number(f64::from(position.y)),
-                                    ),
-                                ]),
-                                expected_revision: Some(context.document_revision),
-                                dry_run: false,
-                            },
-                        },
-                        "添加局部目标引用".into(),
-                        context.project_revision,
-                    )
-                    .await;
-                match result {
-                    Ok(result) => ProjectTaskEvent::CommandCompleted {
-                        result,
-                        label: "添加局部目标引用".into(),
-                        effects: CommandCompletionEffects::default(),
-                    },
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
-                }
+        self.execute_blueprint_command(
+            ProjectCommand::ApplySemanticAction {
+                asset: context.asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target: blueprint_editor::graph_semantic_ref(
+                        context.asset.into_raw(),
+                        context.graph,
+                    ),
+                    operation: blueprint_name("behavior.local_reference_create"),
+                    arguments: BTreeMap::from([
+                        (blueprint_name("behavior.name"), SemanticValue::Text(name)),
+                        (
+                            blueprint_name("behavior.target"),
+                            SemanticValue::Reference(Box::new(target)),
+                        ),
+                        (
+                            blueprint_name("blueprint.position_x"),
+                            SemanticValue::Number(f64::from(position.x)),
+                        ),
+                        (
+                            blueprint_name("blueprint.position_y"),
+                            SemanticValue::Number(f64::from(position.y)),
+                        ),
+                    ]),
+                    expected_revision: Some(context.document_revision),
+                    dry_run: false,
+                },
             },
-            "正在添加局部目标引用…".into(),
+            "添加局部目标引用",
         )
     }
     pub fn blueprint_graph_target(&self) -> Option<GraphTarget> {
@@ -454,6 +1040,12 @@ impl ProjectController {
                 );
                 retained.edit_cursor = Some(cursor);
                 retained.dirty = dirty;
+                if self.blueprint_author.read_lease
+                    == Some((self.session_binding_generation, Some(previous_cursor)))
+                {
+                    self.blueprint_author.read_lease =
+                        Some((self.session_binding_generation, Some(cursor)));
+                }
             }
             self.blueprint_author.attempted =
                 Some((current.project_id, asset, current.generation, Some(graph)));
@@ -588,6 +1180,7 @@ impl ProjectController {
                 || self.blueprint_read_source_changed()
         })
     }
+
     fn blueprint_read_source_changed(&self) -> bool {
         self.blueprint_author.error.is_some()
             && self
@@ -617,8 +1210,7 @@ impl ProjectController {
         );
         self.blueprint_author.read_retry_requested =
             retryable && self.blueprint_author.read_retries < 3;
-        // A validated owner can have no inline author canvas. Keep its diagnostic
-        // so the surface can offer creation or Library navigation without a graph.
+        // An owner without an inline canvas offers creation or Library navigation.
         // Explicit graph requests and provider/authorization errors still fail.
         if error.code() == ProjectSessionErrorCode::Unsupported
             && error.operation() == "owner graph projection"
@@ -636,8 +1228,11 @@ impl ProjectController {
         // and its submitted pose until a matching authoritative delivery arrives.
         scene_port_outcome(error)
     }
-
     pub(super) fn start_blueprint_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return Some(scene_port_outcome(error));
+        }
         if self.background_read_in_flight() {
             return None;
         }
@@ -725,6 +1320,10 @@ impl ProjectController {
         event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
         let (mut key, result) = match event {
+            #[cfg(feature = "memory-authoring-test")]
+            BlueprintTaskEvent::SpatialReady(completion) => {
+                return self.apply_spatial_ready_completion(completion);
+            }
             BlueprintTaskEvent::Loaded {
                 key,
                 session,
@@ -803,17 +1402,16 @@ impl ProjectController {
             }
             #[cfg(feature = "memory-authoring-test")]
             BlueprintTaskEvent::SessionEdited {
-                key,
+                mut key,
                 session,
                 generation,
                 label,
                 result,
                 delivery,
+                incremental,
             } => {
                 self.blueprint_author.pending_edit = false;
                 self.blueprint_author.attempted = None;
-                let current = self.blueprint_key() == Some(key)
-                    && self.blueprint_author.generation.load(Ordering::Acquire) == generation;
                 let accepted = match result {
                     Ok(result)
                         if result.status
@@ -829,15 +1427,38 @@ impl ProjectController {
                     }
                     Err(error) => return scene_port_outcome(error),
                 };
+                let same_binding = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
                 self.record_session_accepted(key.0, session.clone(), &accepted);
-                if self.current_project_id() != Some(key.0) {
+                if let Some(current_key) = self.blueprint_key()
+                    && current_key.0 == key.0
+                    && current_key.1 == key.1
+                    && current_key.3 == key.3
+                    && self.publication_bridge(
+                        ProjectRevision::new(key.2),
+                        ProjectRevision::new(current_key.2),
+                        accepted.to.session,
+                    )
+                {
+                    key.2 = current_key.2;
+                }
+                let current = same_binding
+                    && self.blueprint_key() == Some(key)
+                    && self.blueprint_author.generation.load(Ordering::Acquire) == generation;
+                if !same_binding || self.current_project_id() != Some(key.0) {
                     return outcome("原项目 Blueprint 编辑已被会话接受");
                 }
                 if self
                     .active_document()
                     .is_some_and(|(asset, kind)| asset == key.1 && kind != EditorKind::Blueprint)
                 {
-                    self.invalidate_scene_snapshot();
+                    if incremental {
+                        self.defer_session_host_projection(key.1);
+                    } else {
+                        self.invalidate_scene_snapshot();
+                    }
                 }
                 self.model.can_undo = accepted.history.can_undo;
                 self.model.can_redo = accepted.history.can_redo;
@@ -853,7 +1474,17 @@ impl ProjectController {
                     return outcome("Blueprint 编辑已接受；切回时重新投影");
                 }
                 return match delivery {
-                    Some(Ok(snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
+                    Some(Ok(mut snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
+                        let revision = ProjectRevision::new(key.2);
+                        if !self.publication_bridge(
+                            snapshot.project_revision,
+                            revision,
+                            accepted.to.session,
+                        ) {
+                            self.retire_blueprint_projection();
+                            return outcome("Blueprint 已接受；发布基线变化，等待重新投影");
+                        }
+                        Arc::make_mut(&mut snapshot).project_revision = revision;
                         let before = self.blueprint_edit_context();
                         let after = BlueprintEditContext {
                             graph: snapshot.graph,
@@ -894,25 +1525,7 @@ impl ProjectController {
                 label,
                 result,
             } => {
-                self.blueprint_author.pending_edit = false;
-                self.blueprint_author.attempted = None;
-                return match result {
-                    Ok(saved) => {
-                        if saved.command.status == cell_project::ProjectCommandStatus::Applied {
-                            self.record_session_published(key.0, session, saved.saved_through);
-                        }
-                        if self.current_project_id() == Some(key.0) {
-                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                                result: saved.command,
-                                label,
-                                effects: CommandCompletionEffects::default(),
-                            })
-                        } else {
-                            outcome("原项目 Blueprint 会话保存已完成")
-                        }
-                    }
-                    Err(error) => scene_port_outcome(error),
-                };
+                return self.apply_document_session_publication(key.0, session, label, result);
             }
             BlueprintTaskEvent::Edited {
                 key,
@@ -1182,8 +1795,11 @@ async fn read_blueprint_session_snapshot(
     expected_cursor: Option<cell_project::ProjectEditCursor>,
     select_initial: bool,
 ) -> Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError> {
-    let advertised_cursor = session.author_cursor()?;
-    let cursor = session.edit_cursor()?;
+    let context = OperationContext::default();
+    let advertised_cursor =
+        crate::run_input::read_with_backoff(&context, || async { session.author_cursor() }).await?;
+    let cursor =
+        crate::run_input::read_with_backoff(&context, || async { session.edit_cursor() }).await?;
     if advertised_cursor.is_some_and(|advertised| advertised != cursor)
         || expected_cursor
             .is_some_and(|expected| expected != cursor || advertised_cursor != Some(expected))
@@ -1194,7 +1810,11 @@ async fn read_blueprint_session_snapshot(
         ));
     }
     let revision = ProjectRevision::new(key.2);
-    match session.session_author_image(key.0, key.1, revision, cursor, 32 * 1024 * 1024) {
+    match crate::run_input::read_with_backoff(&context, || async {
+        session.session_author_image(key.0, key.1, revision, cursor, 32 * 1024 * 1024)
+    })
+    .await
+    {
         Ok(image) => {
             if image.project != key.0
                 || image.asset != key.1
@@ -1252,6 +1872,307 @@ async fn read_blueprint_session_snapshot(
         }
         Err(error) => Err(error),
     }
+}
+
+/// Install authoritative scalar receipts into disposable projections. No body read,
+/// JSON document codec or whole-graph semantic comparison occurs on this path.
+#[cfg(feature = "memory-authoring-test")]
+pub(super) async fn session_blueprint_receipt(
+    session: &dyn ProjectSessionPort,
+    baseline: &BlueprintAuthorSnapshot,
+    accepted: &cell_project::ProjectSessionEditResult,
+) -> Result<SessionBlueprintDelivery, ProjectSessionPortError> {
+    // The accepted exact cursor/doc-version edge is authoritative. Core may have
+    // authorized its old published lease across a concurrent save-only alias.
+    let mut baseline = baseline.clone();
+    baseline.project_revision = accepted.published_revision;
+    if let Some(snapshot) = project_scalar_receipt(&baseline, accepted) {
+        return Ok(SessionBlueprintDelivery {
+            snapshot,
+            incremental: true,
+        });
+    }
+    let snapshot = read_blueprint_session_snapshot(
+        session,
+        (
+            baseline.project,
+            baseline.asset,
+            accepted.published_revision.value(),
+            Some(baseline.graph),
+        ),
+        Some(accepted.to),
+        false,
+    )
+    .await?;
+    Ok(SessionBlueprintDelivery {
+        snapshot,
+        incremental: false,
+    })
+}
+
+#[cfg(feature = "memory-authoring-test")]
+pub(super) struct SessionBlueprintDelivery {
+    pub snapshot: Arc<BlueprintAuthorSnapshot>,
+    pub incremental: bool,
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn project_scalar_receipt(
+    baseline: &BlueprintAuthorSnapshot,
+    accepted: &cell_project::ProjectSessionEditResult,
+) -> Option<Arc<BlueprintAuthorSnapshot>> {
+    if baseline.edit_cursor != Some(accepted.from)
+        || accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
+        || accepted.published_revision != baseline.project_revision
+    {
+        return None;
+    }
+    let mut next = baseline.clone();
+    let mut edits = 0usize;
+    let mut author_revision = None;
+    for change in &accepted.changes {
+        let cell_project::ProjectChange::Semantic {
+            asset,
+            diff,
+            before_author_revision,
+            after_author_revision,
+            ..
+        } = change
+        else {
+            continue;
+        };
+        if *asset != baseline.asset || *before_author_revision != Some(baseline.document_revision) {
+            return None;
+        }
+        author_revision = *after_author_revision;
+        for change in &diff.changes {
+            let SemanticChange::PropertyChanged {
+                target,
+                property,
+                before: Some(SemanticValue::Text(before)),
+                after: Some(SemanticValue::Text(after)),
+            } = change
+            else {
+                continue;
+            };
+            if property.as_str() == "behavior.group_presentation" {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct GroupImage {
+                    id: blueprint_editor::PresentationId,
+                    group: blueprint_editor::CollapsedGroup,
+                }
+                if target
+                    != &blueprint_editor::graph_semantic_ref(
+                        baseline.asset.into_raw(),
+                        baseline.graph,
+                    )
+                {
+                    return None;
+                }
+                let before: GroupImage = serde_json::from_str(before).ok()?;
+                let after: GroupImage = serde_json::from_str(after).ok()?;
+                let mut unchanged = before.group.clone();
+                unchanged.position = after.group.position;
+                if before.id != after.id
+                    || unchanged != after.group
+                    || after
+                        .group
+                        .position
+                        .iter()
+                        .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
+                    || next.document.presentation.groups.get(&before.id) != Some(&before.group)
+                {
+                    return None;
+                }
+                Arc::make_mut(&mut next.document)
+                    .presentation
+                    .groups
+                    .insert(after.id, after.group.clone());
+                if let Some(definition) = next.author_definition.as_mut() {
+                    let blueprint_editor::GraphTarget::Definition {
+                        definition: definition_id,
+                        graph: graph_id,
+                    } = baseline.graph;
+                    let definition = Arc::make_mut(definition);
+                    if definition.id != definition_id {
+                        return None;
+                    }
+                    let graph = definition
+                        .graphs
+                        .iter_mut()
+                        .find(|graph| graph.id == graph_id)?;
+                    if graph.data.presentation.groups.get(&before.id) != Some(&before.group) {
+                        return None;
+                    }
+                    graph.data.presentation.groups.insert(after.id, after.group);
+                }
+                edits += 1;
+                continue;
+            }
+            if matches!(
+                property.as_str(),
+                "behavior.variable_name" | "behavior.variable_default" | "behavior.interface_name"
+            ) {
+                let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+                    &target.identity
+                else {
+                    return None;
+                };
+                if *document != baseline.asset.into_raw() {
+                    return None;
+                }
+                let parts = path.as_str().split('/').collect::<Vec<_>>();
+                let ["behavior", definition, collection, id] = parts.as_slice() else {
+                    return None;
+                };
+                let definition_id = definition.parse::<blueprint_editor::DefinitionId>().ok()?;
+                let definition = Arc::make_mut(next.author_definition.as_mut()?);
+                if definition.id != definition_id {
+                    return None;
+                }
+                match (property.as_str(), *collection) {
+                    ("behavior.variable_name" | "behavior.variable_default", "variables") => {
+                        let id = id.parse::<blueprint_editor::VariableId>().ok()?;
+                        if blueprint_editor::behavior::member_ref(
+                            *document,
+                            definition_id,
+                            "variables",
+                            id,
+                        ) != *target
+                        {
+                            return None;
+                        }
+                        let variable = definition.variables.iter_mut().find(|v| v.id == id)?;
+                        if property.as_str() == "behavior.variable_name" {
+                            let old: String = serde_json::from_str(before).ok()?;
+                            if variable.name != old {
+                                return None;
+                            }
+                            variable.name = serde_json::from_str(after).ok()?;
+                        } else {
+                            let old: blueprint_editor::AuthorValue =
+                                serde_json::from_str(before).ok()?;
+                            if variable.default != old {
+                                return None;
+                            }
+                            variable.default = serde_json::from_str(after).ok()?;
+                        }
+                    }
+                    ("behavior.interface_name", "interfaces") => {
+                        let id = id.parse::<blueprint_editor::ExportId>().ok()?;
+                        if blueprint_editor::behavior::member_ref(
+                            *document,
+                            definition_id,
+                            "interfaces",
+                            id,
+                        ) != *target
+                        {
+                            return None;
+                        }
+                        let interface = definition.interfaces.iter_mut().find(|i| i.id == id)?;
+                        let old: String = serde_json::from_str(before).ok()?;
+                        if interface.name != old {
+                            return None;
+                        }
+                        interface.name = serde_json::from_str(after).ok()?;
+                    }
+                    _ => return None,
+                }
+                edits += 1;
+                continue;
+            }
+            if !property.as_str().starts_with("behavior.node_") {
+                continue;
+            }
+            let (owner, graph, node_id) = blueprint_editor::parse_node_target(target)?;
+            if owner != baseline.asset.into_raw() || graph != baseline.graph {
+                return None;
+            }
+            let editor = Arc::make_mut(&mut next.document);
+            let node = editor.node_mut(node_id)?;
+            match property.as_str() {
+                "behavior.node_title" => {
+                    let old: String = serde_json::from_str(before).ok()?;
+                    if node.title != old {
+                        return None;
+                    }
+                    node.title = serde_json::from_str(after).ok()?;
+                }
+                "behavior.node_enabled" => {
+                    let old: bool = serde_json::from_str(before).ok()?;
+                    if node.enabled != old {
+                        return None;
+                    }
+                    node.enabled = serde_json::from_str(after).ok()?;
+                }
+                "behavior.node_property" => {
+                    let old: blueprint_editor::NodeProperty = serde_json::from_str(before).ok()?;
+                    if node.property != old {
+                        return None;
+                    }
+                    node.property = serde_json::from_str(after).ok()?;
+                }
+                "behavior.node_presentation" => {
+                    let old: Option<blueprint_editor::NodePresentation> =
+                        serde_json::from_str(before).ok()?;
+                    if editor.presentation.nodes.get(&node_id) != old.as_ref() {
+                        return None;
+                    }
+                    let new: Option<blueprint_editor::NodePresentation> =
+                        serde_json::from_str(after).ok()?;
+                    let layout = new.clone().unwrap_or_else(|| {
+                        blueprint_editor::NodePresentation::for_node(
+                            &blueprint_editor::NodeData::from(editor.node(node_id).unwrap()),
+                            [0., 0.],
+                        )
+                    });
+                    let node = editor.node_mut(node_id)?;
+                    node.position = math::Vec2::new(layout.position[0], layout.position[1]);
+                    node.size = math::Vec2::new(layout.size[0], layout.size[1]);
+                    if let Some(new) = new {
+                        editor.presentation.nodes.insert(node_id, new);
+                    } else {
+                        editor.presentation.nodes.remove(&node_id);
+                    }
+                }
+                _ => return None,
+            }
+            let definition = Arc::make_mut(next.author_definition.as_mut()?);
+            let blueprint_editor::GraphTarget::Definition { graph, .. } = baseline.graph;
+            let graph = definition.graphs.iter_mut().find(|g| g.id == graph)?;
+            *graph.data.nodes.iter_mut().find(|n| n.id == node_id)? =
+                blueprint_editor::NodeData::from(editor.node(node_id)?);
+            if let Some(layout) = editor.presentation.nodes.get(&node_id) {
+                graph
+                    .data
+                    .presentation
+                    .nodes
+                    .insert(node_id, layout.clone());
+            } else {
+                graph.data.presentation.nodes.remove(&node_id);
+            }
+            edits += 1;
+        }
+    }
+    if edits == 0 {
+        return None;
+    }
+    next.document_revision = author_revision?;
+    next.edit_cursor = Some(accepted.to);
+    next.dirty = accepted
+        .changes
+        .iter()
+        .rev()
+        .find_map(|change| match change {
+            cell_project::ProjectChange::WorkingCopyChanged { asset, dirty }
+                if *asset == baseline.asset =>
+            {
+                Some(*dirty)
+            }
+            _ => None,
+        })?;
+    Some(Arc::new(next))
 }
 async fn read_blueprint_delivery(
     session: &dyn ProjectSessionPort,
@@ -1511,17 +2432,22 @@ fn project_moved_blueprint(
             if old.id != new.id {
                 return None;
             }
-            let old_position = before_data.node_presentation(old).position;
-            let new_position = after_data.node_presentation(new).position;
-            if let Some(presentation) = only_positions.presentation.nodes.get_mut(&old.id) {
-                presentation.position = old_position;
+            let old_layout = before_data.node_presentation(old);
+            let new_layout = after_data.node_presentation(new);
+            if old_layout.size != new_layout.size {
+                return None;
+            }
+            if let Some(original) = before_data.presentation.nodes.get(&old.id) {
+                only_positions.presentation.nodes.get_mut(&old.id)?.position = original.position;
+            } else if old_layout.position != new_layout.position {
+                only_positions.presentation.nodes.remove(&old.id);
             }
             let mut axes = Coordinates::default();
-            if old_position[0] != new_position[0] {
-                axes.x = Some((old_position[0], new_position[0]));
+            if old_layout.position[0] != new_layout.position[0] {
+                axes.x = Some((old_layout.position[0], new_layout.position[0]));
             }
-            if old_position[1] != new_position[1] {
-                axes.y = Some((old_position[1], new_position[1]));
+            if old_layout.position[1] != new_layout.position[1] {
+                axes.y = Some((old_layout.position[1], new_layout.position[1]));
             }
             if axes.x.is_some() || axes.y.is_some() {
                 expected.insert(old.id, axes);
@@ -2140,6 +3066,10 @@ impl ProjectController {
         label: &str,
     ) -> ProjectControllerOutcome {
         #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
+        #[cfg(feature = "memory-authoring-test")]
         if self.blueprint_author.session_edits {
             return match command {
                 ProjectCommand::ApplySemanticAction { .. } => {
@@ -2302,6 +3232,7 @@ impl ProjectController {
             Some(snapshot.graph),
         );
         let generation = self.blueprint_author.generation.load(Ordering::Acquire);
+        let baseline = snapshot.clone();
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
@@ -2324,22 +3255,18 @@ impl ProjectController {
                         )
                         .await
                 };
-                let delivery = match &result {
+                let (delivery, incremental) = match &result {
                     Ok(accepted)
                         if accepted.status
                             == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
                     {
-                        Some(
-                            read_blueprint_session_snapshot(
-                                session.as_ref(),
-                                key,
-                                Some(accepted.to),
-                                false,
-                            )
-                            .await,
-                        )
+                        match session_blueprint_receipt(session.as_ref(), &baseline, accepted).await
+                        {
+                            Ok(delivery) => (Some(Ok(delivery.snapshot)), delivery.incremental),
+                            Err(error) => (Some(Err(error)), false),
+                        }
                     }
-                    _ => None,
+                    _ => (None, false),
                 };
                 ProjectTaskEvent::Blueprint(BlueprintTaskEvent::SessionEdited {
                     key,
@@ -2348,6 +3275,7 @@ impl ProjectController {
                     label,
                     result,
                     delivery,
+                    incremental,
                 })
             },
             "正在接受 Blueprint 编辑…".into(),
@@ -2356,6 +3284,37 @@ impl ProjectController {
             self.blueprint_author.pending_edit = false;
         }
         outcome
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn apply_document_session_publication(
+        &mut self,
+        project: db::ProjectId,
+        session: cell_project::ProjectSessionHandle,
+        label: String,
+        result: Result<
+            cell_project::ProjectSessionSaveResult,
+            cell_project::ProjectSessionPortError,
+        >,
+    ) -> ProjectControllerOutcome {
+        if result.as_ref().is_ok_and(|saved| {
+            saved.command.status == ProjectCommandStatus::Validated
+                && saved.command.diff.changes.is_empty()
+        }) {
+            let current = self.current_project_id() == Some(project)
+                && self
+                    .session
+                    .as_ref()
+                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
+            // A clean owner publishes nothing. Its receipt retains the previous
+            // saved prefix and must not acknowledge unrelated confirmed edits.
+            return if current {
+                outcome(format!("{label}: no changes to save"))
+            } else {
+                outcome("Original project document save completed")
+            };
+        }
+        self.apply_session_publication(project, session, label, result)
     }
 
     #[cfg(feature = "memory-authoring-test")]
@@ -2378,12 +3337,12 @@ impl ProjectController {
         );
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
-        self.blueprint_author.pending_edit = true;
-        let outcome = self.dispatch_task(
+        let outcome = self.dispatch_session_save(
             move || async move {
                 let result = session
-                    .save_all_session_edits(
+                    .save_document_session_edits(
                         cell_id::SystemIdGenerator.generate(),
+                        key.1,
                         label.clone(),
                         ProjectRevision::new(key.2),
                         cursor,
@@ -2398,9 +3357,6 @@ impl ProjectController {
             },
             "正在保存 Blueprint 会话…".into(),
         );
-        if outcome.error_code.is_some() {
-            self.blueprint_author.pending_edit = false;
-        }
         outcome
     }
 }
@@ -2459,10 +3415,14 @@ mod tests {
     }
 }
 
+#[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+#[path = "blueprint_read_lease_tests.rs"]
+mod read_lease_tests;
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "blueprint_edit_tests.rs"]
 mod edit_tests;
 
 #[cfg(all(test, feature = "memory-authoring-test", not(target_arch = "wasm32")))]
-#[path = "blueprint_read_lease_tests.rs"]
-mod read_lease_tests;
+#[path = "spatial_session_scope_tests.rs"]
+mod spatial_session_scope_tests;

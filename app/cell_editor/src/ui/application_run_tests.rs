@@ -1,11 +1,13 @@
 //! Application Control against a real CellEditor and its native ProjectSession.
 use super::blueprint_tests::{create_asset, fixture, open, settle};
+use super::camera_controller_tests::settle as settle_scene_preview;
 use super::*;
 use crate::project_controller::ProjectAssetTemplate;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectSessionHandle};
 use cell_runtime::RunState;
 use cell_storage::OperationContext;
 use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
+use scene_editor_frontend::scene_execution::SceneRenderSource;
 use std::{
     sync::{Arc, mpsc},
     time::Duration,
@@ -1619,7 +1621,7 @@ fn install_scene_preview_camera(app: &mut CellEditor) -> cell_3d::document::Scen
         "创建预演主相机",
         true,
     );
-    settle(app, Some(outcome));
+    settle_scene_preview(app, Some(outcome));
     let entity = app.project_controller.scene_selected_entity().unwrap();
     let source = app.project_controller.scene_snapshot().unwrap();
     let camera = *source.scene.entities[&entity]
@@ -1639,7 +1641,7 @@ fn install_scene_preview_camera(app: &mut CellEditor) -> cell_3d::document::Scen
         "设置预演主相机",
         false,
     );
-    settle(app, Some(outcome));
+    settle_scene_preview(app, Some(outcome));
     entity
 }
 
@@ -1861,6 +1863,7 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
     let scene = create_asset(&mut app, ProjectAssetTemplate::Scene);
     open(&mut app, scene);
     install_scene_preview_camera(&mut app);
+    settle_scene_preview(&mut app, None);
     let session = port(&app);
     let revision =
         cell_project::ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
@@ -1881,7 +1884,36 @@ fn scene_behavior_preview_freezes_current_scene_keeps_main_and_restores_exclusiv
     let ready = completion(&mut app);
     app.start_scene_behavior_preview(scene).unwrap();
     ready.recv_timeout(Duration::from_secs(30)).unwrap();
-    frame(&mut app);
+    // The resolver wake is only the first preparation receipt. Keep zero-delta
+    // frames until the installed run has delivered its actual Scene projection.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        frame(&mut app);
+        let ready = app.application_run_ui.view.is_some()
+            && app
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| {
+                    live.run.observe().state == RunState::Running
+                        && live.host.scene_host.active_scene().is_some_and(|owner| {
+                            live.host
+                                .scene_host
+                                .render_source(owner)
+                                .is_ok_and(|source| source.render_snapshot().is_some())
+                        })
+                });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Scene preview projection did not become ready: {}",
+            app.application_run_ui.status,
+        );
+        std::thread::yield_now();
+    }
     let shared = app.application_run_ui.shared.borrow();
     let live = shared.as_ref().unwrap();
     assert_eq!(live.run.root_key().asset, scene);

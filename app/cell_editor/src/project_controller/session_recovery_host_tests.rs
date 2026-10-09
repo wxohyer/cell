@@ -214,6 +214,7 @@ impl Fixture {
         ));
         let source: ProjectSessionHandle = port.clone();
         let host = SessionRecoveryHost {
+            bindings: Vec::new(),
             projects: vec![RecoveryProject {
                 project,
                 edit_session: cursor.session,

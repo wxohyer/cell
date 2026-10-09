@@ -334,6 +334,11 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
         .scene_mut()
         .update(SIZE, Default::default());
     editor.process_frame(frame, SIZE);
+    let session = editor.project_controller.automation_session().unwrap();
+    let before = editor.project_controller.ui_snapshot().unwrap().clone();
+    let before_history = session.history_state().unwrap();
+    let before_cursor = session.author_cursor().unwrap();
+    let resume = editor.project_controller.pause_writer_for_test();
     let mut frame = eui::UiFrame::default();
     frame
         .actions
@@ -365,7 +370,26 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
         .finish_cancelled_blurs(&mut editor.declarative);
     editor.process_frame(frame, SIZE);
     assert!(editor.project_controller.has_pending_operation());
+    assert!(std::sync::Arc::ptr_eq(
+        &session,
+        &editor.project_controller.automation_session().unwrap()
+    ));
+    assert_eq!(session.author_cursor().unwrap(), before_cursor);
+    assert_eq!(session.history_state().unwrap(), before_history);
+    let pending = editor.project_controller.ui_snapshot().unwrap();
+    assert_eq!(pending.document, before.document);
+    assert_eq!(pending.document_revision, before.document_revision);
+    assert_eq!(pending.dirty, before.dirty);
+    // Release the same real writer only after cancel and FocusOut have completed.
+    resume.send(()).unwrap();
     settle(&mut editor, None);
+    let accepted = editor.project_controller.ui_snapshot().unwrap();
+    assert_eq!(accepted.document_revision, before.document_revision + 1);
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len + 1,
+        "cancellation must retain and consume the original confirmed Command once"
+    );
     assert_eq!(
         editor
             .project_controller

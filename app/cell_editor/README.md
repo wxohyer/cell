@@ -544,9 +544,12 @@ cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
 
-`memory-authoring-test` 仅启用真实 Blueprint/UI/Scene Adapter 的无窗口内存接受、
-Save All 与重开联验；编辑器生产 GUI 仍使用逐命令耐久发布。
-验证命令见[内存优先施工记录](../../docs/development/editor-memory-first-implementation.md)。
+默认 feature `memory-first-authoring` 为生产 GUI 与无窗口 Command 共同启用真实
+Blueprint/UI/Scene Adapter 的内存接受、统一历史、独立保存发布与恢复。
+`memory-authoring-test` 是现有集成调用方和 cfg 的兼容别名，不是运行时测试开关。
+会话接受使用 `AcceptedInSession`，不得当作耐久发布的 `Applied`；保存与重开需单独验证。
+生产路径见[正式作者接入](production-authoring.md)，验证命令见
+[内存优先施工记录](../../docs/development/editor-memory-first-implementation.md)。
 
 Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT_ACCESS` 仅接受
 `writable`（缺省）或 `read-only`。非法值（包括空值）显示错误并阻止启动打开，不会静默变成可写。
@@ -809,6 +812,10 @@ Run 使用授权冻结依赖，播放与实际 Owner 绑定；停止/替换/实�
 内燃机时序/动画 marker 属于后续第三阶段，本轮未接入。
 
 Demo 用法、实际验收与尚未验证项见[音频第一、第二阶段验收](docs/audio-stage12-acceptance.md)。
+
+## Production authoring
+
+- [Production session authoring](production-authoring.md): default features, provider activation, shared history, incremental boundaries, and frozen-prefix save leases.
 
 Scene 读取区分同发布版本的新作者回执与旧 Head；同路径 Session 复用不得改变请求访问模式。
 具体来源守卫、失败保留与验证范围见 [Scene 读取租约](docs/scene-read-leases.md)。

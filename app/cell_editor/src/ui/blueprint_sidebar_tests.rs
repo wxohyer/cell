@@ -1,0 +1,908 @@
+//! Sidebar initialization exercises real pointer actions and the production menu route.
+use super::blueprint_tests::{fixture, settle};
+use super::*;
+use blueprint_editor_frontend::author_members::DeclarationContext;
+use eui::{OverlayPanel, UiAction, Widget};
+use eui_components::SideBarHost;
+use input::UiInputCollector;
+use std::sync::Arc;
+
+const SIZE: Vec2 = Vec2::new(1440.0, 1000.0);
+const FUNCTIONS: &str = "blueprint-functions";
+const VARIABLES: &str = "blueprint-variables";
+
+#[derive(Debug, PartialEq)]
+struct AuthorState {
+    definition: Option<Arc<blueprint_editor::BlueprintDefinition>>,
+    document_revision: u64,
+    project_revision: cell_project::ProjectRevision,
+    dirty: bool,
+    history: (bool, bool, usize, usize),
+}
+
+fn author_state(app: &CellEditor) -> AuthorState {
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let history = app.project_controller.history_state_for_test();
+    AuthorState {
+        definition: snapshot.author_definition.clone(),
+        document_revision: snapshot.document_revision,
+        project_revision: snapshot.project_revision,
+        dirty: snapshot.dirty,
+        history: (
+            history.can_undo,
+            history.can_redo,
+            history.undo_len,
+            history.redo_len,
+        ),
+    }
+}
+
+fn active_key(app: &CellEditor) -> String {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.secondary_side_bar, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap()
+                .active_key()
+                .unwrap()
+                .to_owned()
+        })
+        .unwrap()
+}
+
+fn assert_uninitialized(app: &CellEditor) {
+    assert!(app.blueprint_functions.is_none());
+    assert!(app.blueprint_variables.is_none());
+    assert_eq!(active_key(app), "properties");
+    for id in [
+        app.ids.blueprint_functions_panel,
+        app.ids.blueprint_variables_panel,
+    ] {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                assert_eq!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<OverlayPanel>()
+                        .unwrap()
+                        .children()
+                        .count(),
+                    0
+                );
+            })
+            .unwrap();
+    }
+}
+
+fn click_secondary_tab(app: &mut CellEditor, key: &str) {
+    assert_ne!(active_key(app), key, "exercise a real selection change");
+    let (source, bounds) = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.secondary_side_bar, |widget| {
+            let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+            let tab = host
+                .tabs()
+                .pages()
+                .iter()
+                .find(|page| page.key() == Some(key))
+                .unwrap()
+                .id();
+            (host.tab_id(), host.tabs().tab_bounds(tab).unwrap())
+        })
+        .unwrap();
+    assert_ne!(source, app.ids.secondary_side_bar);
+    assert!(bounds.width() > 0.0 && bounds.height() > 0.0);
+
+    let mut input = UiInputCollector::default();
+    input.pointer_moved((bounds.min + bounds.max) * 0.5);
+    let mut selected = false;
+    for pressed in [true, false] {
+        if pressed {
+            input.primary_pressed();
+        } else {
+            input.primary_released();
+        }
+        let frame = app.update(&input.next_frame_with_delta(None, 0.0), SIZE);
+        selected |= frame.actions.iter().any(|action| {
+            action.source == source
+                && action.kind == UiActionKind::SelectionChanged
+                && matches!(
+                    &action.value,
+                    UiActionValue::Selection {
+                        key: Some(UiSelectionKey::Text(selected_key)),
+                        ..
+                    } if selected_key == key
+                )
+        });
+        app.process_frame(frame, SIZE);
+    }
+    assert!(
+        selected,
+        "pointer must emit the internal tab selection action"
+    );
+    settle(app, None);
+    assert_eq!(active_key(app), key);
+}
+
+fn panel_projection(app: &CellEditor, key: &str) -> (DeclarationContext, Vec<WidgetId>) {
+    assert_eq!(active_key(app), key);
+    let (form, slot) = match key {
+        FUNCTIONS => (
+            app.blueprint_functions.as_ref().unwrap(),
+            app.ids.blueprint_functions_panel,
+        ),
+        VARIABLES => (
+            app.blueprint_variables.as_ref().unwrap(),
+            app.ids.blueprint_variables_panel,
+        ),
+        _ => panic!("not a declaration page: {key}"),
+    };
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let expected = DeclarationContext::from_graph(
+        app.project_controller.blueprint_edit_context().unwrap(),
+        snapshot.author_definition.as_ref().unwrap().id,
+    );
+    assert_eq!(form.context(), expected);
+    let roots = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(slot, |widget| {
+            let panel = widget.as_any().downcast_ref::<OverlayPanel>().unwrap();
+            assert!(panel.bounds().width() > 0.0 && panel.bounds().height() > 0.0);
+            panel
+                .children()
+                .map(|child| {
+                    assert!(
+                        child.bounds().width() > 0.0 && child.bounds().height() > 0.0,
+                        "installed form must occupy the visible slot"
+                    );
+                    child.id()
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(roots.len(), 1, "exactly one form fills the slot");
+    (form.context(), roots)
+}
+
+fn open_from_menu(app: &mut CellEditor, key: &str) {
+    let command_key = match key {
+        FUNCTIONS => "view.blueprint-functions",
+        VARIABLES => "view.blueprint-variables",
+        _ => panic!("not a declaration page: {key}"),
+    };
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        UiAction::new(app.ids.title_menu, UiActionKind::Activated)
+            .with_value(UiActionValue::Text(command_key.to_owned())),
+    );
+    app.process_frame(frame, SIZE);
+    settle(app, None);
+}
+
+#[test]
+fn secondary_functions_pointer_initializes_a_new_blueprint_form() {
+    let (_temporary, mut app, _) = fixture();
+    assert_uninitialized(&app);
+    let before = author_state(&app);
+    click_secondary_tab(&mut app, FUNCTIONS);
+    panel_projection(&app, FUNCTIONS);
+    assert!(app.blueprint_variables.is_none());
+    assert_eq!(author_state(&app), before);
+}
+
+#[test]
+fn secondary_variables_pointer_initializes_a_new_blueprint_form() {
+    let (_temporary, mut app, _) = fixture();
+    assert_uninitialized(&app);
+    let before = author_state(&app);
+    click_secondary_tab(&mut app, VARIABLES);
+    panel_projection(&app, VARIABLES);
+    assert!(app.blueprint_functions.is_none());
+    assert_eq!(author_state(&app), before);
+}
+
+#[test]
+fn sidebar_menu_and_pointer_keep_the_same_form_and_author_state() {
+    for key in [FUNCTIONS, VARIABLES] {
+        let (_temporary, mut app, _) = fixture();
+        assert_uninitialized(&app);
+        let before = author_state(&app);
+        open_from_menu(&mut app, key);
+        let menu = panel_projection(&app, key);
+        assert_eq!(author_state(&app), before);
+        click_secondary_tab(&mut app, "properties");
+        assert_eq!(author_state(&app), before);
+        click_secondary_tab(&mut app, key);
+        assert_eq!(panel_projection(&app, key), menu);
+        assert_eq!(author_state(&app), before);
+        open_from_menu(&mut app, key);
+        assert_eq!(panel_projection(&app, key), menu);
+        assert_eq!(author_state(&app), before);
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_switching_preserves_dirty_author_revision_and_history() {
+    let (_temporary, mut app, _) = fixture();
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+        context,
+        kind: crate::blueprint_actions::BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: Vec2::new(100.0, 100.0),
+        },
+    });
+    settle(&mut app, None);
+    assert_uninitialized(&app);
+    let before = author_state(&app);
+    assert!(before.dirty);
+    assert!(before.history.2 > 0);
+    for key in [FUNCTIONS, VARIABLES, "properties", VARIABLES, FUNCTIONS] {
+        click_secondary_tab(&mut app, key);
+        if key != "properties" {
+            panel_projection(&app, key);
+        }
+        assert_eq!(author_state(&app), before);
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+fn declaration_source(app: &mut CellEditor, page: &str, key: &str) -> WidgetId {
+    let form = match page {
+        FUNCTIONS => app.blueprint_functions.as_mut().unwrap(),
+        VARIABLES => app.blueprint_variables.as_mut().unwrap(),
+        _ => panic!("not a declaration page"),
+    };
+    form.outputs_mut()[0].id(key).unwrap()
+}
+
+#[cfg(feature = "memory-first-authoring")]
+fn declaration_action(
+    app: &mut CellEditor,
+    page: &str,
+    key: &str,
+    kind: UiActionKind,
+    value: UiActionValue,
+) {
+    let source = declaration_source(app, page, key);
+    let mut frame = UiFrame::default();
+    frame
+        .actions
+        .push(UiAction::new(source, kind).with_value(value));
+    app.process_frame(frame, SIZE);
+    settle(app, None);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+fn declaration_acceptance_case(page: &str) {
+    use super::blueprint_tests::{create_asset, open};
+    use crate::project_controller::{ProjectAssetTemplate, ProjectAuthoringMode};
+    use blueprint_editor::{FunctionPurity, InterfaceVisibility, PinType};
+    use cell_project::ProjectAuthorDocumentRequest;
+
+    let (_temporary, mut app, asset) = fixture();
+    assert_eq!(
+        app.project_controller.production_authoring_mode().unwrap(),
+        ProjectAuthoringMode::Session
+    );
+    let other = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    // Explicit setup publication makes the later document-only save distinct
+    // from resource creation; production refresh must never initiate a save.
+    let initialized = app.project_controller.save_project();
+    settle(&mut app, Some(initialized));
+    open(&mut app, other);
+    let changed = app.project_controller.ui_create_widget("Button", None);
+    settle(&mut app, Some(changed));
+    open(&mut app, asset);
+    open_from_menu(&mut app, page);
+    let source = app.project_controller.automation_session().unwrap();
+    let read_other = |source: &cell_project::ProjectSessionHandle| {
+        pollster::block_on(source.read_author_document(
+            ProjectAuthorDocumentRequest {
+                project: source.manifest().project_id,
+                asset: other,
+                expected_project_revision: cell_project::ProjectRevision::new(
+                    source.current_explorer_snapshot().unwrap().generation,
+                ),
+                max_bytes: 32 * 1024 * 1024,
+            },
+            cell_storage::OperationContext::default(),
+        ))
+        .unwrap()
+    };
+    let other_before = read_other(&source);
+    assert!(other_before.document.dirty);
+    let before = author_state(&app);
+    assert!(!before.dirty);
+    let cursor = source.edit_cursor().unwrap();
+    let expected_name = if page == FUNCTIONS {
+        "DoubleValue"
+    } else {
+        "Counter"
+    };
+    declaration_action(
+        &mut app,
+        page,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text(expected_name.into()),
+    );
+    if page == FUNCTIONS {
+        declaration_action(
+            &mut app,
+            page,
+            "member-pure",
+            UiActionKind::ValueChanged,
+            UiActionValue::Bool(true),
+        );
+        declaration_action(
+            &mut app,
+            page,
+            "member-add-input",
+            UiActionKind::Activated,
+            UiActionValue::None,
+        );
+        declaration_action(
+            &mut app,
+            page,
+            "member-add-output",
+            UiActionKind::Activated,
+            UiActionValue::None,
+        );
+    } else {
+        declaration_action(
+            &mut app,
+            page,
+            "member-initial",
+            UiActionKind::ValueChanged,
+            UiActionValue::Text("42".into()),
+        );
+    }
+    assert_eq!(
+        author_state(&app),
+        before,
+        "Draft must not modify accepted author state"
+    );
+    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    declaration_action(
+        &mut app,
+        page,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    let accepted = author_state(&app);
+    assert!(accepted.dirty);
+    assert_eq!(accepted.project_revision, before.project_revision);
+    assert_eq!(accepted.document_revision, before.document_revision + 1);
+    assert_eq!(source.edit_cursor().unwrap().session, cursor.session);
+    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+    assert_eq!(accepted.history.2, before.history.2 + 1);
+    let definition = accepted.definition.as_ref().unwrap();
+    if page == FUNCTIONS {
+        let function = definition
+            .interfaces
+            .iter()
+            .find(|item| item.name == expected_name)
+            .unwrap();
+        assert_eq!(function.purity, FunctionPurity::Pure);
+        assert_eq!(function.visibility, InterfaceVisibility::Public);
+        assert_eq!(function.inputs.len(), 1);
+        assert_eq!(function.outputs.len(), 1);
+        assert_eq!(function.inputs[0].name, "value1");
+        assert_eq!(function.outputs[0].name, "value1");
+        assert_eq!(function.inputs[0].data_type, PinType::Integer);
+        assert_eq!(function.outputs[0].data_type, PinType::Integer);
+        assert_eq!(
+            definition.graphs.len(),
+            before.definition.as_ref().unwrap().graphs.len() + 1
+        );
+    } else {
+        let variable = definition
+            .variables
+            .iter()
+            .find(|item| item.name == expected_name)
+            .unwrap();
+        assert_eq!(variable.data_type, PinType::Integer);
+        assert_eq!(variable.default, blueprint_editor::AuthorValue::Integer(42));
+    }
+    let dropdown = declaration_source(&mut app, page, "member-existing");
+    let options = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(dropdown, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .options()
+                .iter()
+                .map(|option| (option.value().to_owned(), option.label().to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    eprintln!(
+        "accepted sidebar: page={page} member={expected_name} pub={} doc={} -> {} seq={} -> {} undo={} -> {} options={options:?}",
+        accepted.project_revision.value(),
+        before.document_revision,
+        accepted.document_revision,
+        cursor.seq,
+        source.edit_cursor().unwrap().seq,
+        before.history.2,
+        accepted.history.2
+    );
+    let form = if page == FUNCTIONS {
+        app.blueprint_functions.as_ref().unwrap()
+    } else {
+        app.blueprint_variables.as_ref().unwrap()
+    };
+    eprintln!(
+        "sidebar receipt: pending={:?} form={:?} current={:?} receipt={:?} draft={} author_pending={}",
+        app.blueprint_member_submission.is_some(),
+        form.context(),
+        app.project_controller.blueprint_edit_context(),
+        app.project_controller
+            .blueprint_applied_receipt()
+            .map(|receipt| (receipt.before, receipt.after)),
+        form.has_draft(app.declarative.runtime().scene()),
+        app.project_controller.has_pending_author_operation(),
+    );
+    let selected = options
+        .iter()
+        .position(|(_, label)| label == expected_name)
+        .expect("accepted, unsaved declaration must immediately appear in the mounted dropdown");
+    declaration_action(
+        &mut app,
+        page,
+        "member-existing",
+        UiActionKind::SelectionChanged,
+        UiActionValue::Selection {
+            index: selected,
+            key: Some(UiSelectionKey::Text(options[selected].0.clone())),
+        },
+    );
+    panel_projection(&app, page);
+    let form = if page == FUNCTIONS {
+        app.blueprint_functions.as_ref().unwrap()
+    } else {
+        app.blueprint_variables.as_ref().unwrap()
+    };
+    assert!(form.selected_member().target.is_some());
+    assert!(!form.has_draft(app.declarative.runtime().scene()));
+    let confirm = declaration_source(&mut app, page, "member-apply");
+    assert!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(confirm, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .is_enabled())
+            .unwrap()
+    );
+    if page == FUNCTIONS {
+        let purity = declaration_source(&mut app, page, "member-pure");
+        assert!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(purity, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::Checkbox>()
+                    .unwrap()
+                    .is_checked())
+                .unwrap()
+        );
+        let visibility = declaration_source(&mut app, page, "member-visibility");
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(visibility, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::Select>()
+                    .unwrap()
+                    .value()
+                    .map(str::to_owned))
+                .unwrap(),
+            Some("public".into())
+        );
+        let rows = app
+            .blueprint_functions
+            .as_mut()
+            .unwrap()
+            .outputs_mut()
+            .into_iter()
+            .skip(1)
+            .map(|row| (row.id("row-name").unwrap(), row.id("row-type").unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        for (name, ty) in rows {
+            assert_eq!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(name, |widget| widget
+                        .as_any()
+                        .downcast_ref::<eui::TextInput>()
+                        .unwrap()
+                        .text()
+                        .to_owned())
+                    .unwrap(),
+                "value1"
+            );
+            assert_eq!(
+                app.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(ty, |widget| widget
+                        .as_any()
+                        .downcast_ref::<eui::Select>()
+                        .unwrap()
+                        .selected_option()
+                        .unwrap()
+                        .label()
+                        .to_owned())
+                    .unwrap(),
+                "整数"
+            );
+        }
+    } else {
+        let initial = declaration_source(&mut app, page, "member-initial");
+        assert_eq!(
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(initial, |widget| widget
+                    .as_any()
+                    .downcast_ref::<eui::TextInput>()
+                    .unwrap()
+                    .text()
+                    .to_owned())
+                .unwrap(),
+            "42"
+        );
+    }
+    assert!(app.blueprint_member_submission.is_none());
+    app.handle_blueprint_command("blueprint-undo");
+    settle(&mut app, None);
+    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 2);
+    assert_eq!(source.history_state().unwrap().undo_len, before.history.2);
+    assert_eq!(source.history_state().unwrap().redo_len, 1);
+    let undone = author_state(&app);
+    assert_eq!(undone.project_revision, before.project_revision);
+    if page == FUNCTIONS {
+        assert!(
+            !undone
+                .definition
+                .as_ref()
+                .unwrap()
+                .interfaces
+                .iter()
+                .any(|item| item.name == expected_name)
+        );
+    } else {
+        assert!(
+            !undone
+                .definition
+                .as_ref()
+                .unwrap()
+                .variables
+                .iter()
+                .any(|item| item.name == expected_name)
+        );
+    }
+    app.handle_blueprint_command("blueprint-redo");
+    settle(&mut app, None);
+    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 3);
+    assert_eq!(
+        source.history_state().unwrap().undo_len,
+        before.history.2 + 1
+    );
+    assert_eq!(source.history_state().unwrap().redo_len, 0);
+    assert_eq!(author_state(&app).definition, accepted.definition);
+    eprintln!(
+        "sidebar history executed: page={page} undo_seq={} redo_seq={} pub={} unchanged",
+        cursor.seq + 2,
+        cursor.seq + 3,
+        before.project_revision.value()
+    );
+    app.handle_blueprint_command("blueprint-save");
+    settle(&mut app, None);
+    assert!(!author_state(&app).dirty);
+    let other_after = read_other(&source);
+    assert!(
+        other_after.document.dirty,
+        "document Save must retain the other accepted dirty body"
+    );
+    assert_eq!(other_after.document.bytes, other_before.document.bytes);
+    assert_eq!(
+        other_after.document.revision,
+        other_before.document.revision
+    );
+    assert_eq!(other_after.saved_revision, other_before.saved_revision);
+    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 3);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_unconfirmed_draft_cancel_does_not_change_author_state() {
+    for page in [FUNCTIONS, VARIABLES] {
+        let (_temporary, mut app, _) = fixture();
+        open_from_menu(&mut app, page);
+        let before = author_state(&app);
+        let source = app.project_controller.automation_session().unwrap();
+        let cursor = source.edit_cursor().unwrap();
+        declaration_action(
+            &mut app,
+            page,
+            "member-name",
+            UiActionKind::ValueChanged,
+            UiActionValue::Text("Unsubmitted".into()),
+        );
+        for _ in 0..3 {
+            settle(&mut app, None);
+        }
+        assert_eq!(author_state(&app), before);
+        assert_eq!(source.edit_cursor().unwrap(), cursor);
+        let form = if page == FUNCTIONS {
+            app.blueprint_functions.as_ref().unwrap()
+        } else {
+            app.blueprint_variables.as_ref().unwrap()
+        };
+        assert!(form.has_draft(app.declarative.runtime().scene()));
+        assert!(app.blueprint_member_submission.is_none());
+        declaration_action(
+            &mut app,
+            page,
+            "member-cancel",
+            UiActionKind::Activated,
+            UiActionValue::None,
+        );
+        let form = if page == FUNCTIONS {
+            app.blueprint_functions.as_ref().unwrap()
+        } else {
+            app.blueprint_variables.as_ref().unwrap()
+        };
+        assert!(!form.has_draft(app.declarative.runtime().scene()));
+        assert_eq!(author_state(&app), before);
+        assert_eq!(source.edit_cursor().unwrap(), cursor);
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_pending_submission_survives_unknown_and_unrelated_notifications() {
+    let (_temporary, mut app, _) = fixture();
+    open_from_menu(&mut app, VARIABLES);
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("PendingCounter".into()),
+    );
+    let source = app.project_controller.automation_session().unwrap();
+    let cursor = source.edit_cursor().unwrap();
+    let release = app.project_controller.pause_writer_for_test();
+    let confirm = declaration_source(&mut app, VARIABLES, "member-apply");
+    let mut frame = UiFrame::default();
+    frame
+        .actions
+        .push(UiAction::new(confirm, UiActionKind::Activated));
+    app.process_frame(frame, SIZE);
+    assert!(app.blueprint_member_submission.is_some());
+    assert!(app.project_controller.has_pending_author_operation());
+    app.consume_blueprint_member_outcome(&ProjectControllerOutcome {
+        status: "unrelated source observation".into(),
+        model_changed: true,
+        ..Default::default()
+    });
+    app.consume_blueprint_member_outcome(&ProjectControllerOutcome {
+        status: "write outcome is unknown".into(),
+        discard_submitted_edit: true,
+        error_code: Some(
+            crate::project_controller::ProjectControllerErrorCode::Session(
+                cell_project::ProjectSessionErrorCode::StorageUnavailable,
+            ),
+        ),
+        ..Default::default()
+    });
+    assert!(app.blueprint_member_submission.is_some());
+    assert!(
+        app.blueprint_variables
+            .as_ref()
+            .unwrap()
+            .has_draft(app.declarative.runtime().scene())
+    );
+    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    release.send(()).unwrap();
+    settle(&mut app, None);
+    assert!(app.blueprint_member_submission.is_none());
+    assert!(
+        !app.blueprint_variables
+            .as_ref()
+            .unwrap()
+            .has_draft(app.declarative.runtime().scene())
+    );
+    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_reconfirm_existing_value_does_not_leave_a_pending_lock() {
+    let (_temporary, mut app, _) = fixture();
+    open_from_menu(&mut app, VARIABLES);
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("ReconfirmCounter".into()),
+    );
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    let dropdown = declaration_source(&mut app, VARIABLES, "member-existing");
+    let index = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(dropdown, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .options()
+                .iter()
+                .position(|option| option.label() == "ReconfirmCounter")
+                .unwrap()
+        })
+        .unwrap();
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-existing",
+        UiActionKind::SelectionChanged,
+        UiActionValue::Selection {
+            index,
+            key: Some(UiSelectionKey::Text(index.to_string())),
+        },
+    );
+    let source = app.project_controller.automation_session().unwrap();
+    let before = author_state(&app);
+    let cursor = source.edit_cursor().unwrap();
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    eprintln!(
+        "reconfirm: cursor={:?} -> {:?}, pending={}",
+        cursor,
+        source.edit_cursor().unwrap(),
+        app.blueprint_member_submission.is_some()
+    );
+    assert!(app.blueprint_member_submission.is_none());
+    assert!(
+        !app.blueprint_variables
+            .as_ref()
+            .unwrap()
+            .has_draft(app.declarative.runtime().scene())
+    );
+    let after = author_state(&app);
+    assert_eq!(after.definition, before.definition);
+    assert_eq!(after.project_revision, before.project_revision);
+    assert_eq!(after.document_revision, before.document_revision + 1);
+    assert_eq!(after.history.2, before.history.2 + 1);
+    assert_eq!(source.edit_cursor().unwrap().seq, cursor.seq + 1);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_rejected_declaration_retains_unconfirmed_draft() {
+    let (_temporary, mut app, _) = fixture();
+    open_from_menu(&mut app, VARIABLES);
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("CollisionCounter".into()),
+    );
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-apply",
+        UiActionKind::Activated,
+        UiActionValue::None,
+    );
+    let before = author_state(&app);
+    let source = app.project_controller.automation_session().unwrap();
+    let cursor = source.edit_cursor().unwrap();
+    declaration_action(
+        &mut app,
+        VARIABLES,
+        "member-name",
+        UiActionKind::ValueChanged,
+        UiActionValue::Text("CollisionCounter".into()),
+    );
+    let release = app.project_controller.pause_writer_for_test();
+    let confirm = declaration_source(&mut app, VARIABLES, "member-apply");
+    let mut frame = UiFrame::default();
+    frame
+        .actions
+        .push(UiAction::new(confirm, UiActionKind::Activated));
+    app.process_frame(frame, SIZE);
+    release.send(()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut rejected = false;
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            rejected |= outcome.error_code.is_some();
+            app.apply_project_outcome(outcome);
+        }
+        if !app.project_controller.has_pending_operation() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(
+        rejected,
+        "duplicate declaration must produce a real Core rejection"
+    );
+    settle(&mut app, None);
+    assert_eq!(author_state(&app), before);
+    assert_eq!(source.edit_cursor().unwrap(), cursor);
+    assert!(
+        app.blueprint_variables
+            .as_ref()
+            .unwrap()
+            .has_draft(app.declarative.runtime().scene())
+    );
+    let name = declaration_source(&mut app, VARIABLES, "member-name");
+    assert_eq!(
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(name, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned())
+            .unwrap(),
+        "CollisionCounter"
+    );
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_function_is_selectable_before_save_and_partial_save_keeps_other_dirty() {
+    declaration_acceptance_case(FUNCTIONS);
+}
+
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn sidebar_memory_variable_is_selectable_before_save_and_partial_save_keeps_other_dirty() {
+    declaration_acceptance_case(VARIABLES);
+}

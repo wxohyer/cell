@@ -23,6 +23,7 @@ struct ReadPort {
     deny_author_cursor: AtomicBool,
     image_reads: AtomicUsize,
     full_reads: AtomicUsize,
+    paged_reads: AtomicUsize,
 }
 
 impl ReadPort {
@@ -33,6 +34,7 @@ impl ReadPort {
             deny_author_cursor: AtomicBool::new(false),
             image_reads: AtomicUsize::new(0),
             full_reads: AtomicUsize::new(0),
+            paged_reads: AtomicUsize::new(0),
         }
     }
 
@@ -134,6 +136,16 @@ impl ProjectSessionQueryPort for ReadPort {
         query: cell_project::ProjectEntrypointQuery,
     ) -> ProjectSessionFuture<'_, cell_project::ProjectEntrypointView> {
         self.inner.query_entrypoint(query)
+    }
+
+    fn query_domain(
+        &self,
+        request: cell_project::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectDomainView> {
+        // Count every public domain query, including paged Blueprint queries,
+        // separately from metadata images and complete author-body reads.
+        self.paged_reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.query_domain(request)
     }
 }
 
@@ -612,6 +624,49 @@ fn busy_budget_resets_for_a_real_published_key_change() {
     let mut f = Fixture::new();
     let baseline = f.snapshot();
     let completed_reads = f.fail_read_until_budget_stops(ProjectSessionErrorCode::Busy);
+    let node = f.node;
+    let dump = |phase: &str, controller: &ProjectController, port: &ReadPort| {
+        let state = &controller.blueprint_author;
+        eprintln!(
+            "{phase}: key={:?}; attempted={:?}; error={:?}; read_lease={:?}; retries={}; retry_requested={}; pending_edit={}; task_pending={}; background_read={}; refresh_needed={}; binding_generation={}",
+            controller.blueprint_key(),
+            state.attempted,
+            state.error,
+            state.read_lease,
+            state.read_retries,
+            state.read_retry_requested,
+            state.pending_edit,
+            controller.tasks.is_pending(),
+            controller.background_read_in_flight(),
+            controller.blueprint_refresh_needed(),
+            controller.session_binding_generation,
+        );
+        let identity = |s: &BlueprintAuthorSnapshot| {
+            (
+                s.project,
+                s.asset,
+                s.project_revision,
+                s.graph,
+                s.document_revision,
+                s.dirty,
+                s.edit_cursor,
+            )
+        };
+        eprintln!(
+            "{phase}: raw_snapshot={:?}; active_snapshot={:?}; title={:?}; image_queries={}; full_queries={}; completed_reads={}",
+            state.snapshot.as_deref().map(identity),
+            controller.blueprint_snapshot().map(identity),
+            state
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.document.node(node))
+                .map(|n| &n.title),
+            port.image_reads.load(Ordering::SeqCst),
+            port.full_reads.load(Ordering::SeqCst),
+            completed_reads.load(Ordering::SeqCst),
+        );
+    };
+    dump("budget-stopped", &f.controller, f.port.as_ref());
     f.port.fail_images(None);
     let cursor = f.cursor();
     let saved = pollster::block_on(f.session.save_all_session_edits(
@@ -628,6 +683,11 @@ fn busy_budget_resets_for_a_real_published_key_change() {
         saved.command.diagnostics
     );
     assert_ne!(saved.command.revision, baseline.project_revision);
+    eprintln!(
+        "saved: published_from={:?}; published_to={:?}; saved_through={:?}; frozen_cursor={:?}",
+        saved.command.diff.from_revision, saved.command.revision, saved.saved_through, cursor,
+    );
+    dump("saved-before-receipt", &f.controller, f.port.as_ref());
     let outcome = f
         .controller
         .apply_blueprint_event(BlueprintTaskEvent::SessionSaved {
@@ -641,22 +701,264 @@ fn busy_budget_resets_for_a_real_published_key_change() {
             label: "Publish read source".into(),
             result: Ok(saved),
         });
+    eprintln!("receipt: {outcome:?}");
+    dump("after-receipt", &f.controller, f.port.as_ref());
     assert!(outcome.error_code.is_none(), "{outcome:?}");
     assert_ne!(
         f.controller.blueprint_key().unwrap().2,
         baseline.project_revision.value()
     );
-    assert!(
-        f.controller.start_blueprint_refresh().is_some(),
-        "new Published key remained latched"
-    );
+    assert!(f.controller.blueprint_author.attempted.is_none());
+    assert!(f.controller.blueprint_author.read_lease.is_none());
+    assert_eq!(f.controller.blueprint_author.read_retries, 0);
+    assert!(!f.controller.blueprint_author.read_retry_requested);
+    assert!(f.controller.blueprint_refresh_needed());
+    assert_eq!(f.snapshot().project_revision, baseline.project_revision);
+    let started = f.controller.start_blueprint_refresh();
+    eprintln!("refresh_return: {started:?}");
+    dump("after-start", &f.controller, f.port.as_ref());
+    assert!(started.is_some(), "new Published key remained latched");
     settle_with_completions(&mut f.controller, Some((completed_reads.as_ref(), 5)));
     assert_eq!(completed_reads.load(Ordering::SeqCst), 5);
+    assert!(!f.snapshot().dirty);
+    assert_eq!(f.snapshot().edit_cursor, Some(cursor));
+    assert!(f.controller.blueprint_author.error.is_none());
     assert_eq!(f.snapshot().document_revision, baseline.document_revision);
     assert_eq!(
         f.snapshot().document.node(f.node).unwrap().title,
         "Baseline lease"
     );
+}
+
+#[test]
+fn healthy_publication_metadata_image_rebases_without_body_or_paged_reads() {
+    let mut f = Fixture::new();
+    let apply = |f: &mut Fixture, kind: BlueprintEditKind| {
+        let context = f.controller.blueprint_edit_context().unwrap();
+        let outcome = f
+            .controller
+            .apply_blueprint_edit(BlueprintEditAction { context, kind });
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        settle(&mut f.controller);
+    };
+    let mut created = Vec::new();
+    for template in [
+        blueprint_editor::NodeTemplate::Float,
+        blueprint_editor::NodeTemplate::Add,
+    ] {
+        let before = f.snapshot();
+        apply(
+            &mut f,
+            BlueprintEditKind::Create {
+                template,
+                position: math::Vec2::new(200. * created.len() as f32, 100.),
+            },
+        );
+        created.push(
+            f.snapshot()
+                .document
+                .nodes
+                .iter()
+                .find(|node| before.document.node(node.id).is_none())
+                .unwrap()
+                .id,
+        );
+    }
+    let graph = f.snapshot();
+    let from_pin = graph.document.node(created[0]).unwrap().pin_id(0).unwrap();
+    let to_pin = graph.document.node(created[1]).unwrap().pin_id(0).unwrap();
+    apply(
+        &mut f,
+        BlueprintEditKind::Connect {
+            from_node: created[0],
+            from_pin,
+            to_node: created[1],
+            to_pin,
+        },
+    );
+    let selected = f.controller.blueprint_select_node(Some(created[0]));
+    assert!(selected.error_code.is_none(), "{selected:?}");
+
+    let baseline = f.snapshot();
+    let key = f.controller.blueprint_key().unwrap();
+    let cursor = f.cursor();
+    let binding_generation = f.controller.session_binding_generation;
+    let binding = f
+        .controller
+        .scene
+        .authoring_binding
+        .as_ref()
+        .unwrap()
+        .clone();
+    let (source, source_published, source_generation) =
+        f.controller.behavior_author_source().unwrap();
+    assert!(baseline.dirty);
+    assert_eq!(baseline.edit_cursor, Some(cursor));
+    assert_eq!(source_published, baseline.project_revision);
+    assert!(ProjectSessionHandle::ptr_eq(&source, &f.session));
+    assert!(ProjectSessionHandle::ptr_eq(&binding, &f.session));
+    assert_eq!(f.controller.blueprint_author.attempted, Some(key));
+    assert_eq!(
+        f.controller.blueprint_author.read_lease,
+        Some((binding_generation, Some(cursor)))
+    );
+    assert!(f.controller.blueprint_author.error.is_none());
+    assert!(!f.controller.blueprint_author.read_retry_requested);
+    assert!(!f.controller.blueprint_author.pending_edit);
+    assert!(!f.controller.has_pending_operation());
+    assert!(!f.controller.background_read_in_flight());
+    assert!(!f.controller.blueprint_refresh_needed());
+    assert!(f.port.image_error.lock().unwrap().is_none());
+    assert!(baseline.author_definition.is_some());
+    assert!(
+        baseline
+            .document
+            .connections
+            .iter()
+            .any(|wire| { wire.from_node == created[0] && wire.to_node == created[1] })
+    );
+    let logical_nodes: Vec<_> = baseline
+        .document
+        .nodes
+        .iter()
+        .map(blueprint_editor::NodeData::from)
+        .collect();
+    let image_reads = f.port.image_reads.load(Ordering::SeqCst);
+    let full_reads = f.port.full_reads.load(Ordering::SeqCst);
+    let paged_reads = f.port.paged_reads.load(Ordering::SeqCst);
+    let completed_reads = Arc::new(AtomicUsize::new(0));
+    let counter = completed_reads.clone();
+    f.controller
+        .tasks
+        .set_completion_waker(Some(Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        })));
+
+    // Consume a real FormalSave result with the original healthy source lease.
+    // These counters observe public port calls, not the save's internal storage IO.
+    let saved = pollster::block_on(f.session.save_all_session_edits(
+        cell_id::SystemIdGenerator.generate(),
+        "Publish healthy read source".into(),
+        baseline.project_revision,
+        cursor,
+    ))
+    .unwrap();
+    assert_eq!(
+        saved.command.status,
+        ProjectCommandStatus::Applied,
+        "{:?}",
+        saved.command.diagnostics
+    );
+    assert_eq!(saved.command.diff.from_revision, baseline.project_revision);
+    let published = saved.command.revision;
+    assert!(published.value() > baseline.project_revision.value());
+    assert_eq!(saved.saved_through, cursor);
+    assert_eq!(f.cursor(), cursor);
+    let outcome = f
+        .controller
+        .apply_blueprint_event(BlueprintTaskEvent::SessionSaved {
+            key,
+            session: source.clone(),
+            label: "Publish healthy read source".into(),
+            result: Ok(saved),
+        });
+    assert!(outcome.error_code.is_none(), "{outcome:?}");
+    assert!(!outcome.discard_submitted_edit, "{outcome:?}");
+
+    // The active projection must already be usable, before any refresh or drain.
+    let current = f.controller.blueprint_snapshot().unwrap();
+    assert_eq!(current.project, baseline.project);
+    assert_eq!(current.asset, baseline.asset);
+    assert_eq!(current.graph, baseline.graph);
+    assert_eq!(current.project_revision, published);
+    assert!(!current.dirty);
+    assert_eq!(current.document_revision, baseline.document_revision);
+    assert_eq!(current.edit_cursor, Some(cursor));
+    assert!(Arc::ptr_eq(&current.document, &baseline.document));
+    assert!(Arc::ptr_eq(
+        current.author_definition.as_ref().unwrap(),
+        baseline.author_definition.as_ref().unwrap()
+    ));
+    assert_eq!(
+        current.author_definition.as_deref(),
+        baseline.author_definition.as_deref()
+    );
+    assert_eq!(
+        current
+            .document
+            .nodes
+            .iter()
+            .map(blueprint_editor::NodeData::from)
+            .collect::<Vec<_>>(),
+        logical_nodes
+    );
+    assert_eq!(current.document.connections, baseline.document.connections);
+    assert_eq!(
+        current.document.node(created[0]).unwrap().pin_id(0),
+        Some(from_pin)
+    );
+    assert_eq!(
+        current.document.node(created[1]).unwrap().pin_id(0),
+        Some(to_pin)
+    );
+    let context = f.controller.blueprint_edit_context().unwrap();
+    assert_eq!(context.project, baseline.project);
+    assert_eq!(context.asset, baseline.asset);
+    assert_eq!(context.graph, baseline.graph);
+    assert_eq!(context.project_revision, published);
+    assert_eq!(context.document_revision, baseline.document_revision);
+    assert_eq!(f.controller.blueprint_selected_node(), Some(created[0]));
+    assert_eq!(f.controller.session_binding_generation, binding_generation);
+    assert!(ProjectSessionHandle::ptr_eq(
+        f.controller.session.as_ref().unwrap(),
+        &source
+    ));
+    assert!(ProjectSessionHandle::ptr_eq(
+        f.controller.scene.authoring_binding.as_ref().unwrap(),
+        &binding
+    ));
+    let (current_source, current_published, current_generation) =
+        f.controller.behavior_author_source().unwrap();
+    assert!(ProjectSessionHandle::ptr_eq(&current_source, &source));
+    assert_eq!(current_published, published);
+    assert_eq!(current_generation, source_generation);
+    assert_eq!(f.cursor(), cursor);
+    assert_eq!(
+        f.controller.blueprint_key(),
+        Some((
+            baseline.project,
+            baseline.asset,
+            published.value(),
+            Some(baseline.graph)
+        ))
+    );
+    assert_eq!(
+        f.controller.blueprint_author.attempted,
+        f.controller.blueprint_key()
+    );
+    assert_eq!(
+        f.controller.blueprint_author.read_lease,
+        Some((binding_generation, Some(cursor)))
+    );
+    assert!(f.port.image_reads.load(Ordering::SeqCst) > image_reads);
+
+    for _ in 0..8 {
+        assert!(f.controller.start_blueprint_refresh().is_none());
+        if let Some(outcome) = f.controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        assert!(!f.controller.has_pending_operation());
+        assert!(!f.controller.background_read_in_flight());
+        assert!(!f.controller.blueprint_refresh_needed());
+        assert!(f.controller.blueprint_author.error.is_none());
+        assert_eq!(completed_reads.load(Ordering::SeqCst), 0);
+        assert_eq!(f.port.full_reads.load(Ordering::SeqCst), full_reads);
+        assert_eq!(f.port.paged_reads.load(Ordering::SeqCst), paged_reads);
+        assert!(Arc::ptr_eq(
+            &f.controller.blueprint_snapshot().unwrap().document,
+            &baseline.document
+        ));
+    }
 }
 
 #[test]

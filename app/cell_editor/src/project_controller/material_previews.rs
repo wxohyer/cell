@@ -10,6 +10,9 @@ use scene_editor::AssetResourceSnapshot;
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MODEL_OPTIONS: usize = 2048;
+const MAX_KEY_BUSY_RETRIES: u8 = 8;
+
+type KeyRetryScope = (u64, u64, Option<ProjectId>, Option<ProjectRevision>);
 
 struct PreviewEvent {
     key: PreviewKey,
@@ -19,8 +22,12 @@ struct PreviewEvent {
 pub(super) struct MaterialPreviewState {
     tasks: ProjectTaskHost<PreviewEvent>,
     pending: Option<PreviewKey>,
+    completed: Option<PreviewEvent>,
     read: ReadTaskControl,
     interest: MaterialPreviewInterest,
+    key_retry_scope: Option<KeyRetryScope>,
+    key_busy_retries: u8,
+    key_retry_at: Option<Instant>,
 }
 
 impl Default for MaterialPreviewState {
@@ -28,8 +35,12 @@ impl Default for MaterialPreviewState {
         Self {
             tasks: ProjectTaskHost::new(),
             pending: None,
+            completed: None,
             read: ReadTaskControl::default(),
             interest: MaterialPreviewInterest::default(),
+            key_retry_scope: None,
+            key_busy_retries: 0,
+            key_retry_at: None,
         }
     }
 }
@@ -58,11 +69,17 @@ impl MaterialPreviewState {
         // Consume old in-flight receipts before starting another reader, including across
         // project switches. At most one bundle plus one bounded read can be alive here.
         self.interest.reset();
+        self.completed = None;
+        self.key_retry_scope = None;
+        self.key_busy_retries = 0;
+        self.key_retry_at = None;
     }
 
     pub(super) fn is_pending(&self) -> bool {
-        self.interest
-            .is_pending(self.tasks.is_pending(), self.pending.is_some())
+        self.interest.is_pending(
+            self.tasks.is_pending(),
+            self.pending.is_some() || self.completed.is_some(),
+        )
     }
 
     pub(super) fn read_in_flight(&self) -> bool {
@@ -99,6 +116,8 @@ impl ProjectController {
             return self.request_material_preview(material, model);
         }
         self.material_previews.interest.retry(material, model);
+        self.material_previews.key_busy_retries = 0;
+        self.material_previews.key_retry_at = None;
         self.start_material_preview()
     }
 
@@ -162,22 +181,21 @@ impl ProjectController {
         &self,
         material: AssetId,
         model: Option<AssetId>,
-    ) -> Result<PreviewKey, String> {
+    ) -> Result<PreviewKey, PreviewReadError> {
         let session = self.session.as_ref().ok_or("未打开项目")?;
         let snapshot = session
             .current_explorer_snapshot()
-            .map_err(|e| e.provider_message().to_owned())?;
+            .map_err(PreviewReadError::from)?;
         let project = session.manifest().project_id;
-        let catalog = session
-            .current_catalog()
-            .map_err(|e| e.provider_message().to_owned())?;
+        let catalog = session.current_catalog().map_err(PreviewReadError::from)?;
         let latest = session
             .current_explorer_snapshot()
-            .map_err(|e| e.provider_message().to_owned())?;
+            .map_err(PreviewReadError::from)?;
         if catalog.project_id != project
             || snapshot.project_id != project
             || latest.project_id != project
             || latest.generation != snapshot.generation
+            || Some(ProjectRevision::new(snapshot.generation)) != self.document_revision
         {
             return Err("项目已改变，请重试材质预览".into());
         }
@@ -210,7 +228,7 @@ impl ProjectController {
         })
     }
 
-    pub(super) fn refresh_material_preview(&mut self) {
+    pub(super) fn refresh_material_preview(&mut self) -> bool {
         if self.material_previews.pending.is_some_and(|p| {
             Some(p.project) != self.current_project_id()
                 || Some(p.project_revision) != self.document_revision
@@ -218,19 +236,53 @@ impl ProjectController {
             self.material_previews.read.cancel();
         }
         let Some((material, model)) = self.material_previews.interest.wanted() else {
-            return;
+            return false;
         };
+        // Retry only the same host binding, interest and published baseline. A
+        // normal repeated view demand must not restart an exhausted Busy budget.
+        let scope = (
+            self.session_binding_generation,
+            self.material_previews.interest.generation(),
+            self.current_project_id(),
+            self.document_revision,
+        );
+        if self.material_previews.key_retry_scope != Some(scope) {
+            self.material_previews.key_retry_scope = Some(scope);
+            self.material_previews.key_busy_retries = 0;
+            self.material_previews.key_retry_at = None;
+            self.material_previews.completed = None;
+            self.material_previews.interest.retry(material, model);
+        }
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
             || self.material_previews.read_in_flight()
+            || self.material_previews.interest.error().is_some()
+            || self
+                .material_previews
+                .key_retry_at
+                .is_some_and(|at| Instant::now() < at)
         {
-            return;
+            return false;
         }
         match self.material_preview_key(material, model) {
             Ok(key) => {
                 self.material_previews.interest.set_key(key);
+                self.material_previews.key_busy_retries = 0;
+                self.material_previews.key_retry_at = None;
+                true
+            }
+            Err(PreviewReadError::Busy(_))
+                if self.material_previews.key_busy_retries < MAX_KEY_BUSY_RETRIES =>
+            {
+                let delay = 16_u64 << self.material_previews.key_busy_retries.min(3);
+                self.material_previews.key_busy_retries += 1;
+                self.material_previews.key_retry_at =
+                    Some(Instant::now() + Duration::from_millis(delay));
+                false
             }
             Err(error) => {
-                self.material_previews.interest.fail_key(error);
+                self.material_previews.key_retry_at = None;
+                self.material_previews.interest.fail_key(error.to_string());
+                false
             }
         }
     }
@@ -239,12 +291,15 @@ impl ProjectController {
         if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
             || self.material_previews.pending.is_some()
             || self.material_previews.tasks.is_pending()
+            || self.material_previews.completed.is_some()
             || self.material_previews.interest.data().is_some()
             || self.material_previews.interest.error().is_some()
         {
             return false;
         }
-        self.refresh_material_preview();
+        if !self.refresh_material_preview() {
+            return false;
+        }
         let Some(key) = self.material_previews.interest.key() else {
             return false;
         };
@@ -285,20 +340,9 @@ impl ProjectController {
                 self.start_material_preview();
                 return Some(outcome("已丢弃取消的材质读取回执"));
             }
-            // Reauthorize the complete key before publishing an asynchronous read result.
-            self.refresh_material_preview();
             match event {
-                Ok(event)
-                    if pending == Some(event.key)
-                        && self.material_previews.interest.accepts(event.key) =>
-                {
-                    match event.result {
-                        Ok(data) => {
-                            self.material_previews.interest.install(event.key, data);
-                        }
-                        Err(PreviewReadError::Cancelled) => {}
-                        Err(error) => self.material_previews.interest.fail(error),
-                    }
+                Ok(event) if pending == Some(event.key) => {
+                    self.material_previews.completed = Some(event);
                 }
                 Err(error)
                     if pending.is_some_and(|key| self.material_previews.interest.accepts(key)) =>
@@ -308,6 +352,29 @@ impl ProjectController {
                         .dispatch_failed(format!("材质预览读取失败：{error}"));
                 }
                 _ => {}
+            }
+        }
+        if self.material_previews.completed.is_some() {
+            // Keep one original completion while its synchronous authorization
+            // probe is Busy. Never install against the previously cached key.
+            let verified = self.refresh_material_preview();
+            if !verified
+                && self.material_previews.interest.error().is_none()
+                && self.material_previews.completed.is_some()
+            {
+                return None;
+            }
+            if let Some(event) = self.material_previews.completed.take()
+                && verified
+                && self.material_previews.interest.accepts(event.key)
+            {
+                match event.result {
+                    Ok(data) => {
+                        self.material_previews.interest.install(event.key, data);
+                    }
+                    Err(PreviewReadError::Cancelled) => {}
+                    Err(error) => self.material_previews.interest.fail(error),
+                }
             }
             self.start_material_preview();
             return Some(outcome("材质预览状态已更新"));
@@ -344,9 +411,13 @@ async fn load_preview_with_cache(
             ..Default::default()
         },
     };
+    let reader = scene_editor::ProjectSceneReadPort::new(session.as_ref());
+    let reader = super::scene_read_retry::RetryingSceneReadPort::new(&reader);
     let read = |root, kind, demand| {
-        AssetResourceSnapshot::load_with_cache(
-            session.as_ref(),
+        // Backoff is per immutable catalog/generation/blob stage. Already read
+        // descriptors and payloads are not replayed when a later stage is Busy.
+        AssetResourceSnapshot::load_with_reader(
+            &reader,
             key.project,
             root,
             kind,
@@ -612,7 +683,7 @@ mod tests {
         let old_key = controller.material_previews.pending.unwrap();
         controller.request_material_preview(material, Some(model));
         assert!(!controller.material_previews.interest.accepts(old_key));
-        // A real project command advances the authority while the first read is outstanding.
+        // A confirmed rename changes memory authority; explicit Save advances Published.
         let rename = controller.handle(
             "project",
             ProjectExplorerAction::CommitRename {
@@ -625,6 +696,17 @@ mod tests {
                 .iter()
                 .all(|result| result.error_code.is_none())
         );
+        assert_eq!(
+            controller.image_authority_for_test().0,
+            old_key.project_revision
+        );
+        let saved = controller.save_project();
+        assert!(
+            drain_scene_tasks(&mut controller, saved)
+                .iter()
+                .all(|result| result.error_code.is_none())
+        );
+        assert!(!controller.has_pending_publication());
         wait_preview(&mut controller, material);
         let data = controller.material_preview_data(material).unwrap();
         let current = controller.image_authority_for_test().0;

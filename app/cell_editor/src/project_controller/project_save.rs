@@ -1,5 +1,8 @@
 //! One project-level save intent, independent of the selected editor or open tabs.
 use super::*;
+#[cfg(feature = "memory-authoring-test")]
+#[path = "settings_save.rs"]
+pub(super) mod settings_save;
 
 impl ProjectController {
     pub fn create_checkpoint(&mut self) -> ProjectControllerOutcome {
@@ -13,6 +16,10 @@ impl ProjectController {
     }
 
     pub fn save_project(&mut self) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
         #[cfg(feature = "memory-authoring-test")]
         if self.blueprint_author.session_edits
             || self.ui_author.session_edits
@@ -54,7 +61,7 @@ impl ProjectController {
         };
         let project = current.project_id;
         let revision = cell_project::ProjectRevision::new(current.generation);
-        self.dispatch_task(
+        self.dispatch_session_save(
             move || async move {
                 let result = session
                     .save_all_session_edits(
@@ -83,22 +90,8 @@ impl ProjectController {
         label: String,
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
-        match result {
-            Ok(saved) => {
-                if saved.command.status == ProjectCommandStatus::Applied {
-                    self.record_session_published(project, session, saved.saved_through);
-                }
-                if self.current_project_id() == Some(project) {
-                    self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                        result: saved.command,
-                        label,
-                        effects: CommandCompletionEffects::default(),
-                    })
-                } else {
-                    outcome("原项目保存已完成")
-                }
-            }
-            Err(error) => scene_port_outcome(error),
-        }
+        // An empty SaveAll uses the same strict Validated/no-changes receipt
+        // handling as DocumentSave, without acknowledging a new save frontier.
+        self.apply_document_session_publication(project, session, label, result)
     }
 }

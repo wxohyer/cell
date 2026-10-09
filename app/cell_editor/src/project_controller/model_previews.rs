@@ -1239,6 +1239,13 @@ mod tests {
         }
         assert_eq!(fingerprints[0], fingerprints[1]);
         assert_eq!(controller.image_authority_for_test(), before);
+        // Accepted imports are visible to this session; a new reader needs the saved root.
+        let saved = controller.save_project();
+        let outcomes = drain_scene_tasks(&mut controller, saved);
+        assert!(
+            outcomes.iter().all(|value| value.error_code.is_none()),
+            "{outcomes:?}"
+        );
         drop(controller);
         let mut reopened = ProjectController::new();
         let initial = reopened
@@ -1339,6 +1346,20 @@ mod tests {
     fn model_preview_saved_gaussian_is_available_read_only_without_import_permission() {
         let (directory, mut writer) = controller_fixture("ModelPreviewReadOnly");
         let asset = import_splat(&mut writer, "Saved.splat", true);
+        let author_before = writer.image_authority_for_test();
+        writer.request_model_preview(asset);
+        let accepted = wait_preview(&mut writer, asset);
+        let ModelPreviewData::Gaussian(accepted_cloud) = accepted.as_ref() else {
+            panic!("Gaussian expected")
+        };
+        assert_eq!(writer.image_authority_for_test(), author_before);
+        // Reading the accepted source must not publish it; save before opening another reader.
+        let saved = writer.save_project();
+        let outcomes = drain_scene_tasks(&mut writer, saved);
+        assert!(
+            outcomes.iter().all(|value| value.error_code.is_none()),
+            "{outcomes:?}"
+        );
         let mut reader = ProjectController::new();
         let initial = reader
             .apply_startup(DesktopProjectStartup::parse(
@@ -1358,7 +1379,12 @@ mod tests {
         );
         let before = reader.image_authority_for_test();
         reader.request_model_preview(asset);
-        wait_preview(&mut reader, asset);
+        let saved = wait_preview(&mut reader, asset);
+        let ModelPreviewData::Gaussian(saved_cloud) = saved.as_ref() else {
+            panic!("Gaussian expected")
+        };
+        assert_eq!(saved_cloud.version, accepted_cloud.version);
+        assert_eq!(saved_cloud.fingerprint(), accepted_cloud.fingerprint());
         assert!(!reader.has_project_write_access());
         let project = reader.current_project_id().unwrap();
         let result = reader.import_gaussian_file(

@@ -4,6 +4,8 @@ use super::*;
 impl ProjectController {
     pub(crate) fn set_host_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake.clone()));
+        #[cfg(feature = "memory-authoring-test")]
+        self.session_saves.set_completion_waker(Some(wake.clone()));
         // A runtime read waiting for a cancelled editor lane also needs its receipt wake.
         self.images.set_host_waker(wake.clone());
         self.model_previews.set_host_waker(wake.clone());
@@ -47,5 +49,81 @@ impl ProjectController {
             label: "自动化命令".into(),
             effects: CommandCompletionEffects::default(),
         })
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    pub(crate) fn consume_automation_result_from_source(
+        &mut self,
+        project: ProjectId,
+        generation: u64,
+        source: ProjectSessionHandle,
+        result: cell_project::ProjectCommandResult,
+    ) -> ProjectControllerOutcome {
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &source))
+        {
+            // Durable results already belong to their original Core. The retained
+            // source must not be confused with another handle for the same project.
+            return outcome("原项目自动化发布已完成，当前来源未被替换");
+        }
+        self.consume_automation_result(project, generation, result)
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
+    pub(crate) fn consume_automation_session_result(
+        &mut self,
+        project: ProjectId,
+        generation: u64,
+        source: ProjectSessionHandle,
+        result: cell_project::ProjectSessionEditResult,
+    ) -> ProjectControllerOutcome {
+        let current = self.current_project_id() == Some(project)
+            && self.session_binding_generation == generation
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source));
+        if !current {
+            if result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession {
+                // A retired generation may reuse the same Core. Acknowledge the
+                // original source without advancing the replacement view lease.
+                self.session_recovery.accepted(project, source, &result);
+            }
+            return outcome("原项目自动化作者操作已完成，当前视图未被替换");
+        }
+        self.apply_session_history(
+            project,
+            source,
+            "自动化作者命令".into(),
+            Ok(result),
+            None,
+            None,
+            CommandCompletionEffects::default(),
+        )
+    }
+
+    #[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
+    pub(crate) fn consume_automation_session_save(
+        &mut self,
+        project: ProjectId,
+        generation: u64,
+        source: ProjectSessionHandle,
+        result: cell_project::ProjectSessionSaveResult,
+    ) -> ProjectControllerOutcome {
+        let current = self.current_project_id() == Some(project)
+            && self.session_binding_generation == generation
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source));
+        if !current {
+            if result.command.status == ProjectCommandStatus::Applied {
+                self.record_session_published(project, source, result.saved_through);
+            }
+            return outcome("原项目自动化保存已完成，当前视图未被替换");
+        }
+        self.apply_project_session_save(project, source, "自动化保存".into(), Ok(result))
     }
 }

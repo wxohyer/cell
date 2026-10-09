@@ -481,7 +481,9 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
     );
 
     let scene = fixture.app.project_controller.active_scene_asset().unwrap();
-    let saved = fixture.app.project_controller.scene_save();
+    // Imported Prefab/resources are separate accepted author assets. Publish
+    // the fixture before replacing its writable source with a readonly one.
+    let saved = fixture.app.project_controller.save_project();
     settle(&mut fixture.app, Some(saved));
     let closed = fixture.app.project_controller.close_project();
     settle(&mut fixture.app, Some(closed));

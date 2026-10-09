@@ -2,6 +2,24 @@ use super::*;
 use cell_project::{ProjectAccessMode, ProjectLocator};
 use eui_winit::PlatformKind;
 use std::time::{Duration, Instant};
+
+fn drain_author_and_publication(app: &mut CellEditor) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.project_controller.has_pending_operation()
+        || app.project_controller.has_pending_publication()
+        || app.project_controller.has_pending_author_operation()
+    {
+        if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "declaration author/publication receipt did not settle"
+        );
+        std::thread::yield_now();
+    }
+}
 fn app(temp: &tempfile::TempDir) -> CellEditor {
     let mut app =
         CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
@@ -308,13 +326,7 @@ fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
     );
     // Consume the accepted declaration and save through the normal controller,
     // without injecting another user input or overwriting the cached gate.
-    while app.project_controller.has_pending_operation() {
-        let outcome = app
-            .project_controller
-            .complete_pending_for_test(Default::default());
-        assert!(outcome.error_code.is_none(), "{outcome:?}");
-        app.apply_project_outcome(outcome);
-    }
+    drain_author_and_publication(&mut app);
     assert_eq!(
         session.history_state().unwrap().undo_len,
         before_history.undo_len + 1
@@ -322,13 +334,7 @@ fn lifecycle_accepted_declaration_does_not_keep_background_open_draft_guard() {
     let outcome = app.project_controller.save_project();
     assert!(outcome.error_code.is_none(), "{outcome:?}");
     app.apply_project_outcome(outcome);
-    while app.project_controller.has_pending_operation() {
-        let outcome = app
-            .project_controller
-            .complete_pending_for_test(Default::default());
-        assert!(outcome.error_code.is_none(), "{outcome:?}");
-        app.apply_project_outcome(outcome);
-    }
+    drain_author_and_publication(&mut app);
     let revision = app.project_controller.application_run_source().unwrap().1;
     let saved = pollster::block_on(session.read_author_document(
         cell_project::ProjectAuthorDocumentRequest {

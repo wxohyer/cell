@@ -81,6 +81,13 @@ fn control_reference_three_replacement_entries_are_one_command_and_undo_restores
         let (_temporary, mut app, _asset, widget) = setup();
         let before = document(&app);
         let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+        let (before_cursor, before_history) = {
+            let session = app.project_controller.automation_session().unwrap();
+            (
+                session.author_cursor().unwrap(),
+                session.history_state().unwrap(),
+            )
+        };
         app.sync_ui_control_reference_tools();
         assert_eq!(
             document(&app),
@@ -89,9 +96,34 @@ fn control_reference_three_replacement_entries_are_one_command_and_undo_restores
         );
         add(&mut app, widget, operation);
         let after = app.project_controller.blueprint_snapshot().unwrap();
+        let after_history = {
+            let session = app.project_controller.automation_session().unwrap();
+            let cursor = session.author_cursor().unwrap();
+            if let Some(before_cursor) = before_cursor {
+                let cursor = cursor.expect("formal Session author cursor must remain available");
+                assert_eq!(cursor.session, before_cursor.session);
+                assert_eq!(
+                    cursor.seq,
+                    before_cursor.seq + 1,
+                    "exactly one accepted command"
+                );
+                assert_eq!(
+                    after.project_revision, snapshot.project_revision,
+                    "creating a reference must not publish or save pending Root"
+                );
+            } else {
+                assert_eq!(
+                    after.project_revision.value(),
+                    snapshot.project_revision.value() + 1
+                );
+            }
+            session.history_state().unwrap()
+        };
+        assert_eq!(after.document_revision, snapshot.document_revision + 1);
         assert_eq!(
-            after.project_revision.value(),
-            snapshot.project_revision.value() + 1
+            after_history.undo_len,
+            before_history.undo_len + 1,
+            "one atomic history step"
         );
         let count = if operation == UiControlReferenceOperation::Reference {
             1
@@ -111,6 +143,23 @@ fn control_reference_three_replacement_entries_are_one_command_and_undo_restores
             .handle("project", ProjectExplorerAction::Undo);
         settle(&mut app, Some(undo));
         assert_eq!(document(&app), before);
+        if let Some(before_cursor) = before_cursor {
+            let session = app.project_controller.automation_session().unwrap();
+            let cursor = session.author_cursor().unwrap().unwrap();
+            assert_eq!(cursor.session, before_cursor.session);
+            assert_eq!(
+                cursor.seq,
+                before_cursor.seq + 2,
+                "Undo is one formal accepted command"
+            );
+            assert_eq!(
+                session.current_explorer_snapshot().unwrap().generation,
+                snapshot.project_revision.value()
+            );
+            let history = session.history_state().unwrap();
+            assert_eq!(history.undo_len, before_history.undo_len);
+            assert_eq!(history.redo_len, after_history.redo_len + 1);
+        }
     }
 }
 

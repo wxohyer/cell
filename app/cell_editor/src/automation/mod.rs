@@ -21,7 +21,7 @@ pub use runtime_protocol::{
 };
 pub mod schema;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub use engine::{Automation, CompletedProjectResult, HostContext};
+pub use engine::{Automation, CompletedProjectOutcome, CompletedProjectResult, HostContext};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use native::{instances, request};
 pub use protocol::{

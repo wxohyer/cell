@@ -23,11 +23,15 @@ fn settle(app: &mut CellEditor, outcome: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    for _ in 0..24 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
         if app.project_controller.has_pending_operation() {
             let outcome = app
                 .project_controller
                 .complete_pending_for_test(Default::default());
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        } else if let Some(outcome) = app.project_controller.poll_async_without_publication() {
             assert!(outcome.error_code.is_none(), "{outcome:?}");
             app.apply_project_outcome(outcome);
         }
@@ -35,11 +39,19 @@ fn settle(app: &mut CellEditor, outcome: Option<ProjectControllerOutcome>) {
             let frame = app.update(&Default::default(), SIZE);
             app.process_frame(frame, SIZE);
         }
-        if !app.project_controller.has_pending_operation() {
+        if !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_publication()
+        {
             return;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hierarchy operation did not settle: author={} publication={}",
+            app.project_controller.has_pending_author_operation(),
+            app.project_controller.has_pending_publication(),
+        );
+        std::thread::yield_now();
     }
-    panic!("hierarchy project operation did not settle");
 }
 fn fixture(template: ProjectAssetTemplate) -> (tempfile::TempDir, CellEditor, db::AssetId) {
     let temp = tempfile::tempdir().unwrap();
@@ -130,6 +142,7 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
         .ui_snapshot()
         .unwrap()
         .document_revision;
+    let before_history = editor.project_controller.history_state_for_test();
     let mut frame = eui::UiFrame::default();
     frame.actions.push(
         eui::UiAction::new(title, eui::UiActionKind::Submitted)
@@ -139,6 +152,10 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     settle(&mut editor, None);
     let snapshot = editor.project_controller.ui_snapshot().unwrap();
     assert_eq!(snapshot.document_revision, before + 1);
+    assert_eq!(
+        editor.project_controller.history_state_for_test().undo_len,
+        before_history.undo_len + 1
+    );
     assert_eq!(
         snapshot.document.as_ref().unwrap().nodes[&selected].name,
         "Inspector Renamed Label"
@@ -166,6 +183,8 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
                 .map(|_| input)
         })
         .expect("retained Padding left input");
+    let before_margin = editor.project_controller.ui_snapshot().unwrap().clone();
+    let before_margin_history = editor.project_controller.history_state_for_test();
     let mut frame = eui::UiFrame::default();
     frame.actions.push(
         eui::UiAction::new(padding, eui::UiActionKind::ValueChanged)
@@ -179,6 +198,16 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
             .unwrap()
             .document_revision,
         before + 1
+    );
+    let draft = editor.project_controller.ui_snapshot().unwrap();
+    assert_eq!(draft.document, before_margin.document);
+    assert_eq!(draft.project_revision, before_margin.project_revision);
+    assert_eq!(draft.edit_cursor, before_margin.edit_cursor);
+    assert_eq!(draft.dirty, before_margin.dirty);
+    assert_eq!(
+        editor.project_controller.history_state_for_test(),
+        before_margin_history,
+        "inspector Update must leave author state and history unchanged"
     );
     let mut frame = eui::UiFrame::default();
     frame.actions.push(
@@ -194,6 +223,11 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
             .unwrap()
             .document_revision,
         before + 2
+    );
+    assert_eq!(
+        editor.project_controller.history_state_for_test().undo_len,
+        before_margin_history.undo_len + 1,
+        "inspector confirmation must create exactly one history entry"
     );
     assert_eq!(
         editor
@@ -265,9 +299,31 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     assert_eq!(margin(&editor), [4., 8., 12., 16.]);
     let outcome = editor.project_controller.ui_save();
     settle(&mut editor, Some(outcome));
+    eprintln!(
+        "hierarchy save drain: author={} publication={} background={}",
+        editor.project_controller.has_pending_author_operation(),
+        editor.project_controller.has_pending_publication(),
+        editor.project_controller.needs_background_poll(),
+    );
     drop(editor);
 
     let mut reopened = app(&temp);
+    let head = std::fs::read(
+        temp.path()
+            .join("hierarchy.cell")
+            .join(cell_project::publication::PROJECT_HEAD_PATH),
+    )
+    .unwrap();
+    eprintln!(
+        "hierarchy reopen current_head={}",
+        db::BlobId::for_bytes(&head).hex()
+    );
+    let decoded_head: cell_project::publication::ProjectHead =
+        serde_json::from_slice(&head).unwrap();
+    eprintln!(
+        "hierarchy reopen canonical_head={}",
+        db::BlobId::for_bytes(&serde_json::to_vec(&decoded_head).unwrap()).hex()
+    );
     let outcome = reopened
         .project_controller
         .open_project(ProjectSelection::NativePath(
@@ -686,18 +742,19 @@ fn scene_tree_pointer_reparents_reorders_and_cancels_stale_or_readonly_drag() {
         .project_controller
         .scene_snapshot()
         .unwrap()
-        .project_revision;
+        .author_revision;
     let outcome = editor
         .project_controller
         .scene_set_translation([10., 11., 12.]);
     settle(&mut editor, Some(outcome));
-    assert_ne!(
+    assert_eq!(
         editor
             .project_controller
             .scene_snapshot()
             .unwrap()
-            .project_revision,
-        old
+            .author_revision,
+        old + 1,
+        "an accepted edit invalidates the drag by author revision before publication"
     );
     let point = tree_point(&editor, HierarchyKind::Scene, &parent.to_string(), 0.5);
     finish_drag(&mut editor, &mut collector, point);

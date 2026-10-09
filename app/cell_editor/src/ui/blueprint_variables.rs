@@ -4,7 +4,6 @@ use super::*;
 use blueprint_editor_frontend::author_members::{
     BlueprintAuthorForm, DeclarationContext, MemberFormEvent,
 };
-use cell_id::IdGeneratorExt;
 
 impl CellEditor {
     pub(super) fn open_blueprint_variables(&mut self) -> Result<(), String> {
@@ -39,16 +38,30 @@ impl CellEditor {
             self.sync_blueprint_variables();
             return Err("当前蓝图没有可编辑定义".into());
         };
-        let definition = definition.as_ref().clone();
+        let definition = definition.clone();
         let declaration = DeclarationContext::from_graph(context, definition.id);
-        let changed = self
+        let mut changed = self
             .blueprint_variables
             .as_ref()
             .is_none_or(|form| form.context() != declaration);
+        if changed
+            && !force
+            && let Some(form) = self.blueprint_variables.as_mut()
+        {
+            match form.refresh_unchanged_context(declaration, definition.clone()) {
+                Ok(true) => changed = false,
+                Ok(false) => {}
+                Err(error) => {
+                    if form.has_draft(self.declarative.runtime().scene()) {
+                        return Err(error);
+                    }
+                }
+            }
+        }
         if force || changed {
-            let (root, mut form) = BlueprintAuthorForm::new_variables(
+            let (root, mut form) = BlueprintAuthorForm::new_variables_shared(
                 declaration,
-                definition,
+                definition.clone(),
                 &self.declarative.theme(),
             );
             self.install_blueprint_variables(root)?;
@@ -91,6 +104,7 @@ impl CellEditor {
     fn sync_blueprint_variables(&mut self) {
         if let Some(form) = &self.blueprint_variables {
             let enabled = self.project_controller.can_modify_project()
+                && self.blueprint_member_submission.is_none()
                 && !self.project_controller.has_pending_operation()
                 && self.project_controller.blueprint_edit_context()
                     == form.context().graph_context()
@@ -112,7 +126,19 @@ impl CellEditor {
             return false;
         };
         let context = form.context();
-        if self.project_controller.blueprint_edit_context() != context.graph_context()
+        let navigation = form.is_navigation(action);
+        let same_scope = self
+            .project_controller
+            .blueprint_edit_context()
+            .is_some_and(|current| {
+                current.project == context.project
+                    && current.asset == context.asset
+                    && context
+                        .graph_context()
+                        .is_some_and(|original| original.graph == current.graph)
+            });
+        if (self.project_controller.blueprint_edit_context() != context.graph_context()
+            && !(navigation && same_scope))
             || !self
                 .project_controller
                 .active_document()
@@ -125,6 +151,14 @@ impl CellEditor {
         }
         match self.blueprint_variables.as_mut().unwrap().action(action) {
             Ok(None) => false,
+            Ok(Some(MemberFormEvent::OpenGraph(graph))) => {
+                if self.project_controller.select_blueprint_graph_target(graph) {
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = "正在打开蓝图函数图".into()
+                    });
+                }
+                true
+            }
             Ok(Some(MemberFormEvent::Changed)) => true,
             Ok(Some(MemberFormEvent::Rebuild)) => {
                 let root = self
@@ -160,20 +194,11 @@ impl CellEditor {
                     });
                     return true;
                 }
-                let request = cell_semantics::SemanticActionRequest {
-                    request_id: cell_id::SystemIdGenerator.generate(),
-                    target: intent.target,
-                    operation: intent.operation,
-                    arguments: intent.arguments,
-                    expected_revision: Some(context.document_revision),
-                    dry_run: false,
-                };
-                let outcome = self.project_controller.apply_behavior_author_request(
-                    context.graph_context().expect("verified graph context"),
-                    request,
-                    "修改蓝图变量",
+                self.submit_blueprint_member(
+                    super::blueprint_functions::MemberPage::Variables,
+                    context,
+                    intent,
                 );
-                self.apply_project_outcome(outcome);
                 self.sync_blueprint_variables();
                 true
             }

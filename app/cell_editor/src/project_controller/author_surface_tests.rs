@@ -102,6 +102,11 @@ fn utility_tab_hides_ui_author_context_without_discarding_its_document() {
     );
     let project = controller.current_project_id().unwrap();
     let revision = controller.ui_snapshot().unwrap().document_revision;
+    let retained = controller.ui_snapshot().unwrap() as *const _;
+    let session = controller.session.as_ref().unwrap().clone();
+    let cursor = session.author_cursor().unwrap();
+    let history = session.history_state().unwrap();
+    let published = session.current_explorer_snapshot().unwrap().generation;
     let generation = controller.ui_view_generation_for_test();
     controller.suspend_author_surface();
     assert!(!controller.ui_editor_active());
@@ -117,6 +122,13 @@ fn utility_tab_hides_ui_author_context_without_discarding_its_document() {
         revision
     );
     assert_eq!(controller.ui_view_generation_for_test(), generation);
+    assert_eq!(controller.ui_snapshot().unwrap() as *const _, retained);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(
+        session.current_explorer_snapshot().unwrap().generation,
+        published
+    );
 }
 
 #[test]

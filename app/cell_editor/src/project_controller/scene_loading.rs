@@ -168,45 +168,69 @@ impl ProjectController {
                     key,
                     result: Ok(Arc::new(plan.snapshot().clone())),
                 });
-                if !self.scene_request_is_current(key) || result.error_code.is_some() {
+                #[cfg(feature = "memory-authoring-test")]
+                if let Some(deferred) = self.scene.deferred_snapshot.as_mut() {
+                    deferred.batch = Some((plan, progress, demand_error, residency_only));
                     return result;
                 }
-                if self.scene.snapshot.as_ref().is_none_or(|snapshot| {
-                    snapshot.project != plan.snapshot().project
-                        || snapshot.project_revision != plan.snapshot().project_revision
-                        || snapshot.author_revision != plan.snapshot().author_revision
-                        || snapshot.residency_generation != plan.snapshot().residency_generation
-                }) {
-                    return result;
-                }
-                self.scene.loading_notice = if demand_error.is_some() {
-                    demand_error
-                } else if progress.failed_resources > 0 {
-                    Some(format!("{} 项资源未能加载", progress.failed_resources))
-                } else if !progress.complete {
-                    Some(format!("正在加载 {} 项资源", progress.pending_resources))
-                } else {
-                    None
-                };
-                self.scene.cached_load_plans.insert(key.scene, plan.clone());
-                if !progress.complete {
-                    // No implicit oversize-first-task exception: the worker reported no progress.
-                    // Explicitly admit the required whole-blob background IO batch within Scene cap.
-                    self.scene.load_batch_bytes = progress
-                        .minimum_required_payload_bytes
-                        .unwrap_or(DEFAULT_BATCH_BYTES)
-                        .min(scene_payload_limit());
-                    self.scene.load_plan = Some(plan);
-                } else {
-                    self.scene.load_context = None;
-                    self.scene.load_batch_bytes = 0;
-                }
-                result.status = self.scene_status();
-                // The terminal transition refreshes capabilities once (for example Import).
-                result.scene_residency_only = residency_only && !progress.complete;
+                self.finish_scene_load_batch(
+                    key,
+                    plan,
+                    progress,
+                    demand_error,
+                    residency_only,
+                    &mut result,
+                );
                 result
             }
         }
+    }
+
+    pub(super) fn finish_scene_load_batch(
+        &mut self,
+        key: SceneRequestKey,
+        plan: SceneLoadPlan,
+        progress: SceneLoadProgress,
+        demand_error: Option<String>,
+        residency_only: bool,
+        result: &mut ProjectControllerOutcome,
+    ) {
+        if !self.scene_request_is_current(key) || result.error_code.is_some() {
+            return;
+        }
+        if self.scene.snapshot.as_ref().is_none_or(|snapshot| {
+            snapshot.project != plan.snapshot().project
+                || snapshot.project_revision != plan.snapshot().project_revision
+                || snapshot.author_revision != plan.snapshot().author_revision
+                || snapshot.residency_generation != plan.snapshot().residency_generation
+        }) {
+            return;
+        }
+        self.scene.loading_notice = if demand_error.is_some() {
+            demand_error
+        } else if progress.failed_resources > 0 {
+            Some(format!("{} 项资源未能加载", progress.failed_resources))
+        } else if !progress.complete {
+            Some(format!("正在加载 {} 项资源", progress.pending_resources))
+        } else {
+            None
+        };
+        self.scene.cached_load_plans.insert(key.scene, plan.clone());
+        if !progress.complete {
+            // No implicit oversize-first-task exception: the worker reported no progress.
+            // Explicitly admit the required whole-blob background IO batch within Scene cap.
+            self.scene.load_batch_bytes = progress
+                .minimum_required_payload_bytes
+                .unwrap_or(DEFAULT_BATCH_BYTES)
+                .min(scene_payload_limit());
+            self.scene.load_plan = Some(plan);
+        } else {
+            self.scene.load_context = None;
+            self.scene.load_batch_bytes = 0;
+        }
+        result.status = self.scene_status();
+        // The terminal transition refreshes capabilities once (for example Import).
+        result.scene_residency_only = residency_only && !progress.complete;
     }
 }
 pub(crate) async fn yield_scene_batch() {

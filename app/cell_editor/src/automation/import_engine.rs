@@ -213,6 +213,14 @@ impl Automation {
                             "project changed during import preparation",
                         ));
                     }
+                    let source = SourceLease::capture(lease.session.clone(), generation)?;
+                    source.check(ctx)?;
+                    if source.published_revision != plan.preview().expected_revision {
+                        return Err(BridgeError::new(
+                            "revision_conflict",
+                            "import source changed after its original preparation",
+                        ));
+                    }
                     if self.prepared.len() >= MAX_PREPARED
                         || self.imports.values().map(|l| l.budget).sum::<u64>() + lease.budget
                             > IMPORT_BYTES
@@ -240,15 +248,19 @@ impl Automation {
                             "prepared review registry is full",
                         ));
                     }
-                    Ok(encoded)
+                    Ok((encoded, source))
                 })();
                 match check {
                     Err(error) => {
-                        lease.status = ImportStatus::CleanupQueued;
+                        lease.status = if is_uncertain_code(&error.code) {
+                            ImportStatus::Unknown
+                        } else {
+                            ImportStatus::CleanupQueued
+                        };
                         self.imports.insert(id.into(), lease);
                         OperationState::Failed { error }
                     }
-                    Ok(encoded) => {
+                    Ok((encoded, source)) => {
                         let handle = uuid::Uuid::new_v4().to_string();
                         let review: Value =
                             serde_json::from_slice(&encoded).expect("formal bounded review");
@@ -258,7 +270,8 @@ impl Automation {
                                 generation,
                                 bytes: encoded.len(),
                                 operation: "resource.import3d.prepare".into(),
-                                plan,
+                                source,
+                                plan: PreparedPlan::Durable(plan),
                                 created: Instant::now(),
                             },
                         );
@@ -598,11 +611,10 @@ mod tests {
         drain(&mut app, &session);
         assert!(app.imports.is_empty());
         assert!(!app.prepared.contains_key(&handle));
-        assert!(
-            app.take_completed_results()
-                .iter()
-                .any(|r| r.result.status == cell_project::ProjectCommandStatus::Applied)
-        );
+        assert!(app.take_completed_results().iter().any(
+            |r| matches!(&r.result, CompletedProjectOutcome::Command(result)
+                    if result.status == cell_project::ProjectCommandStatus::Applied)
+        ));
         assert!(
             !pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
                 session.manifest().project_id

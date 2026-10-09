@@ -26,21 +26,26 @@ fn settle(app: &mut CellEditor, outcome: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    for _ in 0..32 {
-        if app.project_controller.has_pending_operation() {
-            let outcome = app
-                .project_controller
-                .complete_pending_for_test(Default::default());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async_without_publication() {
             assert!(outcome.error_code.is_none(), "{outcome:?}");
             app.apply_project_outcome(outcome);
         }
         let frame = app.update(&Default::default(), SIZE);
         app.process_frame(frame, SIZE);
-        if !app.project_controller.has_pending_operation() {
+        if !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_author_operation()
+            && !app.project_controller.has_pending_publication()
+        {
             return;
         }
+        assert!(
+            Instant::now() < deadline,
+            "performance fixture did not settle"
+        );
+        std::thread::yield_now();
     }
-    panic!("performance fixture did not settle");
 }
 pub(super) fn fixture() -> (tempfile::TempDir, CellEditor) {
     let temporary = tempfile::tempdir().unwrap();
@@ -89,27 +94,29 @@ pub(super) fn fixture() -> (tempfile::TempDir, CellEditor) {
         ProjectExplorerAction::ImportFiles {
             destination_key: project.to_string(),
             files: vec![eui_components::ProjectExplorerImportFile {
-                name: "Pan 200.blueprint".into(),
+                name: "Pan 200.bp".into(),
                 bytes: crate::run_compile::test_support::encode_graph_for_import(&graph),
             }],
         },
     );
     settle(&mut app, Some(outcome));
+    // Publish imported fixture resources before the measured no-author-write
+    // interval; selection is not an explicit document-open intent.
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
     let asset = app
         .project_controller
-        .document_catalog()
+        .automation_session()
         .unwrap()
-        .into_iter()
-        .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Blueprint)
+        .current_catalog()
         .unwrap()
-        .0;
-    app.handle_browser_action(ProjectBrowserAction::Explorer {
-        source_id: "project".into(),
-        action: ProjectExplorerAction::Select {
-            key: asset.to_string(),
-        },
-    });
-    settle(&mut app, None);
+        .assets
+        .values()
+        .find(|asset| asset.path.as_str().rsplit('/').next() == Some("Pan 200.bp"))
+        .unwrap()
+        .id;
+    let opened = app.project_controller.open_document(project, asset);
+    settle(&mut app, Some(opened));
     app.blueprint_views
         .fit_canvas(app.declarative.runtime_mut().scene_mut());
     settle(&mut app, None);
@@ -191,6 +198,22 @@ fn observe_gpu_completion(ctx: &render::RenderContext<'_>) {
 
 fn trace_layout(app: &CellEditor, phase: &str) {
     fn visit(widget: &dyn eui::Widget) {
+        if widget.type_name().contains("Hierarchy") || widget.type_name().contains("ScrollView") {
+            eprintln!(
+                "layout-slot {} {:?} bounds={:?}",
+                widget.type_name(),
+                widget.id(),
+                widget.bounds()
+            );
+            if let Some(scroll) = widget.as_any().downcast_ref::<eui::widgets::ScrollView>() {
+                eprintln!(
+                    "layout-scroll {:?} viewport={:?} offset={:?}",
+                    widget.id(),
+                    scroll.viewport_rect(),
+                    scroll.scroll_offset()
+                );
+            }
+        }
         if widget.invalidation() == eui::WidgetInvalidation::Layout {
             eprintln!("layout-dirty {} {:?}", widget.type_name(), widget.id());
         }

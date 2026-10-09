@@ -31,6 +31,16 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new(name: &str) -> Self {
+        Self::with_setup_publication(name, true)
+    }
+
+    fn new_with_unsaved_scene_edits(name: &str) -> Self {
+        Self::with_setup_publication(name, false)
+    }
+
+    fn with_setup_publication(name: &str, publish_scene_edits: bool) -> Self {
+        // The validation runner supplies the task-local TMPDIR; keep this
+        // shared fixture portable instead of hard-coding a host filesystem.
         let temporary = tempfile::tempdir().unwrap();
         let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
             PlatformKind::Windows,
@@ -66,12 +76,25 @@ impl Fixture {
         settle(&mut app, Some(opened));
         app.inspector_owner = InspectorOwner::Editor;
 
+        if !publish_scene_edits {
+            // Publish only the empty Scene/catalog baseline. The following real
+            // Scene commands remain unsaved for preview-failure recovery tests.
+            let saved = app.project_controller.save_project();
+            settle(&mut app, Some(saved));
+        }
         let first = create_entity(&mut app, [1., 0., 0.]);
         let second = create_entity(&mut app, [100., 0., 0.]);
+        if publish_scene_edits {
+            // Publish the fixture's catalog and author baseline explicitly. A later
+            // document save must not be expected to publish unrelated setup edits.
+            let saved = app.project_controller.save_project();
+            settle(&mut app, Some(saved));
+        }
         let selected = app.project_controller.select_scene_entity(first);
         settle(&mut app, Some(selected));
         app.refresh_scene_ui();
         queue_frame(&mut app, &eui::UiInputFrame::default(), Vec::new());
+        settle(&mut app, None);
         assert_eq!(translation(&app, first), [1., 0., 0.]);
         assert_eq!(translation(&app, second), [100., 0., 0.]);
         Self {
@@ -212,6 +235,8 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     // queue too, so the next explicit UI gesture does not race the first read batch.
     let pending = |app: &CellEditor| {
         app.project_controller.has_pending_operation()
+            || app.project_controller.has_pending_author_operation()
+            || app.project_controller.has_pending_publication()
             || app
                 .project_controller
                 .scene_snapshot()
@@ -222,24 +247,56 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
                         .any(|state| matches!(state, scene_editor::SceneResourceReadiness::Pending))
                 })
     };
-    for _ in 0..32 {
-        if !pending(app) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        // Poll even when the author lane is idle: recovery and disposable readers
+        // share the Session gate, and completed receipts can still own the source.
+        // Explicit fixture saves retain the production default authoring mode;
+        // settling an edit must not silently autosave it or replay a Busy write.
+        if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        #[cfg(feature = "memory-first-authoring")]
+        app.poll_recovery_prompt();
+
+        let mut session_busy = false;
+        let mut fully_published = false;
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some((project, source, readonly, _)) = app.project_controller.recovery_ui_source() {
+            let published = source.author_cursor().and_then(|cursor| match cursor {
+                Some(cursor) if !readonly => source.session_is_fully_published(project, cursor),
+                _ => Ok(false),
+            });
+            match published {
+                Ok(published) => fully_published = published,
+                Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
+                    session_busy = true;
+                }
+                Err(error)
+                    if error.code() == cell_project::ProjectSessionErrorCode::Unsupported => {}
+                Err(error) => panic!("Scene fixture Session probe failed: {error:?}"),
+            }
+        }
+        // Background polling also includes unsaved authority and policy backlog.
+        // Only a Core-proven saved fixture can use it as a drain condition; a
+        // legitimate retained root is never required to disappear.
+        let background_pending = fully_published && app.project_controller.needs_background_poll();
+        let recovery_pending = app.recovery_prompt_needs_frame();
+        if !pending(app) && !session_busy && !background_pending && !recovery_pending {
+            // A demand upgrade can install a complete cached plan without emitting
+            // another outcome. Synchronize the document before handing off input.
+            app.refresh_scene_ui();
             return;
         }
-        if !app.project_controller.has_pending_operation() {
-            if let Some(outcome) = app.project_controller.poll_async() {
-                assert!(outcome.error_code.is_none(), "{outcome:?}");
-                app.apply_project_outcome(outcome);
-            }
-            continue;
-        }
-        let outcome = app
-            .project_controller
-            .complete_pending_for_test(ProjectControllerOutcome::default());
-        assert!(outcome.error_code.is_none(), "{outcome:?}");
-        app.apply_project_outcome(outcome);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Scene fixture did not settle: author={}, publication={}, session_busy={session_busy}, background={background_pending}, recovery={recovery_pending}",
+            app.project_controller.has_pending_author_operation(),
+            app.project_controller.has_pending_publication(),
+        );
+        std::thread::yield_now();
     }
-    assert!(!pending(app), "Scene edit and snapshot did not settle");
 }
 
 fn queue_frame(app: &mut CellEditor, input: &eui::UiInputFrame, actions: Vec<UiAction>) {
@@ -279,11 +336,13 @@ fn translation(app: &CellEditor, entity: SceneEntityId) -> [f64; 3] {
 }
 
 fn revision(app: &CellEditor) -> u64 {
+    // Draft/Command assertions concern this resource's authoritative version,
+    // not the independently published project Head. Publication cannot advance
+    // this counter, and a confirmed memory-first edit need not publish a Head.
     app.project_controller
         .scene_snapshot()
         .unwrap()
-        .project_revision
-        .value()
+        .author_revision
 }
 
 #[test]
@@ -1107,7 +1166,9 @@ fn gui_scene_coordinate_uses_session_acceptance_before_save() {
         .project_controller
         .enable_scene_session_edits_for_test()
         .unwrap();
-    let before = revision(&fixture.app);
+    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
+    let published_before = snapshot.project_revision;
+    let author_before = snapshot.author_revision;
     let action = position(&fixture.app, 0, 3.5);
     queue_frame(
         &mut fixture.app,
@@ -1116,10 +1177,18 @@ fn gui_scene_coordinate_uses_session_acceptance_before_save() {
     );
     settle(&mut fixture.app, None);
     assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
-    assert_eq!(revision(&fixture.app), before);
+    let accepted = fixture.app.project_controller.scene_snapshot().unwrap();
+    assert_eq!(accepted.author_revision, author_before + 1);
+    assert_eq!(accepted.project_revision, published_before);
     let saved = fixture.app.project_controller.save_project();
     settle(&mut fixture.app, Some(saved));
     assert_eq!(translation(&fixture.app, fixture.first), [3.5, 0., 0.]);
+    let published = fixture.app.project_controller.scene_snapshot().unwrap();
+    assert_eq!(
+        published.project_revision.value(),
+        published_before.value() + 1
+    );
+    assert_eq!(published.author_revision, author_before + 1);
 }
 
 fn undo(app: &mut CellEditor) {
@@ -1722,7 +1791,16 @@ fn coordinate_enabled(app: &CellEditor) -> bool {
 
 #[test]
 fn preview_failure_cancels_captured_input_but_keeps_project_recovery_available() {
-    let mut fixture = Fixture::new("ScenePreviewFailure");
+    let mut fixture = Fixture::new_with_unsaved_scene_edits("ScenePreviewFailure");
+    assert!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_dirty,
+        "real Scene setup commands must remain unsaved before preview failure"
+    );
     let before = revision(&fixture.app);
     let mut input = UiInputCollector::default();
     input.primary_pressed();
@@ -2242,6 +2320,75 @@ fn viewport_gizmo_draft_is_transient_and_release_commits_once_without_camera_mot
     assert!(fixture.app.editor_documents.scene_draft().is_none());
     undo(&mut fixture.app);
     assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+}
+
+#[test]
+fn viewport_gizmo_draft_and_cancel_preserve_published_head_and_history() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut fixture = Fixture::new("GizmoPublicationFence");
+    let point = fixture
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&fixture.app.declarative);
+    let author = revision(&fixture.app);
+    let published = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .project_revision;
+    let history = fixture.app.project_controller.history_state_for_test();
+    gizmo_frame(
+        &mut fixture.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        },
+    );
+    for delta in [10., 20., 35.] {
+        gizmo_frame(
+            &mut fixture.app,
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(delta, 0.),
+            },
+        );
+        assert!(fixture.app.editor_documents.scene_draft().is_some());
+        assert!(!fixture.app.project_controller.has_pending_publication());
+        assert_eq!(revision(&fixture.app), author);
+        assert_eq!(
+            fixture
+                .app
+                .project_controller
+                .scene_snapshot()
+                .unwrap()
+                .project_revision,
+            published
+        );
+        assert_eq!(
+            fixture.app.project_controller.history_state_for_test(),
+            history
+        );
+    }
+    gizmo_frame(&mut fixture.app, G::Cancel);
+    settle(&mut fixture.app, None);
+    assert!(fixture.app.editor_documents.scene_draft().is_none());
+    assert!(!fixture.app.project_controller.has_pending_publication());
+    assert_eq!(revision(&fixture.app), author);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .project_revision,
+        published
+    );
+    assert_eq!(
+        fixture.app.project_controller.history_state_for_test(),
+        history
+    );
 }
 
 #[test]

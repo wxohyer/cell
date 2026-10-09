@@ -104,11 +104,34 @@ impl CellEditor {
                 .set_external_command_pending(server.is_mutating());
             changed |= view_changed || was_mutating != server.is_mutating();
             for result in server.take_completed_results() {
-                let outcome = self.project_controller.consume_automation_result(
-                    result.project,
-                    result.session_generation,
-                    result.result,
-                );
+                let outcome = match result.result {
+                    crate::automation::CompletedProjectOutcome::Command(command) => self
+                        .project_controller
+                        .consume_automation_result_from_source(
+                            result.project,
+                            result.session_generation,
+                            result.source,
+                            command,
+                        ),
+                    #[cfg(feature = "memory-authoring-test")]
+                    crate::automation::CompletedProjectOutcome::SessionEdit(edit) => {
+                        self.project_controller.consume_automation_session_result(
+                            result.project,
+                            result.session_generation,
+                            result.source,
+                            edit,
+                        )
+                    }
+                    #[cfg(feature = "memory-authoring-test")]
+                    crate::automation::CompletedProjectOutcome::SessionSave(save) => {
+                        self.project_controller.consume_automation_session_save(
+                            result.project,
+                            result.session_generation,
+                            result.source,
+                            save,
+                        )
+                    }
+                };
                 self.apply_project_outcome(outcome);
                 changed = true;
             }

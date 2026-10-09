@@ -3,12 +3,97 @@
 use super::*;
 use cell_project::{
     ProjectEditCursor, ProjectEditSessionId, ProjectSessionEditResult,
-    session_autosave::{AutosavePolicy, SessionAutosaveScheduler},
+    session_autosave::{AutosavePolicy, SessionAutosaveScheduler as CoreAutosaveScheduler},
 };
 
 struct RecoveryEvent {
     through: u64,
     result: Result<u64, ProjectSessionPortError>,
+}
+
+// A trusted receipt may follow many edits made outside this Host. Catch up in
+// bounded batches without replacing the scheduler or its in-flight tickets.
+const MAX_ACCEPTED_STEPS_PER_TICK: usize = 256;
+
+// Observation inputs only: Core still owns the clock policy, frames and proof.
+// Keep its constructor contract for existing Host fixtures without extending
+// the original-source lifecycle record or replacing an active Core clock.
+type SessionAutosaveScheduler = RecoveryScheduler;
+
+struct RecoveryScheduler {
+    clock: CoreAutosaveScheduler,
+    observed_edit_seq: u64,
+    observed_published_seq: Option<u64>,
+}
+
+impl RecoveryScheduler {
+    fn from_clock(clock: CoreAutosaveScheduler) -> Self {
+        Self {
+            observed_edit_seq: clock.latest_edit_seq(),
+            clock,
+            observed_published_seq: None,
+        }
+    }
+
+    fn new(policy: AutosavePolicy) -> Self {
+        Self::from_clock(CoreAutosaveScheduler::new(policy))
+    }
+
+    #[cfg(test)]
+    fn from_clean_cursor(policy: AutosavePolicy, seq: u64) -> Self {
+        Self::from_clock(CoreAutosaveScheduler::from_clean_cursor(policy, seq))
+    }
+
+    fn from_restored(
+        policy: AutosavePolicy,
+        latest: u64,
+        saved: u64,
+        synced: u64,
+        now_ms: u64,
+    ) -> Option<Self> {
+        CoreAutosaveScheduler::from_restored(policy, latest, saved, synced, now_ms)
+            .map(Self::from_clock)
+    }
+
+    fn has_observation_work(&self) -> bool {
+        self.observed_edit_seq > self.clock.latest_edit_seq()
+            || self.observed_published_seq.is_some()
+    }
+
+    fn advance_observed(&mut self, now_ms: u64) -> bool {
+        for _ in 0..MAX_ACCEPTED_STEPS_PER_TICK {
+            let latest = self.clock.latest_edit_seq();
+            if latest >= self.observed_edit_seq {
+                break;
+            }
+            // Unseen accepted steps are pending, never a clean baseline.
+            if !self.clock.accepted(latest + 1, now_ms) {
+                return false;
+            }
+        }
+        if let Some(through) = self.observed_published_seq
+            && through <= self.clock.latest_edit_seq()
+        {
+            if through <= self.clock.saved_through_seq() || self.clock.published(through, now_ms) {
+                self.observed_published_seq = None;
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl std::ops::Deref for RecoveryScheduler {
+    type Target = CoreAutosaveScheduler;
+    fn deref(&self) -> &Self::Target {
+        &self.clock
+    }
+}
+impl std::ops::DerefMut for RecoveryScheduler {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.clock
+    }
 }
 
 struct RecoveryProject {
@@ -24,6 +109,39 @@ struct RecoveryProject {
     retirement_retry: bool,
 }
 
+/// A trusted binding owns its original source even before this Host observes
+/// an accepted/restore receipt. This is a reference root, not an author clock:
+/// a cold cursor alone cannot establish saved or recovery-synced prefixes.
+struct RecoveryBinding {
+    project: ProjectId,
+    session: ProjectSessionHandle,
+    retired: bool,
+    retirement_retry: bool,
+}
+
+impl RecoveryBinding {
+    fn try_retire(&mut self) -> bool {
+        if !self.retired || !self.retirement_retry {
+            return false;
+        }
+        self.retirement_retry = false;
+        if self.session.manifest().project_id != self.project {
+            return false;
+        }
+        let result = self.session.edit_cursor().and_then(|cursor| {
+            self.session
+                .session_is_fully_published(self.project, cursor)
+        });
+        match result {
+            Ok(fully_published) => fully_published,
+            Err(error) => {
+                self.retirement_retry = error.code() == ProjectSessionErrorCode::Busy;
+                false
+            }
+        }
+    }
+}
+
 impl RecoveryProject {
     fn now_ms(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
@@ -36,16 +154,15 @@ impl RecoveryProject {
             self.last_error = Some("恢复调度收到其它编辑会话的回执".into());
             return;
         }
-        if !self.scheduler.accepted(result.to.seq, now) {
-            // A trusted caller may have edited through the same Session Port.
-            // The next flush reads the full pending suffix from ProjectSession.
-            self.scheduler = SessionAutosaveScheduler::from_clean_cursor(
-                AutosavePolicy::default(),
-                result.from.seq,
-            );
-            if !self.scheduler.accepted(result.to.seq, now) {
-                self.last_error = Some("恢复调度的编辑序列不连续".into());
-            }
+        // Covered/duplicate receipts still trigger original-source retirement
+        // proof, but cannot rewind a newer saved or recovery-synced prefix.
+        self.scheduler.observed_edit_seq = self.scheduler.observed_edit_seq.max(result.to.seq);
+        self.advance_observed(now);
+    }
+
+    fn advance_observed(&mut self, now_ms: u64) {
+        if !self.scheduler.advance_observed(now_ms) {
+            self.last_error = Some("恢复调度的编辑或保存序列不连续".into());
         }
     }
 
@@ -54,9 +171,17 @@ impl RecoveryProject {
             return;
         }
         self.retirement_retry = true;
-        if !self.scheduler.published(through.seq, self.now_ms()) {
-            self.last_error = Some("保存回执与恢复调度序号不一致".into());
-        }
+        // Only an actual publication receipt can supply this prefix. If an
+        // external caller's accepted range is still catching up, retain the
+        // receipt until its prefix fits instead of discarding it or resetting.
+        self.scheduler.observed_edit_seq = self.scheduler.observed_edit_seq.max(through.seq);
+        self.scheduler.observed_published_seq = Some(
+            self.scheduler
+                .observed_published_seq
+                .unwrap_or(self.scheduler.saved_through_seq())
+                .max(through.seq),
+        );
+        self.advance_observed(self.now_ms());
     }
 
     fn tick(&mut self, now_ms: u64) -> Option<String> {
@@ -95,6 +220,7 @@ impl RecoveryProject {
             self.last_error = Some(warning.clone());
             return Some(warning);
         }
+        self.advance_observed(now_ms);
         if self.tasks.is_pending() || self.pending_through.is_some() {
             return None;
         }
@@ -127,6 +253,7 @@ impl RecoveryProject {
     fn has_work(&self) -> bool {
         self.tasks.is_pending()
             || self.pending_through.is_some()
+            || self.scheduler.has_observation_work()
             || (self.retired && self.retirement_retry)
             || self.scheduler.latest_edit_seq() > self.scheduler.recovery_synced_seq()
             || (!self.retired
@@ -170,9 +297,27 @@ impl RecoveryProject {
     }
 }
 
+#[cfg(test)]
+#[derive(Debug)]
+pub(super) struct RecoveryDrainObservation {
+    pub(super) project: ProjectId,
+    pub(super) edit_session: ProjectEditSessionId,
+    pub(super) task_host_pending: bool,
+    pub(super) pending_through: Option<u64>,
+    pub(super) observation_catchup_pending: bool,
+    pub(super) retired: bool,
+    pub(super) retirement_retry: bool,
+    pub(super) latest_edit_seq: u64,
+    pub(super) recovery_synced_seq: u64,
+    pub(super) saved_through_seq: u64,
+    pub(super) observed_edit_seq: u64,
+    pub(super) observed_published_seq: Option<u64>,
+}
+
 #[derive(Default)]
 pub(super) struct SessionRecoveryHost {
     projects: Vec<RecoveryProject>,
+    bindings: Vec<RecoveryBinding>,
 }
 
 impl SessionRecoveryHost {
@@ -180,6 +325,21 @@ impl SessionRecoveryHost {
     /// receipts never activate it; keep its scheduler and outstanding tasks intact.
     pub(super) fn activate(&mut self, source: &ProjectSessionHandle) {
         let project = source.manifest().project_id;
+        if let Some(binding) = self.bindings.iter_mut().find(|binding| {
+            binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, source)
+        }) {
+            binding.retired = false;
+            binding.retirement_retry = false;
+        } else if !self.projects.iter().any(|state| {
+            state.project == project && ProjectSessionHandle::ptr_eq(&state.session, source)
+        }) {
+            self.bindings.push(RecoveryBinding {
+                project,
+                session: source.clone(),
+                retired: false,
+                retirement_retry: false,
+            });
+        }
         for state in &mut self.projects {
             if state.project == project && ProjectSessionHandle::ptr_eq(&state.session, source) {
                 state.retired = false;
@@ -188,10 +348,24 @@ impl SessionRecoveryHost {
         }
     }
 
+    /// Only a successful capability probe proving no Session authority may
+    /// remove an unclassified binding. Never discard an existing receipt owner.
+    pub(super) fn forget_published_binding(&mut self, source: &ProjectSessionHandle) {
+        self.bindings
+            .retain(|binding| !ProjectSessionHandle::ptr_eq(&binding.session, source));
+    }
+
     /// Detach only the exact original provider. Core validates its complete
     /// project/edit-session/cursor identity before its final reference is removed.
     pub(super) fn retire(&mut self, source: &ProjectSessionHandle) {
         let project = source.manifest().project_id;
+        for binding in &mut self.bindings {
+            if binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, source)
+            {
+                binding.retired = true;
+                binding.retirement_retry = true;
+            }
+        }
         for state in &mut self.projects {
             if state.project == project && ProjectSessionHandle::ptr_eq(&state.session, source) {
                 state.retired = true;
@@ -203,6 +377,7 @@ impl SessionRecoveryHost {
 
     fn retry_retirements(&mut self) {
         self.projects.retain_mut(|state| !state.try_retire());
+        self.bindings.retain_mut(|binding| !binding.try_retire());
     }
 
     pub(super) fn take_save_due(
@@ -214,9 +389,12 @@ impl SessionRecoveryHost {
             .projects
             .iter_mut()
             .find(|state| state.project == project && !state.retired)?;
-        let through = state
-            .scheduler
-            .take_save_due(state.now_ms(), interaction_active)?;
+        state.advance_observed(state.now_ms());
+        if state.scheduler.has_observation_work() {
+            return None;
+        }
+        let now_ms = state.now_ms();
+        let through = state.scheduler.take_save_due(now_ms, interaction_active)?;
         Some((
             state.session.clone(),
             ProjectEditCursor {
@@ -231,7 +409,8 @@ impl SessionRecoveryHost {
             .iter_mut()
             .find(|state| state.project == project && state.edit_session == cursor.session)
         {
-            state.scheduler.save_failed(cursor.seq, state.now_ms());
+            let now_ms = state.now_ms();
+            state.scheduler.save_failed(cursor.seq, now_ms);
         }
     }
     pub(super) fn restored(
@@ -252,6 +431,12 @@ impl SessionRecoveryHost {
             0,
         )
         .ok_or_else(|| "恢复前缀不一致".to_owned())?;
+        let retired = self.bindings.iter().any(|binding| {
+            binding.retired
+                && binding.project == project
+                && ProjectSessionHandle::ptr_eq(&binding.session, &session)
+        });
+        let original_source = session.clone();
         if let Some(state) = self.projects.iter_mut().find(|state| {
             state.project == project
                 && state.edit_session == cursor.session
@@ -271,10 +456,15 @@ impl SessionRecoveryHost {
                 pending_through: None,
                 started: Instant::now(),
                 last_error: None,
-                retired: false,
-                retirement_retry: false,
+                retired,
+                retirement_retry: retired,
             });
         }
+        // Transfer the reference only after the receipt-backed owner exists.
+        self.bindings.retain(|binding| {
+            binding.project != project
+                || !ProjectSessionHandle::ptr_eq(&binding.session, &original_source)
+        });
         self.retry_retirements();
         Ok(())
     }
@@ -284,32 +474,52 @@ impl SessionRecoveryHost {
         session: ProjectSessionHandle,
         result: &ProjectSessionEditResult,
     ) {
+        if session.manifest().project_id != project
+            || result.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
+            || result.from.session != result.to.session
+            || result.from.seq > result.to.seq
+        {
+            return;
+        }
         if let Some(project_state) = self.projects.iter_mut().find(|state| {
             state.project == project
                 && state.edit_session == result.to.session
                 && ProjectSessionHandle::ptr_eq(&state.session, &session)
         }) {
             project_state.accepted(result);
+            self.bindings.retain(|binding| {
+                binding.project != project
+                    || !ProjectSessionHandle::ptr_eq(&binding.session, &session)
+            });
             self.retry_retirements();
             return;
         }
+        let retired = self.bindings.iter().any(|binding| {
+            binding.retired
+                && binding.project == project
+                && ProjectSessionHandle::ptr_eq(&binding.session, &session)
+        });
+        let original_source = session.clone();
         let mut state = RecoveryProject {
             project,
             edit_session: result.to.session,
             session,
-            scheduler: SessionAutosaveScheduler::from_clean_cursor(
-                AutosavePolicy::default(),
-                result.from.seq,
-            ),
+            // An accepted receipt proves its cursor, not that earlier edits
+            // were saved/synced. Only restore/publication/flush may confirm them.
+            scheduler: SessionAutosaveScheduler::new(AutosavePolicy::default()),
             tasks: ProjectTaskHost::new(),
             pending_through: None,
             started: Instant::now(),
             last_error: None,
-            retired: false,
-            retirement_retry: false,
+            retired,
+            retirement_retry: retired,
         };
         state.accepted(result);
         self.projects.push(state);
+        self.bindings.retain(|binding| {
+            binding.project != project
+                || !ProjectSessionHandle::ptr_eq(&binding.session, &original_source)
+        });
         self.retry_retirements();
     }
 
@@ -321,6 +531,12 @@ impl SessionRecoveryHost {
     ) {
         if session.manifest().project_id != project {
             return;
+        }
+        for binding in &mut self.bindings {
+            if binding.project == project && ProjectSessionHandle::ptr_eq(&binding.session, session)
+            {
+                binding.retirement_retry = true;
+            }
         }
         if let Some(state) = self.projects.iter_mut().find(|state| {
             state.project == project
@@ -359,6 +575,44 @@ impl SessionRecoveryHost {
 
     pub(super) fn has_work(&self) -> bool {
         self.projects.iter().any(RecoveryProject::has_work)
+            || self
+                .bindings
+                .iter()
+                .any(|binding| binding.retired && binding.retirement_retry)
+    }
+
+    #[cfg(test)]
+    pub(super) fn owns_source_for_test(&self, source: &ProjectSessionHandle) -> bool {
+        self.projects
+            .iter()
+            .any(|state| ProjectSessionHandle::ptr_eq(&state.session, source))
+            || self
+                .bindings
+                .iter()
+                .any(|binding| ProjectSessionHandle::ptr_eq(&binding.session, source))
+    }
+
+    /// Observe all original-source records without cloning their authority handles.
+    /// No record means no recovery owner, never a saved or synced baseline.
+    #[cfg(test)]
+    pub(super) fn drain_observations_for_test(&self) -> Vec<RecoveryDrainObservation> {
+        self.projects
+            .iter()
+            .map(|state| RecoveryDrainObservation {
+                project: state.project,
+                edit_session: state.edit_session,
+                task_host_pending: state.tasks.is_pending(),
+                pending_through: state.pending_through,
+                observation_catchup_pending: state.scheduler.has_observation_work(),
+                retired: state.retired,
+                retirement_retry: state.retirement_retry,
+                latest_edit_seq: state.scheduler.latest_edit_seq(),
+                recovery_synced_seq: state.scheduler.recovery_synced_seq(),
+                saved_through_seq: state.scheduler.saved_through_seq(),
+                observed_edit_seq: state.scheduler.observed_edit_seq,
+                observed_published_seq: state.scheduler.observed_published_seq,
+            })
+            .collect()
     }
 
     #[cfg(test)]
@@ -377,3 +631,227 @@ impl SessionRecoveryHost {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "session_recovery_host_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod accepted_ordering_tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectLocator, ProjectStoreProvider,
+    };
+    use std::time::Duration;
+
+    fn fixture() -> (tempfile::TempDir, ProjectSessionHandle, SessionRecoveryHost) {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = pollster::block_on(
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"))
+                .create_project(ProjectCreateRequest {
+                    name: "Accepted ordering".into(),
+                    locator: Some(ProjectLocator::DesktopPath(
+                        temporary.path().join("ordering.cell"),
+                    )),
+                }),
+        )
+        .unwrap();
+        (temporary, source, SessionRecoveryHost::default())
+    }
+
+    fn accept(source: &ProjectSessionHandle) -> ProjectSessionEditResult {
+        let cursor = source.edit_cursor().unwrap();
+        let published = cell_project::ProjectRevision::new(
+            source.current_explorer_snapshot().unwrap().generation,
+        );
+        let receipt = pollster::block_on(source.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::CreateCheckpoint {
+                message: "Real ordering checkpoint".into(),
+            },
+            "Real ordering checkpoint".into(),
+            published,
+            cursor,
+        ))
+        .unwrap();
+        assert_eq!(
+            receipt.status,
+            cell_project::ProjectSessionEditStatus::AcceptedInSession
+        );
+        assert_eq!(receipt.from, cursor);
+        assert_eq!(receipt.to.seq, cursor.seq + 1);
+        assert_eq!(receipt.to.session, cursor.session);
+        assert_eq!(receipt.published_revision, published);
+        assert_eq!(source.edit_cursor().unwrap(), receipt.to);
+        assert_eq!(source.history_state().unwrap(), receipt.history);
+        assert_eq!(
+            source.current_explorer_snapshot().unwrap().generation,
+            published.value()
+        );
+        receipt
+    }
+
+    fn flush(host: &mut SessionRecoveryHost, source: &ProjectSessionHandle) {
+        let project = source.manifest().project_id;
+        let cursor = source.edit_cursor().unwrap();
+        let published = source.current_explorer_snapshot().unwrap().generation;
+        let history = source.history_state().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut now_ms = 1000;
+        while host
+            .synced_seq(project, cursor.session)
+            .is_none_or(|seq| seq < cursor.seq)
+        {
+            assert!(host.tick_after_for_test(now_ms).is_none());
+            now_ms += AutosavePolicy::default().recovery_flush_ms;
+            assert!(
+                Instant::now() < deadline,
+                "the real original recovery log did not sync"
+            );
+            std::thread::yield_now();
+        }
+        let candidates = pollster::block_on(source.recovery_candidates()).unwrap();
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.session == cursor.session
+                    && candidate.last_seq == cursor.seq
+                    && candidate.base_matches_current_head),
+            "{candidates:?}"
+        );
+        assert_eq!(source.edit_cursor().unwrap(), cursor);
+        assert_eq!(source.history_state().unwrap(), history);
+        assert_eq!(
+            source.current_explorer_snapshot().unwrap().generation,
+            published
+        );
+    }
+
+    #[test]
+    fn covered_receipt_preserves_synced_prefix_and_legitimate_unsynced_tail() {
+        let (_temporary, source, mut host) = fixture();
+        let project = source.manifest().project_id;
+        let first = accept(&source);
+        host.accepted(project, source.clone(), &first);
+        let second = accept(&source);
+        host.accepted(project, source.clone(), &second);
+        flush(&mut host, &source);
+        let tail = accept(&source);
+        host.accepted(project, source.clone(), &tail);
+        host.accepted(project, source.clone(), &first);
+        let state = &host.projects[0];
+        assert_eq!(state.scheduler.latest_edit_seq(), tail.to.seq);
+        assert_eq!(state.scheduler.recovery_synced_seq(), second.to.seq);
+        assert_eq!(state.scheduler.saved_through_seq(), 0);
+        assert!(host.has_work());
+        assert!(!source.session_is_fully_published(project, tail.to).unwrap());
+        flush(&mut host, &source);
+        assert_eq!(host.synced_seq(project, tail.to.session), Some(tail.to.seq));
+        assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+    }
+
+    #[test]
+    fn forward_gap_keeps_original_recovery_flight_and_save_ticket() {
+        let (_temporary, source, mut host) = fixture();
+        let project = source.manifest().project_id;
+        let first = accept(&source);
+        host.accepted(project, source.clone(), &first);
+        assert!(host.tick_after_for_test(300).is_none());
+        assert_eq!(host.projects[0].pending_through, Some(first.to.seq));
+        let now = host.projects[0].now_ms();
+        assert_eq!(
+            host.projects[0].scheduler.take_save_due(now + 5000, false),
+            Some(first.to.seq)
+        );
+        let _second = accept(&source);
+        let third = accept(&source);
+        host.accepted(project, source.clone(), &third);
+        let state = &mut host.projects[0];
+        assert_eq!(state.pending_through, Some(first.to.seq));
+        assert_eq!(state.scheduler.latest_edit_seq(), third.to.seq);
+        assert_eq!(state.scheduler.recovery_synced_seq(), 0);
+        assert_eq!(state.scheduler.saved_through_seq(), 0);
+        assert_eq!(state.scheduler.take_recovery_due(now + 6000), None);
+        assert_eq!(state.scheduler.take_save_due(now + 6000, false), None);
+        assert!(
+            state.scheduler.save_failed(first.to.seq, now + 6000),
+            "the original frozen save ticket must still be recognized"
+        );
+        flush(&mut host, &source);
+        assert_eq!(host.projects[0].scheduler.latest_edit_seq(), third.to.seq);
+        assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+    }
+
+    #[test]
+    fn first_observed_external_gap_does_not_claim_prior_edits_are_clean() {
+        let (_temporary, source, mut host) = fixture();
+        let project = source.manifest().project_id;
+        let _first = accept(&source);
+        let _second = accept(&source);
+        let third = accept(&source);
+        host.accepted(project, source.clone(), &third);
+        let state = &host.projects[0];
+        assert_eq!(state.scheduler.latest_edit_seq(), third.to.seq);
+        assert_eq!(state.scheduler.saved_through_seq(), 0);
+        assert_eq!(state.scheduler.recovery_synced_seq(), 0);
+        assert!(host.has_work());
+        flush(&mut host, &source);
+        assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+        assert!(
+            !source
+                .session_is_fully_published(project, third.to)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn large_external_gap_is_bounded_and_retains_actual_publication_until_caught_up() {
+        let (_temporary, source, mut host) = fixture();
+        let project = source.manifest().project_id;
+        let mut last = accept(&source);
+        for _ in 0..(MAX_ACCEPTED_STEPS_PER_TICK * 3) {
+            last = accept(&source);
+        }
+        host.accepted(project, source.clone(), &last);
+        assert_eq!(
+            host.projects[0].scheduler.latest_edit_seq(),
+            MAX_ACCEPTED_STEPS_PER_TICK as u64
+        );
+        assert_eq!(host.projects[0].scheduler.observed_edit_seq, last.to.seq);
+        assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+        assert_eq!(host.projects[0].scheduler.recovery_synced_seq(), 0);
+        assert!(host.take_save_due(project, false).is_none());
+        assert_eq!(
+            host.projects[0].scheduler.latest_edit_seq(),
+            (MAX_ACCEPTED_STEPS_PER_TICK * 2) as u64
+        );
+        let published = cell_project::ProjectRevision::new(
+            source.current_explorer_snapshot().unwrap().generation,
+        );
+        let saved = pollster::block_on(source.save_all_session_edits(
+            cell_id::SystemIdGenerator.generate(),
+            "Publish real external prefix".into(),
+            published,
+            last.to,
+        ))
+        .unwrap();
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(saved.saved_through, last.to);
+        host.published(project, &source, saved.saved_through);
+        assert_eq!(
+            host.projects[0].scheduler.observed_published_seq,
+            Some(last.to.seq)
+        );
+        assert_eq!(host.projects[0].scheduler.saved_through_seq(), 0);
+        assert!(host.has_work());
+        assert!(host.tick_after_for_test(1000).is_none());
+        let state = &host.projects[0];
+        assert_eq!(state.scheduler.latest_edit_seq(), last.to.seq);
+        assert_eq!(state.scheduler.saved_through_seq(), last.to.seq);
+        assert_eq!(state.scheduler.recovery_synced_seq(), last.to.seq);
+        assert_eq!(state.scheduler.observed_published_seq, None);
+        assert!(!host.has_work());
+        assert!(source.session_is_fully_published(project, last.to).unwrap());
+        eprintln!(
+            "bounded external ordering: real_seq={} batch={} actual_saved_through={} fully_published=true",
+            last.to.seq, MAX_ACCEPTED_STEPS_PER_TICK, saved.saved_through.seq
+        );
+    }
+}

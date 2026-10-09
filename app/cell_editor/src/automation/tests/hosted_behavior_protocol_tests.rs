@@ -72,6 +72,62 @@ pub(super) fn query(
     ))
     .unwrap()
 }
+#[cfg(feature = "memory-authoring-test")]
+pub(super) type AuthorBaseline = (
+    cell_project::ProjectEditCursor,
+    cell_project::ProjectHistoryState,
+);
+#[cfg(not(feature = "memory-authoring-test"))]
+pub(super) type AuthorBaseline = ();
+
+pub(super) fn author_baseline(session: &ProjectSessionHandle) -> AuthorBaseline {
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        (
+            session.author_cursor().unwrap().unwrap(),
+            session.history_state().unwrap(),
+        )
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
+    {
+        let _ = session;
+    }
+}
+
+pub(super) fn assert_author_apply(
+    session: &ProjectSessionHandle,
+    published: cell_project::ProjectRevision,
+    before: AuthorBaseline,
+    result: &Value,
+) {
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        assert_eq!(result["status"], "accepted_in_session", "{result}");
+        assert_eq!(result["diagnostics"], json!([]), "{result}");
+        let cursor = session.author_cursor().unwrap().unwrap();
+        assert_eq!(cursor.session, before.0.session);
+        assert_eq!(cursor.seq, before.0.seq + 1);
+        assert_eq!(result["from"], serde_json::to_value(before.0).unwrap());
+        assert_eq!(result["to"], serde_json::to_value(cursor).unwrap());
+        let history = session.history_state().unwrap();
+        assert_eq!(history.undo_len, before.1.undo_len + 1);
+        assert_eq!(history.redo_len, 0);
+        assert!(history.can_undo);
+        assert_eq!(result["history"], serde_json::to_value(history).unwrap());
+        assert_eq!(result["published_revision"], json!(published.value()));
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            published.value(),
+            "author acceptance must not publish"
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
+    {
+        let _ = (session, published, before);
+        assert_eq!(result["status"], "applied", "{result}");
+    }
+}
+
 pub(super) fn author(
     app: &mut Automation,
     session: &ProjectSessionHandle,
@@ -100,6 +156,7 @@ pub(super) fn author(
             expected_revision: view.project_revision,
         },
     );
+    let before = author_baseline(session);
     let result = run(
         app,
         session,
@@ -107,7 +164,14 @@ pub(super) fn author(
             prepared: review["prepared"].as_str().unwrap().into(),
         },
     );
-    assert_eq!(result["status"], "applied", "{result}");
+    assert_author_apply(session, view.project_revision, before, &result);
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let after = query(app, session, view.asset);
+        assert_eq!(after.document_revision, view.document_revision + 1);
+        assert_eq!(after.project_revision, view.project_revision);
+        assert!(after.dirty, "accepted document must remain unsaved");
+    }
 }
 fn text(v: &str) -> SemanticValue {
     SemanticValue::Text(v.into())
@@ -354,7 +418,7 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
                 expected_revision: view.project_revision,
             },
         );
-        assert_eq!(saved["status"], "applied");
+        assert_eq!(saved["command"]["status"], "applied");
         assert!(!query(&mut app, &session, asset).dirty);
         app.take_completed_results();
     }

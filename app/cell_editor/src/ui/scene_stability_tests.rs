@@ -90,31 +90,38 @@ fn submitted_number_and_viewport_do_not_revert_while_payload_drains() {
 fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
     let mut f = Fixture::new("StableOrdinarySubmission");
     let focus = focus_position(&mut f.app);
+    let before = revision(&f.app);
+    let history_before = f.app.project_controller.history_state_for_test().undo_len;
     let action = position(&f.app, 0, 25.);
     queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
-    assert!(f.app.project_controller.has_pending_author_operation());
+    // A warm Session scalar command may be accepted synchronously. The
+    // presentation contract holds across both immediate and queued acceptance.
     for _ in 0..4 {
         f.app.refresh_scene_ui();
-        assert_eq!(field(&f.app, "scene-position-x"), (25., true, true));
+        assert_eq!(
+            field(&f.app, "scene-position-x"),
+            (25., true, f.app.scene_ui.submitted_transform().is_some())
+        );
         assert_eq!(
             f.app.declarative.runtime().scene().focused_widget(),
             Some(focus)
         );
     }
-    for _ in 0..32 {
-        if !f.app.project_controller.has_pending_operation() {
-            break;
-        }
-        let result = f
-            .app
-            .project_controller
-            .complete_pending_for_test(Default::default());
-        assert!(result.error_code.is_none(), "{result:?}");
-        f.app.apply_project_outcome(result);
-        assert_eq!(field(&f.app, "scene-position-x").0, 25.);
-    }
+    settle(&mut f.app, None);
     assert_eq!(field(&f.app, "scene-position-x"), (25., true, false));
     assert_eq!(translation(&f.app, f.first), [25., 0., 0.]);
+    assert_eq!(revision(&f.app), before + 1);
+    assert_eq!(
+        f.app.project_controller.history_state_for_test().undo_len,
+        history_before + 1
+    );
+    assert_eq!(
+        f.app.declarative.runtime().scene().focused_widget(),
+        Some(focus)
+    );
+    assert!(f.app.scene_ui.submitted_transform().is_none());
+    undo(&mut f.app);
+    assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
 }
 
 #[test]

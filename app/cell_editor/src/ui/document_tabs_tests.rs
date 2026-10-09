@@ -73,17 +73,24 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    for _ in 0..12 {
-        if !app.project_controller.has_pending_operation() {
-            return;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while app.project_controller.has_pending_operation()
+        || app.project_controller.has_pending_publication()
+        || app.project_controller.has_pending_author_operation()
+    {
+        if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
         }
-        let outcome = app
-            .project_controller
-            .complete_pending_for_test(ProjectControllerOutcome::default());
-        assert!(outcome.error_code.is_none(), "{outcome:?}");
-        app.apply_project_outcome(outcome);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tab fixture did not settle: author={} publication={} author_read={}",
+            app.project_controller.has_pending_operation(),
+            app.project_controller.has_pending_publication(),
+            app.project_controller.has_pending_author_operation(),
+        );
+        std::thread::yield_now();
     }
-    panic!("project operation did not settle");
 }
 fn headers(app: &CellEditor) -> Vec<(String, String, String)> {
     app.declarative
@@ -192,18 +199,31 @@ fn hierarchy(app: &CellEditor) -> String {
         .unwrap()
 }
 fn tab_action(app: &mut CellEditor, key: String, kind: UiActionKind) {
-    let action = UiAction::new(
-        tab_source(app, &key).unwrap_or(app.editor_documents.tabs),
-        kind,
-    )
-    .with_value(UiActionValue::Selection {
+    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
+    // A frame can schedule source reads or rebuild TabViews. Consume those receipts
+    // before capturing the exact current widget that owns this synthetic input.
+    settle(app, None);
+    let closing = kind == UiActionKind::CloseRequested;
+    let before_headers = closing.then(|| headers(app));
+    let source = tab_source(app, &key).unwrap_or(app.editor_documents.tabs);
+    let requested_key = key.clone();
+    let action = UiAction::new(source, kind).with_value(UiActionValue::Selection {
         index: 0,
         key: Some(UiSelectionKey::Text(key)),
     });
-    let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
     frame.actions = vec![action];
     app.process_frame(frame, SIZE);
     settle(app, None);
+    if closing {
+        eprintln!(
+            "tab CloseRequested source={source:?} key={requested_key:?} before={before_headers:?} after={:?} active={:?} author={} publication={} scene_error={:?}",
+            headers(app),
+            app.project_controller.active_document(),
+            app.project_controller.has_pending_operation(),
+            app.project_controller.has_pending_publication(),
+            app.project_controller.scene_error(),
+        );
+    }
 }
 
 #[test]
@@ -330,12 +350,32 @@ fn close_active_scene_chooses_neighbor_and_reopen_preserves_confirmed_draft() {
         .scene_set_translation([7., 8., 9.]);
     settle(&mut fixture.app, Some(outcome));
     let (asset, _) = fixture.document(EditorKind::Scene);
+    let neighbor = fixture.document(EditorKind::Ui).0;
+    let source = fixture.app.project_controller.automation_session().unwrap();
+    let confirmed_cursor = source.author_cursor().unwrap();
+    let confirmed_revision = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .author_revision;
     let key = format!(
         "{}/{asset}",
         fixture.app.project_controller.current_project_id().unwrap()
     );
     tab_action(&mut fixture.app, key, UiActionKind::CloseRequested);
-    assert_eq!(headers(&fixture.app).len(), 1);
+    assert_eq!(
+        headers(&fixture.app).len(),
+        1,
+        "Close must remove only the Scene tab: headers={:?} active={:?}",
+        headers(&fixture.app),
+        fixture.app.project_controller.active_document(),
+    );
+    assert_eq!(
+        fixture.app.project_controller.active_document(),
+        Some((neighbor, EditorKind::Ui))
+    );
+    assert_eq!(source.author_cursor().unwrap(), confirmed_cursor);
     assert_eq!(
         fixture.app.project_controller.active_document().unwrap().1,
         EditorKind::Ui
@@ -343,6 +383,16 @@ fn close_active_scene_chooses_neighbor_and_reopen_preserves_confirmed_draft() {
     assert_eq!(hierarchy(&fixture.app), "ui-hierarchy-view");
     fixture.select(EditorKind::Scene);
     assert_eq!(headers(&fixture.app).len(), 2);
+    assert_eq!(source.author_cursor().unwrap(), confirmed_cursor);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision,
+        confirmed_revision
+    );
     assert_eq!(
         fixture
             .app

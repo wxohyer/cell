@@ -21,6 +21,10 @@ fn open(app: &mut CellEditor, asset: db::AssetId) {
     );
 }
 fn prefab(app: &mut CellEditor) -> db::AssetId {
+    // This local bootstrap deliberately uses the durable author API.
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
+    assert!(!app.project_controller.has_pending_publication());
     let session = app.project_controller.automation_session().unwrap();
     let project = session.manifest().project_id;
     let generation = app.project_controller.automation_generation();
@@ -278,6 +282,12 @@ fn partial_transform_picker_confirms_one_transaction_and_reopens_exact_author_no
     settle(&mut app, None);
     let before = author(&app, scene);
     let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+    let history_before = app
+        .project_controller
+        .automation_session()
+        .unwrap()
+        .history_state()
+        .unwrap();
     let (target, _) = app
         .editor_documents
         .spatial_local_controls(&app.declarative);
@@ -311,9 +321,30 @@ fn partial_transform_picker_confirms_one_transaction_and_reopens_exact_author_no
         .unwrap();
     settle(&mut app, Some(result));
     let after = app.project_controller.blueprint_snapshot().unwrap();
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let before_cursor = snapshot
+            .edit_cursor
+            .expect("real memory-first author cursor");
+        let after_cursor = after.edit_cursor.expect("real accepted author cursor");
+        assert_eq!(after.project_revision, snapshot.project_revision);
+        assert_eq!(after_cursor.session, before_cursor.session);
+        assert_eq!(after_cursor.seq, before_cursor.seq + 1);
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(
         after.project_revision.value(),
         snapshot.project_revision.value() + 1
+    );
+    assert_eq!(after.document_revision, snapshot.document_revision + 1);
+    assert_eq!(
+        app.project_controller
+            .automation_session()
+            .unwrap()
+            .history_state()
+            .unwrap()
+            .undo_len,
+        history_before.undo_len + 1
     );
     assert_eq!(
         after.document.nodes.len(),
@@ -400,6 +431,12 @@ fn local_target_picker_creates_one_owned_binding_and_node_and_rejects_old_form()
         );
         settle(&mut app, None);
         let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
+        let history_before = app
+            .project_controller
+            .automation_session()
+            .unwrap()
+            .history_state()
+            .unwrap();
         assert!(!snapshot.spatial_local_choices.is_empty());
         let before = author(&app, asset);
         let (select, add) = app
@@ -425,9 +462,30 @@ fn local_target_picker_creates_one_owned_binding_and_node_and_rejects_old_form()
             .unwrap();
         settle(&mut app, Some(result));
         let after = app.project_controller.blueprint_snapshot().unwrap();
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let before_cursor = snapshot
+                .edit_cursor
+                .expect("real memory-first author cursor");
+            let after_cursor = after.edit_cursor.expect("real accepted author cursor");
+            assert_eq!(after.project_revision, snapshot.project_revision);
+            assert_eq!(after_cursor.session, before_cursor.session);
+            assert_eq!(after_cursor.seq, before_cursor.seq + 1);
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
         assert_eq!(
             after.project_revision.value(),
             snapshot.project_revision.value() + 1
+        );
+        assert_eq!(after.document_revision, snapshot.document_revision + 1);
+        assert_eq!(
+            app.project_controller
+                .automation_session()
+                .unwrap()
+                .history_state()
+                .unwrap()
+                .undo_len,
+            history_before.undo_len + 1
         );
         assert_eq!(
             after.document.nodes.len(),

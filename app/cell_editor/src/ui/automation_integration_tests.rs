@@ -1,7 +1,7 @@
 //! Real running Host and sole Session boundaries, without GPU submission.
 use super::blueprint_tests::{create_asset, fixture, open, settle};
 use super::*;
-use crate::automation::{Automation, Request, ViewIntent};
+use crate::automation::{Automation, CompletedProjectOutcome, Request, ViewIntent};
 use crate::blueprint_actions::BlueprintEditKind;
 use crate::project_controller::ProjectAssetTemplate;
 use blueprint_editor::{NodeTemplate, author_commands::BlueprintAuthorPlan};
@@ -46,18 +46,95 @@ fn external_node_command(app: &CellEditor) -> (ProjectCommand, cell_project::Pro
     (command, snapshot.project_revision)
 }
 
-fn apply_external_node(app: &CellEditor) -> cell_project::ProjectCommandResult {
+enum ExternalPrepared {
+    Durable(cell_project::ProjectPreparedCommand),
+    #[cfg(feature = "memory-authoring-test")]
+    Author(cell_project::ProjectPreparedSessionEdit),
+}
+
+fn prepare_external_command(
+    session: &cell_project::ProjectSessionHandle,
+    command: ProjectCommand,
+    label: String,
+    published: cell_project::ProjectRevision,
+) -> Result<ExternalPrepared, cell_project::ProjectSessionPortError> {
+    #[cfg(feature = "memory-authoring-test")]
+    if let Some(cursor) = session.author_cursor()? {
+        return pollster::block_on(session.prepare_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            command,
+            label,
+            published,
+            cursor,
+        ))
+        .map(ExternalPrepared::Author);
+    }
+    pollster::block_on(session.prepare_command(command, label, published))
+        .map(ExternalPrepared::Durable)
+}
+
+fn apply_external_node(app: &CellEditor) -> CompletedProjectOutcome {
     let (command, expected_revision) = external_node_command(app);
     let session = app.project_controller.automation_session().unwrap();
-    let prepared = pollster::block_on(session.prepare_command(
+    let prepared = prepare_external_command(
+        &session,
         command,
         "外部创建蓝图节点".into(),
         expected_revision,
-    ))
+    )
     .unwrap();
-    let result = pollster::block_on(session.apply_prepared(prepared)).unwrap();
-    assert_eq!(result.status, ProjectCommandStatus::Applied);
-    result
+    match prepared {
+        ExternalPrepared::Durable(plan) => {
+            let result = pollster::block_on(session.apply_prepared(plan)).unwrap();
+            assert_eq!(result.status, ProjectCommandStatus::Applied);
+            CompletedProjectOutcome::Command(result)
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        ExternalPrepared::Author(plan) => {
+            let result = pollster::block_on(session.apply_prepared_session_edit(plan)).unwrap();
+            assert_eq!(
+                result.status,
+                cell_project::ProjectSessionEditStatus::AcceptedInSession
+            );
+            assert_eq!(result.published_revision, expected_revision);
+            assert_eq!(result.to.seq, result.from.seq + 1);
+            CompletedProjectOutcome::SessionEdit(result)
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ExternalConsumption {
+    model_changed: bool,
+    error_free: bool,
+}
+
+fn consume_external_result(
+    app: &mut CellEditor,
+    project: db::ProjectId,
+    generation: u64,
+    source: cell_project::ProjectSessionHandle,
+    result: CompletedProjectOutcome,
+) -> ExternalConsumption {
+    let outcome = match result {
+        CompletedProjectOutcome::Command(result) => app
+            .project_controller
+            .consume_automation_result_from_source(project, generation, source, result),
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionEdit(result) => app
+            .project_controller
+            .consume_automation_session_result(project, generation, source, result),
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionSave(result) => app
+            .project_controller
+            .consume_automation_session_save(project, generation, source, result),
+    };
+    let consumed = ExternalConsumption {
+        model_changed: outcome.model_changed,
+        error_free: outcome.error_code.is_none(),
+    };
+    app.apply_project_outcome(outcome);
+    consumed
 }
 
 #[test]
@@ -69,7 +146,13 @@ fn automation_completion_refreshes_same_session_author_projection_and_history() 
     let session = app.project_controller.automation_session().unwrap();
     let before_history = session.history_state().unwrap();
     let result = apply_external_node(&app);
-    let revision = result.revision;
+    let revision = match &result {
+        CompletedProjectOutcome::Command(result) => result.revision,
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionEdit(result) => result.published_revision,
+        #[cfg(feature = "memory-authoring-test")]
+        CompletedProjectOutcome::SessionSave(result) => result.command.revision,
+    };
     assert_eq!(
         app.project_controller
             .blueprint_snapshot()
@@ -80,14 +163,8 @@ fn automation_completion_refreshes_same_session_author_projection_and_history() 
         snapshot.document.nodes.len(),
         "unconsumed external result must not pretend its old projection is refreshed"
     );
-    let outcome = app
-        .project_controller
-        .consume_automation_result(project, generation, result);
-    assert!(
-        outcome.model_changed && outcome.error_code.is_none(),
-        "{outcome:?}"
-    );
-    app.apply_project_outcome(outcome);
+    let outcome = consume_external_result(&mut app, project, generation, session.clone(), result);
+    assert!(outcome.model_changed && outcome.error_free, "{outcome:?}");
     settle(&mut app, None);
     let refreshed = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(refreshed.asset, asset);
@@ -97,7 +174,13 @@ fn automation_completion_refreshes_same_session_author_projection_and_history() 
         snapshot.document.nodes.len() + 1
     );
     assert!(refreshed.dirty);
-    assert_ne!(session.history_state().unwrap(), before_history);
+    assert_eq!(refreshed.document_revision, snapshot.document_revision + 1);
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len + 1
+    );
+    #[cfg(feature = "memory-authoring-test")]
+    assert_eq!(refreshed.project_revision, snapshot.project_revision);
     assert!(app.project_controller.can_undo());
 }
 
@@ -150,11 +233,14 @@ fn confirmed_old_project_result_survives_closing_and_cannot_refresh_new_project(
     let new_session = app.project_controller.automation_session().unwrap();
     let new_catalog = new_session.current_catalog().unwrap();
     let new_history = new_session.history_state().unwrap();
-    let outcome =
-        app.project_controller
-            .consume_automation_result(old_project, old_generation, result);
-    assert!(!outcome.model_changed && outcome.error_code.is_none());
-    app.apply_project_outcome(outcome);
+    let outcome = consume_external_result(
+        &mut app,
+        old_project,
+        old_generation,
+        old_session.clone(),
+        result,
+    );
+    assert!(!outcome.model_changed && outcome.error_free);
     assert_eq!(
         app.project_controller.current_project_id(),
         Some(new_project)
@@ -195,11 +281,14 @@ fn retired_generation_result_is_rejected_even_after_reopening_same_project() {
     );
     let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
     let history = old_session.history_state().unwrap();
-    let outcome = app
-        .project_controller
-        .consume_automation_result(project, old_generation, result);
+    let outcome = consume_external_result(
+        &mut app,
+        project,
+        old_generation,
+        old_session.clone(),
+        result,
+    );
     assert!(!outcome.model_changed);
-    app.apply_project_outcome(outcome);
     assert_eq!(
         app.project_controller
             .blueprint_snapshot()
@@ -379,9 +468,19 @@ fn socket_prepare_apply_refreshes_running_host() {
     );
     let (started, _) = transport_request(&mut app, Request::Apply { prepared });
     let result = finish_operation(&mut app, started["operation"].as_str().unwrap());
+    #[cfg(not(feature = "memory-authoring-test"))]
     let command_result: cell_project::ProjectCommandResult =
-        serde_json::from_value(result).unwrap();
+        serde_json::from_value(result.clone()).unwrap();
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(command_result.status, ProjectCommandStatus::Applied);
+    #[cfg(feature = "memory-authoring-test")]
+    let command_result: cell_project::ProjectSessionEditResult =
+        serde_json::from_value(result.clone()).unwrap();
+    #[cfg(feature = "memory-authoring-test")]
+    assert_eq!(
+        command_result.status,
+        cell_project::ProjectSessionEditStatus::AcceptedInSession
+    );
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         app.service_host_work();
@@ -389,7 +488,7 @@ fn socket_prepare_apply_refreshes_running_host() {
             && app
                 .project_controller
                 .blueprint_snapshot()
-                .is_some_and(|snapshot| snapshot.project_revision == command_result.revision)
+                .is_some_and(|snapshot| snapshot.document_revision == before.document_revision + 1)
         {
             break;
         }
@@ -403,7 +502,122 @@ fn socket_prepare_apply_refreshes_running_host() {
     assert_eq!(after.asset, asset);
     assert_eq!(after.project, session.manifest().project_id);
     assert_eq!(after.document.nodes.len(), before.document.nodes.len() + 1);
-    assert_ne!(session.history_state().unwrap(), before_history);
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len + 1
+    );
+    assert_eq!(after.document_revision, before.document_revision + 1);
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        assert_eq!(after.project_revision, before.project_revision);
+        assert_eq!(command_result.published_revision, before.project_revision);
+        assert_eq!(command_result.to.seq, command_result.from.seq + 1);
+        assert_eq!(session.edit_cursor().unwrap(), command_result.to);
+        let expected_nodes = after.document.nodes.len();
+        for (redo, nodes) in [(false, expected_nodes - 1), (true, expected_nodes)] {
+            let (start, _) = transport_request(
+                &mut app,
+                Request::History {
+                    redo,
+                    expected_revision: before.project_revision,
+                },
+            );
+            let receipt = finish_operation(&mut app, start["operation"].as_str().unwrap());
+            assert_eq!(receipt["status"], "accepted_in_session", "{receipt}");
+            settle(&mut app, None);
+            let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+            assert_eq!(snapshot.document.nodes.len(), nodes);
+            assert_eq!(snapshot.project_revision, before.project_revision);
+        }
+        let cursor = session.edit_cursor().unwrap();
+        let document_revision = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision;
+        let history = session.history_state().unwrap();
+        let (start, _) = transport_request(
+            &mut app,
+            Request::Prepare {
+                command: ProjectCommand::CommitWorkingCopy {
+                    asset,
+                    message: "Reviewed socket save".into(),
+                },
+                label: "审阅 Socket 保存".into(),
+                expected_revision: before.project_revision,
+            },
+        );
+        let reviewed = finish_operation(&mut app, start["operation"].as_str().unwrap());
+        assert_eq!(
+            reviewed["review"]["expected_edit"],
+            serde_json::json!(cursor)
+        );
+        assert_eq!(reviewed["review"]["asset"], serde_json::json!(asset));
+        assert_eq!(reviewed["review"]["is_reconciliation"], false);
+        assert!(
+            !reviewed["review"]["authorization_requirements"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(session.history_state().unwrap(), history);
+        assert_eq!(session.edit_cursor().unwrap(), cursor);
+        let (start, _) = transport_request(
+            &mut app,
+            Request::Apply {
+                prepared: reviewed["prepared"].as_str().unwrap().into(),
+            },
+        );
+        let saved = finish_operation(&mut app, start["operation"].as_str().unwrap());
+        let saved: cell_project::ProjectSessionSaveResult = serde_json::from_value(saved).unwrap();
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(saved.saved_through, cursor);
+        assert_eq!(session.edit_cursor().unwrap(), cursor);
+        settle(&mut app, None);
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        assert!(!snapshot.dirty);
+        assert_eq!(snapshot.project_revision, saved.command.revision);
+        assert_eq!(snapshot.document_revision, document_revision);
+        assert_eq!(snapshot.document.nodes.len(), expected_nodes);
+        let assets = pollster::block_on(session.query_assets(
+            cell_project::ProjectAssetQuery::new(session.manifest().project_id),
+        ))
+        .unwrap();
+        let authored = assets
+            .assets
+            .iter()
+            .find(|entry| entry.asset == asset)
+            .unwrap();
+        assert!(
+            authored.relative_path.as_str().ends_with(".bp"),
+            "source suffix must remain .bp: {}",
+            authored.relative_path.as_str()
+        );
+        eprintln!(
+            "socket live source: project={}, generation={}, cursor_session={}, path={}",
+            session.manifest().project_id,
+            app.project_controller.automation_generation(),
+            cursor.session,
+            _temporary
+                .path()
+                .join("blueprint.cell")
+                .join("Content")
+                .join(authored.relative_path.as_str())
+                .display()
+        );
+        eprintln!(
+            "socket counters: pub={} -> {}, doc={} -> {}, seq={} -> {}, undo={} -> {}, saved_through={}, source_ptr_retained=true",
+            before.project_revision.value(),
+            saved.command.revision.value(),
+            before.document_revision,
+            snapshot.document_revision,
+            command_result.from.seq,
+            cursor.seq,
+            before_history.undo_len,
+            session.history_state().unwrap().undo_len,
+            saved.saved_through.seq
+        );
+    }
     assert!(app.project_controller.can_undo());
     assert!(app.project_controller.can_modify_project());
     let closed = app.project_controller.close_project();
@@ -414,6 +628,33 @@ fn socket_prepare_apply_refreshes_running_host() {
         state["write_enabled"], false,
         "explicit opt-in does not make a closed/absent Session writable"
     );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let reopened =
+            app.project_controller
+                .open_project(crate::command::ProjectSelection::NativePath(
+                    _temporary
+                        .path()
+                        .join("blueprint.cell")
+                        .to_string_lossy()
+                        .into_owned(),
+                ));
+        settle(&mut app, Some(reopened));
+        open(&mut app, asset);
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        assert!(!snapshot.dirty);
+        assert_eq!(
+            snapshot.document.nodes.len(),
+            before.document.nodes.len() + 1
+        );
+        eprintln!(
+            "socket save/reopen: asset={}, nodes={}, pub={}, doc={}",
+            asset,
+            snapshot.document.nodes.len(),
+            snapshot.project_revision.value(),
+            snapshot.document_revision
+        );
+    }
 }
 
 #[test]
@@ -491,11 +732,12 @@ fn external_author_plan_preserves_current_definition_graph_and_rejects_foreign_g
             dry_run: false,
         },
     };
-    let error = pollster::block_on(session.prepare_command(
+    let error = prepare_external_command(
+        &session,
         stale,
         "拒绝其他定义的图".into(),
         snapshot.project_revision,
-    ))
+    )
     .err()
     .expect("foreign graph identity must be rejected");
     assert_eq!(
@@ -507,8 +749,7 @@ fn external_author_plan_preserves_current_definition_graph_and_rejects_foreign_g
     let (command, revision) = external_node_command(&app);
     assert_eq!(revision, snapshot.project_revision);
     let prepared =
-        pollster::block_on(session.prepare_command(command, "完整图身份预备".into(), revision))
-            .unwrap();
+        prepare_external_command(&session, command, "完整图身份预备".into(), revision).unwrap();
     drop(prepared);
     assert_eq!(session.current_catalog().unwrap(), before_catalog);
     assert_eq!(

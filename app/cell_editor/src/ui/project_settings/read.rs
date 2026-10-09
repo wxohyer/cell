@@ -17,7 +17,7 @@ impl CellEditor {
             .tasks
             .dispatch(move || async move {
                 let result = match phase {
-                    ReadPhase::Revision => {
+                    ReadPhase::Revision => session.author_cursor().and_then(|before| {
                         session.current_explorer_snapshot().and_then(|snapshot| {
                             if snapshot.project_id != lease.project {
                                 Err(cell_project::ProjectSessionPortError::new(
@@ -26,19 +26,37 @@ impl CellEditor {
                                     "项目已改变",
                                 ))
                             } else {
-                                Ok(ReadReply::Revision(ProjectRevision::new(
-                                    snapshot.generation,
-                                )))
+                                let after = session.author_cursor()?;
+                                if before != after {
+                                    return Err(cell_project::ProjectSessionPortError::new(
+                                        cell_project::ProjectSessionErrorCode::RevisionConflict,
+                                        "read settings",
+                                        "作者游标在读取时改变",
+                                    ));
+                                }
+                                Ok(ReadReply::Revision(
+                                    ProjectRevision::new(snapshot.generation),
+                                    after,
+                                ))
                             }
                         })
-                    }
+                    }),
                     ReadPhase::Settings | ReadPhase::VerifySettings => session
                         .query_project_settings(ProjectSettingsQuery {
                             project: lease.project,
                             expected_revision: lease.revision,
                         })
                         .await
-                        .map(ReadReply::Settings),
+                        .and_then(|settings| {
+                            if session.author_cursor()? != lease.edit {
+                                return Err(cell_project::ProjectSessionPortError::new(
+                                    cell_project::ProjectSessionErrorCode::RevisionConflict,
+                                    "read settings",
+                                    "原作者游标已改变，请刷新",
+                                ));
+                            }
+                            Ok(ReadReply::Settings(settings))
+                        }),
                     ReadPhase::Entry | ReadPhase::VerifyEntry => session
                         .query_entrypoint(ProjectEntrypointQuery {
                             project: lease.project,
@@ -62,14 +80,20 @@ impl CellEditor {
         lease: &mut Lease,
         reply: ReadReply,
     ) -> Result<Option<Snapshot>, ReadError> {
+        let source = self
+            .project_settings
+            .read_session
+            .clone()
+            .ok_or("设置来源已失效")?;
         let progress = self
             .project_settings
             .read_progress
             .as_mut()
             .ok_or("设置读取已取消")?;
         match (&progress.phase, reply) {
-            (ReadPhase::Revision, ReadReply::Revision(revision)) => {
+            (ReadPhase::Revision, ReadReply::Revision(revision, edit)) => {
                 lease.revision = revision;
+                lease.edit = edit;
                 progress.phase = ReadPhase::Settings;
             }
             (ReadPhase::Settings, ReadReply::Settings(settings)) => {
@@ -79,6 +103,7 @@ impl CellEditor {
                 if settings.external_settings.is_some() {
                     return Ok(Some(Snapshot {
                         lease: *lease,
+                        source: source.clone(),
                         settings,
                         assets: Vec::new(),
                     }));
@@ -174,6 +199,7 @@ impl CellEditor {
                 }
                 return Ok(Some(Snapshot {
                     lease: *lease,
+                    source,
                     settings,
                     assets: std::mem::take(&mut progress.assets),
                 }));
@@ -204,11 +230,22 @@ impl CellEditor {
         }
         if let Some(completion) = self.project_settings.tasks.poll() {
             changed = true;
-            if let Some(mut lease) =
-                self.project_settings.pending.take().filter(|lease| {
-                    self.project_settings.opened && self.settings_lease_current(*lease)
-                })
-            {
+            if let Some(mut lease) = self.project_settings.pending.take().filter(|lease| {
+                self.project_settings.opened
+                    && self.settings_lease_current(*lease)
+                    && self
+                        .project_settings
+                        .read_session
+                        .as_ref()
+                        .is_some_and(|source| {
+                            self.project_controller
+                                .project_settings_source()
+                                .ok()
+                                .is_some_and(|(current, _)| {
+                                    cell_project::ProjectSessionHandle::ptr_eq(source, &current)
+                                })
+                        })
+            }) {
                 let result = completion
                     .map_err(|error| ReadError::from(error.to_string()))
                     .and_then(|(source, result)| {

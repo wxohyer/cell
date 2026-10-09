@@ -258,11 +258,49 @@ impl CellEditor {
             let context = geometry.context;
             if operation == UiControlReferenceOperation::Reference {
                 let name = format!("{} · {}", node.name, node.tag);
-                return Ok(self.project_controller.create_spatial_local_reference_at(
+                if !self
+                    .project_controller
+                    .blueprint_snapshot()
+                    .is_some_and(|snapshot| {
+                        snapshot.spatial_local_choices.iter().any(|choice| {
+                            choice.reference == semantic_target && choice.label == name
+                        })
+                    })
+                {
+                    return Err("局部引用选择已过期或不可编辑".into());
+                }
+                // Use the same owner-document behavior command as Agent/getter
+                // authoring, including the controller's formal Session route.
+                // The retired spatial helper still has a durable-only path;
+                // UI control references must not publish or force-save Root.
+                return Ok(self.project_controller.apply_behavior_author_request(
                     context,
-                    name,
-                    semantic_target,
-                    position,
+                    SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target: blueprint_editor::graph_semantic_ref(
+                            context.asset.into_raw(),
+                            context.graph,
+                        ),
+                        operation: "behavior.local_reference_create".parse().unwrap(),
+                        arguments: BTreeMap::from([
+                            ("behavior.name".parse().unwrap(), SemanticValue::Text(name)),
+                            (
+                                "behavior.target".parse().unwrap(),
+                                SemanticValue::Reference(Box::new(semantic_target)),
+                            ),
+                            (
+                                "blueprint.position_x".parse().unwrap(),
+                                SemanticValue::Number(f64::from(position.x)),
+                            ),
+                            (
+                                "blueprint.position_y".parse().unwrap(),
+                                SemanticValue::Number(f64::from(position.y)),
+                            ),
+                        ]),
+                        expected_revision: Some(context.document_revision),
+                        dry_run: false,
+                    },
+                    "添加局部目标引用",
                 ));
             }
             let host_operation = if operation == UiControlReferenceOperation::GetValue {

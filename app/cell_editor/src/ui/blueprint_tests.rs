@@ -17,26 +17,65 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    for _ in 0..24 {
-        if app.project_controller.has_pending_operation() {
-            let outcome = app
-                .project_controller
-                .complete_pending_for_test(Default::default());
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
+    // Publication runs independently of author operations; explicit saves must
+    // finish before assertions or reopen, without waiting for autosave timers.
+    let pending = |app: &CellEditor| {
+        app.project_controller.has_pending_operation()
+            || app.project_controller.has_pending_publication()
+    };
+    let author_ready = |app: &CellEditor| {
+        !app.project_controller
+            .active_document()
+            .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
+            || (app.project_controller.blueprint_edit_context().is_some()
+                && !app.project_controller.has_pending_author_operation())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            // Only a correlated, still-pending cursor read may report transient
+            // Busy. Initial author command errors above remain strict failures.
+            let retrying_cursor_read = matches!(
+                outcome.error_code,
+                Some(
+                    crate::project_controller::ProjectControllerErrorCode::Session(
+                        cell_project::ProjectSessionErrorCode::Busy
+                    )
+                )
+            ) && !outcome.discard_submitted_edit
+                && outcome
+                    .status
+                    .starts_with("project session edit cursor failed")
+                && app.project_controller.has_pending_author_operation();
+            assert!(
+                outcome.error_code.is_none() || retrying_cursor_read,
+                "{outcome:?}"
+            );
             app.apply_project_outcome(outcome);
         }
         let frame = app.update(&Default::default(), SIZE);
         app.process_frame(frame, SIZE);
-        if !app.project_controller.has_pending_operation() {
+        if !pending(app) && author_ready(app) {
             // Establish final geometry and palette lease after asynchronous snapshot installation.
             let frame = app.update(&Default::default(), SIZE);
             app.process_frame(frame, SIZE);
-            if !app.project_controller.has_pending_operation() {
+            if !pending(app) && author_ready(app) {
                 return;
             }
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Blueprint fixture did not settle: active={:?} root_pending={} author_pending={} publication_pending={} context={:?} authoring={:?} status={}",
+            app.project_controller.active_document(),
+            app.project_controller.has_pending_operation(),
+            app.project_controller.has_pending_author_operation(),
+            app.project_controller.has_pending_publication(),
+            app.project_controller.blueprint_edit_context(),
+            app.project_controller.production_authoring_mode(),
+            app.project_controller.blueprint_status(),
+        );
+        std::thread::yield_now();
     }
-    panic!("Blueprint project did not settle");
 }
 
 fn app(temporary: &tempfile::TempDir) -> CellEditor {
@@ -478,14 +517,32 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     let original = snapshot.document.node(node).unwrap().position;
     let before = snapshot.document_revision;
+    let before_cursor = snapshot.edit_cursor;
+    let before_published = snapshot.project_revision;
+    let before_history = app.project_controller.history_state_for_test();
     let geometry = app.blueprint_views.canvas_geometry().unwrap();
     let start = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
+    // Hold the real author task until the submitted pose has been observed.
+    let writer = app.project_controller.pause_writer_for_test();
     let mut collector = UiInputCollector::default();
     collector.pointer_moved(start);
     collector.primary_pressed();
     input(&mut app, &mut collector);
     collector.pointer_moved(start + Vec2::new(60., 30.));
     input(&mut app, &mut collector);
+    let draft = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(draft.document.node(node).unwrap().position, original);
+    assert_eq!(draft.document_revision, before);
+    assert_eq!(draft.edit_cursor, before_cursor);
+    assert_eq!(draft.project_revision, before_published);
+    assert_eq!(
+        app.project_controller.history_state_for_test(),
+        before_history
+    );
+    assert!(
+        !app.project_controller.has_pending_author_operation(),
+        "drag Update must not submit an author command"
+    );
     collector.primary_released();
     input(&mut app, &mut collector);
     let (_, displayed) = app
@@ -513,10 +570,20 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
             original
         );
     }
+    writer.send(()).expect("release the admitted move writer");
     settle(&mut app, None);
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(snapshot.document.node(node).unwrap().position, displayed);
     assert_eq!(snapshot.document_revision, before + 1);
+    if let Some(before_cursor) = before_cursor {
+        let accepted = snapshot.edit_cursor.expect("delivered session cursor");
+        assert_eq!(accepted.session, before_cursor.session);
+        assert_eq!(accepted.seq, before_cursor.seq + 1);
+        assert_eq!(snapshot.project_revision, before_published);
+    }
+    let accepted_history = app.project_controller.history_state_for_test();
+    assert_eq!(accepted_history.undo_len, before_history.undo_len + 1);
+    assert_eq!(accepted_history.redo_len, 0);
     assert!(app.blueprint_views.submitted_move_for_test().is_none());
     app.handle_blueprint_command("blueprint-undo");
     settle(&mut app, None);
@@ -530,6 +597,9 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
             .position,
         original
     );
+    let undone_history = app.project_controller.history_state_for_test();
+    assert_eq!(undone_history.undo_len, before_history.undo_len);
+    assert_eq!(undone_history.redo_len, accepted_history.redo_len + 1);
     assert!(app.blueprint_views.submitted_move_for_test().is_none());
 }
 
@@ -550,8 +620,14 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     let original = snapshot.document.node(node).unwrap().position;
     let before = snapshot.document_revision;
+    let before_cursor = snapshot.edit_cursor.expect("delivered session cursor");
+    let before_published = snapshot.project_revision;
+    // Capture history while the fixture is idle, before the controlled gesture.
+    let before_history = app.project_controller.history_state_for_test();
     let geometry = app.blueprint_views.canvas_geometry().unwrap();
     let start = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
+    // This case exercises the outstanding-delivery phase, not a worker-speed race.
+    let writer = app.project_controller.pause_writer_for_test();
     let mut collector = UiInputCollector::default();
     collector.pointer_moved(start);
     collector.primary_pressed();
@@ -592,6 +668,7 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
             original
         );
     }
+    writer.send(()).expect("release the admitted move writer");
     settle(&mut app, None);
     assert_eq!(
         app.project_controller.blueprint_selected_node(),
@@ -600,6 +677,18 @@ fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     assert_eq!(snapshot.document.node(node).unwrap().position, displayed);
     assert_eq!(snapshot.document_revision, before + 1);
+    assert_eq!(snapshot.project_revision, before_published);
+    let delivered_cursor = snapshot.edit_cursor.expect("canonical session cursor");
+    assert_eq!(delivered_cursor.session, before_cursor.session);
+    assert_eq!(delivered_cursor.seq, before_cursor.seq + 1);
+    // The writer and delivery have both finished before querying final history.
+    let delivered_history = app.project_controller.history_state_for_test();
+    assert_eq!(delivered_history.undo_len, before_history.undo_len + 1);
+    assert_eq!(delivered_history.redo_len, 0);
+    eprintln!(
+        "PENDING_MOVE_HANDOFF_PASS node={node:?} original={original:?} canonical={displayed:?} doc_rev={before}->{} cursor={before_cursor:?}->{delivered_cursor:?} history={before_history:?}->{delivered_history:?} published={before_published:?}",
+        snapshot.document_revision,
+    );
     assert!(app.blueprint_views.submitted_move_for_test().is_none());
     app.handle_blueprint_command("blueprint-undo");
     settle(&mut app, None);

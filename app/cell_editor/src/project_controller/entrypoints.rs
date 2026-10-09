@@ -131,6 +131,47 @@ impl ProjectController {
         }
         .to_owned();
         let pending = format!("{label}…");
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            if let Err(error) = self.ensure_bound_authoring() {
+                return scene_port_outcome(error);
+            }
+            if self.scene.authoring_mode == ProjectAuthoringMode::Session {
+                let cursor = match session.edit_cursor() {
+                    Ok(cursor) => cursor,
+                    Err(error) => return scene_port_outcome(error),
+                };
+                // Keep the settings selection's original Published baseline.
+                // Core authorizes and reduces this command against AcceptedRoot;
+                // never publish pending bodies or retry through the durable path.
+                return self.dispatch_task(
+                    move || async move {
+                        let result = session
+                            .accept_session_edit(
+                                cell_id::SystemIdGenerator.generate(),
+                                ProjectCommand::SetEntrypoint {
+                                    role: "main".into(),
+                                    asset,
+                                },
+                                label.clone(),
+                                revision,
+                                cursor,
+                            )
+                            .await;
+                        ProjectTaskEvent::SessionHistoryCompleted {
+                            project,
+                            session,
+                            label,
+                            result,
+                            blueprint: None,
+                            scene_selection: None,
+                            effects: CommandCompletionEffects::default(),
+                        }
+                    },
+                    pending,
+                );
+            }
+        }
         self.dispatch_task(
             move || async move {
                 match session

@@ -1,7 +1,9 @@
 //! A retained project settings tab. The form owns only a disposable Draft;
 //! project.json publication and accepted state belong to ProjectSession.
 use super::*;
-use crate::project_controller::project_settings::{SettingsWrite, SettingsWriteReceipt};
+use crate::project_controller::project_settings::{
+    SettingsProgress, SettingsWrite, SettingsWriteReceipt,
+};
 use cell_project::{
     AuthorizedAssetEntry, ProjectAssetQuery, ProjectEntrypointQuery, ProjectEntrypointView,
     ProjectRevision, ProjectSettingsQuery, ProjectSettingsView, task_host::ProjectTaskHost,
@@ -32,9 +34,11 @@ struct Lease {
     revision: ProjectRevision,
     session: u64,
     sequence: u64,
+    edit: Option<cell_project::ProjectEditCursor>,
 }
 struct Snapshot {
     lease: Lease,
+    source: cell_project::ProjectSessionHandle,
     settings: ProjectSettingsView,
     assets: Vec<AuthorizedAssetEntry>,
 }
@@ -87,6 +91,7 @@ enum AfterWrite {
 }
 struct PendingWrite {
     lease: Lease,
+    source: cell_project::ProjectSessionHandle,
     receipt: SettingsWriteReceipt,
     submitted: Option<db::ProjectSettings>,
     after: Option<AfterWrite>,
@@ -101,7 +106,7 @@ enum ReadPhase {
     VerifySettings,
 }
 enum ReadReply {
-    Revision(ProjectRevision),
+    Revision(ProjectRevision, Option<cell_project::ProjectEditCursor>),
     Settings(ProjectSettingsView),
     Entry(ProjectEntrypointView),
     Assets(cell_project::ProjectAssetPage),
@@ -168,6 +173,7 @@ pub(super) struct ProjectSettingsUi {
     snapshot: Option<Snapshot>,
     draft: Option<db::ProjectSettings>,
     writing: Option<PendingWrite>,
+    retired_writes: Vec<PendingWrite>,
     form: Option<FormIds>,
     template: Option<TemplateInstance>,
     confirmation: Option<(ConfirmIntent, ConfirmIds, TemplateInstance)>,
@@ -179,9 +185,18 @@ pub(super) struct ProjectSettingsUi {
 }
 impl ProjectSettingsUi {
     pub(super) fn needs_frame(&self) -> bool {
+        // A ready receipt still needs a delivery frame. An unknown result waits
+        // for explicit reconciliation instead of keeping the idle UI spinning.
         self.tasks.is_pending()
             || self.retry_at.is_some()
-            || self.writing.is_some()
+            || self
+                .writing
+                .as_ref()
+                .is_some_and(|w| w.receipt.needs_frame() || !w.receipt.is_unknown())
+            || self
+                .retired_writes
+                .iter()
+                .any(|w| w.receipt.needs_frame() || !w.receipt.is_unknown())
             || self.locate_pending.is_some()
     }
     #[cfg(test)]
@@ -200,7 +215,7 @@ impl ProjectSettingsUi {
     pub(super) fn save_available(&self) -> bool {
         self.dirty()
             && self.pending.is_none()
-            && self.writing.is_none()
+            && self.writing.as_ref().is_none_or(|w| w.receipt.is_unknown())
             && !self.stale
             && self
                 .snapshot
@@ -244,6 +259,7 @@ impl CellEditor {
     fn settings_lease_current(&self, lease: Lease) -> bool {
         self.project_controller.current_project_id() == Some(lease.project)
             && self.project_controller.application_session_generation() == lease.session
+            && self.project_settings.sequence == lease.sequence
     }
     pub(super) fn settings_tab_active(&self) -> bool {
         self.project_settings.key.as_deref().is_some_and(|key| {
@@ -353,6 +369,7 @@ impl CellEditor {
             revision: ProjectRevision::new(0),
             session: generation,
             sequence: self.project_settings.sequence,
+            edit: None,
         };
         self.project_settings.pending = Some(lease);
         self.project_settings.read_session = Some(session.clone());
@@ -405,6 +422,18 @@ impl CellEditor {
         self.sync_editor_titlebar();
     }
     fn save_project_settings(&mut self, after: Option<AfterWrite>) {
+        if let Some(write) = &self.project_settings.writing {
+            if write.receipt.is_unknown() {
+                let result = self
+                    .project_controller
+                    .reconcile_project_settings_receipt(&write.receipt);
+                self.project_settings.status = match result {
+                    Ok(()) => "正在核实原项目设置保存请求…".into(),
+                    Err(e) => e,
+                };
+            }
+            return;
+        }
         if self.current_live_gate_without_settings()
             != super::application_run::AuthorStartGate::Ready
         {
@@ -449,15 +478,25 @@ impl CellEditor {
         let Some(lease) = self.project_settings.snapshot.as_ref().map(|s| s.lease) else {
             return;
         };
+        let source = self
+            .project_settings
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .source
+            .clone();
         let (outcome, receipt) = self.project_controller.write_project_settings(
             lease.project,
             lease.session,
             lease.revision,
             write,
+            source.clone(),
+            lease.edit,
         );
         if outcome.error_code.is_none() {
             self.project_settings.writing = Some(PendingWrite {
                 lease,
+                source,
                 receipt,
                 submitted,
                 after,
@@ -479,21 +518,67 @@ impl CellEditor {
         }
     }
     fn poll_settings_write(&mut self) -> bool {
-        if self.project_controller.has_pending_operation() {
-            return false;
+        let mut changed = false;
+        let retired = std::mem::take(&mut self.project_settings.retired_writes);
+        for write in retired {
+            let (outcome, progress) = self
+                .project_controller
+                .poll_project_settings_receipt(&write.receipt);
+            if let Some(outcome) = outcome {
+                self.apply_project_outcome(outcome);
+                changed = true;
+            }
+            if matches!(
+                progress,
+                SettingsProgress::Pending | SettingsProgress::Unknown(_)
+            ) {
+                self.project_settings.retired_writes.push(write);
+            }
         }
         let Some(write) = self.project_settings.writing.take() else {
-            return false;
+            return changed;
         };
-        let result =
-            write.receipt.lock().unwrap().take().unwrap_or_else(|| {
-                Err("没有收到确切的保存结果，请刷新核对；本次不会自动重试".into())
-            });
-        if !self.settings_lease_current(write.lease) {
+        if matches!(&write.receipt, SettingsWriteReceipt::Durable(_))
+            && self.project_controller.has_pending_operation()
+        {
+            self.project_settings.writing = Some(write);
+            return changed;
+        }
+        let (outcome, progress) = self
+            .project_controller
+            .poll_project_settings_receipt(&write.receipt);
+        if let Some(outcome) = outcome {
+            self.apply_project_outcome(outcome);
+            changed = true;
+        }
+        if !self.settings_lease_current(write.lease)
+            || self
+                .project_controller
+                .project_settings_source()
+                .ok()
+                .is_none_or(|(source, _)| {
+                    !cell_project::ProjectSessionHandle::ptr_eq(&source, &write.source)
+                })
+        {
+            if matches!(
+                progress,
+                SettingsProgress::Pending | SettingsProgress::Unknown(_)
+            ) {
+                self.project_settings.retired_writes.push(write);
+            }
             return true;
         }
-        match result {
-            Ok(revision) => {
+        match progress {
+            SettingsProgress::Pending => {
+                self.project_settings.writing = Some(write);
+            }
+            SettingsProgress::Unknown(error) => {
+                self.project_settings.status =
+                    format!("{error}；结果未知，输入与原请求已保留。点击保存仅核实原请求");
+                self.project_settings.writing = Some(write);
+                changed = true;
+            }
+            SettingsProgress::Saved(revision) => {
                 if let Some(submitted) = write.submitted
                     && let Some(snapshot) = self.project_settings.snapshot.as_mut()
                 {
@@ -504,19 +589,20 @@ impl CellEditor {
                 if let Some(after) = write.after {
                     self.finish_settings_intent(after);
                 } else {
-                    self.project_settings.draft = None;
                     if let Err(error) = self.begin_project_settings_read() {
                         self.project_settings.status = format!("保存已完成，回读失败：{error}");
                     }
                 }
+                changed = true;
             }
-            Err(error) => {
+            SettingsProgress::Rejected(error) => {
                 self.project_settings.status = format!("{error}；输入已保留，请刷新核对");
                 self.project_settings.stale = true;
                 self.project_settings.read_failed = true;
+                changed = true;
             }
         }
-        true
+        changed
     }
 }
 

@@ -1,24 +1,35 @@
 //! Central model tabs use real imports and widget input without creating author scene edits.
 use super::*;
 use crate::project_controller::ModelPreviewData;
+use crate::ui::camera_controller_tests::settle;
 
 fn wait_model(app: &mut CellEditor, asset: db::AssetId) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while app.project_controller.model_preview_data(asset).is_none() {
-        if let Some(outcome) = app.project_controller.poll_async() {
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async_without_publication() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
             app.apply_project_outcome(outcome);
         }
+        // Source loading, active-tab synchronization and arranged animation
+        // controls are separate from the first Controller data receipt.
+        app.refresh_scene_ui();
+        image_present(app, &eui::UiInputFrame::default());
         assert!(
             app.project_controller.model_preview_error(asset).is_none(),
             "{:?}",
             app.project_controller.model_preview_error(asset)
         );
+        if app.project_controller.model_preview_data(asset).is_some()
+            && app.editor_documents.model_preview_ready(asset)
+            && !app.project_controller.has_pending_author_operation()
+            && !app.project_controller.has_pending_publication()
+            && !app.recovery_prompt_needs_frame()
+        {
+            return;
+        }
         assert!(std::time::Instant::now() < deadline, "model reader timeout");
         std::thread::yield_now();
     }
-    app.refresh_scene_ui();
-    image_present(app, &eui::UiInputFrame::default());
-    assert!(app.editor_documents.model_preview_ready(asset));
 }
 
 fn control(app: &CellEditor, key: &str, predicate: impl Fn(&dyn Widget) -> bool) -> eui::WidgetId {
@@ -114,6 +125,9 @@ fn model_preview_tabs_play_real_imported_animation_without_author_writes() {
         "animated-preview.glb".into(),
     );
     settle(app, Some(imported));
+    // Keep setup publication outside the animation's zero-author-write interval.
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
     let (asset, _, _) = app
         .project_controller
         .document_catalog()
@@ -333,6 +347,8 @@ fn model_preview_gaussian_import_opens_ready_with_animation_controls_collapsed()
         bytes,
     );
     settle(app, Some(imported));
+    let saved = app.project_controller.save_project();
+    settle(app, Some(saved));
     let asset = app
         .project_controller
         .current_catalog_for_test()

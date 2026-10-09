@@ -230,7 +230,7 @@ impl CellEditor {
         self.target_for_kind(kind, focused)
     }
 
-    fn author_interaction_active(&self, kind: HierarchyKind) -> bool {
+    pub(super) fn author_interaction_active(&self, kind: HierarchyKind) -> bool {
         match kind {
             HierarchyKind::Blueprint => self
                 .blueprint_views

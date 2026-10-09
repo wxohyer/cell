@@ -257,6 +257,10 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     .map(|w| w.id())
                     .collect::<Vec<_>>(),
                 vec![
+                    app.declarative
+                        .output()
+                        .id("session-recovery-panel")
+                        .unwrap(),
                     app.declarative.output().id("shared-event-modal").unwrap(),
                     app.ids.project_modal,
                     app.ids.project_settings_modal,
@@ -375,11 +379,17 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
             "ui-hierarchy-view",
             "blueprint-hierarchy-view",
             "ui-resource-author",
-            "blueprint-variables",
             "behavior-reuse",
         ]
     );
-    assert_eq!(secondary, vec!["properties".to_owned()]);
+    assert_eq!(
+        secondary,
+        vec![
+            "blueprint-functions".to_owned(),
+            "blueprint-variables".to_owned(),
+            "properties".to_owned()
+        ]
+    );
     scene
         .with_widget(app.ids.primary_side_bar, |w| {
             assert_eq!(
@@ -818,6 +828,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             "view.ui-hierarchy",
             "view.blueprint-hierarchy",
             "view.blueprint-variables",
+            "view.blueprint-functions",
             "view.blueprint-maximize",
             "view.output-console",
         ]
@@ -1085,6 +1096,7 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         .checkpoints
         .len();
     assert!(app.execute_command_id("file.save-project"));
+    super::blueprint_tests::settle(&mut app, None);
     assert_eq!(
         app.project_controller
             .current_catalog_for_test()
@@ -1095,6 +1107,7 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         "SaveAll publishes author documents without creating a named checkpoint",
     );
     assert!(app.execute_command_id("file.create-checkpoint"));
+    super::blueprint_tests::settle(&mut app, None);
     assert_eq!(
         app.project_controller
             .current_catalog_for_test()
@@ -1234,6 +1247,11 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         Some(ui_folder.as_str())
     );
 
+    // Checkpoint creation and resource moves are accepted session commands.
+    // Publish this final author state before proving its persistence by reopen.
+    assert!(app.execute_command_id("file.save-project"));
+    super::blueprint_tests::settle(&mut app, None);
+    assert!(!app.project_controller.has_pending_publication());
     drop(app);
 
     let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
@@ -1247,6 +1265,7 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
         .project_controller
         .set_user_state_root_for_test(temporary.path().join("user-state"));
     assert!(reopened.execute_command_id("file.open-project"));
+    super::blueprint_tests::settle(&mut reopened, None);
     assert_eq!(
         reopened
             .project_controller
@@ -1263,5 +1282,16 @@ fn menu_create_picker_command_session_explorer_and_save_form_one_flow() {
             .items
             .iter()
             .any(|item| item.kind == eui_components::ProjectExplorerItemKind::Blueprint)
+    );
+    assert_eq!(
+        reopened
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| item.key == blueprint_key)
+            .and_then(|item| item.parent_key.as_deref()),
+        Some(ui_folder.as_str()),
+        "the saved resource move must survive reopen with its identity"
     );
 }

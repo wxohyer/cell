@@ -2,6 +2,26 @@
 use super::*;
 use cell_id::IdGeneratorExt;
 
+fn save_fixture_before_headless_command(editor: &mut CellEditor) {
+    let outcome = editor.project_controller.save_project();
+    settle(editor, Some(outcome));
+    assert!(!editor.project_controller.has_pending_operation());
+    assert!(!editor.project_controller.has_pending_publication());
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let session = editor.project_controller.automation_session().unwrap();
+        assert!(
+            session
+                .session_is_fully_published(
+                    session.manifest().project_id,
+                    session.edit_cursor().unwrap(),
+                )
+                .unwrap(),
+            "headless durable command requires the real fixture to be published"
+        );
+    }
+}
+
 fn attributes_open(editor: &mut CellEditor) {
     for (id, key, expanded) in [
         ("ui-slot-group", "slot", false),
@@ -236,6 +256,8 @@ fn gui_multi_property_batch_matches_headless_semantic_diff_and_one_undo() {
         .filter(|node| node.tag == "Label")
         .map(|node| node.id)
         .collect::<Vec<_>>();
+    // Publish setup before capturing either the GUI rows or the headless source.
+    save_fixture_before_headless_command(&mut editor);
     let outcome = editor
         .project_controller
         .ui_select_nodes(Some(nodes[0]), nodes.clone());
@@ -271,6 +293,7 @@ fn gui_multi_property_batch_matches_headless_semantic_diff_and_one_undo() {
             },
         }
     };
+    let before_history = session.history_state().unwrap();
     let before = editor.project_controller.ui_snapshot().unwrap();
     let prepared = pollster::block_on(session.prepare_command(
         command(before.document_revision),
@@ -295,6 +318,11 @@ fn gui_multi_property_batch_matches_headless_semantic_diff_and_one_undo() {
     text_edit(&mut editor, "字号", "29");
     let snapshot = editor.project_controller.ui_snapshot().unwrap();
     assert_eq!(snapshot.document_revision, revision + 1);
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len + 1,
+        "GUI multi-property confirmation is one real Command"
+    );
     assert!(nodes.iter().all(
         |node| snapshot.document.as_ref().unwrap().nodes[node].attributes["font-size"] == "29"
     ));
@@ -316,6 +344,17 @@ fn gui_multi_property_batch_matches_headless_semantic_diff_and_one_undo() {
             .contains_key("font-size")),
         "one Undo restores both nodes"
     );
+    assert_eq!(
+        session.history_state().unwrap().undo_len,
+        before_history.undo_len
+    );
+    assert_eq!(session.history_state().unwrap().redo_len, 1);
+    // Undo is accepted in memory too. Publish that restored body before durable replay.
+    save_fixture_before_headless_command(&mut editor);
+    assert!(std::sync::Arc::ptr_eq(
+        &session,
+        &editor.project_controller.automation_session().unwrap()
+    ));
     let snapshot = editor.project_controller.ui_snapshot().unwrap();
     let replay = pollster::block_on(session.prepare_command(
         command(snapshot.document_revision),

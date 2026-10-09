@@ -1,12 +1,23 @@
 //! Integration regressions for the production Host; no parallel author model.
 use super::*;
 use cell_id::IdGeneratorExt;
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
+mod automation_origin_receipt_tests;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
+#[cfg(feature = "memory-authoring-test")]
+mod production_authoring_busy_tests;
+#[cfg(feature = "memory-first-authoring")]
+mod production_authoring_tests;
 mod save_all_tests;
 mod scene_read_retry_tests;
 #[cfg(feature = "memory-authoring-test")]
+#[path = "support/scene_scalar_read_probe.rs"]
+mod scene_scalar_read_probe;
+#[cfg(feature = "memory-authoring-test")]
 mod scene_source_lease_tests;
+#[cfg(feature = "memory-first-authoring")]
+mod scoped_save_tests;
 #[cfg(feature = "memory-authoring-test")]
 #[path = "session_author_tests.rs"]
 mod session_author_tests;
@@ -157,7 +168,7 @@ fn complete_task(
     controller: &mut ProjectController,
     initial: ProjectControllerOutcome,
 ) -> ProjectControllerOutcome {
-    if !controller.has_pending_operation() {
+    if !controller.has_pending_operation() && !controller.has_pending_publication() {
         return initial;
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -183,6 +194,246 @@ pub(super) fn controller_fixture(name: &str) -> (tempfile::TempDir, ProjectContr
     let opened = complete_task(&mut controller, initial);
     assert!(opened.model_changed, "{}", opened.status);
     (temporary, controller)
+}
+
+fn save_fixture_before_durable_operation(controller: &mut ProjectController) {
+    // Setup Save is explicit at each durable/external test boundary.
+    let initial = controller.save_project();
+    let outcomes = drain_scene_tasks(controller, initial);
+    assert!(
+        outcomes.iter().all(|result| result.error_code.is_none()),
+        "fixture Setup Save failed: {outcomes:?}"
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while controller.needs_background_poll() {
+        if let Some(result) = controller.poll_async() {
+            assert!(result.error_code.is_none(), "fixture drain: {result:?}");
+        }
+        assert!(
+            Instant::now() < deadline,
+            "fixture Setup Save did not settle"
+        );
+        std::thread::yield_now();
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let session = controller.session.as_ref().unwrap();
+        assert!(
+            session
+                .session_is_fully_published(
+                    session.manifest().project_id,
+                    session.edit_cursor().unwrap(),
+                )
+                .unwrap(),
+            "a durable fixture must publish its real Session before proceeding"
+        );
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+struct SessionFixtureAuthority {
+    published: cell_project::ProjectRevision,
+    cursor: cell_project::ProjectEditCursor,
+    history: cell_project::ProjectHistoryState,
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn session_fixture_authority(controller: &ProjectController) -> SessionFixtureAuthority {
+    let session = controller.session.as_ref().unwrap();
+    SessionFixtureAuthority {
+        published: scene_revision(controller),
+        cursor: session.edit_cursor().unwrap(),
+        history: session.history_state().unwrap(),
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn assert_session_fixture_step(
+    controller: &ProjectController,
+    before: &SessionFixtureAuthority,
+    steps: u64,
+    undone: bool,
+) {
+    let after = session_fixture_authority(controller);
+    assert_eq!(after.published, before.published);
+    assert_eq!(after.cursor.session, before.cursor.session);
+    assert_eq!(after.cursor.seq, before.cursor.seq + steps);
+    if undone {
+        assert_eq!(after.history.undo_len, before.history.undo_len);
+        assert_eq!(after.history.redo_len, 1);
+    } else {
+        assert_eq!(after.history.undo_len, before.history.undo_len + 1);
+        assert_eq!(after.history.redo_len, 0);
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn assert_session_fixture_unchanged(
+    controller: &ProjectController,
+    before: &SessionFixtureAuthority,
+) {
+    let after = session_fixture_authority(controller);
+    assert_eq!(after.published, before.published);
+    assert_eq!(after.cursor, before.cursor);
+    assert_eq!(after.history, before.history);
+}
+
+#[cfg(feature = "memory-authoring-test")]
+struct FixtureAuthorImageSource {
+    binding: ProjectSessionHandle,
+    binding_generation: u64,
+    project: ProjectId,
+    asset: AssetId,
+    domain: String,
+    graph: Option<String>,
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn fixture_author_image_source(
+    controller: &ProjectController,
+    asset: AssetId,
+) -> FixtureAuthorImageSource {
+    let (domain, graph) = if let Some(snapshot) = controller
+        .blueprint_snapshot()
+        .filter(|snapshot| snapshot.asset == asset)
+    {
+        (
+            "cell.blueprint".to_owned(),
+            Some(format!("{:?}", snapshot.graph)),
+        )
+    } else {
+        let snapshot = controller.scene_snapshot().unwrap();
+        assert_eq!(snapshot.scene_asset, asset);
+        ("cell.scene".to_owned(), None)
+    };
+    FixtureAuthorImageSource {
+        binding: controller.session.as_ref().unwrap().clone(),
+        binding_generation: controller.session_binding_generation,
+        project: controller.current_project_id().unwrap(),
+        asset,
+        domain,
+        graph,
+    }
+}
+
+#[cfg(feature = "memory-authoring-test")]
+fn observe_fixture_author_image(
+    controller: &ProjectController,
+    source: &FixtureAuthorImageSource,
+    phase: &str,
+) {
+    let session = controller.session.as_ref().unwrap();
+    assert!(ProjectSessionHandle::ptr_eq(session, &source.binding));
+    assert_eq!(
+        controller.session_binding_generation,
+        source.binding_generation
+    );
+    assert_eq!(session.manifest().project_id, source.project);
+    let published = scene_revision(controller);
+    let cursor = session.edit_cursor().unwrap();
+    let (document, origin) = match session.session_author_image(
+        source.project,
+        source.asset,
+        published,
+        cursor,
+        16 * 1024 * 1024,
+    ) {
+        Ok(image) => {
+            assert_eq!(image.project, source.project);
+            assert_eq!(image.asset, source.asset);
+            assert_eq!(image.published_revision, published);
+            assert_eq!(image.cursor, cursor);
+            (image.document, "CoreAuthorImage")
+        }
+        Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
+            // A history inverse may remove a materialized working copy. Observe
+            // the authorized saved-only body explicitly, without inventing an image.
+            let author = pollster::block_on(session.read_author_document(
+                cell_project::ProjectAuthorDocumentRequest {
+                    project: source.project,
+                    asset: source.asset,
+                    expected_project_revision: published,
+                    max_bytes: 16 * 1024 * 1024,
+                },
+                OperationContext::default(),
+            ))
+            .unwrap();
+            assert_eq!(author.project, source.project);
+            assert_eq!(author.asset, source.asset);
+            assert_eq!(author.project_revision, published);
+            (author.document, "AuthorReadAfterImageUnsupported")
+        }
+        Err(error) => panic!("author image phase={phase}: {error:?}"),
+    };
+    let (project, asset, snapshot_published, snapshot_cursor, revision, dirty, provenance) =
+        if let Some(graph) = &source.graph {
+            let snapshot = controller.blueprint_snapshot().unwrap();
+            assert_eq!(&format!("{:?}", snapshot.graph), graph);
+            (
+                snapshot.project,
+                snapshot.asset,
+                snapshot.project_revision,
+                snapshot.edit_cursor,
+                snapshot.document_revision,
+                snapshot.dirty,
+                None,
+            )
+        } else {
+            let snapshot = controller.scene_snapshot().unwrap();
+            let provenance = snapshot.author_provenance().cloned();
+            let snapshot_cursor = match &provenance {
+                Some(scene_editor::SceneSourceProvenance::Author { author_cursor, .. }) => {
+                    *author_cursor
+                }
+                _ => None,
+            };
+            (
+                snapshot.project,
+                snapshot.scene_asset,
+                snapshot.project_revision,
+                snapshot_cursor,
+                snapshot.author_revision,
+                snapshot.author_dirty,
+                provenance,
+            )
+        };
+    eprintln!(
+        "fixture_author_image phase={phase} project={} asset={} domain={} graph={:?} binding_generation={} published={published:?} cursor={cursor:?} origin={origin} core_doc_rev={} snapshot_doc_rev={revision} core_dirty={} snapshot_dirty={dirty} source={provenance:?}",
+        source.project,
+        source.asset,
+        document.domain,
+        source.graph,
+        source.binding_generation,
+        document.revision,
+        document.dirty,
+    );
+    assert_eq!(project, source.project);
+    assert_eq!(asset, source.asset);
+    assert_eq!(snapshot_published, published);
+    assert_eq!(snapshot_cursor, Some(cursor));
+    assert_eq!(document.domain, source.domain);
+    assert_eq!(
+        revision, document.revision,
+        "snapshot/Core author revision mismatch at {phase}"
+    );
+    assert_eq!(dirty, document.dirty);
+    if let Some(provenance) = provenance {
+        assert!(matches!(
+            provenance,
+            scene_editor::SceneSourceProvenance::Author {
+                project_revision,
+                document_revision,
+                dirty: source_dirty,
+                author_cursor: Some(source_cursor),
+                ..
+            } if project_revision == published
+                && document_revision == document.revision
+                && source_dirty == document.dirty
+                && source_cursor == cursor
+        ));
+    }
+    assert_eq!(session.edit_cursor().unwrap(), cursor);
+    assert_eq!(scene_revision(controller), published);
 }
 
 #[cfg(feature = "scene-demo")]
@@ -372,6 +623,12 @@ fn browser_state_controller(
         session: Some(session),
         session_binding_generation: 0,
         external_command_pending: false,
+        recovery_pending: false,
+        author_interaction_active: false,
+        #[cfg(feature = "memory-authoring-test")]
+        authoring_activation_retry: Default::default(),
+        #[cfg(feature = "memory-authoring-test")]
+        session_saves: ProjectTaskHost::new(),
         lifecycle: Default::default(),
         provider: Some(provider.clone()),
         tasks: ProjectTaskHost::new(),
@@ -679,6 +936,8 @@ fn rejected_browser_command_keeps_scene_resident_until_an_applied_change() {
     open_scene_for_test(&mut controller, scene);
     let accepted = controller.scene.snapshot.as_ref().unwrap().clone();
     let generation = controller.scene.generation.load(Ordering::Acquire);
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
     let project = controller.current_project_id().unwrap();
     let rejected = controller.execute(
         ProjectCommand::CreateFolder {
@@ -688,7 +947,10 @@ fn rejected_browser_command_keeps_scene_resident_until_an_applied_change() {
         "无效目录",
         CommandCompletionEffects::default(),
     );
-    drain_scene_tasks(&mut controller, rejected);
+    let rejected = drain_scene_tasks(&mut controller, rejected);
+    assert!(rejected.iter().any(|result| result.error_code.is_some()));
+    #[cfg(feature = "memory-authoring-test")]
+    assert_session_fixture_unchanged(&controller, &authority);
     assert!(Arc::ptr_eq(
         &accepted,
         controller.scene.snapshot.as_ref().unwrap()
@@ -708,11 +970,32 @@ fn rejected_browser_command_keeps_scene_resident_until_an_applied_change() {
         "创建目录",
         CommandCompletionEffects::default(),
     );
-    drain_scene_tasks(&mut controller, applied);
+    let applied = drain_scene_tasks(&mut controller, applied);
+    assert!(
+        applied.iter().all(|result| result.error_code.is_none()),
+        "{applied:?}"
+    );
     if controller.scene.refresh_requested {
         let refresh = controller.start_scene_refresh().unwrap_or_default();
         drain_scene_tasks(&mut controller, refresh);
     }
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        assert_session_fixture_step(&controller, &authority, 1, false);
+        assert_eq!(
+            controller.scene.generation.load(Ordering::Acquire),
+            generation
+        );
+        assert!(Arc::ptr_eq(
+            &accepted,
+            controller.scene.snapshot.as_ref().unwrap()
+        ));
+        assert_eq!(
+            controller.scene.snapshot.as_ref().unwrap().author_revision,
+            accepted.author_revision
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert!(controller.scene.generation.load(Ordering::Acquire) > generation);
     assert_eq!(
         controller
@@ -913,6 +1196,12 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         session: Some(session),
         session_binding_generation: 0,
         external_command_pending: false,
+        recovery_pending: false,
+        author_interaction_active: false,
+        #[cfg(feature = "memory-authoring-test")]
+        authoring_activation_retry: Default::default(),
+        #[cfg(feature = "memory-authoring-test")]
+        session_saves: ProjectTaskHost::new(),
         lifecycle: Default::default(),
         provider: Some(provider),
         tasks: ProjectTaskHost::new(),
@@ -1053,12 +1342,53 @@ fn cut_paste_clears_clipboard_after_async_success() {
 #[test]
 fn cut_paste_preserves_clipboard_after_failure() {
     let (_temporary, mut controller) = controller_fixture("CutPasteFailure");
+    save_fixture_before_durable_operation(&mut controller);
     let ui = item_key(&controller, |item| {
         item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
     });
     let ui = browser_entry(PROJECT_BROWSER_SOURCE_ID, ui);
 
-    controller.copy_entries(vec![ui.clone()], true);
+    let copied = controller.copy_entries(vec![ui.clone()], true);
+    assert!(copied.error_code.is_none(), "{copied:?}");
+    let target = controller.resolve_entry(&ui).unwrap();
+    let destination = controller.resolve_destination(Some(&ui)).unwrap();
+    assert!(matches!(&target, ProjectEntryRef::Folder { .. }));
+    assert_eq!(
+        destination, target,
+        "fixture must move the same folder into itself"
+    );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let authority = session_fixture_authority(&controller);
+        let session = controller.session.as_ref().unwrap().clone();
+        let rejected = pollster::block_on(session.accept_session_edit(
+            cell_id::SystemIdGenerator.generate(),
+            ProjectCommand::MoveEntries {
+                targets: vec![target],
+                destination,
+            },
+            "Observe invalid folder self-move".into(),
+            authority.published,
+            authority.cursor,
+        ))
+        .unwrap();
+        eprintln!("fixture_invalid_folder_move source={ui:?} receipt={rejected:?}");
+        assert_eq!(
+            rejected.status,
+            cell_project::ProjectSessionEditStatus::Rejected
+        );
+        assert_eq!(rejected.published_revision, authority.published);
+        assert_eq!(rejected.from, authority.cursor);
+        assert_eq!(rejected.to, authority.cursor);
+        assert!(rejected.changes.is_empty());
+        assert_eq!(rejected.history, authority.history);
+        assert_eq!(rejected.diagnostics.len(), 1);
+        assert_eq!(
+            rejected.diagnostics[0].code,
+            ProjectErrorCode::InvalidRequest
+        );
+        assert_session_fixture_unchanged(&controller, &authority);
+    }
     let initial = controller.paste_entries(Some(&ui));
     let completed = complete_task(&mut controller, initial);
 
@@ -1066,7 +1396,8 @@ fn cut_paste_preserves_clipboard_after_failure() {
         completed.error_code,
         Some(ProjectControllerErrorCode::Command(
             ProjectErrorCode::InvalidRequest
-        ))
+        )),
+        "fresh folder self-move must retain the Core InvalidRequest: {completed:?}"
     );
     assert!(controller.can_paste());
     assert_eq!(controller.model.state, ProjectExplorerState::Ready);
@@ -1347,7 +1678,11 @@ pub(super) fn drain_scene_tasks(
 ) -> Vec<ProjectControllerOutcome> {
     let mut outcomes = vec![initial];
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while controller.has_pending_operation() || controller.scene.load_plan.is_some() {
+    while controller.has_pending_operation()
+        || controller.has_pending_publication()
+        || controller.author_read_requested()
+        || controller.scene.load_plan.is_some()
+    {
         if let Some(outcome) = controller.poll_async() {
             outcomes.push(outcome);
         }
@@ -1533,11 +1868,67 @@ fn moving_loaded_entity_keeps_residency_and_presets_and_tabs_do_not_reload() {
     let (_dir, mut controller, first, second) = scene_fixture("RetainedSceneResources");
     open_scene_for_test(&mut controller, first);
     let imported = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
-    drain_scene_tasks(&mut controller, imported);
+    let outcomes = drain_scene_tasks(&mut controller, imported);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "model import must complete before residency checks: {outcomes:?}"
+    );
     let placed = controller.scene_instantiate_selected_prefab();
-    drain_scene_tasks(&mut controller, placed);
+    let outcomes = drain_scene_tasks(&mut controller, placed);
+    assert!(
+        outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+        "prefab placement must complete before residency checks: {outcomes:?}"
+    );
     let original = controller.scene.snapshot.clone().unwrap();
     assert!(!original.blocks.is_empty());
+    #[cfg(feature = "memory-authoring-test")]
+    let (probe, checkpoint, cursor, history) = {
+        controller.enable_scene_session_edits_for_test().unwrap();
+        let probe =
+            scene_scalar_read_probe::install_scene_scalar_read_probe(&mut controller, &original);
+        let session = controller.session.as_ref().unwrap().clone();
+        let cursor = session.edit_cursor().unwrap();
+        let history = session.history_state().unwrap();
+        let model = original
+            .resources
+            .models
+            .values()
+            .next()
+            .expect("loaded Model");
+        let block = model
+            .document
+            .blocks
+            .first()
+            .expect("nonempty Model payload");
+        let payload = pollster::block_on(session.read_resource_blob(
+            cell_project::ProjectResourceBlobRequest {
+                project: original.project,
+                asset: model.version.asset,
+                revision: model.version.revision,
+                role: block.role.clone(),
+                max_bytes: block.len,
+                expected_project_revision: Some(original.project_revision),
+            },
+            OperationContext::default(),
+        ))
+        .unwrap();
+        assert_eq!(payload.asset, model.version.asset);
+        assert_eq!(payload.revision, model.version.revision);
+        assert_eq!(payload.role, block.role);
+        assert_eq!(payload.blob, block.blob);
+        assert_eq!(db::BlobId::for_bytes(&payload.bytes), block.blob);
+        assert_eq!(payload.bytes.len() as u64, block.len);
+        let checkpoint = probe.checkpoint();
+        assert_eq!(
+            checkpoint.blob_requests, 1,
+            "probe must observe the real port"
+        );
+        assert_eq!(checkpoint.payload_requests, 1);
+        assert_eq!(checkpoint.successful_payload_bytes, block.len);
+        assert_eq!(session.edit_cursor().unwrap(), cursor);
+        assert_eq!(session.history_state().unwrap(), history);
+        (probe, checkpoint, cursor, history)
+    };
     let moved = controller.scene_set_translation([3., 4., 5.]);
     let deadline = Instant::now() + Duration::from_secs(10);
     assert!(moved.error_code.is_none(), "{moved:?}");
@@ -1556,6 +1947,7 @@ fn moving_loaded_entity_keeps_residency_and_presets_and_tabs_do_not_reload() {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(
         controller
             .scene_snapshot()
@@ -1564,6 +1956,43 @@ fn moving_loaded_entity_keeps_residency_and_presets_and_tabs_do_not_reload() {
             .resource_bytes_read,
         0
     );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let observed = probe.checkpoint();
+        assert_eq!(
+            observed,
+            checkpoint,
+            "scalar IO: {:?}",
+            probe.requests_since(checkpoint)
+        );
+        let current = controller.scene_snapshot().unwrap();
+        assert_eq!(
+            current.stats, original.stats,
+            "loader lifetime statistics must not be reset"
+        );
+        assert_eq!(current.project_revision, original.project_revision);
+        assert_eq!(current.author_revision, original.author_revision + 1);
+        let actual = controller.session.as_ref().unwrap().edit_cursor().unwrap();
+        assert_eq!(actual.session, cursor.session);
+        assert_eq!(actual.seq, cursor.seq + 1);
+        assert!(matches!(
+            current.author_provenance(),
+            Some(scene_editor::SceneSourceProvenance::Author { author_cursor: Some(source), .. }) if *source == actual
+        ));
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .history_state()
+                .unwrap()
+                .undo_len,
+            history.undo_len + 1
+        );
+        for (asset, model) in &original.resources.models {
+            assert!(Arc::ptr_eq(model, &current.resources.models[asset]));
+        }
+    }
     assert_eq!(
         controller
             .scene_snapshot()
@@ -1635,6 +2064,7 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
     });
     drain_scene_tasks(&mut controller, created);
     let node = controller.blueprint_snapshot().unwrap().document.nodes[0].id;
+    save_fixture_before_durable_operation(&mut controller);
 
     open_scene_for_test(&mut controller, scene_asset);
     let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
@@ -1653,9 +2083,25 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             .is_some_and(scene_editor::SceneLoadPlan::is_complete)
     );
     let scene_generation = controller.scene.generation.load(Ordering::Acquire);
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
 
     let opened = controller.open_document(project, blueprint);
     drain_scene_tasks(&mut controller, opened);
+    #[cfg(feature = "memory-authoring-test")]
+    let author_source = fixture_author_image_source(&controller, blueprint);
+    #[cfg(feature = "memory-authoring-test")]
+    observe_fixture_author_image(&controller, &author_source, "before Blueprint edit");
+    let before_title = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .node(node)
+        .unwrap()
+        .title
+        .clone();
+    #[cfg(feature = "memory-authoring-test")]
+    let blueprint_revision = controller.blueprint_snapshot().unwrap().document_revision;
     let edited = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
         kind: BlueprintEditKind::SetProperty {
@@ -1664,7 +2110,20 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             value: SemanticValue::Text("Unrelated graph title".into()),
         },
     });
-    drain_scene_tasks(&mut controller, edited);
+    let edited = drain_scene_tasks(&mut controller, edited);
+    assert!(
+        edited.iter().all(|result| result.error_code.is_none()),
+        "{edited:?}"
+    );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        observe_fixture_author_image(&controller, &author_source, "after Blueprint edit");
+        assert_session_fixture_step(&controller, &authority, 1, false);
+        assert_eq!(
+            controller.blueprint_snapshot().unwrap().document_revision,
+            blueprint_revision + 1
+        );
+    }
     let undo = controller.execute(
         ProjectCommand::Undo,
         "Undo unrelated Blueprint edit",
@@ -1684,6 +2143,18 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             .unwrap()
             .generation,
     );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        observe_fixture_author_image(&controller, &author_source, "after Blueprint Undo");
+        assert_session_fixture_step(&controller, &authority, 2, true);
+        assert_eq!(current_revision, before.project_revision);
+        // Undo restores the historical state version; the cursor advances separately.
+        assert_eq!(
+            controller.blueprint_snapshot().unwrap().document_revision,
+            blueprint_revision
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(
         controller
             .verified_changed_assets(project, before.project_revision, current_revision)
@@ -1691,6 +2162,17 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
         std::collections::BTreeSet::from([blueprint])
     );
 
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        before_title,
+        "Undo must restore the Blueprint title from before the edit"
+    );
     open_scene_for_test(&mut controller, scene_asset);
     let after = controller.scene.snapshot.as_ref().unwrap();
     assert_eq!(
@@ -1718,6 +2200,11 @@ fn isolated_blueprint_property_preserves_unrelated_scene_and_display_plan_on_tab
             .project_revision,
         after.project_revision
     );
+    assert_eq!(after.author_revision, before.author_revision);
+    assert_eq!(after.stats, before.stats);
+    for (asset, model) in &before.resources.models {
+        assert!(Arc::ptr_eq(model, &after.resources.models[asset]));
+    }
     for (id, bytes) in &before.blocks {
         assert!(Arc::ptr_eq(bytes, &after.blocks[id]));
     }
@@ -1751,6 +2238,7 @@ fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
     use cell_3d::display::ResourceDemand;
 
     let (_temporary, mut controller, first, second) = scene_fixture("TwoSceneScopedDiff");
+    save_fixture_before_durable_operation(&mut controller);
     let project = controller.current_project_id().unwrap();
     open_scene_for_test(&mut controller, first);
     let imported = controller.scene_import_glb(scene_test_glb(), "scoped.glb".into());
@@ -1766,6 +2254,8 @@ fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
             .all(|outcome| outcome.error_code.is_none())
     );
     let before = controller.scene.snapshot.as_ref().unwrap().clone();
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
     assert!(!before.blocks.is_empty());
     assert_eq!(before.demand, ResourceDemand::UNLIT);
     let opened = controller.open_document(project, second);
@@ -1774,6 +2264,8 @@ fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
             .iter()
             .all(|outcome| outcome.error_code.is_none())
     );
+    #[cfg(feature = "memory-authoring-test")]
+    let second_revision = controller.scene_snapshot().unwrap().author_revision;
     let created = controller.scene_create_entity();
     assert!(
         drain_scene_tasks(&mut controller, created)
@@ -1789,6 +2281,16 @@ fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
             .unwrap()
             .generation,
     );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        assert_session_fixture_step(&controller, &authority, 1, false);
+        assert_eq!(revision, before.project_revision);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().author_revision,
+            second_revision + 1
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(
         controller.verified_changed_assets(project, before.project_revision, revision),
         Some(std::collections::BTreeSet::from([second]))
@@ -1808,6 +2310,11 @@ fn isolated_second_scene_edit_retains_first_scene_payload_and_display_plan() {
             .project_revision,
         revision
     );
+    assert_eq!(after.author_revision, before.author_revision);
+    assert_eq!(after.stats, before.stats);
+    for (asset, model) in &before.resources.models {
+        assert!(Arc::ptr_eq(model, &after.resources.models[asset]));
+    }
     for (id, bytes) in &before.blocks {
         assert!(Arc::ptr_eq(bytes, &after.blocks[id]));
     }
@@ -1853,14 +2360,47 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
         .unwrap()
         .id;
 
+    let author_reads = fixture_author_reads::install(&mut controller);
     let opened = controller.open_document(project, ui_asset);
     drain_scene_tasks(&mut controller, opened);
     let before = controller.ui_snapshot().unwrap().clone();
     let view_generation = controller.ui_view_generation_for_test();
     let root = before.document.as_ref().unwrap().root;
+    let session = controller.session.as_ref().unwrap().clone();
+    let observed = pollster::block_on(session.read_author_document(
+        cell_project::ProjectAuthorDocumentRequest {
+            project,
+            asset: ui_asset,
+            expected_project_revision: before.project_revision,
+            max_bytes: 16 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    assert_eq!(observed.project, project);
+    assert_eq!(observed.asset, ui_asset);
+    assert_eq!(observed.document.revision, before.document_revision);
+    let ui_reads = fixture_author_reads::count(&author_reads, ui_asset);
+    assert!(ui_reads > 0, "probe must observe the real UI author port");
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
 
     let opened = controller.open_document(project, blueprint);
     drain_scene_tasks(&mut controller, opened);
+    #[cfg(feature = "memory-authoring-test")]
+    let author_source = fixture_author_image_source(&controller, blueprint);
+    #[cfg(feature = "memory-authoring-test")]
+    observe_fixture_author_image(&controller, &author_source, "before Blueprint edit");
+    let before_title = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .node(node)
+        .unwrap()
+        .title
+        .clone();
+    #[cfg(feature = "memory-authoring-test")]
+    let blueprint_revision = controller.blueprint_snapshot().unwrap().document_revision;
     let edited = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
         kind: BlueprintEditKind::SetProperty {
@@ -1869,7 +2409,21 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
             value: SemanticValue::Text("Unrelated title".into()),
         },
     });
-    drain_scene_tasks(&mut controller, edited);
+    let edited = drain_scene_tasks(&mut controller, edited);
+    assert!(
+        edited.iter().all(|result| result.error_code.is_none()),
+        "{edited:?}"
+    );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        observe_fixture_author_image(&controller, &author_source, "after Blueprint edit");
+        assert_session_fixture_step(&controller, &authority, 1, false);
+        assert_eq!(
+            controller.blueprint_snapshot().unwrap().document_revision,
+            blueprint_revision + 1
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     let bridges = controller.verified_author_revisions.len();
     let undone = controller.execute(
         ProjectCommand::Undo,
@@ -1881,6 +2435,17 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
             .iter()
             .all(|outcome| outcome.error_code.is_none())
     );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        observe_fixture_author_image(&controller, &author_source, "after Blueprint Undo");
+        assert_session_fixture_step(&controller, &authority, 2, true);
+        // Undo restores the historical state version; the cursor advances separately.
+        assert_eq!(
+            controller.blueprint_snapshot().unwrap().document_revision,
+            blueprint_revision
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(controller.verified_author_revisions.len(), bridges + 1);
     assert_eq!(
         controller
@@ -1890,7 +2455,8 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
             .node(node)
             .unwrap()
             .title,
-        blueprint_editor::NodeTemplate::Text.title()
+        before_title,
+        "Undo must restore the Blueprint title from before the edit"
     );
     let opened = controller.open_document(project, ui_asset);
     drain_scene_tasks(&mut controller, opened);
@@ -1898,6 +2464,11 @@ fn isolated_blueprint_property_preserves_unrelated_ui_author_view_on_tab_return(
     assert_eq!(controller.ui_view_generation_for_test(), view_generation);
     assert_eq!(after.document_revision, before.document_revision);
     assert_eq!(after.document, before.document);
+    assert_eq!(
+        fixture_author_reads::count(&author_reads, ui_asset),
+        ui_reads,
+        "unrelated Blueprint edit, Undo and tab return must not reread UI"
+    );
     assert_eq!(
         after.project_revision.value(),
         controller
@@ -1948,11 +2519,35 @@ fn isolated_scene_edit_preserves_unrelated_blueprint_graph_on_tab_return() {
     let before = controller.blueprint_snapshot().unwrap().document.clone();
     let node = before.nodes[0].id;
     let author_revision = controller.blueprint_snapshot().unwrap().document_revision;
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
 
     open_scene_for_test(&mut controller, scene_asset);
+    #[cfg(feature = "memory-authoring-test")]
+    let author_source = fixture_author_image_source(&controller, scene_asset);
+    #[cfg(feature = "memory-authoring-test")]
+    observe_fixture_author_image(&controller, &author_source, "before Scene edit");
+    let scene_before = controller.scene_snapshot().unwrap().scene.clone();
+    #[cfg(feature = "memory-authoring-test")]
+    let scene_author_revision = controller.scene_snapshot().unwrap().author_revision;
     let edited = controller.scene_create_entity();
-    drain_scene_tasks(&mut controller, edited);
+    let edited = drain_scene_tasks(&mut controller, edited);
+    assert!(
+        edited.iter().all(|result| result.error_code.is_none()),
+        "{edited:?}"
+    );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        observe_fixture_author_image(&controller, &author_source, "after Scene edit");
+        assert_session_fixture_step(&controller, &authority, 1, false);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().author_revision,
+            scene_author_revision + 1
+        );
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert!(!controller.verified_author_revisions.is_empty());
+    #[cfg(not(feature = "memory-authoring-test"))]
     let bridges = controller.verified_author_revisions.len();
     let undone = controller.execute(
         ProjectCommand::Undo,
@@ -1964,6 +2559,22 @@ fn isolated_scene_edit_preserves_unrelated_blueprint_graph_on_tab_return() {
             .iter()
             .all(|outcome| outcome.error_code.is_none())
     );
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        observe_fixture_author_image(&controller, &author_source, "after Scene Undo");
+        assert_session_fixture_step(&controller, &authority, 2, true);
+        // Undo restores the historical state version; the cursor advances separately.
+        assert_eq!(
+            controller.scene_snapshot().unwrap().author_revision,
+            scene_author_revision
+        );
+    }
+    assert_eq!(
+        controller.scene_snapshot().unwrap().scene,
+        scene_before,
+        "Undo must restore the complete Scene body from before the edit"
+    );
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert_eq!(controller.verified_author_revisions.len(), bridges + 1);
     let opened = controller.open_document(project, blueprint);
     drain_scene_tasks(&mut controller, opened);
@@ -2147,10 +2758,15 @@ fn gate_next_project_worker(controller: &mut ProjectController) -> Arc<std::sync
     assert!(!controller.has_pending_operation());
     let gate = Arc::new(std::sync::Barrier::new(2));
     let worker_gate = gate.clone();
+    let armed = Arc::new(std::sync::atomic::AtomicBool::new(true));
     controller.tasks = ProjectTaskHost::with_spawner(Arc::new(move |_, task| {
         let gate = worker_gate.clone();
+        let armed = armed.clone();
         std::thread::spawn(move || {
-            gate.wait();
+            // Only the submitted worker is gated; follow-up reads must settle.
+            if armed.swap(false, Ordering::AcqRel) {
+                gate.wait();
+            }
             task();
         });
         Ok(())
@@ -2321,6 +2937,8 @@ fn obsolete_scene_edit_is_cancelled_before_publication_and_busy_calls_do_not_que
     let (_temporary, mut controller, first, second) = scene_fixture("SceneCancel");
     open_scene_for_test(&mut controller, first);
     let revision = scene_revision(&controller);
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
     let gate = gate_next_project_worker(&mut controller);
     let pending = controller.scene_create_entity();
     assert!(pending.error_code.is_none());
@@ -2348,6 +2966,24 @@ fn obsolete_scene_edit_is_cancelled_before_publication_and_busy_calls_do_not_que
     assert_eq!(controller.active_scene_asset(), Some(second));
     gate.wait();
     let outcomes = drain_scene_tasks(&mut controller, changed);
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let cancelled = Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::Cancelled,
+        ));
+        assert!(
+            outcomes.iter().any(|result| result.error_code == cancelled),
+            "{outcomes:?}"
+        );
+        assert!(
+            outcomes
+                .iter()
+                .all(|result| { result.error_code.is_none() || result.error_code == cancelled }),
+            "{outcomes:?}"
+        );
+        assert_session_fixture_unchanged(&controller, &authority);
+    }
+    #[cfg(not(feature = "memory-authoring-test"))]
     assert!(
         outcomes.iter().all(|outcome| outcome.error_code.is_none()),
         "{outcomes:?}"
@@ -2473,6 +3109,7 @@ fn stale_snapshot_and_failed_snapshot_cannot_replace_the_last_successful_picture
 #[test]
 fn exhausted_busy_scene_read_releases_pending_and_manual_refresh_keeps_authority() {
     let (_temporary, mut controller, first, _) = scene_fixture("SceneSnapshotBusyRetry");
+    save_fixture_before_durable_operation(&mut controller);
     open_scene_for_test(&mut controller, first);
     let accepted = controller.scene.snapshot.clone().unwrap();
     controller.invalidate_scene_snapshot();
@@ -2509,6 +3146,7 @@ fn exhausted_busy_scene_read_releases_pending_and_manual_refresh_keeps_authority
 #[test]
 fn snapshot_completed_at_an_older_project_revision_is_reloaded_before_editing() {
     let (_temporary, mut controller, first, _) = scene_fixture("SceneRevision");
+    save_fixture_before_durable_operation(&mut controller);
     open_scene_for_test(&mut controller, first);
     let accepted = controller.scene.snapshot.clone().unwrap();
     let key = controller.scene_request_key().unwrap();
@@ -2543,6 +3181,7 @@ fn snapshot_completed_at_an_older_project_revision_is_reloaded_before_editing() 
 #[test]
 fn already_published_edit_is_consumed_after_switch_without_selecting_in_the_wrong_scene() {
     let (_temporary, mut controller, first, second) = scene_fixture("ScenePublished");
+    save_fixture_before_durable_operation(&mut controller);
     open_scene_for_test(&mut controller, first);
     let key = controller.scene_request_key().unwrap();
     let session = controller.session.as_ref().unwrap().clone();
@@ -3083,6 +3722,8 @@ fn ui_author_switch_cancels_unpublished_edit_and_rejects_busy_input() {
         .unwrap();
     open_ui_for_test(&mut controller, first);
     let revision = scene_revision(&controller);
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
     let gate = gate_next_project_worker(&mut controller);
     assert!(
         controller
@@ -3103,14 +3744,29 @@ fn ui_author_switch_cancels_unpublished_edit_and_rejects_busy_input() {
         },
     );
     gate.wait();
-    while controller.tasks.is_pending() {
-        if let Some(event) = controller.tasks.poll() {
-            controller.apply_task_event(event.unwrap());
-        }
-        std::thread::yield_now();
+    let outcomes = drain_scene_tasks(&mut controller, changed);
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let cancelled = Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::Cancelled,
+        ));
+        assert!(
+            outcomes.iter().any(|result| result.error_code == cancelled),
+            "{outcomes:?}"
+        );
+        assert!(
+            outcomes
+                .iter()
+                .all(|result| { result.error_code.is_none() || result.error_code == cancelled }),
+            "{outcomes:?}"
+        );
+        assert_session_fixture_unchanged(&controller, &authority);
     }
-    controller.tasks = ProjectTaskHost::new();
-    drain_scene_tasks(&mut controller, changed);
+    #[cfg(not(feature = "memory-authoring-test"))]
+    assert!(
+        outcomes.iter().all(|result| result.error_code.is_none()),
+        "{outcomes:?}"
+    );
     assert_eq!(scene_revision(&controller), revision);
     assert_eq!(controller.active_ui_asset(), Some(second));
     assert_eq!(
@@ -3360,21 +4016,55 @@ fn ui_author_structure_rejects_invalid_targets_stale_readonly_and_busy_atomicall
     }
     gate.wait();
     drain_scene_tasks(&mut controller, outcome("wait"));
-    // A cached document cannot initiate a command after an external project revision changes.
+    // A stale author cursor must reject atomically even when Published is unchanged.
     let stale = controller.ui_snapshot().unwrap().clone();
     let initial = controller.ui_create_widget("Label", None);
     drain_scene_tasks(&mut controller, initial);
-    controller.ui_author.set_test_snapshot(stale);
-    for initial in [
-        controller.ui_clone_node(group),
-        controller.ui_reorder_node(group, 0),
-        controller.ui_reparent_node(group, root, 0, true),
-    ] {
+    let accepted = controller.ui_snapshot().unwrap().clone();
+    #[cfg(feature = "memory-authoring-test")]
+    let authority = session_fixture_authority(&controller);
+    for operation in 0..3 {
+        // Reinstall the stale lease for each attempt; a rejected receipt may
+        // legitimately refresh the displayed snapshot before the next attempt.
+        controller.ui_author.set_test_snapshot(stale.clone());
+        let initial = match operation {
+            0 => controller.ui_clone_node(group),
+            1 => controller.ui_reorder_node(group, 0),
+            _ => controller.ui_reparent_node(group, root, 0, true),
+        };
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        let conflict = Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::RevisionConflict,
+        ));
+        assert!(
+            outcomes.iter().any(|result| result.error_code == conflict),
+            "{outcomes:?}"
+        );
+        assert!(
+            outcomes
+                .iter()
+                .all(|result| { result.error_code.is_none() || result.error_code == conflict }),
+            "{outcomes:?}"
+        );
+        #[cfg(feature = "memory-authoring-test")]
+        assert_session_fixture_unchanged(&controller, &authority);
+        let initial = controller.ui_refresh();
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|result| result.error_code.is_none()),
+            "{outcomes:?}"
+        );
         assert_eq!(
-            initial.error_code,
-            Some(ProjectControllerErrorCode::Session(
-                ProjectSessionErrorCode::RevisionConflict
-            ))
+            controller.ui_snapshot().unwrap().document,
+            accepted.document
+        );
+        assert_eq!(
+            controller.ui_snapshot().unwrap().document_revision,
+            accepted.document_revision
+        );
+        assert_eq!(
+            controller.ui_snapshot().unwrap().project_revision,
+            accepted.project_revision
         );
     }
 }
@@ -3486,6 +4176,140 @@ fn ui_author_clone_allocates_grid_cells_and_dock_regions_atomically() {
                 controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
                 &before
             );
+        }
+    }
+}
+
+mod fixture_author_reads {
+    use cell_project::*;
+    use cell_storage::OperationContext;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    // Count the real authorized reads, including failed or unpolled requests.
+    // Every other capability delegates to the same Session authority.
+    struct Probe {
+        inner: ProjectSessionHandle,
+        reads: Arc<Mutex<BTreeMap<db::AssetId, usize>>>,
+    }
+
+    pub(super) fn install(
+        controller: &mut super::ProjectController,
+    ) -> Arc<Mutex<BTreeMap<db::AssetId, usize>>> {
+        let reads = Arc::new(Mutex::new(BTreeMap::new()));
+        controller.session = Some(Arc::new(Probe {
+            inner: controller.session.as_ref().unwrap().clone(),
+            reads: reads.clone(),
+        }));
+        reads
+    }
+
+    pub(super) fn count(reads: &Mutex<BTreeMap<db::AssetId, usize>>, asset: db::AssetId) -> usize {
+        *reads.lock().unwrap().get(&asset).unwrap_or(&0)
+    }
+
+    macro_rules! forward {
+        ($(
+            $(#[$attribute:meta])*
+            fn $name:ident $(<$generic:lifetime>)? (
+                &$($borrow:lifetime)? self $(, $argument:ident: $type:ty)* $(,)?
+            ) -> $result:ty;
+        )*) => {
+            $(
+                $(#[$attribute])*
+                fn $name $(<$generic>)? (
+                    &$($borrow)? self $(, $argument: $type)*
+                ) -> $result {
+                    self.inner.$name($($argument),*)
+                }
+            )*
+        };
+    }
+
+    impl ProjectSessionQueryPort for Probe {
+        forward! {
+            fn authorize_asset_views(&self, project: db::ProjectId, assets: &[db::AssetId], revision: ProjectRevision) -> Result<(), ProjectSessionPortError>;
+            fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn edit_cursor(&self) -> Result<ProjectEditCursor, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn session_is_fully_published(&self, project: db::ProjectId, cursor: ProjectEditCursor) -> Result<bool, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn session_author_image(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision, cursor: ProjectEditCursor, max_bytes: u64) -> Result<ProjectSessionAuthorImage, ProjectSessionPortError>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn recovery_candidates(&self) -> ProjectSessionFuture<'_, Vec<cell_project::session_recovery::RecoveryCandidate>>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn reconcile_session_recovery(&self, request: cell_project::session_recovery::RecoveryReconciliationRequest) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
+            fn resource_package_companions(&self, assets: &[db::AssetId], revision: ProjectRevision) -> Result<Vec<db::AssetId>, ProjectSessionPortError>;
+            fn read_saved_author_document(&self, request: ProjectSavedAuthorDocumentRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectSavedAuthorDocument>;
+            fn read_resource_blob(&self, request: ProjectResourceBlobRequest, context: OperationContext) -> ProjectSessionFuture<'_, ProjectResourceBlob>;
+            fn read_asset_metadata(&self, project: db::ProjectId, asset: db::AssetId, revision: ProjectRevision) -> ProjectSessionFuture<'_, AuthorizedAssetEntry>;
+            fn query_assets(&self, request: ProjectAssetQuery) -> ProjectSessionFuture<'_, ProjectAssetPage>;
+            fn query_domain(&self, request: ProjectDomainQuery) -> ProjectSessionFuture<'_, ProjectDomainView>;
+            fn query_entrypoint(&self, query: ProjectEntrypointQuery) -> ProjectSessionFuture<'_, ProjectEntrypointView>;
+            fn manifest(&self) -> &db::ProjectManifest;
+            fn query_project_settings(&self, query: ProjectSettingsQuery) -> ProjectSessionFuture<'_, ProjectSettingsView>;
+            fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError>;
+            fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
+            fn current_browser_snapshot(&self, location: Option<&ProjectEntryRef>) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError>;
+            fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
+            fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError>;
+        }
+
+        fn read_author_document(
+            &self,
+            request: ProjectAuthorDocumentRequest,
+            context: OperationContext,
+        ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+            let mut reads = self.reads.lock().unwrap();
+            *reads.entry(request.asset).or_default() += 1;
+            drop(reads);
+            self.inner.read_author_document(request, context)
+        }
+    }
+
+    impl ProjectSessionAdapterPort for Probe {
+        forward! {
+            fn configure_domain_adapter(&self, adapter: Arc<dyn ProjectDomainAdapter>) -> Result<(), ProjectSessionPortError>;
+            fn register_entrypoint_policy(&self, policy: ProjectEntrypointPolicy) -> Result<(), ProjectSessionPortError>;
+            fn register_domain_adapter(&self, adapter: Arc<dyn ProjectDomainAdapter>) -> Result<(), ProjectSessionPortError>;
+            fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError>;
+            fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError>;
+        }
+    }
+
+    impl ProjectSessionCommandPort for Probe {
+        forward! {
+            fn execute_command_at_revision(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn accept_session_edit(&self, id: ProjectCommandId, command: ProjectCommand, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn accept_prepared_session_edit(&self, plan: ProjectPreparedCommand, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionEditResult>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn save_all_session_edits(&self, id: ProjectCommandId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn save_document_session_edits(&self, id: ProjectCommandId, asset: db::AssetId, label: String, revision: ProjectRevision, cursor: ProjectEditCursor) -> ProjectSessionFuture<'_, ProjectSessionSaveResult>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64>;
+            #[cfg(feature = "memory-authoring-test")]
+            fn restore_session_recovery(&self, paths: Vec<cell_storage::VirtualPath>) -> ProjectSessionFuture<'_, cell_project::session_recovery::RecoveryRestoreReport>;
+            fn begin_import(&self, budget: ImportBudget, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ImportRun>;
+            fn stage_import_blob<'a>(&'a self, run: &'a ImportRun, bytes: &'a [u8], context: OperationContext) -> ProjectSessionFuture<'a, StagedBlob>;
+            fn seal_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, SealedImport>;
+            fn cancel_import<'a>(&'a self, run: &'a ImportRun, context: OperationContext) -> ProjectSessionFuture<'a, ()>;
+            fn prepare_import_graph(&self, seal: SealedImport, graph: ImportCandidateGraph, destination: ProjectEntryRef, label: String, revision: ProjectRevision, context: OperationContext) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+            fn prepare_command(&self, command: ProjectCommand, label: String, revision: ProjectRevision) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+            fn apply_prepared(&self, plan: ProjectPreparedCommand) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+            fn execute_command<'a>(&'a self, command: ProjectCommand, label: String) -> ProjectSessionFuture<'a, ProjectCommandResult>;
+        }
+    }
+
+    impl ProjectSessionExternalPort for Probe {
+        forward! {
+            fn poll_external_changes(&self) -> Result<ProjectSessionExternalState, ProjectSessionPortError>;
+            fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, ExternalChangePlan>;
+            fn apply_external_changes(&self, plan: ExternalChangePlan, resolutions: BTreeMap<String, ExternalChangeResolution>) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+            fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
         }
     }
 }

@@ -4,7 +4,10 @@ use super::*;
 fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
     assert!(initial.error_code.is_none(), "{}", initial.status);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while controller.has_pending_operation() {
+    while controller.has_pending_operation()
+        || controller.has_pending_publication()
+        || controller.author_read_requested()
+    {
         if let Some(outcome) = controller.poll_async() {
             assert!(outcome.error_code.is_none(), "{}", outcome.status);
         }
@@ -13,6 +16,36 @@ fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome)
             "clipboard project operation did not settle"
         );
         std::thread::yield_now();
+    }
+}
+
+fn save_fixture_before_durable_operation(controller: &mut ProjectController) {
+    // Publish fixture author state explicitly; do not switch authoring modes.
+    let initial = controller.save_project();
+    settle(controller, initial);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while controller.needs_background_poll() {
+        if let Some(outcome) = controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "clipboard fixture Save/publication drain did not settle"
+        );
+        std::thread::yield_now();
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    {
+        let session = controller.session.as_ref().unwrap();
+        assert!(
+            session
+                .session_is_fully_published(
+                    session.manifest().project_id,
+                    session.edit_cursor().unwrap(),
+                )
+                .unwrap(),
+            "clipboard fixture must be fully published before a durable boundary"
+        );
     }
 }
 fn create_ui(controller: &mut ProjectController) -> AssetId {
@@ -189,11 +222,21 @@ fn ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen() {
     let initial = controller.ui_save();
     settle(&mut controller, initial);
     assert!(!controller.ui_snapshot().unwrap().dirty);
+    // The deleted source is a separate dirty document; publish the fixture before reopening.
+    save_fixture_before_durable_operation(&mut controller);
     assert!(controller.close_project().error_code.is_none());
     let initial = controller.open_project(ProjectSelection::NativePath(
         path.to_string_lossy().into_owned(),
     ));
     settle(&mut controller, initial);
+    open_ui(&mut controller, source_asset);
+    let reopened_source = document(&controller);
+    assert_eq!(reopened_source.nodes.len(), 1);
+    assert!(
+        [parent, leaf, second]
+            .iter()
+            .all(|id| !reopened_source.nodes.contains_key(id))
+    );
     open_ui(&mut controller, destination_asset);
     assert_eq!(document(&controller), expected);
 }
@@ -225,6 +268,9 @@ fn ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection() {
     assert!(controller.ui_select_node(selected).error_code.is_none());
     open_ui(&mut controller, source_asset);
     let source = add(&mut controller, "Label", None);
+    // This case deliberately exercises a durable Applied receipt, not a Session edit.
+    // Save the real fixture, then capture its current source key and document revision.
+    save_fixture_before_durable_operation(&mut controller);
     let key = controller.ui_request_key().unwrap();
     let revision = controller.ui_snapshot().unwrap().document_revision;
     let request = SemanticActionRequest {

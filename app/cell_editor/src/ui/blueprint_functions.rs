@@ -1,0 +1,386 @@
+//! Current Blueprint declaration view. The form holds only a disposable Draft;
+//! accepted edits use the same Project Command path as the declaration page.
+use super::*;
+use blueprint_editor_frontend::author_members::{
+    AuthorMemberRequest, BlueprintAuthorForm, DeclarationContext, MemberFormEvent,
+};
+use cell_id::IdGeneratorExt;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum MemberPage {
+    Functions,
+    Variables,
+}
+pub(super) struct MemberSubmission {
+    page: MemberPage,
+    source: cell_project::ProjectSessionHandle,
+    generation: u64,
+    before: DeclarationContext,
+    cursor: Option<cell_project::ProjectEditCursor>,
+}
+
+impl CellEditor {
+    pub(super) fn submit_blueprint_member(
+        &mut self,
+        page: MemberPage,
+        context: DeclarationContext,
+        intent: AuthorMemberRequest,
+    ) {
+        if self.blueprint_member_submission.is_some() {
+            self.with_workbench_mut(|workbench| {
+                workbench.chrome_mut().status_left = "等待原声明提交结果，不能重复确认".into()
+            });
+            return;
+        }
+        let origin =
+            self.project_controller
+                .application_run_source()
+                .and_then(|(source, _, generation)| {
+                    let cursor = source.author_cursor().map_err(|error| error.to_string())?;
+                    Ok(MemberSubmission {
+                        page,
+                        source,
+                        generation,
+                        before: context,
+                        cursor,
+                    })
+                });
+        let submission = match origin {
+            Ok(origin) => origin,
+            Err(error) => {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                return;
+            }
+        };
+        let form = match page {
+            MemberPage::Functions => self.blueprint_functions.as_mut().unwrap(),
+            MemberPage::Variables => self.blueprint_variables.as_mut().unwrap(),
+        };
+        form.mark_submitted(&intent);
+        self.blueprint_member_submission = Some(submission);
+        let request = cell_semantics::SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: intent.target,
+            operation: intent.operation,
+            arguments: intent.arguments,
+            expected_revision: Some(context.document_revision),
+            dry_run: false,
+        };
+        let label = match page {
+            MemberPage::Functions => "修改蓝图函数",
+            MemberPage::Variables => "修改蓝图变量",
+        };
+        let outcome = self.project_controller.apply_behavior_author_request(
+            context.graph_context().expect("verified declaration graph"),
+            request,
+            label,
+        );
+        self.apply_project_outcome(outcome);
+    }
+
+    pub(super) fn consume_blueprint_member_outcome(&mut self, outcome: &ProjectControllerOutcome) {
+        let Some(pending) = self.blueprint_member_submission.as_ref() else {
+            return;
+        };
+        let Ok((source, _, generation)) = self.project_controller.application_run_source() else {
+            return;
+        };
+        if generation != pending.generation
+            || !cell_project::ProjectSessionHandle::ptr_eq(&source, &pending.source)
+            || source.manifest().project_id != pending.before.project
+            || self.project_controller.has_pending_author_operation()
+        {
+            return;
+        }
+        // Terminal rejection preserves the Draft. Uncertain results keep the
+        // original source rooted and do not reopen the Confirm/retry path.
+        let rejected = matches!(
+            outcome.error_code,
+            Some(
+                crate::project_controller::ProjectControllerErrorCode::Session(
+                    cell_project::ProjectSessionErrorCode::InvalidRequest
+                        | cell_project::ProjectSessionErrorCode::InvalidTarget
+                        | cell_project::ProjectSessionErrorCode::RevisionConflict
+                        | cell_project::ProjectSessionErrorCode::PermissionDenied
+                        | cell_project::ProjectSessionErrorCode::ReadOnly
+                        | cell_project::ProjectSessionErrorCode::Unsupported
+                        | cell_project::ProjectSessionErrorCode::BudgetExceeded
+                )
+            )
+        );
+        if outcome.discard_submitted_edit && rejected {
+            let page = pending.page;
+            self.blueprint_member_submission = None;
+            let form = match page {
+                MemberPage::Functions => self.blueprint_functions.as_mut(),
+                MemberPage::Variables => self.blueprint_variables.as_mut(),
+            };
+            if let Some(form) = form {
+                form.reject_submission();
+            }
+            return;
+        }
+        if outcome.error_code.is_some() || outcome.discard_submitted_edit {
+            return;
+        }
+        let label = match pending.page {
+            MemberPage::Functions => "修改蓝图函数",
+            MemberPage::Variables => "修改蓝图变量",
+        };
+        if !outcome.status.starts_with(label) {
+            return;
+        }
+        let Some(receipt) = self.project_controller.blueprint_applied_receipt() else {
+            return;
+        };
+        let Some(snapshot) = self.project_controller.blueprint_snapshot() else {
+            return;
+        };
+        let Some(definition) = snapshot.author_definition.as_ref() else {
+            return;
+        };
+        let before = DeclarationContext::from_graph(receipt.before, definition.id);
+        let after = DeclarationContext::from_graph(receipt.after, definition.id);
+        if before.project != pending.before.project
+            || before.asset != pending.before.asset
+            || before.definition != pending.before.definition
+            || before.graph != pending.before.graph
+            || before.document_revision != pending.before.document_revision
+        {
+            return;
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if let Some(cursor) = pending.cursor {
+            if snapshot.edit_cursor.is_none_or(|after| {
+                after.session != cursor.session || after.seq != cursor.seq.saturating_add(1)
+            }) {
+                return;
+            }
+        } else if before.project_revision != pending.before.project_revision {
+            return;
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        if before.project_revision != pending.before.project_revision {
+            return;
+        }
+        let page = pending.page;
+        let definition = definition.clone();
+        let form = match page {
+            MemberPage::Functions => self.blueprint_functions.as_mut(),
+            MemberPage::Variables => self.blueprint_variables.as_mut(),
+        };
+        if form.is_some_and(|form| form.accept_submission(before, after, definition)) {
+            self.blueprint_member_submission = None;
+        }
+    }
+    pub(super) fn is_blueprint_member_tab_source(&self, source: WidgetId) -> bool {
+        source == self.ids.secondary_side_bar
+            || self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.secondary_side_bar, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()
+                        .map(|host| host.tab_id())
+                })
+                .flatten()
+                == Some(source)
+    }
+
+    pub(super) fn open_blueprint_functions(&mut self) -> Result<(), String> {
+        self.refresh_blueprint_functions(self.blueprint_functions.is_none())
+    }
+
+    pub(super) fn refresh_blueprint_functions(&mut self, force: bool) -> Result<(), String> {
+        if !force && self.blueprint_functions.is_none() {
+            return Ok(());
+        }
+        if !self.author_surface_is_blueprint() {
+            self.sync_blueprint_functions();
+            return Err("请先打开蓝图资源或进入资源 Logic 视图".into());
+        }
+        let Some(context) = self.project_controller.blueprint_edit_context() else {
+            self.sync_blueprint_functions();
+            return Err("当前蓝图尚未加载".into());
+        };
+        if !self
+            .project_controller
+            .active_document()
+            .is_some_and(|(asset, _)| asset == context.asset)
+        {
+            self.sync_blueprint_functions();
+            return Err("当前资源与蓝图作者读取未对齐".into());
+        }
+        let Some(definition) = self
+            .project_controller
+            .blueprint_snapshot()
+            .and_then(|snapshot| snapshot.author_definition.as_ref())
+        else {
+            self.sync_blueprint_functions();
+            return Err("当前蓝图没有可编辑定义".into());
+        };
+        let definition = definition.clone();
+        let declaration = DeclarationContext::from_graph(context, definition.id);
+        let mut changed = self
+            .blueprint_functions
+            .as_ref()
+            .is_none_or(|form| form.context() != declaration);
+        if changed
+            && !force
+            && let Some(form) = self.blueprint_functions.as_mut()
+        {
+            match form.refresh_unchanged_context(declaration, definition.clone()) {
+                Ok(true) => changed = false,
+                Ok(false) => {}
+                Err(error) => {
+                    if form.has_draft(self.declarative.runtime().scene()) {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        if force || changed {
+            let (root, mut form) = BlueprintAuthorForm::new_functions_shared(
+                declaration,
+                definition.clone(),
+                &self.declarative.theme(),
+            );
+            self.install_blueprint_functions(root)?;
+            form.install_rows(&mut self.declarative);
+            self.blueprint_functions = Some(form);
+        }
+        self.sync_blueprint_functions();
+        Ok(())
+    }
+
+    fn install_blueprint_functions(&mut self, root: eui::WidgetRef) -> Result<(), String> {
+        let mut result = Ok(());
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.blueprint_functions_panel,
+            |widget| {
+                let panel = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .expect("blueprint functions slot");
+                let old_ids = panel.children().map(|child| child.id()).collect::<Vec<_>>();
+                for id in old_ids {
+                    panel.remove_child(id);
+                }
+                result = panel
+                    .add_child(
+                        root,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .map(|_| ())
+                    .map_err(|error| error.to_string());
+            },
+        );
+        result
+    }
+
+    fn sync_blueprint_functions(&mut self) {
+        if let Some(form) = &self.blueprint_functions {
+            let enabled = self.project_controller.can_modify_project()
+                && self.blueprint_member_submission.is_none()
+                && !self.project_controller.has_pending_operation()
+                && self.project_controller.blueprint_edit_context()
+                    == form.context().graph_context()
+                && self
+                    .project_controller
+                    .active_document()
+                    .is_some_and(|(asset, _)| asset == form.context().asset)
+                && self.author_surface_is_blueprint();
+            form.sync(
+                &mut self.declarative,
+                enabled,
+                "修改只保存在当前表单；确认后提交一次作品事务。",
+            );
+        }
+    }
+
+    pub(super) fn handle_blueprint_functions_action(&mut self, action: &eui::UiAction) -> bool {
+        let Some(form) = self.blueprint_functions.as_ref() else {
+            return false;
+        };
+        let context = form.context();
+        let navigation = form.is_navigation(action);
+        let same_scope = self
+            .project_controller
+            .blueprint_edit_context()
+            .is_some_and(|current| {
+                current.project == context.project
+                    && current.asset == context.asset
+                    && context
+                        .graph_context()
+                        .is_some_and(|original| original.graph == current.graph)
+            });
+        if (self.project_controller.blueprint_edit_context() != context.graph_context()
+            && !(navigation && same_scope))
+            || !self
+                .project_controller
+                .active_document()
+                .is_some_and(|(asset, _)| asset == context.asset)
+            || !self.author_surface_is_blueprint()
+            || self.project_controller.has_pending_operation()
+            || (!self.project_controller.can_modify_project() && !form.is_navigation(action))
+        {
+            return false;
+        }
+        match self.blueprint_functions.as_mut().unwrap().action(action) {
+            Ok(None) => false,
+            Ok(Some(MemberFormEvent::OpenGraph(graph))) => {
+                if self.project_controller.select_blueprint_graph_target(graph) {
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = "正在打开蓝图函数图".into()
+                    });
+                }
+                true
+            }
+            Ok(Some(MemberFormEvent::Changed)) => true,
+            Ok(Some(MemberFormEvent::Rebuild)) => {
+                let root = self
+                    .blueprint_functions
+                    .as_mut()
+                    .unwrap()
+                    .rebuild(&self.declarative.theme());
+                if let Err(error) = self.install_blueprint_functions(root) {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                } else {
+                    self.blueprint_functions
+                        .as_mut()
+                        .unwrap()
+                        .install_rows(&mut self.declarative);
+                }
+                self.sync_blueprint_functions();
+                true
+            }
+            Err(error) => {
+                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.sync_blueprint_functions();
+                true
+            }
+            Ok(Some(MemberFormEvent::Submit(intent))) => {
+                if self
+                    .blueprint_functions
+                    .as_ref()
+                    .unwrap()
+                    .has_composition(self.declarative.runtime().scene())
+                {
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left = "请先结束输入法组合再确认声明".into()
+                    });
+                    return true;
+                }
+                self.submit_blueprint_member(MemberPage::Functions, context, intent);
+                self.sync_blueprint_functions();
+                true
+            }
+        }
+    }
+}

@@ -5,13 +5,16 @@ edition = "2024"
 default-run = "cell_editor_desktop"
 
 [features]
+default = ["memory-first-authoring"]
+memory-first-authoring = ["memory-authoring-test"]
 pathtrace = ["render/pathtrace", "scene_editor_frontend/pathtrace", "asset_preview/pathtrace"]
 pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
 scene-demo = []
 audio-demo = []
 three-d-acceptance = []
 image-browser-acceptance = []
-memory-authoring-test = ["cell_project/memory-first-authoring", "scene_editor/memory-first-authoring"]
+# Compatibility alias for existing integration callers and cfgs, not a runtime switch.
+memory-authoring-test = ["memory-first-authoring", "cell_project/memory-first-authoring", "blueprint_editor/memory-first-authoring", "ui_editor/memory-first-authoring", "scene_editor/memory-first-authoring"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

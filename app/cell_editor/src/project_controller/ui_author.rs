@@ -52,6 +52,8 @@ pub(super) struct UiControllerState {
     font_receipt: Option<UiFontReceipt>,
     #[cfg(feature = "memory-authoring-test")]
     pub(super) session_edits: bool,
+    resource_pending: Option<UiResourceSubmitSource>,
+    resource_receipt: Option<UiResourceSubmitReceipt>,
 }
 struct UiCreatedSelection {
     key: UiRequestKey,
@@ -64,6 +66,12 @@ pub(super) struct UiRequestKey {
     generation: u64,
 }
 pub(super) enum UiTaskEvent {
+    ResourceEdited {
+        source: UiResourceSubmitSource,
+        result: UiResourceSubmitResult,
+        delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
+        apply_started: bool,
+    },
     Loaded {
         key: UiRequestKey,
         result: Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>,
@@ -89,6 +97,61 @@ pub(super) enum UiTaskEvent {
         result: Result<cell_project::ProjectSessionSaveResult, ProjectSessionPortError>,
     },
 }
+#[derive(Clone)]
+pub(super) struct UiResourceSubmitSource {
+    context: UiResourceAuthorContext,
+    session: ProjectSessionHandle,
+    key: UiRequestKey,
+    guard: Arc<AtomicU64>,
+    binding_generation: u64,
+    request: SemanticActionRequest,
+    command_id: Option<cell_project::ProjectCommandId>,
+    label: String,
+}
+
+pub(super) enum UiResourceSubmitResult {
+    Published(Result<cell_project::ProjectCommandResult, ProjectSessionPortError>),
+    #[cfg(feature = "memory-authoring-test")]
+    Session(Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>),
+}
+
+struct UiResourceSubmitReceipt {
+    source: UiResourceSubmitSource,
+    resolution: Result<bool, String>,
+}
+
+fn same_resource_request(a: &SemanticActionRequest, b: &SemanticActionRequest) -> bool {
+    a.request_id == b.request_id
+        && a.target == b.target
+        && a.operation == b.operation
+        && a.arguments == b.arguments
+        && a.expected_revision == b.expected_revision
+        && a.dry_run == b.dry_run
+}
+
+impl UiResourceSubmitSource {
+    fn validate(&self) -> Result<(), ProjectSessionPortError> {
+        if self.guard.load(Ordering::Acquire) != self.key.generation {
+            return Err(failure(
+                ProjectSessionErrorCode::Cancelled,
+                "UI resource view retired before acceptance",
+            ));
+        }
+        let current = self.session.current_explorer_snapshot()?;
+        if self.session.manifest().project_id != self.context.project
+            || current.project_id != self.context.project
+            || current.generation != self.context.project_revision.value()
+            || self.session.author_cursor()? != self.context.edit_cursor
+        {
+            return Err(failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "Frozen UI resource source changed",
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn name(value: &str) -> SemanticName {
     SemanticName::new(value).expect("static UI semantic name")
 }
@@ -170,6 +233,113 @@ impl UiControllerState {
     }
 }
 impl ProjectController {
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn session_ui_projection_ready(
+        &self,
+        cursor: cell_project::ProjectEditCursor,
+    ) -> bool {
+        self.ui_author.snapshot.as_ref().is_some_and(|snapshot| {
+            Some(snapshot.asset) == self.active_ui_asset() && snapshot.edit_cursor == Some(cursor)
+        }) && !self.ui_author.refresh_requested
+            && self.ui_author.error.is_none()
+    }
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn advance_session_ui_cursor(
+        &mut self,
+        accepted: &cell_project::ProjectSessionEditResult,
+    ) {
+        let Some(snapshot) = self.ui_author.snapshot.as_mut() else {
+            return;
+        };
+        if snapshot.edit_cursor != Some(accepted.from)
+            || super::production_authoring::author_body_changed(&accepted.changes, snapshot.asset)
+        {
+            return;
+        }
+        let next = Arc::make_mut(snapshot);
+        next.edit_cursor = Some(accepted.to);
+        for change in &accepted.changes {
+            if let cell_project::ProjectChange::WorkingCopyChanged { asset, dirty } = change
+                && *asset == next.asset
+            {
+                next.dirty = *dirty;
+            }
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn invalidate_session_ui_changes(
+        &mut self,
+        changes: &[cell_project::ProjectChange],
+    ) {
+        if self.ui_author.snapshot.as_ref().is_some_and(|snapshot| {
+            super::production_authoring::author_body_changed(changes, snapshot.asset)
+        }) {
+            self.invalidate_ui_snapshot();
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn defer_session_ui_projection(&mut self, asset: AssetId) {
+        if self
+            .ui_author
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.asset == asset)
+        {
+            self.invalidate_ui_snapshot();
+            self.ui_author.refresh_requested = false;
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn rebase_session_ui_revision(
+        &mut self,
+        from: ProjectRevision,
+        to: ProjectRevision,
+    ) {
+        if let Some(snapshot) = self.ui_author.snapshot.as_mut()
+            && snapshot.project_revision == from
+        {
+            Arc::make_mut(snapshot).project_revision = to;
+        }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    pub(super) fn rebase_session_ui_publication(
+        &mut self,
+        saved: &cell_project::ProjectSessionSaveResult,
+    ) {
+        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
+            return;
+        };
+        if snapshot.project_revision != saved.command.diff.from_revision
+            && snapshot.project_revision != saved.command.revision
+        {
+            return;
+        }
+        if self.current_project_id() != Some(snapshot.project) {
+            return;
+        }
+        let metadata = self.current_session_author_metadata(snapshot.asset, saved.command.revision);
+        let snapshot = self
+            .ui_author
+            .snapshot
+            .as_mut()
+            .expect("checked UI snapshot");
+        let next = Arc::make_mut(snapshot);
+        next.project_revision = saved.command.revision;
+        if let Some(metadata) = metadata
+            && metadata.document_revision == next.document_revision
+            && metadata.cursor.session == saved.saved_through.session
+            && next
+                .edit_cursor
+                .is_some_and(|cursor| cursor.session == metadata.cursor.session)
+        {
+            next.dirty = metadata.dirty;
+            next.edit_cursor = Some(metadata.cursor);
+        }
+    }
     #[cfg(all(feature = "memory-authoring-test", test))]
     pub fn enable_ui_session_edits_for_test(&mut self) {
         self.ui_author.session_edits = true;
@@ -211,6 +381,69 @@ impl ProjectController {
             return false;
         }
         let target_revision = ProjectRevision::new(current.generation);
+        #[cfg(feature = "memory-authoring-test")]
+        if self.ui_author.session_edits {
+            if snapshot.project != current.project_id || snapshot.asset != asset {
+                return false;
+            }
+            let Some(metadata) = self.current_session_author_metadata(asset, target_revision)
+            else {
+                // A formally loaded saved-only body may not have a working-set
+                // image yet. Reuse only its exact original author lease; never
+                // infer unchanged content from the published revision alone.
+                let Some(cursor) = snapshot.edit_cursor else {
+                    return false;
+                };
+                let Some(session) = self.session.as_ref() else {
+                    return false;
+                };
+                return snapshot.project_revision == target_revision
+                    && self.scene.authoring_error.is_none()
+                    && self
+                        .scene
+                        .authoring_binding
+                        .as_ref()
+                        .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, session))
+                    && session
+                        .session_author_image(
+                            current.project_id,
+                            asset,
+                            target_revision,
+                            cursor,
+                            LayoutBudget::default().max_bytes as u64,
+                        )
+                        .is_err_and(|error| error.code() == ProjectSessionErrorCode::Unsupported)
+                    && session.edit_cursor().is_ok_and(|actual| actual == cursor)
+                    && session.current_explorer_snapshot().is_ok_and(|latest| {
+                        latest.project_id == current.project_id
+                            && latest.generation == current.generation
+                            && latest.entries.iter().any(|entry| {
+                                entry.key == (ProjectEntryRef::Asset { id: asset })
+                                    && entry.kind
+                                        == (ProjectEntryKind::Asset {
+                                            asset_kind: AssetKind::Custom("ui".into()),
+                                        })
+                            })
+                    });
+            };
+            if metadata.document_revision != snapshot.document_revision
+                || snapshot
+                    .edit_cursor
+                    .is_none_or(|cursor| cursor.session != metadata.cursor.session)
+            {
+                return false;
+            }
+            let next = Arc::make_mut(
+                self.ui_author
+                    .snapshot
+                    .as_mut()
+                    .expect("checked UI snapshot"),
+            );
+            next.project_revision = target_revision;
+            next.edit_cursor = Some(metadata.cursor);
+            next.dirty = metadata.dirty;
+            return true;
+        }
         if snapshot.project_revision == target_revision {
             return snapshot.project == current.project_id && snapshot.asset == asset;
         }
@@ -693,6 +926,10 @@ impl ProjectController {
         request: SemanticActionRequest,
         label: &str,
     ) -> ProjectControllerOutcome {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
         if self.ui_resource_author_context() != Some(context)
             || request.expected_revision != Some(context.document_revision)
             || request.dry_run
@@ -722,52 +959,277 @@ impl ProjectController {
                 "资源组合表单操作或完整作者目标身份无效",
             );
         }
-        if self.has_pending_author_operation() || !self.can_modify_project() {
+        if !self.has_project_write_access() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::ReadOnly,
+                "UI resource project is not writable",
+            );
+        }
+        if self.has_pending_author_operation() {
             return scene_controller_error(ProjectSessionErrorCode::Busy, "项目未就绪或没有写权限");
         }
         let Some(session) = self.session.clone() else {
             return scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "项目已关闭");
         };
-        let label = label.to_string();
+        let Some(key) = self.ui_request_key() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "UI resource view is absent",
+            );
+        };
+        #[cfg(feature = "memory-authoring-test")]
+        let memory = self.ui_author.session_edits;
+        #[cfg(not(feature = "memory-authoring-test"))]
+        let memory = false;
+        if memory && context.edit_cursor.is_none() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "UI resource author cursor is absent",
+            );
+        }
+        let source = UiResourceSubmitSource {
+            context,
+            session,
+            key,
+            guard: self.ui_author.generation.clone(),
+            binding_generation: self.session_binding_generation,
+            request,
+            command_id: memory.then(|| cell_id::SystemIdGenerator.generate()),
+            label: label.to_owned(),
+        };
+        self.ui_author.resource_receipt = None;
+        self.ui_author.resource_pending = Some(source.clone());
+        self.ui_author.pending = Some(key);
+        self.ui_author.error = Some(format!("{label}…"));
         self.dispatch_task(
             move || async move {
+                let mut apply_started = false;
+                #[cfg(feature = "memory-authoring-test")]
+                let session_result = if memory {
+                    Some(
+                        async {
+                            source.validate()?;
+                            let prepared = source
+                                .session
+                                .prepare_session_edit(
+                                    source.command_id.expect("frozen Session command ID"),
+                                    ProjectCommand::ApplySemanticAction {
+                                        asset: context.asset,
+                                        request: source.request.clone(),
+                                    },
+                                    source.label.clone(),
+                                    context.project_revision,
+                                    context.edit_cursor.expect("validated full author cursor"),
+                                )
+                                .await?;
+                            source.validate()?;
+                            apply_started = true;
+                            source.session.apply_prepared_session_edit(prepared).await
+                        }
+                        .await,
+                    )
+                } else {
+                    None
+                };
+                #[cfg(feature = "memory-authoring-test")]
+                if let Some(result) = session_result {
+                    let delivery = match &result {
+                        Ok(accepted)
+                            if accepted.status
+                                == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+                        {
+                            Some(
+                                source
+                                    .session
+                                    .session_author_image(
+                                        key.project,
+                                        key.asset,
+                                        context.project_revision,
+                                        accepted.to,
+                                        LayoutBudget::default().max_bytes as u64,
+                                    )
+                                    .and_then(|image| {
+                                        if image.project != key.project
+                                            || image.asset != key.asset
+                                            || image.published_revision != context.project_revision
+                                            || image.cursor != accepted.to
+                                        {
+                                            return Err(failure(
+                                                ProjectSessionErrorCode::InvalidTarget,
+                                                "UI resource author image identity changed",
+                                            ));
+                                        }
+                                        decode_ui_author_snapshot(
+                                            key.project,
+                                            key.asset,
+                                            context.project_revision,
+                                            image.document,
+                                            Some(accepted.to),
+                                        )
+                                    }),
+                            )
+                        }
+                        _ => None,
+                    };
+                    return ProjectTaskEvent::Ui(UiTaskEvent::ResourceEdited {
+                        source,
+                        result: UiResourceSubmitResult::Session(result),
+                        delivery,
+                        apply_started,
+                    });
+                }
                 let result = async {
-                    if session.author_cursor()? != context.edit_cursor {
-                        return Err(failure(
-                            ProjectSessionErrorCode::RevisionConflict,
-                            "资源查询后作者会话已变化",
-                        ));
-                    }
-                    let prepared = session
+                    source.validate()?;
+                    let prepared = source
+                        .session
                         .prepare_command(
                             ProjectCommand::ApplySemanticAction {
                                 asset: context.asset,
-                                request,
+                                request: source.request.clone(),
                             },
-                            label.clone(),
+                            source.label.clone(),
                             context.project_revision,
                         )
                         .await?;
-                    if session.author_cursor()? != context.edit_cursor {
-                        return Err(failure(
-                            ProjectSessionErrorCode::RevisionConflict,
-                            "资源准备期间作者会话已变化",
-                        ));
-                    }
-                    session.apply_prepared(prepared).await
+                    source.validate()?;
+                    apply_started = true;
+                    source.session.apply_prepared(prepared).await
                 }
                 .await;
-                match result {
-                    Ok(result) => ProjectTaskEvent::CommandCompleted {
-                        result,
-                        label,
-                        effects: CommandCompletionEffects::default(),
-                    },
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
-                }
+                ProjectTaskEvent::Ui(UiTaskEvent::ResourceEdited {
+                    source,
+                    result: UiResourceSubmitResult::Published(result),
+                    delivery: None,
+                    apply_started,
+                })
             },
             "正在校验 UI 资源组合…".into(),
         )
+    }
+
+    pub(crate) fn ui_resource_submission_resolution(
+        &self,
+        context: UiResourceAuthorContext,
+        request: &SemanticActionRequest,
+        session: &ProjectSessionHandle,
+    ) -> Option<Result<bool, String>> {
+        let receipt = self.ui_author.resource_receipt.as_ref()?;
+        (receipt.source.context == context
+            && ProjectSessionHandle::ptr_eq(&receipt.source.session, session)
+            && same_resource_request(&receipt.source.request, request))
+        .then(|| receipt.resolution.clone())
+    }
+
+    fn apply_ui_resource_submit_result(
+        &mut self,
+        source: UiResourceSubmitSource,
+        result: UiResourceSubmitResult,
+        delivery: Option<Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>>,
+        apply_started: bool,
+    ) -> ProjectControllerOutcome {
+        let own_pending = self
+            .ui_author
+            .resource_pending
+            .as_ref()
+            .is_some_and(|pending| {
+                pending.context == source.context
+                    && ProjectSessionHandle::ptr_eq(&pending.session, &source.session)
+                    && same_resource_request(&pending.request, &source.request)
+            });
+        if own_pending {
+            self.ui_author.resource_pending = None;
+            if self.ui_author.pending == Some(source.key) {
+                self.ui_author.pending = None;
+            }
+        }
+        let same_binding = self.session_binding_generation == source.binding_generation
+            && self.application_session_generation() == source.context.session_generation
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &source.session));
+        let resolution = match &result {
+            #[cfg(feature = "memory-authoring-test")]
+            UiResourceSubmitResult::Session(Ok(accepted))
+                if accepted.status == cell_project::ProjectSessionEditStatus::AcceptedInSession =>
+            {
+                if source.command_id != Some(accepted.command_id)
+                    || Some(accepted.from) != source.context.edit_cursor
+                    || accepted.published_revision != source.context.project_revision
+                {
+                    Err("Accepted UI resource receipt does not match its frozen request".into())
+                } else {
+                    Ok(true)
+                }
+            }
+            UiResourceSubmitResult::Published(Ok(result)) => {
+                Ok(result.status == cell_project::ProjectCommandStatus::Applied)
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            UiResourceSubmitResult::Session(Ok(_)) => Ok(false),
+            UiResourceSubmitResult::Published(Err(error)) => {
+                if apply_started {
+                    Err(error.to_string())
+                } else {
+                    Ok(false)
+                }
+            }
+            #[cfg(feature = "memory-authoring-test")]
+            UiResourceSubmitResult::Session(Err(error)) => {
+                if apply_started {
+                    Err(error.to_string())
+                } else {
+                    Ok(false)
+                }
+            }
+        };
+        self.ui_author.resource_receipt = Some(UiResourceSubmitReceipt {
+            source: source.clone(),
+            resolution,
+        });
+        match result {
+            #[cfg(feature = "memory-authoring-test")]
+            UiResourceSubmitResult::Session(result) => {
+                if !same_binding {
+                    if let Ok(accepted) = &result {
+                        if accepted.status
+                            == cell_project::ProjectSessionEditStatus::AcceptedInSession
+                        {
+                            self.record_session_accepted(
+                                source.context.project,
+                                source.session,
+                                accepted,
+                            );
+                        }
+                    }
+                    return outcome(
+                        "Original UI resource result consumed; current source was not changed",
+                    );
+                }
+                self.apply_ui_event(UiTaskEvent::SessionEdited {
+                    key: source.key,
+                    session: source.session,
+                    label: source.label,
+                    result,
+                    delivery,
+                })
+            }
+            UiResourceSubmitResult::Published(result) => {
+                if !same_binding {
+                    return outcome(
+                        "Original published UI resource result consumed; current source was not changed",
+                    );
+                }
+                match result {
+                    Ok(result) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: source.label,
+                        effects: CommandCompletionEffects::default(),
+                    }),
+                    Err(error) => scene_port_outcome(error),
+                }
+            }
+        }
     }
 
     #[cfg(test)]
@@ -1068,6 +1530,10 @@ impl ProjectController {
         label: &str,
     ) -> ProjectControllerOutcome {
         #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return scene_port_outcome(error);
+        }
+        #[cfg(feature = "memory-authoring-test")]
         if self.ui_author.session_edits {
             return match command {
                 ProjectCommand::ApplySemanticAction { .. } => {
@@ -1257,13 +1723,12 @@ impl ProjectController {
         let key = self.ui_request_key().expect("validated UI target");
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
-        self.ui_author.pending = Some(key);
-        self.ui_author.error = Some(format!("{label}…"));
-        let outcome = self.dispatch_task(
+        self.dispatch_session_save(
             move || async move {
                 let result = session
-                    .save_all_session_edits(
+                    .save_document_session_edits(
                         cell_id::SystemIdGenerator.generate(),
+                        key.asset,
                         label.clone(),
                         revision,
                         cursor,
@@ -1277,12 +1742,7 @@ impl ProjectController {
                 })
             },
             "正在保存 UI 会话…".into(),
-        );
-        if outcome.error_code.is_some() {
-            self.ui_author.pending = None;
-            self.ui_author.error = Some(outcome.status.clone());
-        }
-        outcome
+        )
     }
     fn ui_request_key(&self) -> Option<UiRequestKey> {
         Some(UiRequestKey {
@@ -1318,6 +1778,10 @@ impl ProjectController {
             .unwrap_or_else(|| outcome(self.ui_status()))
     }
     pub(super) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(feature = "memory-authoring-test")]
+        if let Err(error) = self.ensure_bound_authoring() {
+            return Some(scene_port_outcome(error));
+        }
         if self.background_read_in_flight() {
             return None;
         }
@@ -1448,6 +1912,19 @@ impl ProjectController {
     }
     pub(super) fn apply_ui_event(&mut self, event: UiTaskEvent) -> ProjectControllerOutcome {
         match event {
+            UiTaskEvent::ResourceEdited {
+                source,
+                result,
+                delivery,
+                apply_started,
+            } => {
+                return self.apply_ui_resource_submit_result(
+                    source,
+                    result,
+                    delivery,
+                    apply_started,
+                );
+            }
             UiTaskEvent::Loaded { key, result } => {
                 if self.ui_author.pending == Some(key) {
                     self.ui_author.pending = None;
@@ -1545,23 +2022,32 @@ impl ProjectController {
                         result
                     }
                     Ok(result) => {
-                        self.ui_author.select_created = None;
-                        self.ui_author.refresh_requested = current;
+                        if current {
+                            self.ui_author.select_created = None;
+                            self.ui_author.refresh_requested = true;
+                        }
                         return scene_controller_error(
                             ProjectSessionErrorCode::RevisionConflict,
                             format!("{label} 未被项目会话接受：{:?}", result.status),
                         );
                     }
                     Err(error) => {
-                        self.ui_author.select_created = None;
-                        self.ui_author.refresh_requested = current;
+                        if current {
+                            self.ui_author.select_created = None;
+                            self.ui_author.refresh_requested = true;
+                        }
                         return scene_port_outcome(error);
                     }
                 };
+                let same_binding = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|bound| ProjectSessionHandle::ptr_eq(bound, &session));
                 self.record_session_accepted(key.project, session, &accepted);
-                if self.current_project_id() != Some(key.project) {
+                if !same_binding || self.current_project_id() != Some(key.project) {
                     return outcome("原项目 UI 编辑已被会话接受");
                 }
+                self.retire_session_blueprint_for_changes(&accepted.changes);
                 self.model.can_undo = accepted.history.can_undo;
                 self.model.can_redo = accepted.history.can_redo;
                 if let Some(item) = self
@@ -1590,14 +2076,33 @@ impl ProjectController {
                     });
                 }
                 return match delivery {
-                    Some(Ok(snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
-                        self.ui_author.font_receipt = None;
+                    Some(Ok(mut snapshot)) if snapshot.edit_cursor == Some(accepted.to) => {
+                        let revision = self.document_revision.unwrap_or(snapshot.project_revision);
+                        if !self.publication_bridge(
+                            snapshot.project_revision,
+                            revision,
+                            accepted.to.session,
+                        ) {
+                            self.invalidate_ui_snapshot();
+                            return outcome("UI 已接受；发布基线变化，等待重新投影");
+                        }
+                        Arc::make_mut(&mut snapshot).project_revision = revision;
+                        let font_receipt = self.session_ui_font_receipt(key, &accepted, &snapshot);
                         self.ui_author.error = None;
                         self.ui_author.refresh_requested = false;
                         self.apply_ui_event(UiTaskEvent::Loaded {
                             key,
                             result: Ok(snapshot),
                         });
+                        if self.ui_author.snapshot.as_ref().is_some_and(|installed| {
+                            installed.edit_cursor == Some(accepted.to)
+                                && font_receipt.as_ref().is_some_and(|receipt| {
+                                    receipt.after_revision == installed.document_revision
+                                        && receipt.project_revision == installed.project_revision
+                                })
+                        }) {
+                            self.ui_author.font_receipt = font_receipt;
+                        }
                         ProjectControllerOutcome {
                             status: format!("{label} · 会话编辑 {}", accepted.to.seq),
                             model_changed: true,
@@ -1618,30 +2123,12 @@ impl ProjectController {
                 label,
                 result,
             } => {
-                if self.ui_author.pending == Some(key) {
-                    self.ui_author.pending = None;
-                }
-                return match result {
-                    Ok(saved) => {
-                        if saved.command.status == cell_project::ProjectCommandStatus::Applied {
-                            self.record_session_published(
-                                key.project,
-                                session,
-                                saved.saved_through,
-                            );
-                        }
-                        if self.current_project_id() == Some(key.project) {
-                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                                result: saved.command,
-                                label,
-                                effects: CommandCompletionEffects::default(),
-                            })
-                        } else {
-                            outcome("原项目 UI 会话保存已完成")
-                        }
-                    }
-                    Err(error) => scene_port_outcome(error),
-                };
+                return self.apply_document_session_publication(
+                    key.project,
+                    session,
+                    label,
+                    result,
+                );
             }
             UiTaskEvent::Edited { key, label, result } => {
                 if self.ui_author.pending == Some(key) {
@@ -1700,6 +2187,58 @@ impl ProjectController {
                 }
             }
         }
+    }
+
+    #[cfg(feature = "memory-authoring-test")]
+    fn session_ui_font_receipt(
+        &self,
+        key: UiRequestKey,
+        accepted: &cell_project::ProjectSessionEditResult,
+        delivery: &UiAuthorSnapshot,
+    ) -> Option<UiFontReceipt> {
+        let previous = self.ui_author.snapshot.as_ref()?;
+        if previous.project != key.project
+            || previous.asset != key.asset
+            || delivery.project != key.project
+            || delivery.asset != key.asset
+            || previous.edit_cursor != Some(accepted.from)
+            || delivery.edit_cursor != Some(accepted.to)
+        {
+            return None;
+        }
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset,
+                diff,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset, ..
+            },
+        ] = accepted.changes.as_slice()
+        else {
+            return None;
+        };
+        if *asset != key.asset
+            || *dirty_asset != key.asset
+            || *before != previous.document_revision
+            || before.checked_add(1) != Some(*after)
+            || *after != delivery.document_revision
+        {
+            return None;
+        }
+        let patch =
+            ui_editor::LabelFontPatch::prepare(key.asset, previous.document.as_ref()?, diff)
+                .ok()?;
+        Some(UiFontReceipt {
+            project: key.project,
+            asset: key.asset,
+            project_revision: delivery.project_revision,
+            before_revision: *before,
+            after_revision: *after,
+            patch,
+        })
     }
 
     fn try_apply_ui_local_result(

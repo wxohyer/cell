@@ -856,6 +856,10 @@ fn t17_same_named_controls_in_two_ui_resources_keep_private_binding_and_runtime_
     ]);
     settle(&mut app, Some(outcome));
     assert_ne!(widget_a, widget_b);
+    // The durable foreign-target probe must reach domain validation, not the unpublished gate.
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    assert!(!app.project_controller.has_pending_publication());
     let before_a = author(&app, ui_a);
     let before_b = author(&app, ui_b);
     let history = session(&app).history_state().unwrap();

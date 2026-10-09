@@ -7,6 +7,7 @@ fn settle(controller: &mut ProjectController) {
             assert!(result.error_code.is_none(), "{}", result.status);
         }
         if !controller.has_pending_operation()
+            && !controller.has_pending_publication()
             && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
         {
             break;
@@ -506,6 +507,13 @@ fn readonly_project_rejects_blueprint_write_before_dispatch() {
         .iter()
         .map(|n| n.id)
         .collect();
+    // The readonly reopen needs a published asset, not an unsaved session-only one.
+    let saved = controller.save_project();
+    assert!(saved.error_code.is_none(), "{}", saved.status);
+    settle(&mut controller);
+    assert!(!controller.has_pending_operation());
+    assert!(!controller.has_pending_publication());
+    assert!(!controller.blueprint_snapshot().unwrap().dirty);
     controller.close_document(asset);
     drop(controller);
     let mut controller = ProjectController::new();

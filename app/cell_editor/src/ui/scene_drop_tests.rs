@@ -105,20 +105,32 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    for _ in 0..8 {
-        if !app.project_controller.has_pending_operation() {
-            return;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        if let Some(outcome) = app.project_controller.poll_async() {
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
         }
-        let outcome = app
-            .project_controller
-            .complete_pending_for_test(ProjectControllerOutcome::default());
-        assert!(outcome.error_code.is_none(), "{outcome:?}");
-        app.apply_project_outcome(outcome);
+        present(app, &eui::UiInputFrame::default());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "project author delivery did not settle: author={} publication={} mode={:?}",
+            app.project_controller.has_pending_author_operation(),
+            app.project_controller.has_pending_publication(),
+            app.project_controller.production_authoring_mode(),
+        );
+        if !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_publication()
+        {
+            present(app, &eui::UiInputFrame::default());
+            if !app.project_controller.has_pending_operation()
+                && !app.project_controller.has_pending_publication()
+            {
+                return;
+            }
+        }
+        std::thread::yield_now();
     }
-    assert!(
-        !app.project_controller.has_pending_operation(),
-        "project tasks did not settle"
-    );
 }
 
 fn create_scene(app: &mut CellEditor) -> db::AssetId {
@@ -239,6 +251,92 @@ fn revision(app: &CellEditor) -> u64 {
         .value()
 }
 
+#[derive(Debug, PartialEq)]
+struct AuthorMark {
+    published: u64,
+    document: u64,
+    cursor: Option<cell_project::ProjectEditCursor>,
+    history: cell_project::ProjectHistoryState,
+}
+
+fn author_mark(app: &CellEditor) -> AuthorMark {
+    let snapshot = app.project_controller.scene_snapshot().unwrap();
+    #[cfg(feature = "memory-first-authoring")]
+    let cursor = {
+        let (session, _) = app.project_controller.project_settings_source().unwrap();
+        Some(session.edit_cursor().unwrap())
+    };
+    #[cfg(not(feature = "memory-first-authoring"))]
+    let cursor = None;
+    AuthorMark {
+        published: snapshot.project_revision.value(),
+        document: snapshot.author_revision,
+        cursor,
+        history: app.project_controller.history_state_for_test(),
+    }
+}
+
+fn assert_author_advance(app: &CellEditor, before: &AuthorMark, edits: u64) {
+    assert_author_transition(app, before, before.document + edits, edits);
+}
+
+fn assert_author_transition(app: &CellEditor, before: &AuthorMark, document: u64, edits: u64) {
+    let after = author_mark(app);
+    assert_eq!(after.document, document);
+    match (before.cursor, after.cursor) {
+        (Some(before_cursor), Some(after_cursor)) => {
+            assert_eq!(after_cursor.session, before_cursor.session);
+            assert_eq!(after_cursor.seq, before_cursor.seq + edits);
+            assert_eq!(after.published, before.published);
+        }
+        (None, None) => assert_eq!(after.published, before.published + edits),
+        _ => panic!("author cursor availability changed during the gesture"),
+    }
+}
+
+fn drop_diagnostics(app: &CellEditor) -> String {
+    let status = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(app.ids.workbench, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .chrome()
+                .status_left
+                .clone()
+        })
+        .unwrap();
+    format!(
+        "author={:?}; pending={}; publication={}; target={:?}; configured={:?}; preview={:?}; status={status}",
+        author_mark(app),
+        app.project_controller.has_pending_operation(),
+        app.project_controller.has_pending_publication(),
+        app.project_controller.scene_drop_target_id(),
+        app.scene_drop_configuration,
+        app.preview_error,
+    )
+}
+
+fn assert_fully_published(app: &CellEditor) {
+    #[cfg(feature = "memory-first-authoring")]
+    {
+        let (session, _) = app.project_controller.project_settings_source().unwrap();
+        assert!(
+            session
+                .session_is_fully_published(
+                    session.manifest().project_id,
+                    session.edit_cursor().unwrap(),
+                )
+                .unwrap()
+        );
+    }
+    #[cfg(not(feature = "memory-first-authoring"))]
+    assert!(!app.project_controller.has_pending_publication());
+}
+
 fn center(bounds: math::Rect) -> Vec2 {
     (bounds.min + bounds.max) * 0.5
 }
@@ -334,6 +432,14 @@ fn reopen(fixture: &mut Fixture, access: ProjectAccessMode, mode: ProjectBrowser
         .project_controller
         .open_project_path_with_access(&fixture.root, "重新打开拖放测试项目", access);
     settle(&mut fixture.app, Some(opened));
+    {
+        let (session, _) = fixture
+            .app
+            .project_controller
+            .project_settings_source()
+            .unwrap();
+        assert_eq!(session.access_mode().unwrap(), access);
+    }
     open_scene(&mut fixture.app, fixture.first_scene);
     show_directory(&mut fixture.app, &fixture.directory, mode);
 }
@@ -371,7 +477,7 @@ fn assert_capture_released(app: &mut CellEditor) {
 
 fn assert_success(mode: ProjectBrowserViewMode) {
     let mut fixture = Fixture::new("ScenePointerDrop", mode);
-    let before = revision(&fixture.app);
+    let before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
     let source = with_browser(&fixture.app, |browser| {
         browser.entry_bounds(&entry(fixture.first_prefab))
@@ -392,8 +498,36 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         Some(fixture.first_prefab)
     );
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
-    // Mouse-down may select B. Restore A before delivering the real completed gesture to
-    // demonstrate that the immutable drag entry, rather than current selection, owns placement.
+    let signal = dropped
+        .actions
+        .iter()
+        .find(|action| {
+            action.source == fixture.app.ids.project_browser
+                && action.kind == UiActionKind::Custom
+                && action.value == UiActionValue::Text("browser_external_drop".into())
+        })
+        .unwrap();
+    let mut intents = with_browser_mut(&mut fixture.app, |browser| browser.actions_from_ui(signal));
+    assert_eq!(
+        intents.len(),
+        1,
+        "freeze the real pointer intent before replacing Browser projection"
+    );
+    let intent = intents.pop().unwrap();
+    assert!(matches!(
+        &intent,
+        ProjectBrowserAction::Explorer {
+            source_id,
+            action: ProjectExplorerAction::DropOnTarget { keys, .. },
+        } if source_id == "project" && keys == &vec![fixture.second_prefab.to_string()]
+    ));
+    assert_eq!(
+        author_mark(&fixture.app),
+        before,
+        "interpreting the pointer intent does not edit the author"
+    );
+    // Restore A after interpretation, not by retaining an uninterpreted Widget event across
+    // unrelated frames. The completed semantic intent still owns B's immutable entry.
     let selected = fixture.app.project_controller.handle(
         "project",
         ProjectExplorerAction::Select {
@@ -405,10 +539,15 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         fixture.app.project_controller.scene_selected_prefab(),
         Some(fixture.first_prefab)
     );
-    fixture.app.process_frame(dropped, SIZE);
+    fixture.app.handle_browser_action(intent);
     settle(&mut fixture.app, None);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(snapshot.scene.roots.len(), 1);
+    assert_eq!(
+        snapshot.scene.roots.len(),
+        1,
+        "{}",
+        drop_diagnostics(&fixture.app)
+    );
     assert_eq!(snapshot.scene.entities.len(), 1);
     let entity = snapshot.scene.roots[0];
     assert_eq!(
@@ -427,15 +566,24 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     assert_eq!(snapshot.projection.unique_primitives, 2);
     assert_eq!(snapshot.resources.models.len(), 1);
     assert_eq!(snapshot.materials.len(), 2);
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_author_advance(&fixture.app, &before, 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        before.history.undo_len + 1
+    );
     assert_eq!(resource_paths(&fixture.app), paths);
     let placed = snapshot.scene.clone();
     let placed_history = fixture.app.project_controller.history_state_for_test();
+    let placed_author = author_mark(&fixture.app);
     assert_capture_released(&mut fixture.app);
     // Orbit may schedule a disposable Scene read. A real GUI Undo stays disabled until
     // that read drains; waiting must not add any author revision or history record.
     settle(&mut fixture.app, None);
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_eq!(author_mark(&fixture.app), placed_author);
     assert_eq!(
         fixture.app.project_controller.history_state_for_test(),
         placed_history
@@ -449,6 +597,8 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     let undone_history = fixture.app.project_controller.history_state_for_test();
     assert_eq!(undone_history.undo_len + 1, placed_history.undo_len);
     assert_eq!(undone_history.redo_len, placed_history.redo_len + 1);
+    assert_author_transition(&fixture.app, &placed_author, before.document, 1);
+    let undone_author = author_mark(&fixture.app);
 
     assert!(
         fixture
@@ -470,6 +620,11 @@ fn assert_success(mode: ProjectBrowserViewMode) {
         .project_controller
         .handle("project", ProjectExplorerAction::Redo);
     settle(&mut fixture.app, Some(redone));
+    assert_author_transition(&fixture.app, &undone_author, placed_author.document, 1);
+    assert_eq!(
+        fixture.app.project_controller.history_state_for_test(),
+        placed_history
+    );
     assert_eq!(
         fixture
             .app
@@ -481,6 +636,18 @@ fn assert_success(mode: ProjectBrowserViewMode) {
     );
     let saved = fixture.app.project_controller.scene_save();
     settle(&mut fixture.app, Some(saved));
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_dirty
+    );
+    // Document Save does not publish the fixture's accepted CatalogRoot changes.
+    let project_saved = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(project_saved));
+    assert_fully_published(&fixture.app);
     reopen(&mut fixture, ProjectAccessMode::Writable, mode);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
     assert!(!snapshot.author_dirty);
@@ -606,6 +773,7 @@ fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
     let mut fixture = Fixture::new("SceneStaleDrop", ProjectBrowserViewMode::Tiles);
     let paths = resource_paths(&fixture.app);
     let before = revision(&fixture.app);
+    let author_before = author_mark(&fixture.app);
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
     open_scene(&mut fixture.app, fixture.second_scene);
     fixture.app.process_frame(dropped, SIZE);
@@ -621,6 +789,11 @@ fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
             .is_empty()
     );
     assert_eq!(revision(&fixture.app), before);
+    assert_eq!(author_mark(&fixture.app).cursor, author_before.cursor);
+    assert_eq!(
+        fixture.app.project_controller.history_state_for_test(),
+        author_before.history
+    );
     open_scene(&mut fixture.app, fixture.first_scene);
     show_directory(
         &mut fixture.app,
@@ -638,11 +811,15 @@ fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
             .is_empty()
     );
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
+    settle(&mut fixture.app, None);
+    let before_create = author_mark(&fixture.app);
+    let writer = fixture.app.project_controller.pause_writer_for_test();
     let created = fixture.app.project_controller.scene_create_entity();
     assert!(created.error_code.is_none(), "{created:?}");
     assert!(fixture.app.project_controller.has_pending_operation());
     fixture.app.apply_project_outcome(created);
     fixture.app.process_frame(dropped, SIZE);
+    writer.send(()).unwrap();
     settle(&mut fixture.app, None);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
     assert_eq!(snapshot.scene.roots.len(), 1);
@@ -653,13 +830,24 @@ fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
             .values()
             .all(|entity| entity.prefab_source.is_none())
     );
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_author_advance(&fixture.app, &before_create, 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        before_create.history.undo_len + 1
+    );
     assert_eq!(resource_paths(&fixture.app), paths);
 }
 
 #[test]
 fn read_only_project_pointer_drag_cannot_place_or_move_resources() {
     let mut fixture = Fixture::new("SceneReadOnlyDrop", ProjectBrowserViewMode::List);
+    let initialized = fixture.app.project_controller.save_project();
+    settle(&mut fixture.app, Some(initialized));
+    assert_fully_published(&fixture.app);
     let old_writable_drop = queued_drop(&mut fixture.app, fixture.second_prefab);
     reopen(
         &mut fixture,
@@ -675,6 +863,7 @@ fn read_only_project_pointer_drag_cannot_place_or_move_resources() {
             .is_none()
     );
     let before = revision(&fixture.app);
+    let author_before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
     let destination = center(fixture.app.scene_viewport_bounds().unwrap());
     fixture.app.process_frame(old_writable_drop, SIZE);
@@ -718,6 +907,7 @@ fn read_only_project_pointer_drag_cannot_place_or_move_resources() {
             .is_empty()
     );
     assert_eq!(revision(&fixture.app), before);
+    assert_eq!(author_mark(&fixture.app), author_before);
     assert_eq!(resource_paths(&fixture.app), paths);
 }
 
@@ -725,6 +915,7 @@ fn read_only_project_pointer_drag_cannot_place_or_move_resources() {
 fn queued_drop_is_rejected_when_scene_preview_fails() {
     let mut fixture = Fixture::new("ScenePreviewDrop", ProjectBrowserViewMode::Tiles);
     let before = revision(&fixture.app);
+    let author_before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
     fixture
@@ -743,8 +934,10 @@ fn queued_drop_is_rejected_when_scene_preview_fails() {
             .is_empty()
     );
     assert_eq!(revision(&fixture.app), before);
+    assert_eq!(author_mark(&fixture.app), author_before);
     assert_eq!(resource_paths(&fixture.app), paths);
     fixture.app.set_scene_preview_error(None);
+    settle(&mut fixture.app, None);
     let dropped = queued_drop(&mut fixture.app, fixture.second_prefab);
     fixture.app.process_frame(dropped, SIZE);
     settle(&mut fixture.app, None);
@@ -757,9 +950,19 @@ fn queued_drop_is_rejected_when_scene_preview_fails() {
             .scene
             .roots
             .len(),
-        1
+        1,
+        "{}",
+        drop_diagnostics(&fixture.app)
     );
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_author_advance(&fixture.app, &author_before, 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        author_before.history.undo_len + 1
+    );
     assert_eq!(resource_paths(&fixture.app), paths);
 }
 
@@ -792,7 +995,7 @@ fn maximized_browser_rejects_a_drop_queued_for_the_hidden_scene() {
 #[test]
 fn navigating_after_scene_layout_reauthorizes_prefab_drop() {
     let mut fixture = Fixture::new("SceneNavigateDrop", ProjectBrowserViewMode::Tiles);
-    let before = revision(&fixture.app);
+    let before = author_mark(&fixture.app);
     let original_target = fixture.app.scene_drop_configuration.clone();
     assert!(
         original_target.is_some(),
@@ -821,7 +1024,12 @@ fn navigating_after_scene_layout_reauthorizes_prefab_drop() {
     fixture.app.process_frame(dropped, SIZE);
     settle(&mut fixture.app, None);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(snapshot.scene.roots.len(), 1);
+    assert_eq!(
+        snapshot.scene.roots.len(),
+        1,
+        "{}",
+        drop_diagnostics(&fixture.app)
+    );
     assert_eq!(
         snapshot.scene.entities[&snapshot.scene.roots[0]]
             .prefab_source
@@ -830,13 +1038,22 @@ fn navigating_after_scene_layout_reauthorizes_prefab_drop() {
             .prefab,
         fixture.second_prefab
     );
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_author_advance(&fixture.app, &before, 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        before.history.undo_len + 1
+    );
 }
 
 #[test]
 fn viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab() {
     let mut fixture = Fixture::new("SceneResizeDrop", ProjectBrowserViewMode::Tiles);
     let before = revision(&fixture.app);
+    let author_before = author_mark(&fixture.app);
     let paths = resource_paths(&fixture.app);
     let old_bounds = fixture.app.scene_drop_bounds().unwrap();
     let resized = Vec2::new(SIZE.x + 400., SIZE.y);
@@ -869,6 +1086,7 @@ fn viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab() {
             .is_empty()
     );
     assert_eq!(revision(&fixture.app), before);
+    assert_eq!(author_mark(&fixture.app), author_before);
     assert_eq!(resource_paths(&fixture.app), paths);
     assert!(with_browser(&fixture.app, |browser| browser
         .drag_payload()
@@ -895,7 +1113,12 @@ fn viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab() {
     fixture.app.process_frame(released, resized);
     settle(&mut fixture.app, None);
     let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
-    assert_eq!(snapshot.scene.roots.len(), 1);
+    assert_eq!(
+        snapshot.scene.roots.len(),
+        1,
+        "{}",
+        drop_diagnostics(&fixture.app)
+    );
     assert_eq!(
         snapshot.scene.entities[&snapshot.scene.roots[0]]
             .prefab_source
@@ -904,6 +1127,14 @@ fn viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab() {
             .prefab,
         fixture.second_prefab
     );
-    assert_eq!(revision(&fixture.app), before + 1);
+    assert_author_advance(&fixture.app, &author_before, 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        author_before.history.undo_len + 1
+    );
     assert_eq!(resource_paths(&fixture.app), paths);
 }

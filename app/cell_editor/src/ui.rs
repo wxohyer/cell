@@ -20,6 +20,8 @@ mod basic_edit;
 mod behavior_reuse;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
+#[path = "ui/blueprint_functions.rs"]
+mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_maximize_tests;
 mod blueprint_navigation;
@@ -30,6 +32,9 @@ mod blueprint_pan_perf;
 mod blueprint_pan_visual;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod blueprint_shortcut_burst_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_sidebar_tests.rs"]
+mod blueprint_sidebar_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
@@ -54,6 +59,10 @@ mod hierarchy;
 mod hierarchy_tests;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
+#[path = "ui/recovery_integration.rs"]
+mod recovery_integration;
+#[path = "ui/recovery_layer.rs"]
+mod recovery_layer;
 #[path = "ui/run_messages.rs"]
 mod run_messages;
 #[path = "ui/run_targets.rs"]
@@ -66,6 +75,9 @@ mod scene_display_panel;
 mod scene_logic;
 #[path = "ui/scene_parameters.rs"]
 mod scene_parameters;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "ui/session_recovery.rs"]
+mod session_recovery;
 #[path = "ui/shared_event_navigation.rs"]
 mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -152,6 +164,9 @@ struct CellEditorIds {
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
     blueprint_variables_panel: WidgetId,
+    blueprint_functions_panel: WidgetId,
+    #[cfg(feature = "memory-first-authoring")]
+    session_recovery_panel: WidgetId,
     ui_test_layer: WidgetId,
     ui_resource_author_panel: WidgetId,
     project_name_input: WidgetId,
@@ -205,12 +220,21 @@ pub struct CellEditor {
     scene_ui: crate::scene_ui::SceneUi,
     scene_create_lease: Option<scene_create::Lease>,
     scene_parameter_draft: Option<scene_parameters::Draft>,
+    author_publication_quiet: recovery_integration::AuthorPublicationQuiet,
     scene_parameter_blocked: bool,
     application_run_ui: crate::application_run_control::ApplicationRunUi,
     project_settings: project_settings::ProjectSettingsUi,
     debugger_ui: debugger::DebuggerUi,
     behavior_reuse: behavior_reuse::BehaviorReuseUi,
     blueprint_variables: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
+    blueprint_functions: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
+    blueprint_member_submission: Option<blueprint_functions::MemberSubmission>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_prompt: session_recovery::RecoveryPrompt,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_scope: Option<(db::ProjectId, u64)>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_reconciliation: recovery_integration::RecoveryReconciliation,
     ui_resource_author: ui_resource_author::UiResourceAuthorUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
@@ -280,10 +304,15 @@ impl CellEditor {
         if let Some(form) = &mut self.blueprint_variables {
             mounted_rows.extend(form.outputs_mut());
         }
+        if let Some(form) = &mut self.blueprint_functions {
+            mounted_rows.extend(form.outputs_mut());
+        }
         mounted_rows.extend(self.ui_resource_author.outputs_mut());
         mounted_rows.push(self.run_output.output_mut());
         self.editor_documents
             .set_theme(&mut self.declarative, theme, &mut mounted_rows)?;
+        #[cfg(feature = "memory-first-authoring")]
+        self.recovery_prompt.invalidate_view();
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             live.host
                 .set_theme(theme)
@@ -336,6 +365,7 @@ impl CellEditor {
             .register_factories(&mut factories)
             .expect("UI author view factories");
         crate::ui_test_layer::UiTestLayer::register(&mut factories).expect("UI test layer factory");
+        recovery_layer::RecoveryLayer::register(&mut factories).expect("recovery overlay layer");
         crate::blueprint_messages::BlueprintMessages::register(&mut factories)
             .expect("Blueprint message overlay");
         let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
@@ -523,12 +553,21 @@ impl CellEditor {
             scene_ui,
             scene_create_lease: None,
             scene_parameter_draft: None,
+            author_publication_quiet: recovery_integration::AuthorPublicationQuiet::default(),
             scene_parameter_blocked: false,
             application_run_ui: Default::default(),
             project_settings: Default::default(),
             debugger_ui: Default::default(),
             behavior_reuse: Default::default(),
             blueprint_variables: None,
+            blueprint_functions: None,
+            blueprint_member_submission: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_prompt: session_recovery::RecoveryPrompt::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_scope: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_reconciliation: Default::default(),
             ui_resource_author: Default::default(),
             editor_titlebar: None,
             editor_documents,
@@ -849,6 +888,7 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        self.consume_blueprint_member_outcome(&outcome);
         if outcome.scene_residency_only
             && outcome.error_code.is_none()
             && !outcome.discard_submitted_edit
@@ -2456,11 +2496,34 @@ impl CellEditor {
             self.toggle_output_console();
             return true;
         }
+        if execution == CellEditorCommandExecution::OpenFunctions {
+            match self.open_blueprint_functions() {
+                Ok(()) => {
+                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                        self.ids.secondary_side_bar,
+                        |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui_components::SideBarHost>()
+                                .unwrap()
+                                .set_active_key("blueprint-functions");
+                        },
+                    );
+                    self.with_workbench_mut(|workbench| {
+                        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
+                    });
+                }
+                Err(error) => {
+                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                }
+            }
+            return true;
+        }
         if execution == CellEditorCommandExecution::OpenVariables {
             match self.open_blueprint_variables() {
                 Ok(()) => {
                     self.declarative.runtime_mut().scene_mut().with_widget_mut(
-                        self.ids.primary_side_bar,
+                        self.ids.secondary_side_bar,
                         |widget| {
                             widget
                                 .as_any_mut()
@@ -2470,7 +2533,7 @@ impl CellEditor {
                         },
                     );
                     self.with_workbench_mut(|workbench| {
-                        workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, true)
+                        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
                     });
                 }
                 Err(error) => {
@@ -2585,7 +2648,10 @@ impl CellEditor {
     #[cfg(all(test, not(target_arch = "wasm32")))]
     fn wait_for_project_task_for_test(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while self.project_controller.has_pending_operation() {
+        while self.project_controller.has_pending_operation()
+            || self.project_controller.has_pending_publication()
+        {
+            self.sync_author_interaction_hint();
             if let Some(outcome) = self.project_controller.poll_async() {
                 self.apply_project_outcome(outcome);
             } else {
@@ -2984,6 +3050,10 @@ impl EuiApplication for CellEditor {
             .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
+        #[cfg(feature = "memory-first-authoring")]
+        self.recovery_prompt.set_waker(wake.clone());
+        #[cfg(feature = "memory-first-authoring")]
+        self.set_recovery_reconciliation_waker(wake.clone());
         self.run_output.set_waker(wake.clone());
         self.ui_resource_author.set_completion_waker(wake.clone());
         self.application_run_ui
@@ -3132,6 +3202,7 @@ impl EuiApplication for CellEditor {
             || self.project_settings.needs_frame()
             || self.debugger_ui.needs_frame()
             || self.behavior_reuse.needs_frame()
+            || self.recovery_prompt_needs_frame()
             || self.run_output.needs_frame()
             || self.ui_resource_author.needs_frame()
             || self.blueprint_run.is_running()
@@ -3242,8 +3313,10 @@ impl EuiApplication for CellEditor {
         self.poll_shared_event_navigation();
         self.poll_blueprint_reference_navigation();
         self.poll_display_panel_preferences();
+        self.poll_recovery_prompt();
         self.poll_behavior_reuse();
         let _ = self.refresh_blueprint_variables(false);
+        let _ = self.refresh_blueprint_functions(false);
         self.run_output.sync(&mut self.declarative);
         self.poll_ui_resource_author();
         // Retire completed author forms before freezing the gate for this input frame.
@@ -3394,7 +3467,10 @@ impl EuiApplication for CellEditor {
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
         }
-        if let Some(outcome) = self.project_controller.poll_async() {
+        // This frame has not produced its author actions/Drafts yet. Consume
+        // receipts and recovery here, but decide new publication only after
+        // process_frame has handled the current device-independent actions.
+        if let Some(outcome) = self.project_controller.poll_async_without_publication() {
             self.apply_project_outcome(outcome);
         }
         if let Some(result) = self.asset_thumbnail_host.poll() {
@@ -3794,7 +3870,9 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            if matches!(action.source, source if source == self.ids.activity_bar || source == self.ids.primary_side_bar)
+            if (action.source == self.ids.activity_bar
+                || action.source == self.ids.primary_side_bar
+                || self.is_blueprint_member_tab_source(action.source))
                 && matches!(
                     action.kind,
                     UiActionKind::SelectionChanged | UiActionKind::Expanded
@@ -3805,6 +3883,29 @@ impl EuiApplication for CellEditor {
                     self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
                 }
                 changed = true;
+            }
+            if self.is_blueprint_member_tab_source(action.source)
+                && matches!(
+                    action.kind,
+                    UiActionKind::SelectionChanged | UiActionKind::Expanded
+                )
+                && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == "blueprint-functions")
+            {
+                if let Err(error) = self.open_blueprint_functions() {
+                    self.with_workbench_mut(|w| w.chrome_mut().status_left = error);
+                }
+                changed = true;
+            }
+            #[cfg(feature = "memory-first-authoring")]
+            if self.recovery_prompt.handle_action(action) {
+                self.project_controller
+                    .set_recovery_pending(self.recovery_prompt.blocks_authoring());
+                changed = true;
+                continue;
+            }
+            if self.handle_blueprint_functions_action(action) {
+                changed = true;
+                continue;
             }
             if self.handle_blueprint_variables_action(action) {
                 changed = true;
@@ -4272,6 +4373,11 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         changed |= self.process_basic_edits();
+        self.sync_author_interaction_hint();
+        if let Some(outcome) = self.project_controller.poll_async() {
+            self.apply_project_outcome(outcome);
+            changed = true;
+        }
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
             self.refresh_scene_ui();
@@ -4375,6 +4481,9 @@ impl CellEditorIds {
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,
+            blueprint_functions_panel: id("blueprint-functions-panel")?,
+            #[cfg(feature = "memory-first-authoring")]
+            session_recovery_panel: id("session-recovery-panel")?,
             ui_test_layer: id("ui-test-layer")?,
             ui_resource_author_panel: id("ui-resource-author-panel")?,
             project_name_input: id("project-name-input")?,

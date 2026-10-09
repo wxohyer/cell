@@ -54,6 +54,7 @@ struct Read {
 }
 #[derive(Default)]
 pub(super) struct UiResourceAuthorUi {
+    submitted: Option<UiResourceSubmitted>,
     template: Option<TemplateInstance>,
     context: Option<UiResourceAuthorContext>,
     opened: bool,
@@ -86,6 +87,12 @@ pub(super) struct UiResourceAuthorUi {
     dock_size: String,
     status: String,
 }
+struct UiResourceSubmitted {
+    context: UiResourceAuthorContext,
+    session: ProjectSessionHandle,
+    request: SemanticActionRequest,
+    unknown: bool,
+}
 impl UiResourceAuthorUi {
     pub(super) fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         let mut result = Vec::new();
@@ -101,10 +108,16 @@ impl UiResourceAuthorUi {
         self.tasks.set_completion_waker(Some(wake));
     }
     pub(super) fn needs_frame(&self) -> bool {
-        self.read.is_some() || self.tasks.is_pending()
+        self.read.is_some()
+            || self.tasks.is_pending()
+            || self
+                .submitted
+                .as_ref()
+                .is_some_and(|submitted| !submitted.unknown)
     }
     pub(super) fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
-        self.has_resource_draft(scene)
+        self.submitted.is_some()
+            || self.has_resource_draft(scene)
             || self.properties.as_ref().is_some_and(|p| p.has_draft(scene))
     }
     fn has_resource_draft(&self, scene: &eui::UiScene) -> bool {
@@ -369,7 +382,50 @@ impl CellEditor {
             });
         result
     }
+    fn reconcile_ui_resource_submission(&mut self) -> bool {
+        let Some(submitted) = self.ui_resource_author.submitted.as_ref() else {
+            return true;
+        };
+        let resolution = self.project_controller.ui_resource_submission_resolution(
+            submitted.context,
+            &submitted.request,
+            &submitted.session,
+        );
+        match resolution {
+            None => false,
+            Some(Err(error)) => {
+                self.ui_resource_author.submitted.as_mut().unwrap().unknown = true;
+                self.ui_resource_author.status =
+                    format!("Submitted resource result is unresolved; do not retry: {error}");
+                false
+            }
+            Some(Ok(false)) => {
+                self.ui_resource_author.submitted = None;
+                self.ui_resource_author.status =
+                    "Resource command rejected; the original draft is retained".into();
+                true
+            }
+            Some(Ok(true)) => {
+                let submitted = self.ui_resource_author.submitted.take().unwrap();
+                if self.ui_resource_author.context == Some(submitted.context) {
+                    self.ui_resource_author.dirty = false;
+                    self.ui_resource_author.properties = None;
+                    self.ui_resource_author.context = None;
+                    self.ui_resource_author.verified = None;
+                    self.ui_resource_author.read = None;
+                    if let Err(error) = self.mount_ui_resource_form() {
+                        self.ui_resource_author.status = error;
+                    }
+                }
+                true
+            }
+        }
+    }
     fn refresh_ui_resource_author(&mut self) -> Result<(), String> {
+        if !self.reconcile_ui_resource_submission() {
+            self.sync_ui_resource_form();
+            return Ok(());
+        }
         let context = self
             .project_controller
             .ui_resource_author_context()
@@ -505,6 +561,10 @@ impl CellEditor {
         if !self.ui_resource_author.opened {
             return;
         }
+        if !self.reconcile_ui_resource_submission() {
+            self.sync_ui_resource_form();
+            return;
+        }
         let current = match self.project_controller.ui_resource_author_context_result() {
             Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => return,
             Ok(current) => current,
@@ -515,6 +575,17 @@ impl CellEditor {
             .context
             .is_some_and(|context| current != Some(context))
         {
+            if self
+                .ui_resource_author
+                .has_unconfirmed_draft(self.declarative.runtime().scene())
+            {
+                self.ui_resource_author.read = None;
+                self.ui_resource_author.status =
+                    "Resource source changed; confirm or cancel the retained draft explicitly"
+                        .into();
+                self.sync_ui_resource_form();
+                return;
+            }
             self.ui_resource_author.read = None;
             self.ui_resource_author.context = None;
             self.ui_resource_author.dirty = false;
@@ -767,9 +838,30 @@ impl CellEditor {
     fn sync_ui_resource_form(&mut self) {
         let ready = self.ui_resource_author.context.is_some_and(|c| {
             self.resource_context_current(c) && self.ui_resource_author.verified == Some(c)
-        }) && self.ui_resource_author.read.is_none()
+        }) && self.ui_resource_author.submitted.is_none()
+            && self.ui_resource_author.read.is_none()
             && self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_author_operation();
+        for key in [
+            "resource-name",
+            "resource-slot-name",
+            "resource-row",
+            "resource-column",
+            "resource-dock-size",
+        ] {
+            if let Some(id) = self.ui_resource_author.id(key) {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(id, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<TextInput>()
+                            .unwrap()
+                            .set_read_only(!ready);
+                    });
+            }
+        }
         let lists = [
             (
                 "resource-choice",
@@ -925,6 +1017,12 @@ impl CellEditor {
         }
     }
     pub(super) fn cancel_ui_resource_author_draft(&mut self) {
+        if self.ui_resource_author.submitted.is_some() {
+            self.ui_resource_author.status =
+                "The confirmed resource result is still pending; its source is retained".into();
+            self.sync_ui_resource_form();
+            return;
+        }
         if !self.ui_resource_author.opened {
             return;
         }
@@ -944,6 +1042,9 @@ impl CellEditor {
         arguments: BTreeMap<SemanticName, SemanticValue>,
         label: &str,
     ) -> Result<(), String> {
+        if self.ui_resource_author.submitted.is_some() {
+            return Err("The original resource submission is still pending; do not retry".into());
+        }
         let context = self.ui_resource_author.context.ok_or("作者来源已退休")?;
         if !self.resource_context_current(context)
             || self.ui_resource_author.read.is_some()
@@ -951,32 +1052,37 @@ impl CellEditor {
         {
             return Err("资源接口读取或作者来源已变化，请刷新".into());
         }
+        let session = self.project_controller.ui_resource_author_source(context)?;
+        let request = SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target,
+            operation: key(operation),
+            arguments,
+            expected_revision: Some(context.document_revision),
+            dry_run: false,
+        };
         let outcome = self.project_controller.apply_ui_resource_author_request(
             context,
-            SemanticActionRequest {
-                request_id: cell_id::SystemIdGenerator.generate(),
-                target,
-                operation: key(operation),
-                arguments,
-                expected_revision: Some(context.document_revision),
-                dry_run: false,
-            },
+            request.clone(),
             label,
         );
         let failed = outcome.error_code.is_some();
         let status = outcome.status.clone();
+        if !failed {
+            self.ui_resource_author.submitted = Some(UiResourceSubmitted {
+                context,
+                session,
+                request,
+                unknown: false,
+            });
+        }
         self.apply_project_outcome(outcome);
         if failed {
             return Err(status);
         }
-        // The receipt remains owned by ProjectController. Retire the form while the
-        // accepted command completes, including an unknown/late write outcome.
-        self.ui_resource_author.dirty = false;
-        self.ui_resource_author.properties = None;
-        self.ui_resource_author.context = None;
-        self.ui_resource_author.verified = None;
-        self.mount_ui_resource_form()?;
+        // Dispatch is not acceptance. Keep the frozen draft until its real receipt.
         self.ui_resource_author.status = status;
+        self.sync_ui_resource_form();
         Ok(())
     }
     fn validate_resource_form_texts(&mut self) -> Result<(), String> {
@@ -1201,6 +1307,22 @@ impl CellEditor {
         }
     }
     pub(super) fn handle_ui_resource_author_action(&mut self, action: &UiAction) -> bool {
+        if self.ui_resource_author.submitted.is_some() {
+            let property_cancel = self
+                .ui_resource_author
+                .properties
+                .as_mut()
+                .and_then(|properties| properties.output_mut().id("slot-cancel"));
+            if self.ui_resource_author.id("resource-cancel") == Some(action.source)
+                || property_cancel == Some(action.source)
+            {
+                self.ui_resource_author.status =
+                    "Wait for the original confirmed resource result; no retry or draft loss"
+                        .into();
+                self.sync_ui_resource_form();
+                return true;
+            }
+        }
         if !self.ui_resource_author.opened {
             return false;
         }
@@ -1575,28 +1697,59 @@ mod actual_command_tests {
     ) {
         let document = author(app, asset);
         let session = app.project_controller.automation_session().unwrap();
-        let prepared = pollster::block_on(session.prepare_command(
-            cell_project::ProjectCommand::ApplySemanticAction {
-                asset,
-                request: SemanticActionRequest {
-                    request_id: cell_id::SystemIdGenerator.generate(),
-                    target,
-                    operation: key(operation),
-                    arguments,
-                    expected_revision: Some(document.document.revision),
-                    dry_run: false,
-                },
+        let command = cell_project::ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target,
+                operation: key(operation),
+                arguments,
+                expected_revision: Some(document.document.revision),
+                dry_run: false,
             },
-            "正式 Command 构造资源 GUI 验证夹具".into(),
-            document.project_revision,
-        ))
-        .unwrap();
-        let result = pollster::block_on(session.apply_prepared(prepared)).unwrap();
-        assert_eq!(
-            result.status,
-            cell_project::ProjectCommandStatus::Applied,
-            "{result:?}"
-        );
+        };
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            let generation = app.project_controller.automation_generation();
+            let cursor = session.edit_cursor().unwrap();
+            let prepared = pollster::block_on(session.prepare_session_edit(
+                cell_id::SystemIdGenerator.generate(),
+                command,
+                "正式 Session Command 构造资源 GUI 验证夹具".into(),
+                document.project_revision,
+                cursor,
+            ))
+            .unwrap();
+            let accepted =
+                pollster::block_on(session.apply_prepared_session_edit(prepared)).unwrap();
+            assert_eq!(
+                accepted.status,
+                cell_project::ProjectSessionEditStatus::AcceptedInSession,
+                "{accepted:?}"
+            );
+            let outcome = app.project_controller.consume_automation_session_result(
+                session.manifest().project_id,
+                generation,
+                session.clone(),
+                accepted,
+            );
+            settle(app, Some(outcome));
+        }
+        #[cfg(not(feature = "memory-authoring-test"))]
+        {
+            let prepared = pollster::block_on(session.prepare_command(
+                command,
+                "正式 Command 构造资源 GUI 验证夹具".into(),
+                document.project_revision,
+            ))
+            .unwrap();
+            let result = pollster::block_on(session.apply_prepared(prepared)).unwrap();
+            assert_eq!(
+                result.status,
+                cell_project::ProjectCommandStatus::Applied,
+                "{result:?}"
+            );
+        }
         let outcome = app.project_controller.ui_refresh();
         settle(app, Some(outcome));
     }
@@ -1670,6 +1823,20 @@ mod actual_command_tests {
         let session = app.project_controller.automation_session().unwrap();
         let before = author(&app, child);
         let history = session.history_state().unwrap();
+        #[cfg(feature = "memory-authoring-test")]
+        let cursor_before_declare = session.edit_cursor().unwrap();
+        let published_before_declare = before.project_revision;
+        let name = app.ui_resource_author.id("resource-slot-name").unwrap();
+        semantic(
+            &mut app,
+            name,
+            SemanticsAction::SetValue("CancelledSlot".into()),
+        );
+        let cancel = app.ui_resource_author.id("resource-cancel").unwrap();
+        activate_checked(&mut app, cancel);
+        wait(&mut app);
+        assert_eq!(author(&app, child), before);
+        assert_eq!(session.history_state().unwrap(), history);
         let name = app.ui_resource_author.id("resource-slot-name").unwrap();
         semantic(
             &mut app,
@@ -1685,6 +1852,14 @@ mod actual_command_tests {
         activate_checked(&mut app, declare);
         wait(&mut app);
         let declared = author(&app, child);
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            assert_eq!(declared.project_revision, published_before_declare);
+            assert_eq!(declared.document.revision, before.document.revision + 1);
+            let cursor = session.edit_cursor().unwrap();
+            assert_eq!(cursor.session, cursor_before_declare.session);
+            assert_eq!(cursor.seq, cursor_before_declare.seq + 1);
+        }
         let doc = UiProjectAdapter::new()
             .decode_layout(&declared.document.bytes)
             .unwrap();
@@ -1783,6 +1958,8 @@ mod actual_command_tests {
         show(&mut app);
         let original = author(&app, owner);
         let history = session.history_state().unwrap();
+        #[cfg(feature = "memory-authoring-test")]
+        let cursor_before_create = session.edit_cursor().unwrap();
         let index = app
             .ui_resource_author
             .resources
@@ -1796,6 +1973,14 @@ mod actual_command_tests {
         activate_checked(&mut app, create);
         wait(&mut app);
         let after = author(&app, owner);
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            assert_eq!(after.project_revision, original.project_revision);
+            assert_eq!(after.document.revision, original.document.revision + 1);
+            let cursor = session.edit_cursor().unwrap();
+            assert_eq!(cursor.session, cursor_before_create.session);
+            assert_eq!(cursor.seq, cursor_before_create.seq + 1);
+        }
         let doc = UiProjectAdapter::new()
             .decode_layout(&after.document.bytes)
             .unwrap();

@@ -486,10 +486,10 @@ fn navigation_late_result_rejects_new_author_revision_without_publishing_or_navi
     let selected = reference(&mut app, parent, target);
     open(&mut app, target);
     let target_snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
-    open(&mut app, parent);
-    select(&mut app, selected);
     app.project_controller
         .enable_blueprint_session_edits_for_test();
+    open(&mut app, parent);
+    select(&mut app, selected);
     let original = app.project_controller.blueprint_snapshot().unwrap().clone();
     let (source, published, generation) = app.project_controller.application_run_source().unwrap();
     edit(

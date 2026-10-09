@@ -7,23 +7,41 @@ use cell_3d::{
 use input::{UiInputCollector, UiInputKey};
 use scene_editor_frontend::scene_execution::SceneRenderSource;
 const SIZE: Vec2 = Vec2::new(1440., 1000.);
-fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
+pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
     if let Some(outcome) = initial {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    for _ in 0..64 {
-        if !app.project_controller.has_pending_operation() {
-            break;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        // Consume the original author/publication receipts without starting a new
+        // autosave. A completed author lane does not imply its save has completed.
+        if let Some(result) = app.project_controller.poll_async_without_publication() {
+            assert!(result.error_code.is_none(), "{result:?}");
+            app.apply_project_outcome(result);
         }
-        let result = app
-            .project_controller
-            .complete_pending_for_test(ProjectControllerOutcome::default());
-        assert!(result.error_code.is_none(), "{result:?}");
-        app.apply_project_outcome(result);
+        #[cfg(feature = "memory-first-authoring")]
+        app.poll_recovery_prompt();
+        if !app.project_controller.has_pending_operation()
+            && !app.project_controller.has_pending_author_operation()
+            && !app.project_controller.has_pending_publication()
+            && !app.project_controller.scene_residency_loading()
+            && !app.recovery_prompt_needs_frame()
+        {
+            app.refresh_scene_ui();
+            return;
+        }
+        // Unsaved authority and legal retained roots are not an IO drain signal.
+        assert!(
+            std::time::Instant::now() < deadline,
+            "preview fixture did not settle: author={} publication={} residency={} recovery={}",
+            app.project_controller.has_pending_author_operation(),
+            app.project_controller.has_pending_publication(),
+            app.project_controller.scene_residency_loading(),
+            app.recovery_prompt_needs_frame(),
+        );
+        std::thread::yield_now();
     }
-    assert!(!app.project_controller.has_pending_operation());
-    app.refresh_scene_ui();
 }
 fn frame(app: &mut CellEditor, collector: &mut UiInputCollector) -> Vec<eui::UiAction> {
     let input = collector.next_frame_with_delta(None, 0.);
@@ -67,6 +85,7 @@ fn fixture(
         .unwrap();
     let mut input = UiInputCollector::default();
     frame(&mut f.app, &mut input);
+    settle(&mut f.app, None);
     let field = f
         .app
         .scene_ui
@@ -379,8 +398,36 @@ fn live_run_camera_navigation_changes_projection_but_no_author_bytes_dirty_or_hi
         .unwrap();
     rx.recv_timeout(Duration::from_secs(30)).unwrap();
     let mut input = UiInputCollector::default();
-    frame(&mut f.app, &mut input);
-    frame(&mut f.app, &mut input);
+    // Resolver completion precedes deferred installation and Scene preparation.
+    // Wait for the real runtime projection, not a fixed number of empty frames.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        frame(&mut f.app, &mut input);
+        let ready = f.app.application_run_ui.view.is_some()
+            && f.app
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| {
+                    live.run.observe().state == cell_runtime::RunState::Running
+                        && live.host.scene_host.active_scene().is_some_and(|owner| {
+                            live.host
+                                .scene_host
+                                .render_source(owner)
+                                .is_ok_and(|source| source.render_snapshot().is_some())
+                        })
+                });
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "camera runtime projection did not become ready: {}",
+            f.app.application_run_ui.status,
+        );
+        std::thread::yield_now();
+    }
     let view = f.app.application_run_ui.view.unwrap();
     let bounds = f
         .app

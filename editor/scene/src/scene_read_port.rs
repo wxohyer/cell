@@ -215,22 +215,34 @@ impl SceneSnapshotReadPort for ProjectSceneReadPort<'_> {
         context: OperationContext,
     ) -> ProjectSessionFuture<'a, SceneAuthorInput> {
         Box::pin(async move {
-            let cursor = self.port.author_cursor()?;
-            let document = self
-                .port
-                .read_author_document(
-                    ProjectAuthorDocumentRequest {
-                        project,
-                        asset,
-                        expected_project_revision: revision,
-                        max_bytes,
-                    },
-                    context,
-                )
+            let cursor = cell_project::retry_immutable_session_read(
+                &context,
+                "read scene author cursor",
+                || async { self.port.author_cursor() },
+            )
+            .await?;
+            let request = ProjectAuthorDocumentRequest {
+                project,
+                asset,
+                expected_project_revision: revision,
+                max_bytes,
+            };
+            let document =
+                cell_project::retry_immutable_session_read(&context, "read scene author", || {
+                    self.port
+                        .read_author_document(request.clone(), context.clone())
+                })
                 .await?;
             // A temporarily busy cursor query is not proof that the author changed.
             // Preserve its error code so the host can retry the authorized read stage.
-            if self.port.author_cursor()? != cursor {
+            if cell_project::retry_immutable_session_read(
+                &context,
+                "verify scene author cursor",
+                || async { self.port.author_cursor() },
+            )
+            .await?
+                != cursor
+            {
                 return Err(Error::new(
                     Code::RevisionConflict,
                     "read scene projection",

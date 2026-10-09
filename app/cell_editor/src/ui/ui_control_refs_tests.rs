@@ -3,6 +3,15 @@ use super::*;
 use crate::project_controller::ProjectAssetTemplate;
 use ui_editor_frontend::author_view::{UiEventHandlerAction, UiEventHandlerIntent};
 
+fn author_cursor(app: &CellEditor) -> Option<cell_project::ProjectEditCursor> {
+    let source = app.project_controller.automation_session().unwrap();
+    let context = cell_storage::OperationContext::default();
+    pollster::block_on(crate::run_input::read_with_backoff(&context, || async {
+        source.author_cursor()
+    }))
+    .unwrap()
+}
+
 fn setup() -> (
     tempfile::TempDir,
     CellEditor,
@@ -83,10 +92,7 @@ fn control_reference_three_replacement_entries_are_one_command_and_undo_restores
         let snapshot = app.project_controller.blueprint_snapshot().unwrap().clone();
         let (before_cursor, before_history) = {
             let session = app.project_controller.automation_session().unwrap();
-            (
-                session.author_cursor().unwrap(),
-                session.history_state().unwrap(),
-            )
+            (author_cursor(&app), session.history_state().unwrap())
         };
         app.sync_ui_control_reference_tools();
         assert_eq!(
@@ -98,7 +104,7 @@ fn control_reference_three_replacement_entries_are_one_command_and_undo_restores
         let after = app.project_controller.blueprint_snapshot().unwrap();
         let after_history = {
             let session = app.project_controller.automation_session().unwrap();
-            let cursor = session.author_cursor().unwrap();
+            let cursor = author_cursor(&app);
             if let Some(before_cursor) = before_cursor {
                 let cursor = cursor.expect("formal Session author cursor must remain available");
                 assert_eq!(cursor.session, before_cursor.session);
@@ -145,7 +151,7 @@ fn control_reference_three_replacement_entries_are_one_command_and_undo_restores
         assert_eq!(document(&app), before);
         if let Some(before_cursor) = before_cursor {
             let session = app.project_controller.automation_session().unwrap();
-            let cursor = session.author_cursor().unwrap().unwrap();
+            let cursor = author_cursor(&app).unwrap();
             assert_eq!(cursor.session, before_cursor.session);
             assert_eq!(
                 cursor.seq,

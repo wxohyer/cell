@@ -199,20 +199,27 @@ async fn prepare_spatial_ready_completion(
     #[cfg(target_arch = "wasm32")]
     yield_blueprint_feedback_frame().await;
     let result = async {
-        source.validate_before_apply()?;
-        let owner = source
-            .session
-            .read_author_document(
-                ProjectAuthorDocumentRequest {
-                    project: source.project,
-                    asset: source.asset,
-                    expected_project_revision: source.published,
-                    max_bytes: 32 * 1024 * 1024,
-                },
-                cell_storage::OperationContext::default(),
-            )
-            .await?;
-        source.validate_before_apply()?;
+        let read_context = OperationContext::default();
+        crate::run_input::read_with_backoff(&read_context, || async {
+            source.validate_before_apply()
+        })
+        .await?;
+        let owner_request = ProjectAuthorDocumentRequest {
+            project: source.project,
+            asset: source.asset,
+            expected_project_revision: source.published,
+            max_bytes: 32 * 1024 * 1024,
+        };
+        let owner = crate::run_input::read_with_backoff(&read_context, || {
+            source
+                .session
+                .read_author_document(owner_request.clone(), read_context.clone())
+        })
+        .await?;
+        crate::run_input::read_with_backoff(&read_context, || async {
+            source.validate_before_apply()
+        })
+        .await?;
         if owner.project != source.project
             || owner.asset != source.asset
             || owner.project_revision != source.published
@@ -1859,7 +1866,10 @@ async fn read_blueprint_session_snapshot(
         }
         Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
             let snapshot = read_blueprint_snapshot(session, key, select_initial).await?;
-            if session.edit_cursor()? != cursor {
+            if crate::run_input::read_with_backoff(&context, || async { session.edit_cursor() })
+                .await?
+                != cursor
+            {
                 return Err(blueprint_failure(
                     ProjectSessionErrorCode::RevisionConflict,
                     "Blueprint 读取期间会话编辑序列已变化",

@@ -67,8 +67,10 @@ pub use resource_package::{
     RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
     import_resource_package, prepare_resource_package_import, validate_resource_package,
 };
+mod read_retry;
 pub mod retention;
 mod revision;
+pub use read_retry::retry_immutable_session_read;
 mod session;
 mod session_port;
 mod session_refs;

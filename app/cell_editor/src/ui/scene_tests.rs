@@ -254,7 +254,23 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         // Explicit fixture saves retain the production default authoring mode;
         // settling an edit must not silently autosave it or replay a Busy write.
         if let Some(outcome) = app.project_controller.poll_async_without_publication() {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            let retrying_read = matches!(
+                outcome.error_code,
+                Some(
+                    crate::project_controller::ProjectControllerErrorCode::Session(
+                        cell_project::ProjectSessionErrorCode::Busy
+                    )
+                )
+            ) && !outcome.discard_submitted_edit
+                && (outcome
+                    .status
+                    .starts_with("project session edit cursor failed")
+                    || outcome
+                        .status
+                        .starts_with("project session read author document failed"))
+                && (app.project_controller.has_pending_author_operation()
+                    || app.project_controller.has_pending_operation());
+            assert!(outcome.error_code.is_none() || retrying_read, "{outcome:?}");
             app.apply_project_outcome(outcome);
         }
         #[cfg(feature = "memory-first-authoring")]
@@ -2509,6 +2525,7 @@ fn submitted_pose_ignores_unrelated_warnings_but_honors_terminal_edit_retirement
         .editor_documents
         .prepare_gizmo_for_test(&f.app.declarative);
     let before = revision(&f.app);
+    let release_writer = f.app.project_controller.pause_writer_for_test();
     gizmo_frame(
         &mut f.app,
         G::Begin {
@@ -2541,6 +2558,7 @@ fn submitted_pose_ignores_unrelated_warnings_but_honors_terminal_edit_retirement
     f.app.refresh_scene_ui();
     assert!(f.app.editor_documents.scene_visual_transform().is_none());
     // Retiring presentation never cancels or compensates an already submitted author command.
+    release_writer.send(()).unwrap();
     settle(&mut f.app, None);
     for (actual, expected) in translation(&f.app, f.first)
         .into_iter()

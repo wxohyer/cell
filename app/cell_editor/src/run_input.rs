@@ -81,56 +81,13 @@ fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSe
 /// stay unchanged; successfully read closure members are never replayed.
 pub(crate) async fn read_with_backoff<T, F, Fut>(
     context: &OperationContext,
-    mut read: F,
+    read: F,
 ) -> Result<T, ProjectSessionPortError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, ProjectSessionPortError>>,
 {
-    for attempt in 0..=8 {
-        context
-            .check(0)
-            .map_err(|e| error(ProjectSessionErrorCode::Cancelled, e.to_string()))?;
-        match read().await {
-            Err(cause) if cause.code() == ProjectSessionErrorCode::Busy && attempt < 8 => {
-                let milliseconds = 16u32 << attempt.min(3);
-                #[cfg(not(target_arch = "wasm32"))]
-                std::thread::sleep(std::time::Duration::from_millis(milliseconds as u64));
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let promise = js_sys::Promise::new(&mut |resolve, reject| {
-                        if let Some(window) = web_sys::window() {
-                            if let Err(cause) = window
-                                .set_timeout_with_callback_and_timeout_and_arguments_0(
-                                    &resolve,
-                                    milliseconds as i32,
-                                )
-                            {
-                                let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &cause);
-                            }
-                        } else {
-                            let _ = reject.call1(
-                                &wasm_bindgen::JsValue::UNDEFINED,
-                                &wasm_bindgen::JsValue::from_str(
-                                    "runtime read backoff requires a browser window",
-                                ),
-                            );
-                        }
-                    });
-                    wasm_bindgen_futures::JsFuture::from(promise)
-                        .await
-                        .map_err(|_| {
-                            error(
-                                ProjectSessionErrorCode::Unsupported,
-                                "runtime read backoff timer unavailable",
-                            )
-                        })?;
-                }
-            }
-            result => return result,
-        }
-    }
-    unreachable!("bounded immutable read returns on the last attempt")
+    cell_project::retry_immutable_session_read(context, "resolve run input", read).await
 }
 fn domain_adapter(kind: &AssetKind) -> Option<Box<dyn ProjectDomainAdapter>> {
     Some(match kind {

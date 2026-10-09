@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 struct PostCursorBusy<'a> {
     inner: &'a dyn cell_project::ProjectSessionQueryPort,
     cursor_reads: Cell<usize>,
+    document_reads: Cell<usize>,
 }
 
 impl cell_project::ProjectSessionQueryPort for PostCursorBusy<'_> {
@@ -34,6 +35,7 @@ impl cell_project::ProjectSessionQueryPort for PostCursorBusy<'_> {
         request: cell_project::ProjectAuthorDocumentRequest,
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, cell_project::ProjectAuthorDocument> {
+        self.document_reads.set(self.document_reads.get() + 1);
         self.inner.read_author_document(request, context)
     }
     fn manifest(&self) -> &db::ProjectManifest {
@@ -243,7 +245,7 @@ fn scene_payload_retry_is_bounded_and_cancellation_or_denial_does_not_restart_au
 }
 
 #[test]
-fn busy_post_read_author_cursor_is_preserved_and_retried_as_a_read_failure() {
+fn busy_post_read_author_cursor_retries_only_cursor_and_keeps_one_body_read() {
     let (_dir, controller, scene, _) = scene_fixture("ScenePostCursorBusy");
     let before = controller.image_authority_for_test();
     let session = controller.session.as_ref().unwrap();
@@ -253,19 +255,22 @@ fn busy_post_read_author_cursor_is_preserved_and_retried_as_a_read_failure() {
     let source = PostCursorBusy {
         inner: session.as_ref(),
         cursor_reads: Cell::new(0),
+        document_reads: Cell::new(0),
     };
     let reader = ProjectSceneReadPort::new(&source);
-    let failure = pollster::block_on(reader.author(
+    let first = pollster::block_on(reader.author(
         project,
         scene,
         revision,
         32 * 1024 * 1024,
         OperationContext::default(),
     ))
-    .unwrap_err();
-    assert_eq!(failure.code(), ProjectSessionErrorCode::Busy);
-    assert_eq!(failure.operation(), "test author cursor");
+    .unwrap();
+    assert_eq!(first.document.asset, scene);
+    assert_eq!(source.cursor_reads.get(), 3);
+    assert_eq!(source.document_reads.get(), 1);
     source.cursor_reads.set(0);
+    source.document_reads.set(0);
     let retrying = RetryingSceneReadPort::new(&reader);
     let loaded = pollster::block_on(retrying.author(
         project,
@@ -277,6 +282,7 @@ fn busy_post_read_author_cursor_is_preserved_and_retried_as_a_read_failure() {
     .unwrap();
     assert_eq!(loaded.document.asset, scene);
     assert_eq!(loaded.document.project_revision, revision);
-    assert_eq!(source.cursor_reads.get(), 4);
+    assert_eq!(source.cursor_reads.get(), 3);
+    assert_eq!(source.document_reads.get(), 1);
     assert_eq!(controller.image_authority_for_test(), before);
 }

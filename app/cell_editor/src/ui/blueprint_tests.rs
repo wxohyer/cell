@@ -22,11 +22,11 @@ pub(super) fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutc
     let pending = |app: &CellEditor| {
         app.project_controller.has_pending_operation()
             || app.project_controller.has_pending_publication()
+            || app.project_controller.has_pending_author_operation()
     };
     let author_ready = |app: &CellEditor| {
-        !app.project_controller
-            .active_document()
-            .is_some_and(|(_, kind)| kind == EditorKind::Blueprint)
+        !(app.author_surface_is_blueprint()
+            && app.project_controller.blueprint_graph_target().is_some())
             || (app.project_controller.blueprint_edit_context().is_some()
                 && !app.project_controller.has_pending_author_operation())
     };

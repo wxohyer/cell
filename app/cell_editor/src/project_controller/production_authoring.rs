@@ -426,6 +426,22 @@ impl ProjectController {
             Ok(cursor) => Some(cursor),
             Err(error)
                 if error.code() == ProjectSessionErrorCode::Busy
+                    && matches!(&command, ProjectCommand::Undo | ProjectCommand::Redo) =>
+            {
+                // History retains the confirmed input lease, not a later cursor
+                // fetched after an unrelated recovery/read task releases the gate.
+                let frozen = self
+                    .session_blueprint_projection()
+                    .and_then(|s| s.edit_cursor)
+                    .or_else(|| self.ui_snapshot().and_then(|s| s.edit_cursor))
+                    .or(self.scene.session_cursor);
+                match frozen {
+                    Some(cursor) => Some(cursor),
+                    None => return scene_port_outcome(error),
+                }
+            }
+            Err(error)
+                if error.code() == ProjectSessionErrorCode::Busy
                     && matches!(
                         &command,
                         ProjectCommand::CreateAsset { .. }

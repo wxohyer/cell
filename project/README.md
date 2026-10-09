@@ -24,6 +24,10 @@ ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Rev
 UndoSave 语义。Desktop/Web 共用同一冻结发布协议；未知保存结果仍只允许原请求、
 原作者游标和原历史策略进行恢复，不按命令标签判断保存策略。
 
+`retry_immutable_session_read` 只重试一个原参数、原来源的不可变读取阶段，最多 9 次；
+仅 Busy 退避，权限和版本冲突不重试，每次检查取消/预算。Native 与 Web 保持相同规则，
+平台等待留在该窄工具中。不能用于 accept/apply/publish 写入，也不重读已成功的前置正文。
+
 `memory-first-authoring` 的现有 Command 接受范围、CAS 对象暂存、冻结项目保存、
 Undo/recovery 与尚未覆盖入口见[AcceptedRoot 命令与恢复 API](docs/accepted-root-commands.md)。
 

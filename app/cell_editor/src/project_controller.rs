@@ -2185,23 +2185,32 @@ impl ProjectController {
                                     Err(error)
                                         if error.code() == ProjectSessionErrorCode::Unsupported =>
                                     {
-                                        let saved = session
-                                            .read_author_document(
-                                                cell_project::ProjectAuthorDocumentRequest {
-                                                    project: key.project,
-                                                    asset: key.scene,
-                                                    expected_project_revision: revision,
-                                                    max_bytes:
-                                                        scene_editor::SceneSnapshotLimits::default()
-                                                            .max_author_bytes,
-                                                },
-                                                OperationContext::default(),
-                                            )
-                                            .await?;
+                                        let request = cell_project::ProjectAuthorDocumentRequest {
+                                            project: key.project,
+                                            asset: key.scene,
+                                            expected_project_revision: revision,
+                                            max_bytes: scene_editor::SceneSnapshotLimits::default()
+                                                .max_author_bytes,
+                                        };
+                                        let saved = crate::run_input::read_with_backoff(
+                                            &read_context,
+                                            || {
+                                                session.read_author_document(
+                                                    request.clone(),
+                                                    read_context.clone(),
+                                                )
+                                            },
+                                        )
+                                        .await?;
                                         if saved.project != key.project
                                             || saved.asset != key.scene
                                             || saved.project_revision != revision
-                                            || session.edit_cursor()? != cursor
+                                            || crate::run_input::read_with_backoff(
+                                                &read_context,
+                                                || async { session.edit_cursor() },
+                                            )
+                                            .await?
+                                                != cursor
                                         {
                                             return Err(ProjectSessionPortError::new(
                                                 ProjectSessionErrorCode::RevisionConflict,

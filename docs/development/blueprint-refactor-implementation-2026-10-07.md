@@ -665,3 +665,14 @@ SpatialEnsure 首次可能没有 inline graph/snapshot，不能机械调用要�
 - 正式 perf profile、200 节点/199 连线、360 样本/120 warmup，CPU 预算开启后 1 passed。三场景 CPU P99 为 2.537/2.807292/6.000917 ms；layout_passes、cached_geometry_rebuilds、retained_mesh_uploads 均为 0，作者上下文、文档、图和历史投影不变。报告 `paint-epoch-perf/report.json`，日志 `logs/paint-epoch-perf.log`。
 - 本次 input-to-GPU-complete P99 为 17.183667/10.627875/14.543167 ms，未开启端到端 10 ms 门禁，也未满足该目标；不能以 CPU 通过宣称实际显示/vsync 或端到端延迟通过。旧 Debug 和两轮 App 全量红色记录继续保留。
 - 整体仍需关闭最终 App 稳定整合门禁及剩余运行输出验收，当前不标记重构全部完成。
+
+### 最终读取边界与验收收口（2026-10-09）
+
+- 多轮全量门禁暴露的 Busy 不是权限失败或作者冲突，不能据隔离通过直接忽略。修复 Blueprint/Spatial Ready/Scene scalar 的原基线只读校验退避；Scene author 正文前后的游标校验使用共享 Project 读取重试，App 原工具委托同一实现。成功的正文不因末尾游标 Busy 而重读。
+- Undo/Redo 在恢复读取暂占资源门时保留已确认作者视图的原游标，Worker 仍在原来源、原发布基线下准备和接受；没有等待后悄悄换游标，也没有重试未知写结果。初始确认缺少作者租约时仍拒绝。
+- 验证装置同步正式协议：嵌入式 Logic 等待作者就绪，控件引用的纯游标查询有界等待；关闭重开消费正式关闭流程；提交姿态测试使用写者屏障，不依赖异步写入快慢。权限/冲突/历史/正文断言保留。末尾游标回归明确校验 3 次游标查询、1 次正文读取。
+- 最终 App all-targets 成功：lib 869 passed / 0 failed / 25 ignored，恢复提示 integration 24 passed / 0 failed；Bridge/Main 空目标为 0。嵌套 socket 子测试包含在 lib 内，不再额外计数。日志 `logs/read-finish-app-all-targets.log`，lib 890.21 秒、integration 7.85 秒，完整命令退出 0。
+- 共享读取阶段 Project all-targets 362 passed / 0 failed / 1 ignored，Scene all-targets 191 passed / 0 failed；wasm all-targets 通过。日志 `logs/shared-read-project-all-targets.log`、`logs/shared-read-scene-all-targets.log`、`logs/shared-read-wasm.log`。前述并发 11 失败、串行 3/5/2 失败及所有专题原始记录均保留，不改写成通过。
+- 原生完整人机作者闭环：正式菜单建 `.bp`，默认节点首次移动、自动保存、Undo/Redo；区块折叠与边界数据连线；双击路由、拖动、Undo/Redo；函数/变量声明树与属性；保存和冷重开。新文本区块 RuntimeMessage 经右键提取为私有纯函数，并以其返回值连接 Print String。实际运行显示 `ExtractedFunctionOK`，停止后输出面板保留；正常退出、冷重开同一文件再次运行，仍显示该值。主图 3 节点/2 连线、函数实现与签名保留，保存文件字节比较不变。快照 `native-function-output-before-reopen.bp`/`.json` 位于生成物根。
+- Web 实际人机闭环：已建独立 IndexedDB/OPFS 项目，正式创建/打开 `.bp`、移动、Undo/Redo、框选/折叠、显式保存、reload 后重新选项目打开；WebGroup 2 名成员保留。最新绘制修复后，移动卡片、标题、引脚同步刷新，无需清除选择；晚到绘制回执不修改作者事实或布局权威。
+- 实施与上述回归/窗口检查完成，交付用户统一验收；不把忽略的 GPU 测试、未做的全平台设备验证或端到端 10 ms 延迟目标冒充通过。CPU 门禁与实际窗口证据分别记录，端到 GPU 完成的 P99 尚未满足 10 ms，作为后续性能专项而非隐瞒。未推送，按阶段独立提交。

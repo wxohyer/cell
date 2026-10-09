@@ -1385,3 +1385,12 @@ oracle域与增强断言，未改生产查询、场景或误差门。原GPU01仍
 这关闭固定旧／新内核像素门，尚未关闭新shader性能、一般全场景或玻璃功能资格。
 Optical shadow／continuous-anchor MIS进入下一段实现，positive material guard仍关闭；
 原生质量控件保存重开仍受锁屏限制。
+
+StaticRecipe公开owner置换另用独立实际Metal目标补验，2.69秒：首个真实readback提交且
+任务／原frame仍pending时，分别替换公开domain和公开Tracer。两例原域各poll一次完成
+排空，错域poll、新encoder尝试、提交、图像准入、decode均0，retiring frames／batches
+均0；无输出目录，作者bytes／history／revision相同。被换出的完整Tracer持有至原回执
+真正排空后释放，未用invalidate／destroy或手清状态制造完成。两源及归档binary前后一致，
+独立33项身份尾核通过。CPU组10项通过；终版只新增测试观测后单项RAII回归与完整testbin
+编译通过，中间日志format实参遗漏的编译失败保留。此片只新增测试路径和语义等价闭包
+包装，不减少ManagedPlan的12项Missing，不据两例声称全部Native生命周期已资格化。

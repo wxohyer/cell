@@ -1325,3 +1325,47 @@ refit保原拓扑不同而失败，按原始实例身份和静态内容／拓扑
 矩阵与packed字段，保持作者normal和合法作者值；正factor正式prepare仍明确Unsupported。
 helper尚未消费到生产散射、阴影／MIS、诊断或公开profile；本轮17条阶段性未使用警告保留。
 实际薄片光路、运行期数值失效反馈、正式图像与保存重开仍需后续原子接线和验收。
+
+后续工作树接入PreparedThinState私有摘要、预算与refit检查：新8项、memory5项、refit14项、
+preparation9项通过，pathtrace wasm 2.44秒；t0只新增内联头费用、摘要heap为0。
+private qualification draft不安装成假positive PreparedScene，正式positive guard仍拒绝。
+新StaticJob callback工厂及固定dispatch数组的真实组合由正式CLI机制目标另验，4.67秒；
+两ABI16×16／2 SPP、22项源码身份前后相同。后续Core修改不据此获得该运行资格。
+
+`e57bbfdc` 限定Fixed帧读回容量并查询Signal／真实FrameSubmission callback／单次stats临时树
+分项，12／31／14项CPU与默认、pathtrace wasm通过。StaticRecipe runtime和App接线随后
+冻结实际配置、原domain及Tracer身份，漂移后只退休、不新增decode；6／4／2项runtime CPU、
+App7项及shared wasm通过。真正Fixed(cap1)与profile小目标通过，4.88秒；最终readback
+在途时tile漂移实际阻止新增decode和输出，使用原domain排空。公开domain／Tracer置换
+尚未由该目标实测，完整生命周期预算未闭合。
+
+独立薄片BSDF helper仅追加函数诊断、不include正式kernel。四项CPU／Naga及313×两ABI
+实际Metal通过，0.91秒；保留原312行并追加incoming tiny／below／back诊断。
+每ABI实际R179／D7／T47／合法empty7，60项t0 sample/eval逐bit相同；独立raw复算通过，
+小正系数误差门未放宽。尚无Material ABI正材质load、直穿链MIS、透明阴影或薄片Job声明。
+
+RendererManagedPlan组合已知registered／one-encoder／one-stats费用，始终Incomplete，
+6／3／10项CPU及wasm通过。本机当前CLI limits下两ABI已知heap约12.89MB，其他actor、
+历史callback、wrapper、Host与更早loader缺口仍明确保留。prepare前Host reserve接线中，
+工厂8项及inspection边界1项、App9项CPU和shared编译通过；该新qualified-plan入口
+与已知费用前置组合尚待另一次实际GPU验证，不借此前4.88秒目标冒称已执行。
+
+该前置组合随后用最终归档二进制实际通过双ABI16×16／2 SPP目标，5.61秒；真实调用
+QualifiedActiveJob入口，剩余12项Missing仍保留。工厂／准备／App／Plan12项源摘要前后
+一致；纯测试计数探针追加后的最终App9项CPU为3.53秒、wasm0.51秒，首轮归档保留历史。
+完整CPU峰仍Incomplete，Source loader早期与外部actor／wrapper／历史回调未由这次关闭。
+
+唯一Core的RayInterval查询另在工作树实施：保持原rayline，inclusive minimum与exact
+previous instance/triangle/t排除在更新nearest前执行，旧min0 wrapper和原triangle/Alpha/
+shadow数学文本保留。新compiled renderer身份切到ray-interval v5，严格拒前一v4；
+snapshot负例CPU通过。14场景CPU／Naga通过；首次GPU仅one-ULP距离逐bit预期失败，
+两ABI都找到相邻两实例，其他26场景ABI行通过。原始上传独立复算定位为世界理想距离
+oracle未计rebased ray的ties-to-even窄化；生产查询不据此修改，不放宽门，原FAIL保留。
+后续按实际上传的unit-plane affine输入重建独立精确预期，仍需新冻结窗口验收；同源
+wrapper等价不替代旧compiled raw或性能门。共边／顶点同T属保守不可用策略，未发布thin。
+
+按独立packed unit-plane输入求精确预期后，终版还检查真实GPU首距离、source ordinal0→1
+与相邻float bits；fresh GPU02的14×两ABI全部通过，0.28秒。独立核对336份执行输入
+（含padding upload／pixels input）和28份输出，均与原GPU01逐字节相同；证明修正只在
+oracle域与增强断言，未改生产查询、场景或误差门。原GPU01仍记录FAIL，旧compiled raw
+守等与新shader性能资格仍需后续门禁。

@@ -2093,7 +2093,7 @@ struct View {
     bounds: Rect,
     kind: Kind,
     state: Rc<RefCell<State>>,
-    painted: u64,
+    painted: Cell<u64>,
     dirty: bool,
     scroll: f32,
     pan: Vec2,
@@ -2168,7 +2168,7 @@ impl View {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
             state,
-            painted: 0,
+            painted: Cell::new(0),
             dirty: true,
             scroll: 0.,
             pan: Vec2::ZERO,
@@ -3929,7 +3929,7 @@ impl Widget for View {
     }
     fn is_dirty(&self) -> bool {
         self.dirty
-            || self.painted != self.state.borrow().epoch
+            || self.painted.get() != self.state.borrow().epoch
             || (self.event_once_menu.is_visible() && !self.event_once_menu_valid())
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
@@ -3944,7 +3944,8 @@ impl Widget for View {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
-        self.painted = self.state.borrow().epoch;
+        // Only render acknowledges the epoch it actually painted. A delayed
+        // author receipt must survive cleanup of an earlier Web frame.
     }
     fn needs_frame(&self) -> bool {
         self.released_fusion.is_some()
@@ -4035,6 +4036,7 @@ impl Widget for View {
         self.cache_presented.set(false);
         self.gpu_presented.set(false);
         let s = self.state.borrow();
+        self.painted.set(s.epoch);
         r.push_clip(self.bounds);
         if matches!(self.kind, Kind::Canvas) {
             r.draw_rect(
@@ -5191,6 +5193,23 @@ impl Widget for View {
 mod tests {
     use super::*;
     use eui::PointerEventKind;
+    #[test]
+    fn late_author_epoch_after_paint_survives_mark_clean_without_layout() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        // A Web delivery can land after CPU painting but before its completion
+        // is consumed. Cleaning that older frame must not acknowledge new work.
+        views.state.borrow_mut().epoch += 1;
+        scene.root_mut().mark_clean();
+        assert_eq!(scene.root().invalidation(), eui::WidgetInvalidation::Paint);
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        scene.root_mut().mark_clean();
+        assert_eq!(scene.root().invalidation(), eui::WidgetInvalidation::Clean);
+    }
+
     #[test]
     fn run_gate_observes_inline_text_and_ime_without_treating_focus_or_pending_as_drafts() {
         let (views, mut scene, graph, node, _) = editable_fixture(Kind::Canvas);

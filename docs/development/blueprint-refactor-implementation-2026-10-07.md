@@ -654,3 +654,14 @@ SpatialEnsure 首次可能没有 inline graph/snapshot，不能机械调用要�
 - Web 实际窗口：本机 origin `http://127.0.0.1:18761`，独立项目 `project:01a11eb7-27e1-7e93-b8d2-b499f4b7152a`（显示名称 `W`）。正式菜单创建 `.bp`、节点拖动、双节点参照下 Undo、框选折叠、显式保存、页面重载并重新打开通过；重开仍显示 WebGroup 与 2 个逻辑节点。初始化工具返回 ready=true/error=null，运行日志只有已分类的 ResizeObserver 通知。
 - 全量 App 仍不得记为通过：默认并发运行 858 passed / 11 failed / 25 ignored，串行运行 866 passed / 3 failed / 25 ignored。串行剩余的 Effect binding、Spatial local target picker、UI control reference 三项隔离复测均通过，但隔离结果不替代失败的整合门禁；日志全部保留。
 - 新发现的 Web 卡片/引脚绘制刷新不一致仍待独立显示层阶段处理；权威正文修复不能冒充视觉问题已解决。纯函数实际返回值输出、最终稳定整合门禁与完整 Web 组织编辑闭环尚未全部关闭，整体重构仍未收口。
+
+### 展示层绘制回执阶段（2026-10-09）
+
+- 自动保存历史阶段已提交为 `6f552975`，13 文件、683 插入/29 删除。未推送。
+- Web 实际窗口曾出现移动后引脚位置已更新、卡片仍留旧位，清除选择后才更新。新增回归复现：CPU paint 后作者 epoch 更新，随后 mark_clean 错把新 epoch 视作已绘制，返回 Clean 而不是 Paint。
+- Blueprint View 现仅在 render 中记录实际绘制的 epoch，mark_clean 不再确认未绘制的作者刷新；新增晚到 epoch、下一次绘制变为 Clean 的回归。改动局限于 Blueprint 展示层，不修改 Project、Undo、正文、GUI Command 或通用 EUI 布局。
+- frontend/shared all-targets 268 passed / 0 failed / 1 ignored；App 蓝图调用方 46 passed / 0 failed / 5 ignored；wasm all-targets 通过。日志 `logs/late-blueprint-paint-epoch-before.log` 保留失败，`logs/late-blueprint-paint-epoch-after.log`、`logs/paint-epoch-frontend-all-targets.log`、`logs/paint-epoch-app-callers.log`、`logs/paint-epoch-wasm.log` 保留修复与调用方结果。
+- 最新原生包与 Web 实际构建完成后，Web 单节点移动不再需要额外清除选择，卡片、标题、引脚一起移动；单次 Undo 同步恢复，原生移动及撤销也保持一致。重开 WebGroup 已观察到名称和 2 名成员保留。
+- 正式 perf profile、200 节点/199 连线、360 样本/120 warmup，CPU 预算开启后 1 passed。三场景 CPU P99 为 2.537/2.807292/6.000917 ms；layout_passes、cached_geometry_rebuilds、retained_mesh_uploads 均为 0，作者上下文、文档、图和历史投影不变。报告 `paint-epoch-perf/report.json`，日志 `logs/paint-epoch-perf.log`。
+- 本次 input-to-GPU-complete P99 为 17.183667/10.627875/14.543167 ms，未开启端到端 10 ms 门禁，也未满足该目标；不能以 CPU 通过宣称实际显示/vsync 或端到端延迟通过。旧 Debug 和两轮 App 全量红色记录继续保留。
+- 整体仍需关闭最终 App 稳定整合门禁及剩余运行输出验收，当前不标记重构全部完成。

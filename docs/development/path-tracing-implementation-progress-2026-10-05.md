@@ -1369,3 +1369,19 @@ wrapper等价不替代旧compiled raw或性能门。共边／顶点同T属保守
 （含padding upload／pixels input）和28份输出，均与原GPU01逐字节相同；证明修正只在
 oracle域与增强断言，未改生产查询、场景或误差门。原GPU01仍记录FAIL，旧compiled raw
 守等与新shader性能资格仍需后续门禁。
+
+旧compiled raw守等随后补齐：保留test-only v4两份冻结WGSL，用当前真实PathTracer
+编码捕获的两份Uniform和相同Scene GPU buffers重放旧trace_main。四场景、两ABI、
+16×16／2 SPP实际Metal目标通过，2.50秒；每组完整20,480字节Pixel80逐字节一致，
+采样数2、invalid0、finite、非零guide以及亮场景非黑／黑控制全黑均通过。两ABI的
+同场景输出也相同；Root另行解析2,048个Pixel，源与归档binary身份前后一致。
+
+该测试审查发现默认上传预算遗漏COPY_SRC staging峰，GPU前改为测试调用方每帧
+32 KiB upload／CPU prepare，并在每次真实submit后wait；上传峰与比较峰分别估算后
+取max，最高393,568字节，维持512 KiB测试buffer上限。三GPU error scope和bounded
+首条错误均清；失败先保存stage／scope，二进制后摘要由RAII保留。两项CPU／Naga
+终版通过，0.14秒、编译7.82秒，先前fixture字段编译失败保留。
+
+这关闭固定旧／新内核像素门，尚未关闭新shader性能、一般全场景或玻璃功能资格。
+Optical shadow／continuous-anchor MIS进入下一段实现，positive material guard仍关闭；
+原生质量控件保存重开仍受锁屏限制。

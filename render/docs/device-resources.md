@@ -110,3 +110,15 @@ Retirement批次数应约束整个完成/invalidation析构调用的并发，不
 首阶段不关闭整条CLI 512MiB CPU门。SharedGpuPool entry/eviction metadata、DeviceResources typed
 registry、PathTracer/Job私有receipt/Vec/patch树及其余payload owner仍需独立组合；固定三个pipeline
 key不代表这些量都已计入。该阶段验证为纯CPU，未据此声明新的GPU、Native或完整进程内存验收。
+
+## 无分配的报告计数
+
+`DeviceBudget::usage_summary()` 返回 `DeviceBudgetUsageSummary`，包含 `physical_bytes` 与
+`submitted_frames`。两个数在同一个原账本锁内读取，保证这一观察点的一致性；不构造
+`stats()` 使用的分类或 pin 集合树，不获得 lease、capacity 或新准入许可。既有
+`submitted_frame_count()` 与 `has_pending_frames()` 继续用于只需要帧数的调用方。
+
+摘要里的帧数只计 active submitted records；完成回执将记录移出后，实际退休 pins 仍可能
+保活物理资源，因此可以出现 `submitted_frames=0` 且 `physical_bytes>0`。摘要不覆盖
+open frames、全部 CPU owner 或历史生命周期，不能据此关闭上方的 MissingBounds。
+回归覆盖真实资源准入、提交、锁外退休、物理释放、invalidate 与重复完成。

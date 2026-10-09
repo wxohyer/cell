@@ -108,6 +108,14 @@ impl Default for ConsumerBudgetLimits {
     }
 }
 
+/// Coherent scalar observation from one ledger lock; no trees or retained owner.
+/// This is not an admission permit and does not include pending/open CPU owners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceBudgetUsageSummary {
+    pub physical_bytes: u64,
+    pub submitted_frames: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceBudgetStats {
     pub generation: u64,
@@ -535,6 +543,16 @@ impl DeviceBudget {
             ticket,
             active: true,
         })
+    }
+
+    /// Read only the two report counters under the same lock. No class/pin
+    /// collection is constructed, and no lease or capacity is acquired.
+    pub fn usage_summary(&self) -> DeviceBudgetUsageSummary {
+        let state = lock(&self.inner.state);
+        DeviceBudgetUsageSummary {
+            physical_bytes: state.physical_bytes,
+            submitted_frames: state.frames.len(),
+        }
     }
 
     pub fn stats(&self) -> DeviceBudgetStats {
@@ -1009,6 +1027,39 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn usage_summary_follows_original_ledger_and_retirement_without_stats_trees() {
+        let budget = device(8);
+        let owner = consumer(&budget, 8);
+        let value = resource(&budget, &owner, 1, 4);
+        let check = |physical_bytes, submitted_frames| {
+            let summary = budget.usage_summary();
+            assert_eq!(
+                summary,
+                DeviceBudgetUsageSummary {
+                    physical_bytes,
+                    submitted_frames
+                }
+            );
+            let full = budget.stats();
+            assert_eq!(summary.physical_bytes, full.physical_bytes);
+            assert_eq!(summary.submitted_frames, full.submitted_frames);
+        };
+        check(4, 0);
+        let mut pins = FramePins::new(&budget).unwrap();
+        pins.retain_resource(&value).unwrap();
+        check(4, 0);
+        let receipt = pins.submit().unwrap();
+        drop(value);
+        check(4, 1);
+        let retired = receipt.clone().take_retired().unwrap();
+        check(4, 0); // removed record still owns actual retiring physical pins
+        drop(retired);
+        check(0, 0);
+        budget.invalidate();
+        check(0, 0);
+        assert!(!receipt.complete());
+    }
     #[test]
     fn narrow_frame_counters_follow_real_submission_completion_and_retirement() {
         let budget = device(8);

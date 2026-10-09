@@ -32,6 +32,19 @@ fn error(
     crate::ProjectSessionPortError::new(code, OPERATION, message)
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    /// Resolve the internal import marker only on a returned author view. The
+    /// accepted working copy and its shared byte/typed body remain unchanged.
+    pub(super) fn import_author_view(
+        &self,
+        asset: AssetId,
+        mut document: crate::ProjectWorkingCopy,
+    ) -> Result<crate::ProjectWorkingCopy, ProjectCommandError> {
+        if document.domain == "cell.import" {
+            document.domain = self.adapter_for(asset)?.domain().to_string();
+        }
+        Ok(document)
+    }
+
     pub async fn read_author_document(
         &self,
         principal: &PrincipalContext,
@@ -111,6 +124,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "author references exceed budget",
             ));
         }
+        let document = self
+            .import_author_view(request.asset, document)
+            .map_err(|cause| {
+                crate::ProjectSessionPortError::from_command(OPERATION, cause.code, cause.message)
+            })?;
         Ok(ProjectAuthorDocument {
             project: request.project,
             project_revision: self.revision,
@@ -121,3 +139,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         })
     }
 }
+
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "import_author_view_tests.rs"]
+mod import_author_view_tests;

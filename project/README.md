@@ -245,3 +245,14 @@ cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.
 不会删除对象；会话方法额外包含当前内存 Undo/Redo 根。
 
 参数事件输出、程序节点与公开接口均由当前领域格式完整保存；Project 不按功能设置格式 epoch。
+
+### Imported author view domains
+
+`cell.import` is an internal working-copy marker for accepted file imports.
+`session_author_image` and complete author reads expose a read-only domain view
+resolved from the authoritative Catalog asset kind and its registered Adapter.
+Resolution does not infer type from the filename, mutate the working copy,
+materialize or replace its byte image, publish Head, or advance history/cursor.
+Missing Adapters remain Unsupported; identity, authorization and byte-budget
+checks still precede the view. The import marker remains in the original accepted
+state until a formal domain command transforms it.

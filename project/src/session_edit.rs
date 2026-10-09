@@ -164,12 +164,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "session author image exceeds budget",
             ));
         }
+        let document = self
+            .import_author_view(asset, document.clone())
+            .map_err(|cause| {
+                crate::ProjectSessionPortError::from_command(
+                    "session author image",
+                    cause.code,
+                    cause.message,
+                )
+            })?;
         Ok(ProjectSessionAuthorImage {
             project,
             asset,
             published_revision: self.revision,
             cursor: self.edit_cursor(),
-            document: document.clone(),
+            document,
         })
     }
 

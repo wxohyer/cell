@@ -1637,6 +1637,12 @@ impl CpuMaterial {
             return Ok(result);
         };
         document.validate()?;
+        if matches!(&document.model, MaterialModel::Pbr { extensions, .. } if extensions.clearcoat.is_enabled())
+        {
+            return Err(StaticRenderError::Unsupported(
+                "clearcoat is authored but not supported by this preview",
+            ));
+        }
         if matches!(&document.model, MaterialModel::Pbr { extensions, .. }
             if !extensions.transmission.is_neutral())
         {
@@ -2527,6 +2533,22 @@ mod pbr_extension_tests {
         assert!(matches!(
             CpuMaterial::new(Some(version), Some(&material), &Empty),
             Err(StaticRenderError::Unsupported(reason)) if reason.contains("thin-sheet transmission")
+        ));
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        *extensions = Default::default();
+        extensions.clearcoat.roughness = 0.25;
+        extensions.clearcoat.ior = 1.7;
+        extensions.clearcoat.tint = [0.8, 0.7, 0.6];
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_ok());
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.clearcoat.weight = 0.5;
+        assert!(matches!(
+            CpuMaterial::new(Some(version), Some(&material), &Empty),
+            Err(StaticRenderError::Unsupported(reason)) if reason.contains("clearcoat")
         ));
         let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
             panic!()

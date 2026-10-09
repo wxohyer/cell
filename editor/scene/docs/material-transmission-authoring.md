@@ -15,14 +15,15 @@ roughness/metallic/IOR/specular 仍保存其合法作者值，不在参数确认
 ## 一个完整定义与保留字段的旧操作
 
 `MaterialDefinitionEdit::semantic_request` 为 `material.definition_set` 提供完整 base、extensions、
-Alpha、double_sided 与至多七个绑定候选。extensions 对象现要求恰好四个命名空间键：
-`material.ior/specular_weight/specular_color/transmission`。transmission 是恰好
+Alpha、double_sided 与至多七个绑定候选。extensions 对象现要求恰好五个命名空间键：
+`material.ior/specular_weight/specular_color/transmission/clearcoat`。清漆四字段见
+[清漆作者合同](material-clearcoat-authoring.md)；transmission 是恰好
 `material.profile/factor` 两键的对象；profile 必须为 Text `thin_sheet`，factor 使用共享严格
 数字转换，拒非有限值或不能精确转 f64 的 Integer。完整 Command 输入不采用作者 wire 的
 缺字段默认，以防不完整候选丢已确认参数。
 
 旧 `material.pbr_extensions_set` 仍要求恰好三个原键，不接受 transmission 第四键；reducer
-只替换前三值并继承当前作者 transmission。基础六字段与单纹理绑定操作同样保留它。
+只替换前三值并继承当前作者 transmission 与 clearcoat。基础六字段与单纹理绑定操作同样保留它们。
 共享 `extension_value` 只用于完整 Snapshot 与 FullDefinition 请求，不能当旧三字段请求builder。
 
 所有输入在 serde 转换前受原 16 KiB/512节点/7层/128数字完整 Definition 预算限制；
@@ -46,7 +47,8 @@ LocalId、用途、顺序、浮动/精确引用与 pins 原样沿既有校验；
 transmission，不将 KHR transmission/volume 填到此 profile。未支持required扩展拒绝；optional
 保持原始来源snapshot并报告ImportLoss。薄片标量不是glTF单界面base层混合的无损转换。
 
-本合同没有增加transmission纹理、厚度、Beer吸收、介质栈、coat或anisotropy字段。相关物理
+薄片块没有增加 transmission 纹理、厚度、Beer 吸收、介质栈或 anisotropy 字段；独立清漆
+作者块由[清漆作者合同](material-clearcoat-authoring.md)定义。相关物理
 实施需要共享Core的独立数学/GPU门禁。feature-off仍可保存作者字段；CPU作者测试不代表
 Native控件、浏览器或玻璃画面验收。
 

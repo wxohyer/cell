@@ -66,6 +66,9 @@ lighting、Spot、skinning 和 typed streams 的完整能力；能力不同不�
 真实 `PunctualLight` 继续服务 Model/glTF。可选 lighting 可缺省，但显式 null 被拒绝；
 其他当前可空字段保持既定语义。原始 Blob 不套 JSON 信封，由描述验证布局、摘要和预算。
 正式字段和预算见[资源格式](docs/asset-format-v1.md)。
+`PbrClearcoat` 提供清漆权重、粗糙度、IOR 与线性 RGB 染色的 f64 作者参数；
+关闭时保留已设置值，默认块省略。当前首片只开放作者保存与 Command，正权重渲染明确拒绝；
+字段、完整定义与导入边界见[清漆作者合同](../editor/scene/docs/material-clearcoat-authoring.md)。
 
 Texture 同时有显式 RGBA8 与线性 RGBA16F 格式。浮点像素按8字节完整pixel分块，
 little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed验证与sealed mip证明。

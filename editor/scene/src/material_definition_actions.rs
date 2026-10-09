@@ -324,7 +324,13 @@ pub(super) fn parse(
     base.validate().map_err(super::super::asset_error)?;
     let ext = textures::object(
         &values[&name("extensions")],
-        &["ior", "specular_weight", "specular_color", "transmission"],
+        &[
+            "ior",
+            "specular_weight",
+            "specular_color",
+            "transmission",
+            "clearcoat",
+        ],
     )?;
     let extensions = PbrExtensions {
         ior: number(&ext[&name("ior")])?,
@@ -339,6 +345,18 @@ pub(super) fn parse(
             PbrTransmission {
                 profile,
                 factor: number(&value[&name("factor")])?,
+            }
+        },
+        clearcoat: {
+            let value = textures::object(
+                &ext[&name("clearcoat")],
+                &["weight", "roughness", "ior", "tint"],
+            )?;
+            cell_3d::asset::PbrClearcoat {
+                weight: number(&value[&name("weight")])?,
+                roughness: number(&value[&name("roughness")])?,
+                ior: number(&value[&name("ior")])?,
+                tint: vector(&value[&name("tint")])?,
             }
         },
     };

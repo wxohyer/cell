@@ -34,6 +34,7 @@ fn doc() -> AssetDocument {
                 specular_weight: 0.4,
                 specular_color: [2., 0.3, 1.],
                 transmission: Default::default(),
+                clearcoat: Default::default(),
             },
         },
         alpha: AlphaMode::Blend,
@@ -103,6 +104,7 @@ fn extension_request(asset: AssetId, revision: u64, value: f64) -> SemanticActio
             specular_weight: 0.4,
             specular_color: [value * 10., 0.3, 1.],
             transmission: Default::default(),
+            clearcoat: Default::default(),
         },
     )
 }
@@ -1334,6 +1336,144 @@ fn extension_operation_preserves_all_seven_authorized_pins_through_save_and_reop
                 .unwrap()
                 .references(),
             before_document.references()
+        );
+    });
+}
+
+#[test]
+fn clearcoat_definition_cancel_single_transaction_undo_save_and_feature_off_reopen() {
+    use scene_editor::MaterialDefinitionEdit;
+    pollster::block_on(async {
+        let temp = tempfile::Builder::new()
+            .prefix("clearcoat-author-")
+            .tempdir()
+            .unwrap();
+        let root = temp.path().join("Clearcoat.cell");
+        let (session, asset) = material_project(&root).await;
+        let before = author(&session, asset).await;
+        let history = session.history_state();
+        let revision = session.revision();
+        let AssetData::Material(material) =
+            AssetDocument::decode(&before.document.bytes).unwrap().data
+        else {
+            panic!()
+        };
+        let mut edit = MaterialDefinitionEdit::from_material(&material).unwrap();
+        edit.extensions.clearcoat = PbrClearcoat {
+            weight: 0.,
+            roughness: 0.123456789012345,
+            ior: 0.,
+            tint: [0.25, 0.5, 0.75],
+        };
+        let build = |author_revision| {
+            edit.semantic_request(
+                asset,
+                author_revision,
+                SequenceIdGenerator::new(6837821).generate(),
+            )
+            .unwrap()
+        };
+        let cancelled = ThreeDResourceAdapter::prepare_material_action(
+            &session,
+            session.manifest().project_id,
+            asset,
+            revision,
+            build(before.document.revision),
+            "清漆草稿".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        drop(cancelled);
+        assert_eq!(author(&session, asset).await, before);
+        assert_eq!(session.history_state(), history);
+        let plan = ThreeDResourceAdapter::prepare_material_action(
+            &session,
+            session.manifest().project_id,
+            asset,
+            revision,
+            build(before.document.revision),
+            "保存清漆参数".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+        let changed = author(&session, asset).await;
+        assert!(changed.document.dirty);
+        let AssetData::Material(changed_material) =
+            AssetDocument::decode(&changed.document.bytes).unwrap().data
+        else {
+            panic!()
+        };
+        assert_eq!(
+            MaterialDefinitionEdit::from_material(&changed_material).unwrap(),
+            edit
+        );
+        // The old three-field request must be a no-op rather than wiping the coat.
+        let legacy = extension_value_request(asset, changed.document.revision, edit.extensions);
+        assert!(
+            ThreeDResourceAdapter::prepare_material_action(
+                &session,
+                session.manifest().project_id,
+                asset,
+                session.revision(),
+                legacy,
+                "旧高光操作".into(),
+                OperationContext::default()
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        for (command, expected) in [
+            (ProjectCommand::Undo, &before.document),
+            (ProjectCommand::Redo, &changed.document),
+        ] {
+            assert_eq!(
+                session.execute_command(command, "清漆历史").unwrap().status,
+                ProjectCommandStatus::Applied
+            );
+            assert_eq!(&author(&session, asset).await.document, expected);
+        }
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: "保存清漆作者值".into()
+                    },
+                    "Save"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let saved = author(&session, asset).await;
+        assert!(!saved.document.dirty);
+        drop(session);
+        let reopened = open(&root, ProjectAccessMode::ReadOnly).await;
+        let restored = author(&reopened, asset).await;
+        assert_eq!(restored.document.bytes, saved.document.bytes);
+        assert_eq!(restored.saved_revision, saved.saved_revision);
+        let AssetData::Material(material) = AssetDocument::decode(&restored.document.bytes)
+            .unwrap()
+            .data
+        else {
+            panic!()
+        };
+        assert_eq!(
+            MaterialDefinitionEdit::from_material(&material)
+                .unwrap()
+                .extensions
+                .clearcoat,
+            edit.extensions.clearcoat
         );
     });
 }

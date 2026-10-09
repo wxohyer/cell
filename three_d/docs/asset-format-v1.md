@@ -70,10 +70,11 @@ PBR 使用 metallic-roughness；base color（线性数值）、metallic、roughn
 Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaque、Mask(cutoff) 或 Blend；
 所有 cutoff 在 [0,1]，double-sided 明确记录。具体 shader 与 GPU 验证由 render 拥有。
 
-PBR 的可选 `extensions` 严格对象包含 `ior`、`specular_weight`、`specular_color` 与
-可选 `transmission`。缺失扩展或字段取中性值 `1.5 / 1 / [1,1,1] / thin_sheet factor=0`；
-显式 null、错型及未知字段拒绝。全部字段精确等于中性值时省略整个对象；即使前三字段非中性，
-中性 `transmission` 仍省略，因此原 Material 与 ImportDraft canonical bytes 不变。
+PBR 的可选 `extensions` 严格对象包含 `ior`、`specular_weight`、`specular_color`、
+可选 `transmission` 与可选 `clearcoat`。缺失扩展或字段分别取默认值；IOR/specular 的中性值
+是 `1.5 / 1 / [1,1,1]`，薄片为 `thin_sheet factor=0`，清漆默认值见下表。显式 null、错型、
+未知字段和重复键拒绝。全部字段精确等于中性值时省略整个对象；即使其它字段非中性，
+中性 `transmission` / `clearcoat` 仍各自省略，因此增加默认清漆块不改变既有 canonical bytes。
 IOR 必须有限且为 0 或 >=1；weight 在 [0,1]；color 为有限非负 RGB，允许大于 1。
 
 `PbrTransmission` 是 Copy 的作者参数块：`profile` 唯一当前值为 `thin_sheet`，`factor`
@@ -90,6 +91,28 @@ opaque 画面宣称薄片完成。`factor=0` 维持原 opaque 能力，现 IOR/s
 [材质薄片作者合同](../../editor/scene/docs/material-transmission-authoring.md)。
 glTF 来源仍见[静态导入档案](../../three_d_tools/docs/static-gltf.md#ior--specular-作者映射)；
 KHR transmission/volume 未自动映射为 thin_sheet，required 拒、optional 保留来源并报告 loss。
+
+### 清漆标量作者块
+
+`PbrClearcoat` 是 Copy 参数块，不新增资源引用、持久 ID、纹理用途或格式代际。
+
+| 字段 | 默认值 | 作者校验 |
+| --- | --- | --- |
+| `weight` | `0` | 有限 f64，范围 [0,1]；0 关闭 |
+| `roughness` | `0` | 有限 f64，范围 [0,1] |
+| `ior` | `1.5` | 有限 f64，0 或 >=1；0 保留既有无限 IOR 作者约定 |
+| `tint` | `[1,1,1]` | 三个线性 RGB f64 分量，均有限且在 [0,1] |
+
+缺失块或块内缺字段采用默认；对象之外的形状、显式 null、未知键、重复键与错型拒绝。
+只有整个块精确等于默认值才省略；`weight=0` 且其余参数非默认时仍完整序列化，关闭再打开
+不会丢失已设置参数。存储中性与是否启用分开：仅休眠清漆不要求新增渲染能力，正权重必须
+由消费者显式支持，当前首片明确 Unsupported。合法作者 IOR=0 也不是未来 renderer 能力证明。
+
+完整 Definition 与 Snapshot/Diff 包含清漆的全部参数；旧三键 IOR/specular 操作保留清漆和
+薄片块。glTF `KHR_materials_clearcoat` 本片仍未映射：required 拒绝、optional 保留来源并报告
+loss，不把可保存的 Cell 标量误报为完整来源扩展支持。无独立清漆 normal 或 maps。
+作者操作、预算及验证边界见[清漆作者合同](../../editor/scene/docs/material-clearcoat-authoring.md)。
+
 
 | 纹理用途 | 解码色彩空间 | 通道 |
 | --- | --- | --- |

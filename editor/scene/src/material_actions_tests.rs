@@ -666,6 +666,7 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
             factor: 0.375,
             ..Default::default()
         },
+        clearcoat: Default::default(),
     };
     let extension = *extensions;
     let bytes = before.encode().unwrap();
@@ -903,6 +904,7 @@ fn extension_operation_preserves_base_fields_references_and_complete_reversible_
         specular_weight: 0.123456789012345,
         specular_color: [3., 0.2, f64::MAX],
         transmission: Default::default(),
+        clearcoat: Default::default(),
     };
     let request = extension_request(a, value);
     let applied = apply(a, &bytes, 4, &request).unwrap();
@@ -961,6 +963,7 @@ fn extension_operation_requires_exact_fields_legal_numbers_and_valid_owner() {
             specular_weight: 0.8,
             specular_color: [2., 3., 4.],
             transmission: Default::default(),
+            clearcoat: Default::default(),
         },
     );
     for value in [
@@ -1027,4 +1030,109 @@ fn extension_operation_requires_exact_fields_legal_numbers_and_valid_owner() {
     };
     m.model = MaterialModel::Unlit { color: [1.; 4] };
     assert!(apply(a, &unlit.encode().unwrap(), 4, &valid).is_err());
+}
+
+#[test]
+fn clearcoat_full_definition_diff_and_legacy_fields_preserve_disabled_author_values() {
+    let a = asset();
+    let before = material();
+    let bytes = before.encode().unwrap();
+    let AssetData::Material(original) = &before.data else {
+        panic!()
+    };
+    let mut edit = MaterialDefinitionEdit::from_material(original).unwrap();
+    edit.extensions.clearcoat = PbrClearcoat {
+        weight: 0.,
+        roughness: 0.123456789012345,
+        ior: 0.,
+        tint: [0.25, 0.5, 0.75],
+    };
+    let request = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(837521).generate())
+        .unwrap();
+    let parsed = definition::parse(original, &request).unwrap();
+    assert_eq!(parsed, edit);
+    let applied = reduce(a, &bytes, 4, &request, None, None).unwrap();
+    assert_eq!(applied.diff.changes.len(), 1);
+    let with_coat = AssetDocument::decode(&applied.bytes).unwrap();
+    // The old exact-three-key reducer edits only IOR/specular, including when a
+    // disabled new extension has non-default author parameters.
+    let mut legacy = extension_request(
+        a,
+        PbrExtensions {
+            ior: 2.,
+            ..Default::default()
+        },
+    );
+    legacy.expected_revision = Some(4);
+    let result = apply(a, &with_coat.encode().unwrap(), 4, &legacy).unwrap();
+    let AssetData::Material(after) = AssetDocument::decode(&result.bytes).unwrap().data else {
+        panic!()
+    };
+    let MaterialModel::Pbr {
+        extensions: actual, ..
+    } = after.model
+    else {
+        panic!()
+    };
+    assert_eq!(actual.clearcoat, edit.extensions.clearcoat);
+    assert_eq!(actual.transmission, edit.extensions.transmission);
+    assert_eq!(actual.ior, 2.);
+    let snapshot_before = snapshot(a, &bytes, 4).unwrap();
+    let snapshot_after = snapshot(a, &with_coat.encode().unwrap(), 5).unwrap();
+    let changes = diff_complete_snapshots(&snapshot_before, &snapshot_after).unwrap();
+    let value = changes
+        .changes
+        .iter()
+        .find_map(|change| match change {
+            SemanticChange::PropertyChanged {
+                property,
+                after: Some(value),
+                ..
+            } if property.as_str() == "material.pbr.extensions" => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(value, &extension_value(&edit.extensions));
+}
+#[test]
+fn clearcoat_definition_requires_complete_block_and_reuses_existing_budget() {
+    let a = asset();
+    let doc = material();
+    let AssetData::Material(material) = &doc.data else {
+        panic!()
+    };
+    let request = MaterialDefinitionEdit::from_material(material)
+        .unwrap()
+        .semantic_request(a, 4, SequenceIdGenerator::new(837522).generate())
+        .unwrap();
+    for field in ["weight", "roughness", "ior", "tint"] {
+        let mut bad = request.clone();
+        let SemanticValue::Object(def) =
+            bad.arguments.get_mut(&name(definition::ARGUMENT)).unwrap()
+        else {
+            panic!()
+        };
+        let SemanticValue::Object(ext) = def.get_mut(&name("extensions")).unwrap() else {
+            panic!()
+        };
+        let SemanticValue::Object(coat) = ext.get_mut(&name("clearcoat")).unwrap() else {
+            panic!()
+        };
+        coat.remove(&name(field));
+        assert!(definition::parse(material, &bad).is_err());
+    }
+    let mut bad = request;
+    let SemanticValue::Object(def) = bad.arguments.get_mut(&name(definition::ARGUMENT)).unwrap()
+    else {
+        panic!()
+    };
+    let SemanticValue::Object(ext) = def.get_mut(&name("extensions")).unwrap() else {
+        panic!()
+    };
+    let SemanticValue::Object(coat) = ext.get_mut(&name("clearcoat")).unwrap() else {
+        panic!()
+    };
+    coat.insert(name("ior"), SemanticValue::Integer(9_007_199_254_740_993));
+    assert!(definition::parse(material, &bad).is_err());
 }

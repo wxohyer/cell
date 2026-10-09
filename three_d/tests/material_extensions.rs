@@ -377,6 +377,7 @@ fn base_edit_preserves_extensions_and_neutrality_uses_exact_equality() {
         specular_weight: 0.25,
         specular_color: [2., 3., 4.],
         transmission: Default::default(),
+        clearcoat: Default::default(),
     };
     let before = m.clone();
     let mut base = m.model.base_parameters().unwrap();
@@ -441,4 +442,128 @@ fn specular_maps_remain_incompatible_with_unlit_and_matcap() {
             );
         }
     }
+}
+
+#[test]
+fn clearcoat_neutral_wire_is_unchanged_and_disabled_values_roundtrip() {
+    let mut mat = material(false);
+    let old = AssetDocument::new(AssetData::Material(mat.clone()))
+        .encode()
+        .unwrap();
+    assert_eq!(PbrClearcoat::default(), PbrClearcoat::NEUTRAL);
+    extensions(&mut mat).clearcoat = PbrClearcoat::default();
+    assert_eq!(
+        AssetDocument::new(AssetData::Material(mat.clone()))
+            .encode()
+            .unwrap(),
+        old
+    );
+    let dormant = PbrClearcoat {
+        weight: 0.,
+        roughness: 0.123456789012345,
+        ior: 0.,
+        tint: [0.25, 0.5, 0.75],
+    };
+    extensions(&mut mat).clearcoat = dormant;
+    assert!(!dormant.is_neutral());
+    assert!(!dormant.is_enabled());
+    assert!(!mat.requires_pbr_extensions());
+    let encoded = AssetDocument::new(AssetData::Material(mat.clone()))
+        .encode()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&encoded).contains("clearcoat"));
+    let decoded = AssetDocument::decode(&encoded).unwrap();
+    let AssetData::Material(restored) = decoded.data else {
+        panic!()
+    };
+    assert_eq!(restored, mat);
+    assert_eq!(restored.textures, mat.textures);
+    let enabled = PbrClearcoat {
+        weight: 0.5,
+        ..dormant
+    };
+    extensions(&mut mat).clearcoat = enabled;
+    assert!(mat.requires_pbr_extensions());
+    assert!(mat.validate().is_ok()); // author capability, never a renderer certificate
+}
+#[test]
+fn clearcoat_strict_object_defaults_fields_and_ranges() {
+    assert_eq!(
+        serde_json::from_str::<PbrClearcoat>("{}").unwrap(),
+        PbrClearcoat::NEUTRAL
+    );
+    let partial: PbrClearcoat = serde_json::from_str(r#"{"weight":0.5}"#).unwrap();
+    assert_eq!(
+        partial,
+        PbrClearcoat {
+            weight: 0.5,
+            ..Default::default()
+        }
+    );
+    for raw in [
+        "null",
+        "[]",
+        "[0,0,1.5,[1,1,1]]",
+        r#"{"future":1}"#,
+        r#"{"weight":null}"#,
+        r#"{"roughness":"x"}"#,
+        r#"{"tint":[1,1]}"#,
+        r#"{"weight":0,"weight":0.5}"#,
+        r#"{"ior":1.5,"ior":2}"#,
+    ] {
+        assert!(serde_json::from_str::<PbrClearcoat>(raw).is_err(), "{raw}");
+    }
+    for field in ["weight", "roughness", "ior", "tint"] {
+        let mut ext = serde_json::json!({"clearcoat":{}});
+        ext["clearcoat"][field] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<PbrExtensions>(ext).is_err());
+    }
+    for coat in [
+        PbrClearcoat {
+            weight: -0.1,
+            ..Default::default()
+        },
+        PbrClearcoat {
+            weight: 1.1,
+            ..Default::default()
+        },
+        PbrClearcoat {
+            roughness: f64::NAN,
+            ..Default::default()
+        },
+        PbrClearcoat {
+            roughness: 1.01,
+            ..Default::default()
+        },
+        PbrClearcoat {
+            ior: 0.5,
+            ..Default::default()
+        },
+        PbrClearcoat {
+            ior: f64::INFINITY,
+            ..Default::default()
+        },
+        PbrClearcoat {
+            tint: [1., -0.1, 1.],
+            ..Default::default()
+        },
+        PbrClearcoat {
+            tint: [1., 1.1, 1.],
+            ..Default::default()
+        },
+    ] {
+        assert!(coat.validate().is_err());
+    }
+    for ior in [0., 1., 1.5, f64::MAX] {
+        assert!(
+            PbrClearcoat {
+                ior,
+                ..Default::default()
+            }
+            .validate()
+            .is_ok()
+        );
+    }
+    assert!(serde_json::from_str::<PbrExtensions>(r#"{"clearcoat":null}"#).is_err());
+    assert!(serde_json::from_str::<PbrExtensions>(r#"{"clearcoat":{},"clearcoat":{}}"#).is_err());
 }

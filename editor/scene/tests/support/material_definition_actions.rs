@@ -63,6 +63,12 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
                 factor: 0.123456789012345,
                 ..Default::default()
             },
+            clearcoat: PbrClearcoat {
+                weight: 0.25,
+                roughness: 0.125,
+                ior: 0.,
+                tint: [0.25, 0.5, 0.75],
+            },
         };
         edit.alpha = AlphaMode::Mask {
             cutoff: 0.123456789,

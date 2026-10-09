@@ -15,6 +15,8 @@
 
 - 完整 Material Definition 支持薄片透射混合参数；基础、高光三字段与纹理操作保留该块。
   参数保存、严格类型与事务边界见[薄片作者合同](docs/material-transmission-authoring.md)。
+  清漆标量同样通过完整定义保存，权重 0 保留其它参数；正权重渲染仍明确拒绝，
+  见[清漆作者合同](docs/material-clearcoat-authoring.md)。
   可保存参数不代表渲染器支持对应散射模型。
 - Entity、层级、完整局部 TRS、实体启用、组件添加/删除、Prefab 实例化、片段复制/粘贴、批量删除。
 - Point、Sun、Spot、Area 独立灯光组件与 Camera 光学参数、显式主相机引用。

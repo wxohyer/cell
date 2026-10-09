@@ -315,6 +315,7 @@ fn extensions(request: &SemanticActionRequest) -> Result<PbrExtensions, ProjectC
         specular_weight: number(&values[&name("specular_weight")])?,
         specular_color: vector(&values[&name("specular_color")])?,
         transmission: Default::default(),
+        clearcoat: Default::default(),
     };
     result.validate().map_err(super::asset_error)?;
     Ok(result)
@@ -337,6 +338,24 @@ fn extension_value(value: &PbrExtensions) -> SemanticValue {
                 (
                     name("factor"),
                     SemanticValue::Number(value.transmission.factor),
+                ),
+            ])),
+        ),
+        (
+            name("clearcoat"),
+            SemanticValue::Object(std::collections::BTreeMap::from([
+                (
+                    name("weight"),
+                    SemanticValue::Number(value.clearcoat.weight),
+                ),
+                (
+                    name("roughness"),
+                    SemanticValue::Number(value.clearcoat.roughness),
+                ),
+                (name("ior"), SemanticValue::Number(value.clearcoat.ior)),
+                (
+                    name("tint"),
+                    SemanticValue::List(value.clearcoat.tint.map(SemanticValue::Number).to_vec()),
                 ),
             ])),
         ),
@@ -650,6 +669,7 @@ fn reduce(
             // fields. It must not erase newer author parameters.
             let candidate = PbrExtensions {
                 transmission: extensions.transmission,
+                clearcoat: extensions.clearcoat,
                 ..value
             };
             let changed = *extensions != candidate;

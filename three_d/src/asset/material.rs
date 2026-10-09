@@ -98,6 +98,92 @@ impl Default for PbrTransmission {
     }
 }
 
+/// Scalar coating author data. Rendering support is independently qualified;
+/// no texture, normal, volume or medium semantics are implied by this block.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PbrClearcoat {
+    pub weight: f64,
+    pub roughness: f64,
+    /// Zero retains the existing infinite-IOR author convention.
+    pub ior: f64,
+    /// Linear RGB filter; a disabled coat still retains these authored values.
+    pub tint: [f64; 3],
+}
+impl PbrClearcoat {
+    pub const NEUTRAL: Self = Self {
+        weight: 0.,
+        roughness: 0.,
+        ior: 1.5,
+        tint: [1.; 3],
+    };
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::NEUTRAL
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.weight != 0.
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        require(
+            unit(&[self.weight, self.roughness]) && unit(&self.tint),
+            "PBR clearcoat weight, roughness or tint range",
+        )?;
+        require(
+            self.ior.is_finite() && (self.ior == 0. || self.ior >= 1.),
+            "PBR clearcoat IOR range",
+        )
+    }
+}
+impl Default for PbrClearcoat {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+impl<'de> Deserialize<'de> for PbrClearcoat {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Weight,
+            Roughness,
+            Ior,
+            Tint,
+        }
+        struct ClearcoatVisitor;
+        impl<'de> serde::de::Visitor<'de> for ClearcoatVisitor {
+            type Value = PbrClearcoat;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a PBR clearcoat object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut value = PbrClearcoat::NEUTRAL;
+                let mut seen = [false; 4];
+                while let Some(field) = map.next_key::<Field>()? {
+                    let (index, name) = match field {
+                        Field::Weight => (0, "weight"),
+                        Field::Roughness => (1, "roughness"),
+                        Field::Ior => (2, "ior"),
+                        Field::Tint => (3, "tint"),
+                    };
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Err(serde::de::Error::duplicate_field(name));
+                    }
+                    match field {
+                        Field::Weight => value.weight = map.next_value()?,
+                        Field::Roughness => value.roughness = map.next_value()?,
+                        Field::Ior => value.ior = map.next_value()?,
+                        Field::Tint => value.tint = map.next_value()?,
+                    }
+                }
+                Ok(value)
+            }
+        }
+        deserializer.deserialize_map(ClearcoatVisitor)
+    }
+}
+
 /// Author-side optical parameters. Neutral values retain the original PBR wire shape.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct PbrExtensions {
@@ -106,6 +192,8 @@ pub struct PbrExtensions {
     pub specular_color: [f64; 3],
     #[serde(default, skip_serializing_if = "PbrTransmission::is_neutral")]
     pub transmission: PbrTransmission,
+    #[serde(default, skip_serializing_if = "PbrClearcoat::is_neutral")]
+    pub clearcoat: PbrClearcoat,
 }
 impl<'de> Deserialize<'de> for PbrExtensions {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -116,6 +204,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
             SpecularWeight,
             SpecularColor,
             Transmission,
+            Clearcoat,
         }
         struct ExtensionsVisitor;
         impl<'de> serde::de::Visitor<'de> for ExtensionsVisitor {
@@ -128,13 +217,14 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
                 let mut value = PbrExtensions::NEUTRAL;
-                let mut seen = [false; 4];
+                let mut seen = [false; 5];
                 while let Some(field) = map.next_key::<Field>()? {
                     let (index, name) = match field {
                         Field::Ior => (0, "ior"),
                         Field::SpecularWeight => (1, "specular_weight"),
                         Field::SpecularColor => (2, "specular_color"),
                         Field::Transmission => (3, "transmission"),
+                        Field::Clearcoat => (4, "clearcoat"),
                     };
                     if std::mem::replace(&mut seen[index], true) {
                         return Err(serde::de::Error::duplicate_field(name));
@@ -144,6 +234,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                         Field::SpecularWeight => value.specular_weight = map.next_value()?,
                         Field::SpecularColor => value.specular_color = map.next_value()?,
                         Field::Transmission => value.transmission = map.next_value()?,
+                        Field::Clearcoat => value.clearcoat = map.next_value()?,
                     }
                 }
                 Ok(value)
@@ -158,6 +249,7 @@ impl PbrExtensions {
         specular_weight: 1.,
         specular_color: [1.; 3],
         transmission: PbrTransmission::NEUTRAL,
+        clearcoat: PbrClearcoat::NEUTRAL,
     };
     pub fn is_neutral(&self) -> bool {
         *self == Self::NEUTRAL
@@ -172,7 +264,17 @@ impl PbrExtensions {
             finite(&self.specular_color) && self.specular_color.iter().all(|v| *v >= 0.),
             "PBR specular color range",
         )?;
-        self.transmission.validate()
+        self.transmission.validate()?;
+        self.clearcoat.validate()
+    }
+    /// Storage neutrality is exact; an inactive coat may retain non-default
+    /// values without requiring a coating renderer for the unchanged base.
+    pub fn requires_rendering_extensions(&self) -> bool {
+        let without_coat = Self {
+            clearcoat: PbrClearcoat::NEUTRAL,
+            ..*self
+        };
+        !without_coat.is_neutral() || self.clearcoat.is_enabled()
     }
 }
 impl Default for PbrExtensions {
@@ -379,7 +481,7 @@ fn unit(values: &[f64]) -> bool {
 impl MaterialAsset {
     /// Rendering must explicitly opt into these extensions, including map-only authorship.
     pub fn requires_pbr_extensions(&self) -> bool {
-        matches!(&self.model, MaterialModel::Pbr { extensions, .. } if !extensions.is_neutral())
+        matches!(&self.model, MaterialModel::Pbr { extensions, .. } if extensions.requires_rendering_extensions())
             || self.textures.iter().any(|b| {
                 matches!(
                     b.usage,

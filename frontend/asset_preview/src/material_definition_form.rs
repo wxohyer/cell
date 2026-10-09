@@ -27,13 +27,19 @@ pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
         "高光颜色 · sRGB / RGB",
     ),
 ];
-const EXT: [(&str, &str); 7] = [
+const EXT: [(&str, &str); 13] = [
     ("ior", "折射率 IOR（0 或 ≥1）"),
     ("specular-weight", "高光权重"),
     ("specular-r", "高光颜色 R · Linear"),
     ("specular-g", "高光颜色 G · Linear"),
     ("specular-b", "高光颜色 B · Linear"),
     ("transmission-factor", "透射混合量"),
+    ("clearcoat-weight", "清漆权重"),
+    ("clearcoat-roughness", "清漆粗糙度"),
+    ("clearcoat-ior", "清漆 IOR（0 或 ≥1）"),
+    ("clearcoat-tint-r", "清漆染色 R · Linear"),
+    ("clearcoat-tint-g", "清漆染色 G · Linear"),
+    ("clearcoat-tint-b", "清漆染色 B · Linear"),
     ("cutoff", "Alpha 截断值"),
 ];
 const UV: [(&str, &str); 6] = [
@@ -86,6 +92,11 @@ fn form() -> String {
     for (key, label) in EXT {
         let limits = if key == "transmission-factor" {
             out += r#"<Label text="光学薄片" class="ma-author-field"/><Label text="当前预览尚不支持正值透射。" class="ma-author-caption"/><Label text="参数可保存；0 表示关闭。" class="ma-author-caption"/><Label text="与 Alpha 覆盖透明度不同。" class="ma-author-caption"/>"#;
+            r#"min="0" max="1""#
+        } else if key == "clearcoat-weight" {
+            out += r#"<Label text="清漆" class="ma-author-field"/><Label text="参数可保存；当前预览尚未实现清漆。" class="ma-author-caption"/><Label text="权重为 0 时关闭，并保留其它清漆参数。" class="ma-author-caption"/>"#;
+            r#"min="0" max="1""#
+        } else if key.starts_with("clearcoat-") && key != "clearcoat-ior" {
             r#"min="0" max="1""#
         } else {
             ""
@@ -197,6 +208,12 @@ fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
         "ma-author-specular-g" => edit.extensions.specular_color[1],
         "ma-author-specular-b" => edit.extensions.specular_color[2],
         "ma-author-transmission-factor" => edit.extensions.transmission.factor,
+        "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight,
+        "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness,
+        "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior,
+        "ma-author-clearcoat-tint-r" => edit.extensions.clearcoat.tint[0],
+        "ma-author-clearcoat-tint-g" => edit.extensions.clearcoat.tint[1],
+        "ma-author-clearcoat-tint-b" => edit.extensions.clearcoat.tint[2],
         "ma-author-cutoff" => match edit.alpha {
             AlphaMode::Mask { cutoff } => cutoff,
             _ => 0.5,
@@ -240,6 +257,12 @@ fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Resul
         "ma-author-specular-g" => edit.extensions.specular_color[1] = value,
         "ma-author-specular-b" => edit.extensions.specular_color[2] = value,
         "ma-author-transmission-factor" => edit.extensions.transmission.factor = value,
+        "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight = value,
+        "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness = value,
+        "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior = value,
+        "ma-author-clearcoat-tint-r" => edit.extensions.clearcoat.tint[0] = value,
+        "ma-author-clearcoat-tint-g" => edit.extensions.clearcoat.tint[1] = value,
+        "ma-author-clearcoat-tint-b" => edit.extensions.clearcoat.tint[2] = value,
         "ma-author-cutoff" => match &mut edit.alpha {
             AlphaMode::Mask { cutoff } => *cutoff = value,
             _ => return Err(()),
@@ -579,5 +602,88 @@ pub(super) fn sync_widgets(
                         .set_enabled(enabled && (key != "ma-author-cancel" || has_draft))
                 });
         }
+    }
+}
+
+#[cfg(test)]
+mod clearcoat_form_tests {
+    use super::*;
+    fn accepted() -> MaterialDefinitionEdit {
+        MaterialDefinitionEdit {
+            base: cell_3d::asset::PbrBaseParameters {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+            },
+            extensions: cell_3d::asset::PbrExtensions::NEUTRAL,
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        }
+    }
+    #[test]
+    fn clearcoat_controls_are_unique_complete_f64_draft_fields() {
+        let ids = control_names();
+        let mut unique = std::collections::BTreeSet::new();
+        for id in &ids {
+            assert!(unique.insert(id));
+        }
+        let baseline = accepted();
+        let mut draft = baseline.clone();
+        for (key, value) in [
+            ("ma-author-clearcoat-weight", 0.),
+            ("ma-author-clearcoat-roughness", 0.123456789012345),
+            ("ma-author-clearcoat-ior", 0.),
+            ("ma-author-clearcoat-tint-r", 0.25),
+            ("ma-author-clearcoat-tint-g", 0.5),
+            ("ma-author-clearcoat-tint-b", 0.75),
+        ] {
+            assert!(ids.iter().any(|id| id == key));
+            assert!(is_number(key));
+            set_number(&mut draft, key, value).unwrap();
+            assert_eq!(number(&draft, key), Some(value));
+        }
+        validate(&draft).unwrap();
+        assert_eq!(
+            baseline.extensions.clearcoat,
+            cell_3d::asset::PbrClearcoat::NEUTRAL
+        );
+        assert_eq!(draft.extensions.clearcoat.weight, 0.);
+        assert!(!draft.extensions.clearcoat.is_neutral());
+        assert!(!same_nonbase(&draft, &baseline));
+        assert_eq!(draft.base, baseline.base);
+        assert_eq!(
+            draft.extensions.transmission,
+            baseline.extensions.transmission
+        );
+        assert!(set_number(&mut draft, "ma-author-clearcoat-ior", f64::NAN).is_err());
+        assert!(form().contains("当前预览尚未实现清漆"));
+    }
+    #[test]
+    fn clearcoat_draft_cancel_uses_existing_inspector_and_preserves_accepted_value() {
+        let mut ui = DeclarativeUi::new_with_theme(
+            &format!("<TabView>{DEFINITION_INSPECTOR_TEMPLATE}</TabView>"),
+            INSPECTOR_STYLES,
+            &eui::WidgetFactoryRegistry::new(),
+            BTreeMap::new(),
+            eui::Theme::default(),
+            eui::FontAtlas::default(),
+        )
+        .unwrap();
+        let mut view = MaterialDefinitionInspector::new(ui.output()).unwrap();
+        let baseline = accepted();
+        let mut draft = baseline.clone();
+        set_number(&mut draft, "ma-author-clearcoat-weight", 0.6).unwrap();
+        set_number(&mut draft, "ma-author-clearcoat-tint-r", 0.25).unwrap();
+        view.accepted = Some(baseline.clone());
+        view.segment = Some(("ma-author-clearcoat-weight".into(), baseline.clone()));
+        view.draft = Some(draft);
+        assert!(view.cancel_draft(&mut ui));
+        assert!(view.draft.is_none() && view.segment.is_none() && view.submitted.is_none());
+        assert_eq!(view.accepted.as_ref(), Some(&baseline));
+        assert!(!view.cancel_draft(&mut ui));
     }
 }

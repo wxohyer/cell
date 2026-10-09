@@ -365,6 +365,13 @@ fn optional_extension_loss_is_explicit_and_required_extension_fails() {
                 .iter()
                 .any(|loss| loss.feature == "KHR_materials_clearcoat")
     }));
+    let ResourceDraftData::Material(coat_material) = &imported_material(&draft).document.data
+    else {
+        panic!()
+    };
+    assert!(
+        matches!(coat_material.model, MaterialModel::Pbr { extensions, .. } if extensions.clearcoat == PbrClearcoat::NEUTRAL)
+    );
     raw["extensionsRequired"] = json!(["KHR_materials_clearcoat"]);
     let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
     assert!(matches!(result, Err(ImportError::Unsupported(_))));
@@ -539,7 +546,7 @@ fn required_pbr_extensions_map_exact_values_roles_uv_sampler_pixels_and_source_i
     assert!(
         matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100],
             transmission: Default::default(),
-        })
+         clearcoat: Default::default(), })
     );
     assert_eq!(material.textures.len(), 7);
     let weight = &material.textures[5];
@@ -925,12 +932,14 @@ fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping
             specular_weight: 1e-100,
             specular_color: [f64::MAX, 0., 2.],
             transmission: Default::default(),
+            clearcoat: Default::default(),
         },
         PbrExtensions {
             ior: f64::from_bits(1.5f64.to_bits() + 1),
             specular_weight: 0.,
             specular_color: [0., 0., 0.],
             transmission: Default::default(),
+            clearcoat: Default::default(),
         },
     ] {
         let (mut raw, mut resolver) = fixture();

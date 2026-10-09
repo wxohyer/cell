@@ -73,6 +73,30 @@ fn two_hundred_nodes_pan_reuses_mesh_without_text_layout_or_author_changes() {
 }
 
 #[test]
+fn scalar_delivery_rebuilds_one_of_two_hundred_node_slices_and_keeps_wires() {
+    let document = graph(100);
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache::default();
+    paint(&mut cache, &mut font, &document, 0, None, Vec2::ZERO, 0.125);
+    assert_eq!(cache.node_rebuilds, 200);
+    assert_eq!(cache.wire_rebuilds, 1);
+    let mut updated = (*document).clone();
+    updated.nodes[0].property = blueprint_editor::NodeProperty::Float(2.);
+    paint(
+        &mut cache,
+        &mut font,
+        &Arc::new(updated),
+        0,
+        None,
+        Vec2::ZERO,
+        0.125,
+    );
+    assert_eq!(cache.node_rebuilds, 201);
+    assert_eq!(cache.wire_rebuilds, 1);
+    assert!(!cache.mesh.vertices.is_empty());
+}
+
+#[test]
 fn continuous_zoom_keeps_blueprint_glyph_atlas_bounded() {
     let document = graph(100);
     let mut font = FontAtlas::default();

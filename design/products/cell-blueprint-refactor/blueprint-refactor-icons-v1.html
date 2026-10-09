@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cell Blueprint refactor icons v1</title>
+<style>
+:root { --page:#e9edf1; --surface:#fff; --ink:#18222e; --muted:#536173; --border:#d5d8de; --accent:#1876c7; }
+* { box-sizing:border-box; } body { margin:0; background:var(--page); color:var(--ink); font-family:"Avenir Next",Verdana,sans-serif; }
+main { max-width:1240px; margin:0 auto; padding:36px 24px; }
+header { border-top:3px solid var(--ink); padding-top:18px; margin-bottom:26px; }
+.eyebrow { font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); }
+h1 { font-size:clamp(25px,4vw,40px); letter-spacing:-.04em; margin:10px 0; }
+header p { max-width:850px; line-height:1.6; margin:8px 0; color:var(--muted); }
+.controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:18px; }
+select,button { background:var(--surface); color:var(--ink); border:1px solid var(--border); border-radius:5px; padding:7px 12px; font:inherit; }
+a { color:#156ba8; } :focus-visible { outline:3px solid #299de8; outline-offset:3px; }
+.grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+article { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:16px; }
+.card-head { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+h2 { margin:0 0 8px; font-size:16px; } .card-head span { color:var(--muted); font-size:10px; white-space:nowrap; }
+code { display:block; font-family:Menlo,Consolas,monospace; font-size:10px; line-height:1.6; overflow-wrap:anywhere; color:var(--muted); }
+.swatches { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:14px 0; }
+.swatch { display:flex; justify-content:space-around; padding:14px 4px 10px; border-radius:5px; }
+.light { background:#f0f2f5; color:#263445; } .dark { background:#17212d; color:#d7e0eb; }
+figure { margin:0; } .sample { height:36px; display:flex; justify-content:center; align-items:center; }
+figcaption { font-size:9px; text-align:center; margin-top:5px; }
+article p { font-size:12px; line-height:1.6; min-height:38px; margin:0 0 10px; }
+.constant { border-top:1px solid var(--border); padding-top:10px; }
+body[data-color="accent"] .sample { color:#268bd7; }
+body[data-color="disabled"] .sample { opacity:.4; }
+body[data-theme="dark"] { --page:#101820; --surface:#1c2632; --ink:#e1e7ef; --muted:#aab8c7; --border:#344250; }
+footer { margin-top:24px; font-size:12px; line-height:1.8; color:var(--muted); }
+@media(max-width:1050px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:650px) { main { padding:22px 14px; } .grid { grid-template-columns:1fr; } }
+</style></head><body data-theme="light" data-color="normal"><main>
+<header><div class="eyebrow">Cell / Blueprint / Icon pack v1</div><h1>Refactor, route, arrange.</h1>
+<p>17 new semantic icons, 6 reused identities with optical 16 px sources. Formal Cell-owned Symbolic assets; independent 24 and 16 px geometry.</p>
+<p>Status: implemented in the formal icon pack. Blueprint GUI integration and device visual acceptance are separate work.</p>
+<div class="controls"><label for="theme">Page theme</label><select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select>
+<label for="color">Icon state</label><select id="color"><option value="normal">Normal</option><option value="accent">Accent</option><option value="disabled">Disabled</option></select>
+<a href="blueprint-refactor-icons-v1.svg">SVG contact sheet</a><a href="icon-mapping-v1.json">Mapping JSON</a></div></header>
+<section class="grid" aria-label="Formal icon samples"><article><div class="card-head"><h2>Collapse to graph</h2><span>new</span></div><code>cell/editor/collapse-nodes</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M3 12h5m-3-3 3 3-3 3m16-3h-5m3-3-3 3 3 3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M3 12h5m-3-3 3 3-3 3m16-3h-5m3-3-3 3 3 3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Collapse selected nodes into a graph</p><code class="constant">cell_icons::builtin::editor::COLLAPSE_NODES</code></article>
+<article><div class="card-head"><h2>Expand graph</h2><span>new</span></div><code>cell/editor/expand-nodes</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M8 12H3m3-3-3 3 3 3m10-3h5m-3-3 3 3-3 3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M8 12H3m3-3-3 3 3 3m10-3h5m-3-3 3 3-3 3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Expand a collapsed graph back into nodes</p><code class="constant">cell_icons::builtin::editor::EXPAND_NODES</code></article>
+<article><div class="card-head"><h2>Extract function</h2><span>new</span></div><code>cell/editor/extract-function</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M9 4H4v16h5M4 12h5m-2-2 2 2-2 2M19 5h-1a2 2 0 0 0-2 2v12m-3-8h7" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M9 4H4v16h5M4 12h5m-2-2 2 2-2 2M19 5h-1a2 2 0 0 0-2 2v12m-3-8h7" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Extract selected graph nodes into a reusable function</p><code class="constant">cell_icons::builtin::editor::EXTRACT_FUNCTION</code></article>
+<article><div class="card-head"><h2>Comment frame</h2><span>new</span></div><code>cell/editor/comment</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M7 20v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 4Z" /><path d="M7 8h10M7 12h6" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M7 20v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 4Z" /><path d="M7 8h10M7 12h6" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Comment frame around graph nodes; no execution semantics</p><code class="constant">cell_icons::builtin::editor::COMMENT</code></article>
+<article><div class="card-head"><h2>Variable</h2><span>new</span></div><code>cell/editor/variable</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M7 4H5v16h2M17 4h2v16h-2M9 9l3 6 3-6" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M7 4H5v16h2M17 4h2v16h-2M9 9l3 6 3-6" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Blueprint variable: a named stored value</p><code class="constant">cell_icons::builtin::editor::VARIABLE</code></article>
+<article><div class="card-head"><h2>Reroute</h2><span>new</span></div><code>cell/editor/reroute</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 7h4a2 2 0 0 1 2 2v1m6 4v1a2 2 0 0 0 2 2h4" /><circle cx="12" cy="12" r="3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 7h4a2 2 0 0 1 2 2v1m6 4v1a2 2 0 0 0 2 2h4" /><circle cx="12" cy="12" r="3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Reroute a wire through one graph point</p><code class="constant">cell_icons::builtin::editor::REROUTE</code></article>
+<article><div class="card-head"><h2>Named reroute</h2><span>new</span></div><code>cell/editor/named-reroute</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 8h3l4-4h9a2 2 0 0 1 2 2v7l-4 4h-7l-4-4H3" /><circle cx="10" cy="9" r="1.25" /><path d="M14 8h4M14 12h3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 8h3l4-4h9a2 2 0 0 1 2 2v7l-4 4h-7l-4-4H3" /><circle cx="10" cy="9" r="1.25" /><path d="M14 8h4M14 12h3" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Named wire endpoint shared by matching named reroutes</p><code class="constant">cell_icons::builtin::editor::NAMED_REROUTE</code></article>
+<article><div class="card-head"><h2>Align left</h2><span>new</span></div><code>cell/editor/align-left</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 3v18" /><rect x="7" y="5" width="13" height="5" rx="1" /><rect x="7" y="14" width="8" height="5" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 3v18" /><rect x="7" y="5" width="13" height="5" rx="1" /><rect x="7" y="14" width="8" height="5" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Align selected nodes to their left edges</p><code class="constant">cell_icons::builtin::editor::ALIGN_LEFT</code></article>
+<article><div class="card-head"><h2>Align centers X</h2><span>new</span></div><code>cell/editor/align-center-x</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M12 3v2m0 5v4m0 5v2" /><rect x="3" y="5" width="18" height="5" rx="1" /><rect x="7" y="14" width="10" height="5" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M12 3v2m0 5v4m0 5v2" /><rect x="3" y="5" width="18" height="5" rx="1" /><rect x="7" y="14" width="10" height="5" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Align selected nodes by horizontal centers</p><code class="constant">cell_icons::builtin::editor::ALIGN_CENTER_X</code></article>
+<article><div class="card-head"><h2>Align right</h2><span>new</span></div><code>cell/editor/align-right</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M21 3v18" /><rect x="4" y="5" width="13" height="5" rx="1" /><rect x="9" y="14" width="8" height="5" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M21 3v18" /><rect x="4" y="5" width="13" height="5" rx="1" /><rect x="9" y="14" width="8" height="5" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Align selected nodes to their right edges</p><code class="constant">cell_icons::builtin::editor::ALIGN_RIGHT</code></article>
+<article><div class="card-head"><h2>Align top</h2><span>new</span></div><code>cell/editor/align-top</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 3h18" /><rect x="5" y="7" width="5" height="13" rx="1" /><rect x="14" y="7" width="5" height="8" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 3h18" /><rect x="5" y="7" width="5" height="13" rx="1" /><rect x="14" y="7" width="5" height="8" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Align selected nodes to their top edges</p><code class="constant">cell_icons::builtin::editor::ALIGN_TOP</code></article>
+<article><div class="card-head"><h2>Align centers Y</h2><span>new</span></div><code>cell/editor/align-center-y</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 12h2m5 0h4m5 0h2" /><rect x="5" y="3" width="5" height="18" rx="1" /><rect x="14" y="7" width="5" height="10" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 12h2m5 0h4m5 0h2" /><rect x="5" y="3" width="5" height="18" rx="1" /><rect x="14" y="7" width="5" height="10" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Align selected nodes by vertical centers</p><code class="constant">cell_icons::builtin::editor::ALIGN_CENTER_Y</code></article>
+<article><div class="card-head"><h2>Align bottom</h2><span>new</span></div><code>cell/editor/align-bottom</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 21h18" /><rect x="5" y="4" width="5" height="13" rx="1" /><rect x="14" y="9" width="5" height="8" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 21h18" /><rect x="5" y="4" width="5" height="13" rx="1" /><rect x="14" y="9" width="5" height="8" rx="1" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Align selected nodes to their bottom edges</p><code class="constant">cell_icons::builtin::editor::ALIGN_BOTTOM</code></article>
+<article><div class="card-head"><h2>Distribute horizontal</h2><span>new</span></div><code>cell/editor/distribute-horizontal</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="3" y="6" width="3" height="12" rx=".5" /><rect x="10.5" y="6" width="3" height="12" rx=".5" /><rect x="18" y="6" width="3" height="12" rx=".5" /><path d="M7.5 12H9m6 0h1.5" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="3" y="6" width="3" height="12" rx=".5" /><rect x="10.5" y="6" width="3" height="12" rx=".5" /><rect x="18" y="6" width="3" height="12" rx=".5" /><path d="M7.5 12H9m6 0h1.5" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Distribute selected nodes with equal horizontal gaps</p><code class="constant">cell_icons::builtin::editor::DISTRIBUTE_HORIZONTAL</code></article>
+<article><div class="card-head"><h2>Distribute vertical</h2><span>new</span></div><code>cell/editor/distribute-vertical</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="6" y="3" width="12" height="3" rx=".5" /><rect x="6" y="10.5" width="12" height="3" rx=".5" /><rect x="6" y="18" width="12" height="3" rx=".5" /><path d="M12 7.5V9m0 6v1.5" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="6" y="3" width="12" height="3" rx=".5" /><rect x="6" y="10.5" width="12" height="3" rx=".5" /><rect x="6" y="18" width="12" height="3" rx=".5" /><path d="M12 7.5V9m0 6v1.5" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Distribute selected nodes with equal vertical gaps</p><code class="constant">cell_icons::builtin::editor::DISTRIBUTE_VERTICAL</code></article>
+<article><div class="card-head"><h2>Pure function</h2><span>new</span></div><code>cell/editor/function-pure</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m12 3 7 9-7 9-7-9 7-9ZM3 12h2m14 0h2M9 10h6m-6 4h6" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m12 3 7 9-7 9-7-9 7-9ZM3 12h2m14 0h2M9 10h6m-6 4h6" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Pure function: value transformation without execution effects</p><code class="constant">cell_icons::builtin::editor::FUNCTION_PURE</code></article>
+<article><div class="card-head"><h2>Impure function</h2><span>new</span></div><code>cell/editor/function-impure</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 12h4m10 0h4m-3-3 3 3-3 3M14 3l-6 10h4l-2 8 6-10h-4l2-8Z" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M3 12h4m10 0h4m-3-3 3 3-3 3M14 3l-6 10h4l-2 8 6-10h-4l2-8Z" />
+</svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Impure function: execution flow and observable effects</p><code class="constant">cell_icons::builtin::editor::FUNCTION_IMPURE</code></article>
+<article><div class="card-head"><h2>Function</h2><span>reuse / optical 16</span></div><code>cell/editor/function</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5H7a2 2 0 0 0-2 2V19M2.5 10H8M11 5.5c-2 3.5-2 9.5 0 13m2-9 4 5m0-5-4 5m7-9c2 3.5 2 9.5 0 13" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4.5H7a2 2 0 0 0-2 2V19M2.5 10H8M11 5.5c-2 3.5-2 9.5 0 13m2-9 4 5m0-5-4 5m7-9c2 3.5 2 9.5 0 13" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Function identity and call; extraction has its own action icon</p><code class="constant">cell_icons::builtin::editor::FUNCTION</code></article>
+<article><div class="card-head"><h2>Auto layout</h2><span>reuse / optical 16</span></div><code>cell/editor/auto-layout</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="6" height="5" rx="1" /><rect x="15" y="4" width="6" height="5" rx="1" /><rect x="9" y="15" width="6" height="5" rx="1" /><path d="M6 9v3h12V9M12 12v3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="6" height="5" rx="1" /><rect x="15" y="4" width="6" height="5" rx="1" /><rect x="9" y="15" width="6" height="5" rx="1" /><path d="M6 9v3h12V9M12 12v3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Automatic graph arrangement; distinct from edge alignment</p><code class="constant">cell_icons::builtin::editor::AUTO_LAYOUT</code></article>
+<article><div class="card-head"><h2>Show</h2><span>reuse / optical 16</span></div><code>cell/actions/visibility</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Show graph content; not member access</p><code class="constant">cell_icons::builtin::actions::VISIBILITY</code></article>
+<article><div class="card-head"><h2>Hide</h2><span>reuse / optical 16</span></div><code>cell/actions/hidden</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l16 16M10.5 6.2c.5-.1 1-.2 1.5-.2 6 0 9.5 6 9.5 6a18 18 0 0 1-2.6 3.3M6.1 7.1A18 18 0 0 0 2.5 12s3.5 6 9.5 6c1 0 2-.2 2.8-.5M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l16 16M10.5 6.2c.5-.1 1-.2 1.5-.2 6 0 9.5 6 9.5 6a18 18 0 0 1-2.6 3.3M6.1 7.1A18 18 0 0 0 2.5 12s3.5 6 9.5 6c1 0 2-.2 2.8-.5M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Hide graph content; not member access</p><code class="constant">cell_icons::builtin::actions::HIDDEN</code></article>
+<article><div class="card-head"><h2>Public access</h2><span>reuse / optical 16</span></div><code>cell/actions/unlock</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 7.5-2M12 14v3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 7.5-2M12 14v3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Public member access with a visible Public label</p><code class="constant">cell_icons::builtin::actions::UNLOCK</code></article>
+<article><div class="card-head"><h2>Private access</h2><span>reuse / optical 16</span></div><code>cell/actions/lock</code><div class="swatches"><div class="swatch light"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div><div class="swatch dark"><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></svg></div><figcaption>24 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg></div><figcaption>16 / 1x</figcaption></figure><figure><div class="sample"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg></div><figcaption>16 / 2x</figcaption></figure></div></div><p>Private member access with a visible Private label</p><code class="constant">cell_icons::builtin::actions::LOCK</code></article></section>
+<footer>24 / 1x and 16 / 1x are native optical sizes. 16 / 2x magnifies the 16 px drawing; this is not physical display DPI acceptance.
+Both backgrounds stay visible for comparison. Public/private require a text label; eye icons indicate shown/hidden content.
+Runtime consumers load only icons/packs/cell/manifest.json through cell_icons::builtin. This page embeds review snapshots from that pack.</footer>
+</main><script>
+document.querySelector('#theme').addEventListener('change', event => { document.body.dataset.theme=event.target.value; });
+document.querySelector('#color').addEventListener('change', event => { document.body.dataset.color=event.target.value; });
+</script></body></html>

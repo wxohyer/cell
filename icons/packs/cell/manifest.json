@@ -207,7 +207,15 @@
         24,
         24
       ],
-      "variants": [],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/hidden.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -230,7 +238,15 @@
         24,
         24
       ],
-      "variants": [],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/lock.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -460,7 +476,15 @@
         24,
         24
       ],
-      "variants": [],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/unlock.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -483,7 +507,15 @@
         24,
         24
       ],
-      "variants": [],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/visibility.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -506,7 +538,15 @@
         24,
         24
       ],
-      "variants": [],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/auto-layout.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -4403,6 +4443,553 @@
         }
       ],
       "license": "Cell-owned"
+    },
+    {
+      "name": "editor/collapse-nodes",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "collapse-nodes"
+      ],
+      "description": "Collapse selected nodes into a graph",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/collapse-nodes.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/collapse-nodes.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/expand-nodes",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "expand-nodes"
+      ],
+      "description": "Expand a collapsed graph back into nodes",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/expand-nodes.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/expand-nodes.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/extract-function",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "extract-function"
+      ],
+      "description": "Extract selected graph nodes into a reusable function",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/extract-function.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/extract-function.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/comment",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "comment"
+      ],
+      "description": "Comment frame around graph nodes; no execution semantics",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/comment.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/comment.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/variable",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "variable"
+      ],
+      "description": "Blueprint variable: a named stored value",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/variable.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/variable.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/reroute",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "reroute"
+      ],
+      "description": "Reroute a wire through one graph point",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/reroute.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/reroute.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/named-reroute",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "named-reroute"
+      ],
+      "description": "Named wire endpoint shared by matching named reroutes",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/named-reroute.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/named-reroute.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-left",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "align-left"
+      ],
+      "description": "Align selected nodes to their left edges",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-left.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/align-left.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-center-x",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "align-center-x"
+      ],
+      "description": "Align selected nodes by horizontal centers",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-center-x.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/align-center-x.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-right",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "align-right"
+      ],
+      "description": "Align selected nodes to their right edges",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-right.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/align-right.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-top",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "align-top"
+      ],
+      "description": "Align selected nodes to their top edges",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-top.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/align-top.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-center-y",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "align-center-y"
+      ],
+      "description": "Align selected nodes by vertical centers",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-center-y.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/align-center-y.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/align-bottom",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "align-bottom"
+      ],
+      "description": "Align selected nodes to their bottom edges",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/align-bottom.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/align-bottom.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/distribute-horizontal",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "distribute-horizontal"
+      ],
+      "description": "Distribute selected nodes with equal horizontal gaps",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/distribute-horizontal.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/distribute-horizontal.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/distribute-vertical",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "distribute-vertical"
+      ],
+      "description": "Distribute selected nodes with equal vertical gaps",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/distribute-vertical.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/distribute-vertical.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/function-pure",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "function-pure"
+      ],
+      "description": "Pure function: value transformation without execution effects",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/function-pure.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/function-pure.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/function-impure",
+      "category": "editor",
+      "tags": [
+        "blueprint",
+        "refactor",
+        "function-impure"
+      ],
+      "description": "Impure function: execution flow and observable effects",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/function-impure.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/function-impure.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
     }
-  ]
+  ],
+  "aliases": {
+    "resources/prefab-3d": "resources/prefab"
+  }
 }

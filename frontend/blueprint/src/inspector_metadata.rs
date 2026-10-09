@@ -176,9 +176,10 @@ mod choice_tests {
             locals: Vec::new(),
             id: graph,
             name: "main".into(),
-            data: blueprint_editor::GraphData {
-                nodes: vec![NodeData::new(node, NodeTemplate::GetVariable, [20., 30.])],
-                connections: vec![],
+            data: {
+                let mut data = blueprint_editor::GraphData::default();
+                data.push_node(NodeData::new(node, NodeTemplate::GetVariable), [20., 30.]);
+                data
             },
         }];
         let context = BlueprintEditContext {
@@ -347,7 +348,14 @@ mod choice_tests {
             "ordinary frames must not retire selector leases"
         );
         let mut invalid = (*definition).clone();
-        invalid.graphs[0].data.nodes[0].size[1] = -1.;
+        let node = invalid.graphs[0].data.nodes[0].id;
+        invalid.graphs[0]
+            .data
+            .presentation
+            .nodes
+            .get_mut(&node)
+            .unwrap()
+            .size[1] = -1.;
         assert!(
             views
                 .set_author_metadata(Some(BlueprintInspectorMetadata {
@@ -529,9 +537,10 @@ mod public_import_tests {
                 locals: Vec::new(),
                 id: graph,
                 name: "caller".into(),
-                data: GraphData {
-                    nodes: vec![NodeData::new(node, template, [0., 0.])],
-                    connections: vec![],
+                data: {
+                    let mut data = GraphData::default();
+                    data.push_node(NodeData::new(node, template), [0., 0.]);
+                    data
                 },
             });
             let context = BlueprintEditContext {

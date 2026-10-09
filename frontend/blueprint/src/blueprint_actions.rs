@@ -1,4 +1,5 @@
 //! Identity-bound author intents shared by the Blueprint palette, canvas and project controller.
+pub use blueprint_editor::organization::{Alignment, OrganizationAxis, OrganizationOperation};
 pub use blueprint_editor::{BlueprintEditKind, GraphTarget};
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};

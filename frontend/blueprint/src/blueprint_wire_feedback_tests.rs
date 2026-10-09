@@ -416,7 +416,22 @@ fn warm_wire_hit_uses_retained_samples_and_pan_does_not_rebuild() {
     assert!(cache.prepare(&graph, 0.5, None));
     assert_eq!(cache.builds, before + 1);
     assert!(cache.prepare(&Arc::new((*graph).clone()), 0.5, None));
+    assert_eq!(
+        cache.builds,
+        before + 1,
+        "equal geometry in a new Arc must retain wire samples"
+    );
+    let curves = cache.curves_rebuilt;
+    let mut changed = (*graph).clone();
+    let target = changed.connections[0].to_node;
+    changed.node_mut(target).unwrap().position.x += 20.;
+    assert!(cache.prepare(&Arc::new(changed), 0.5, None));
     assert_eq!(cache.builds, before + 2);
+    assert_eq!(
+        cache.curves_rebuilt,
+        curves + 1,
+        "one moved target invalidates only its incident curve"
+    );
 }
 #[test]
 fn clear_hover_clears_every_overlay_even_when_node_hover_is_present() {

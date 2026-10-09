@@ -88,6 +88,10 @@ fn immediate_press_drag_event_batch_matrix() {
                         _ => g.origin + (original + Vec2::new(60., 14.)) * g.scale,
                     };
                     let delta = Vec2::new(64., 32.);
+                    assert!(
+                        point.y > g.bounds.min.y + view(&runtime).organization_controls.height(),
+                        "{area} at zoom={zoom} must not be occluded by fixed canvas chrome"
+                    );
                     let mut input = UiInputCollector::default();
                     input.pointer_moved(point);
                     input.primary_pressed();

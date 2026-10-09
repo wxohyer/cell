@@ -32,6 +32,13 @@ mod pointer_intents;
 #[path = "blueprint_wire_hit_cache.rs"]
 mod wire_hit_cache;
 use pointer_intents::{DeferredNodeDrag, Marquee};
+#[path = "blueprint_organization_canvas.rs"]
+mod organization_canvas;
+use organization_canvas::{
+    OrganizationControlLease, OrganizationControls, OrganizationHit, OrganizationLayoutDraft,
+    OrganizationMenuLease, OrganizationPointDraft, OrganizationPropertiesControls,
+    OrganizationPropertiesDraft, OrganizationPropertiesLease, OrganizationRegionDraft,
+};
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 const MIN_CANVAS_ZOOM: f32 = 0.1;
@@ -49,6 +56,19 @@ fn disconnect_icon_rect(point: Vec2) -> Rect {
 
 #[derive(Default)]
 struct State {
+    organization_properties: Option<OrganizationPropertiesDraft>,
+    organization_properties_generation: u64,
+    organization_properties_lease: Option<OrganizationPropertiesLease>,
+    organization_layout: Option<OrganizationLayoutDraft>,
+    organization_layout_generation: u64,
+    organization_move_comment_members: bool,
+    organization_region_active: bool,
+    organization_point_draft: bool,
+    group_scope: Option<blueprint_editor::PresentationId>,
+    selected_presentation: Option<blueprint_editor::PresentationId>,
+    organization_title: String,
+    organization_controls: Option<OrganizationControlLease>,
+    organization_menu: Option<OrganizationMenuLease>,
     document: Option<Arc<BlueprintEditor>>,
     selected: Option<NodeId>,
     selected_nodes: Vec<NodeId>,
@@ -475,6 +495,27 @@ pub struct BlueprintViews {
     state: Rc<RefCell<State>>,
 }
 impl BlueprintViews {
+    /// Read-only counters for frontend QA; author revisions never come from these values.
+    pub fn canvas_cache_stats(&self, scene: &eui::UiScene) -> Option<(u64, u64, usize, usize)> {
+        self.state.borrow().view_ids.iter().find_map(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    let view = widget.as_any().downcast_ref::<View>()?;
+                    if !matches!(view.kind, Kind::Canvas) {
+                        return None;
+                    }
+                    let paint = view.pan_cache.borrow();
+                    let hit = view.wire_hit_cache.borrow();
+                    Some((
+                        paint.node_rebuilds,
+                        paint.wire_rebuilds,
+                        hit.builds,
+                        hit.curves_rebuilt,
+                    ))
+                })
+                .flatten()
+        })
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -507,11 +548,22 @@ impl BlueprintViews {
                         return false;
                     };
                     let changed = view.gesture.is_some()
+                        || view
+                            .organization_region_draft
+                            .as_ref()
+                            .is_some_and(|draft| !draft.submitted)
+                        || view.state.borrow().organization_layout.is_some()
+                        || view.state.borrow().organization_properties.is_some()
+                        || view.organization_point_draft.is_some()
                         || view.drag.is_some()
                         || view.marquee.is_some()
                         || view.event_once_menu.is_visible()
                         || (view.field.is_some() && !view.field_submitted);
                     view.close_event_once_menu();
+                    view.cancel_organization_point();
+                    view.cancel_organization_region(false);
+                    view.state.borrow_mut().organization_layout = None;
+                    view.state.borrow_mut().cancel_organization_properties();
                     view.cancel_pointer_intents(false);
                     view.gesture = None;
                     view.drag = None;
@@ -567,7 +619,16 @@ impl BlueprintViews {
                                         || view.field_input.text() != spec.value
                                 })
                         });
-                    pointer || deferred || text
+                    pointer
+                        || deferred
+                        || text
+                        || view.organization_point_draft.is_some()
+                        || view
+                            .organization_region_draft
+                            .as_ref()
+                            .is_some_and(|draft| !draft.submitted)
+                        || view.state.borrow().organization_layout.is_some()
+                        || view.state.borrow().organization_properties.is_some()
                 })
                 .unwrap_or(false)
         })
@@ -619,6 +680,11 @@ impl BlueprintViews {
             (None, None) => true,
             _ => false,
         };
+        let same_geometry = match (&s.document, &document) {
+            (Some(a), Some(b)) => crate::organization_view::same_geometry(a, b),
+            (None, None) => true,
+            _ => false,
+        };
         if same && selected == s.selected && status == s.status {
             return;
         }
@@ -632,7 +698,7 @@ impl BlueprintViews {
             s.field_select = None;
             s.inspector_title_widget = None;
         }
-        if !same {
+        if !same && !same_geometry {
             s.author_context = None;
             s.actions.clear();
             s.selection_actions.clear();
@@ -640,6 +706,31 @@ impl BlueprintViews {
             s.field_select = None;
             s.geometry = None;
             s.selected_wire = None;
+        }
+        let mut scope = s.group_scope;
+        for _ in 0..64 {
+            let Some(id) = scope else {
+                break;
+            };
+            if document
+                .as_ref()
+                .is_some_and(|d| d.presentation.groups.contains_key(&id))
+            {
+                break;
+            }
+            scope = s
+                .document
+                .as_ref()
+                .and_then(|d| d.presentation.groups.get(&id))
+                .and_then(|g| g.parent);
+        }
+        s.group_scope = scope;
+        if s.selected_presentation.is_some_and(|id| {
+            !document.as_ref().is_some_and(|d| {
+                d.presentation.groups.contains_key(&id) || d.presentation.comments.contains_key(&id)
+            })
+        }) {
+            s.selected_presentation = None;
         }
         s.document = document;
         let previous = std::mem::take(&mut s.selected_nodes);
@@ -936,6 +1027,13 @@ impl BlueprintViews {
                 .with_widget(*id, |widget| {
                     widget.as_any().downcast_ref::<View>().is_some_and(|view| {
                         view.gesture.is_some()
+                            || view.organization_point_draft.is_some()
+                            || view
+                                .organization_region_draft
+                                .as_ref()
+                                .is_some_and(|draft| !draft.submitted)
+                            || view.state.borrow().organization_layout.is_some()
+                            || view.state.borrow().organization_properties.is_some()
                             || view.drag.is_some()
                             || view.field.is_some()
                             || view.marquee.is_some()
@@ -1035,8 +1133,10 @@ impl BlueprintViews {
         selected: Option<NodeId>,
         status: String,
     ) {
-        self.sync(Some(document), selected, status);
+        self.sync(Some(document.clone()), selected, status);
         let mut s = self.state.borrow_mut();
+        s.refresh_layout_basis(context, &document);
+        s.refresh_organization_properties(context, &document);
         s.author_context = Some(context);
         // A new authoritative graph replaces the preview atomically. Busy/context-only
         // changes cannot retire it; only graph delivery or a correlated rejection can.
@@ -1128,6 +1228,11 @@ impl BlueprintViews {
     ) {
         let mut s = self.state.borrow_mut();
         if context.is_some_and(|next| s.graph_owner.is_some_and(|old| next.view_key() != old)) {
+            s.cancel_organization_properties();
+            s.group_scope = None;
+            s.selected_presentation = None;
+            s.organization_controls = None;
+            s.organization_menu = None;
             if s.author_context
                 .is_some_and(|author| context.is_none_or(|next| !author.same_graph(next)))
             {
@@ -1478,6 +1583,17 @@ impl BlueprintViews {
                 view.gesture = None;
                 view.drag = None;
                 view.clear_hover();
+                let mut scope = None;
+                for _ in 0..64 {
+                    let Some(group) =
+                        crate::organization_view::group_for_node(&document, scope, node)
+                    else {
+                        break;
+                    };
+                    scope = Some(group.id);
+                }
+                view.state.borrow_mut().group_scope = scope;
+                view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
                 view.pan += (view.bounds.min + view.bounds.max) * 0.5 - (origin + center * scale);
                 view.dirty = true;
@@ -1625,6 +1741,9 @@ impl BlueprintViews {
     /// Selection widgets express a device-independent choice; translate it through
     /// the same revision-bound edit intent used by text fields.
     pub fn handle_action(&self, action: &UiAction) -> bool {
+        if self.handle_organization_action(action) {
+            return true;
+        }
         let mut s = self.state.borrow_mut();
         if let Some(lease) = s
             .event_once_menu
@@ -1961,6 +2080,15 @@ enum Kind {
     Inspector,
 }
 struct View {
+    organization_properties_controls: Option<OrganizationPropertiesControls>,
+    organization_controls: OrganizationControls,
+    organization_menu: eui::ContextMenu,
+    presented_group_scope: Option<blueprint_editor::PresentationId>,
+    last_organization_click: Option<(OrganizationHit, Instant, Vec2)>,
+    organization_secondary_start: Option<(Vec2, BlueprintEditContext)>,
+    organization_point_draft: Option<OrganizationPointDraft>,
+    organization_region_draft: Option<OrganizationRegionDraft>,
+    presented_layout_generation: u64,
     id: WidgetId,
     bounds: Rect,
     kind: Kind,
@@ -2022,7 +2150,20 @@ impl View {
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
         let graph_view_key = state.borrow().context.map(BlueprintEditContext::view_key);
+        let organization_context = state.borrow().context;
         Self {
+            organization_properties_controls: None,
+            organization_controls: OrganizationControls::new(
+                organization_context,
+                &eui::Theme::default(),
+            ),
+            organization_menu: eui::ContextMenu::themed(),
+            presented_group_scope: None,
+            last_organization_click: None,
+            organization_secondary_start: None,
+            organization_point_draft: None,
+            organization_region_draft: None,
+            presented_layout_generation: 0,
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
@@ -2288,6 +2429,9 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     fn cancel_stale(&mut self) {
+        self.retire_stale_organization_point();
+        self.retire_stale_organization_region();
+        self.sync_organization_controls();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
@@ -2746,8 +2890,9 @@ impl View {
             .is_none_or(|(_, _, size)| size != self.bounds.size())
         {
             let (origin, scale) = self.transform(&document);
+            let toolbar = self.canvas_toolbar_offset();
             self.fitted.set(Some((
-                (origin - self.bounds.min - self.pan) / self.zoom,
+                toolbar + (origin - self.bounds.min - toolbar - self.pan) / self.zoom,
                 scale / self.zoom,
                 self.bounds.size(),
             )));
@@ -2760,9 +2905,12 @@ impl View {
             && self.deferred_drag.is_none()
             && self.queued_drags.is_empty()
         {
-            self.wire_hit_cache
-                .borrow_mut()
-                .prepare(&document, scale, None);
+            self.wire_hit_cache.borrow_mut().prepare_scope(
+                &document,
+                scale,
+                None,
+                self.state.borrow().group_scope,
+            );
         }
         let mut s = self.state.borrow_mut();
         let painted_context = s
@@ -2800,6 +2948,9 @@ impl View {
         }
     }
     fn node_position(&self, node: &BlueprintNode) -> Vec2 {
+        if let Some(position) = self.organization_node_position(node.id) {
+            return position;
+        }
         if let Some(p) = self
             .deferred_drag
             .as_ref()
@@ -2941,12 +3092,8 @@ impl View {
             && let (Some(from), Some(to)) =
                 (document.node(edge.from_node), document.node(edge.to_node))
         {
-            BlueprintPaint::draw_wire_hover(
-                renderer,
-                self.pin_position(from, edge.from_pin, origin, scale),
-                self.pin_position(to, edge.to_pin, origin, scale),
-                edge.data_type,
-            );
+            let _ = (from, to);
+            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
         }
         if let Some((node, pin)) = self.hovered_wire
             && let Some(edge) = document.connections.iter().find(|edge| {
@@ -2957,12 +3104,8 @@ impl View {
             && let (Some(from), Some(to)) =
                 (document.node(edge.from_node), document.node(edge.to_node))
         {
-            BlueprintPaint::draw_wire_hover(
-                renderer,
-                self.pin_position(from, edge.from_pin, origin, scale),
-                self.pin_position(to, edge.to_pin, origin, scale),
-                edge.data_type,
-            );
+            let _ = (from, to);
+            self.draw_organized_wire_hover(renderer, document, edge, origin, scale);
         }
         if let Some(node) = self.hovered_node.and_then(|node| document.node(node))
             && !state.selected_nodes.contains(&node.id)
@@ -3008,6 +3151,13 @@ impl View {
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
         for (index, node) in document.nodes.iter().enumerate() {
+            if !crate::organization_view::node_visible(
+                document,
+                self.state.borrow().group_scope,
+                node.id,
+            ) {
+                continue;
+            }
             let position = self.node_position(node);
             for pin_index in 0..node.pin_count() {
                 if self.pin_is_covered_by_later_node(
@@ -3083,6 +3233,13 @@ impl View {
             return None;
         }
         document.nodes.iter().rev().find_map(|node| {
+            if !crate::organization_view::node_visible(
+                document,
+                self.state.borrow().group_scope,
+                node.id,
+            ) {
+                return None;
+            }
             (0..node.pin_count())
                 .find(|pin| {
                     (self.pin_position(node, *pin, origin, scale) - point).length_squared()
@@ -3109,7 +3266,7 @@ impl View {
                 .collect::<Vec<_>>()
         };
         let mut cache = self.wire_hit_cache.borrow_mut();
-        if !cache.prepare_many(document, scale, &moving) {
+        if !cache.prepare_many_scope(document, scale, &moving, self.state.borrow().group_scope) {
             return None;
         }
         // The captured disconnect still needs its original target for release validation.
@@ -3139,6 +3296,13 @@ impl View {
         document
             .nodes
             .iter()
+            .filter(|node| {
+                crate::organization_view::node_visible(
+                    document,
+                    self.state.borrow().group_scope,
+                    node.id,
+                )
+            })
             .flat_map(|node| {
                 (0..node.pin_count()).filter_map(move |pin| {
                     if node.id == source_node {
@@ -3330,6 +3494,8 @@ impl View {
     ) {
         let nodes: std::collections::BTreeMap<_, _> =
             document.nodes.iter().map(|n| (n.id, n)).collect();
+        let group_positions = self.organization_group_positions(document);
+        let group_sizes = self.organization_group_size_preview();
         for connection in presented_edges(document, self.wire_preview(document)) {
             if skip.is_some_and(|effect| effect.matches_edge(document, &connection)) {
                 continue;
@@ -3347,8 +3513,39 @@ impl View {
             };
             let start = self.pin_position(from, connection.from_pin, origin, scale);
             let end = self.pin_position(to, connection.to_pin, origin, scale);
-            if self.wire_visible(start, end) {
-                BlueprintPaint::draw_wire(renderer, start, end, connection.data_type, 1.);
+            let Some((start, end)) = crate::organization_view::wire_endpoints_with_geometry(
+                document,
+                self.state.borrow().group_scope,
+                &connection,
+                start,
+                end,
+                origin,
+                scale,
+                &group_positions,
+                &group_sizes,
+            ) else {
+                continue;
+            };
+            let route = self
+                .organization_point_draft
+                .as_ref()
+                .map(|draft| &draft.route)
+                .filter(|route| {
+                    crate::organization_view::connection_data(document, &connection).as_ref()
+                        == Some(&route.connection)
+                })
+                .or_else(|| crate::organization_view::route_for_edge(document, &connection));
+            if route.is_some() || self.wire_visible(start, end) {
+                BlueprintPaint::draw_routed_wire(
+                    renderer,
+                    start,
+                    end,
+                    connection.data_type,
+                    route,
+                    origin,
+                    scale,
+                    false,
+                );
             }
         }
     }
@@ -3367,6 +3564,16 @@ impl View {
             .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
             .collect();
         for node in &document.nodes[range] {
+            if !crate::organization_view::node_visible(
+                document,
+                self.state.borrow().group_scope,
+                node.id,
+            ) {
+                continue;
+            }
+            if !rects_overlap(self.node_rect(node, origin, scale), self.bounds) {
+                continue;
+            }
             let position = self.node_position(node);
             let state = self.state.borrow();
             let pending = state
@@ -3496,6 +3703,11 @@ impl View {
             let (origin, scale) = self.transform(d);
             for (i, n) in d.nodes.iter().enumerate() {
                 if matches!(self.kind, Kind::Canvas)
+                    && !crate::organization_view::node_visible(d, s.group_scope, n.id)
+                {
+                    continue;
+                }
+                if matches!(self.kind, Kind::Canvas)
                     && n.template != blueprint_editor::NodeTemplate::BeginPlay
                 {
                     continue;
@@ -3540,6 +3752,14 @@ impl View {
         }
         icons
     }
+    /// Fixed screen-space chrome is not part of the zoomable graph camera.
+    fn canvas_toolbar_offset(&self) -> Vec2 {
+        if matches!(self.kind, Kind::Canvas) {
+            Vec2::new(0., self.organization_controls.height())
+        } else {
+            Vec2::ZERO
+        }
+    }
     fn transform(&self, d: &BlueprintEditor) -> (Vec2, f32) {
         if let Some(
             Gesture::Node {
@@ -3561,10 +3781,11 @@ impl View {
             }
         }
         let size = self.bounds.size();
+        let toolbar = self.canvas_toolbar_offset();
         if let Some((origin, scale, fitted_size)) = self.fitted.get() {
             if size == fitted_size {
                 return (
-                    self.bounds.min + origin * self.zoom + self.pan,
+                    self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
                     scale * self.zoom,
                 );
             }
@@ -3575,22 +3796,67 @@ impl View {
             let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
             let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
             for n in &d.nodes {
-                min.x = min.x.min(n.position.x);
-                min.y = min.y.min(n.position.y);
-                max.x = max.x.max(n.position.x + n.size.x);
-                max.y = max.y.max(n.position.y + n.size.y);
+                if !crate::organization_view::node_visible(d, self.state.borrow().group_scope, n.id)
+                {
+                    continue;
+                }
+                let position = self.node_position(n);
+                min.x = min.x.min(position.x);
+                min.y = min.y.min(position.y);
+                max.x = max.x.max(position.x + n.size.x);
+                max.y = max.y.max(position.y + n.size.y);
             }
+            for group in d
+                .presentation
+                .groups
+                .values()
+                .filter(|g| g.parent == self.state.borrow().group_scope)
+            {
+                min.x = min.x.min(group.position[0]);
+                min.y = min.y.min(group.position[1]);
+                max.x = max.x.max(group.position[0] + group.size[0]);
+                max.y = max.y.max(group.position[1] + group.size[1]);
+            }
+            for comment in d.presentation.comments.values().filter(|c| {
+                c.members.is_empty()
+                    || c.members.iter().any(|id| {
+                        crate::organization_view::node_visible(
+                            d,
+                            self.state.borrow().group_scope,
+                            *id,
+                        )
+                    })
+            }) {
+                min.x = min.x.min(comment.position[0]);
+                min.y = min.y.min(comment.position[1]);
+                max.x = max.x.max(comment.position[0] + comment.size[0]);
+                max.y = max.y.max(comment.position[1] + comment.size[1]);
+            }
+            if !min.x.is_finite() {
+                min = Vec2::ZERO;
+                max = Vec2::new(240., 110.);
+            }
+            // Leave enough graph-space room to start a marquee above the first
+            // node, without entering a real toolbar child at either tested zoom.
+            let top = toolbar.y + 32.;
             let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
-                .min((size.y - 100.) / (max.y - min.y).max(1.))
+                .min((size.y - top - 40.).max(1.) / (max.y - min.y).max(1.))
                 .clamp(0.05, 1.);
-            (Vec2::new(32., 64.) - min * scale, scale)
+            (Vec2::new(32., top) - min * scale, scale)
         };
         (
-            self.bounds.min + origin * self.zoom + self.pan,
+            self.bounds.min + toolbar + (origin - toolbar) * self.zoom + self.pan,
             scale * self.zoom,
         )
     }
     fn node_rect(&self, n: &BlueprintNode, origin: Vec2, scale: f32) -> Rect {
+        if matches!(self.kind, Kind::Canvas)
+            && self.state.borrow().document.as_ref().is_some_and(|d| {
+                !crate::organization_view::node_visible(d, self.state.borrow().group_scope, n.id)
+            })
+        {
+            return Rect::from_min_max(Vec2::splat(1e20), Vec2::splat(1e20));
+        }
         Rect::from_min_max(
             origin + self.node_position(n) * scale,
             origin + (self.node_position(n) + n.size) * scale,
@@ -3650,6 +3916,7 @@ impl Widget for View {
         self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
     }
     fn arrange_in_slot(&mut self, rect: Rect) {
+        self.organization_controls.arrange(rect);
         self.sync_graph_navigation();
         if self.bounds != rect {
             self.bounds = rect;
@@ -3689,6 +3956,7 @@ impl Widget for View {
                     .is_some_and(|request| request.geometry.widget == self.id))
     }
     fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+        self.sync_organization_controls();
         if self.event_once_menu.is_visible() && !self.event_once_menu_valid() {
             self.close_event_once_menu();
         }
@@ -3762,6 +4030,8 @@ impl Widget for View {
     }
     fn render(&self, r: &mut Renderer) {
         self.publish_geometry();
+        self.publish_organization_controls();
+        self.publish_organization_properties_controls();
         self.cache_presented.set(false);
         self.gpu_presented.set(false);
         let s = self.state.borrow();
@@ -3813,22 +4083,31 @@ impl Widget for View {
                 }
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
+                    self.draw_organization_comments(r, d, origin, scale);
                     let marquee_selection = self.marquee.as_ref().map(|m| m.selection(self, d));
                     let selection = marquee_selection.as_deref().unwrap_or(&s.selected_nodes);
                     let mut wire_overlay = None;
                     let release = self
                         .released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
-                    let cacheable_move = (release.is_none() && self.marquee.is_none())
-                        .then(|| self.transient_node(&s))
-                        .flatten();
+                    let cacheable_move = (release.is_none()
+                        && self.marquee.is_none()
+                        && s.organization_layout.is_none()
+                        && self.organization_region_draft.is_none()
+                        && !crate::organization_view::organization_active(d))
+                    .then(|| self.transient_node(&s))
+                    .flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
-                    } else if (self.gesture.is_none()
-                        || matches!(
-                            self.gesture,
-                            Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
-                        ))
+                    } else if !crate::organization_view::organization_active(d)
+                        && s.organization_layout.is_none()
+                        && self.organization_region_draft.is_none()
+                        && self.organization_point_draft.is_none()
+                        && (self.gesture.is_none()
+                            || matches!(
+                                self.gesture,
+                                Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
+                            ))
                         && s.pending_field.is_none()
                         && s.pending_move.is_none()
                         && self.deferred_drag.is_none()
@@ -3873,10 +4152,14 @@ impl Widget for View {
                         }
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
+                    self.draw_organization_groups(r, d, origin, scale);
                     if s.widget_reference_label_context.is_some()
                         && s.widget_reference_label_context == s.context.or(s.author_context)
                     {
                         for node in &d.nodes {
+                            if !crate::organization_view::node_visible(d, s.group_scope, node.id) {
+                                continue;
+                            }
                             if let Some((label, missing)) = s.widget_reference_labels.get(&node.id)
                             {
                                 let rect = self.node_rect(node, origin, scale);
@@ -4000,6 +4283,18 @@ impl Widget for View {
             for (icon, rect, tint) in self.icons(&s) {
                 r.draw_icon(&icon, rect, tint);
             }
+        } else {
+            r.draw_rect(
+                Rect::from_min_max(
+                    self.bounds.min,
+                    self.bounds.min
+                        + Vec2::new(self.bounds.width(), self.organization_controls.height()),
+                ),
+                Some(Color32::from_rgba_unmultiplied(24, 30, 37, 235)),
+                None,
+            );
+            self.organization_controls.render(r);
+            self.draw_organization_properties_controls(r);
         }
         r.pop_clip();
     }
@@ -4007,6 +4302,13 @@ impl Widget for View {
         true
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if matches!(self.kind, Kind::Canvas) {
+            self.visit_organization_properties(visitor);
+            self.organization_controls.visit(visitor);
+            if self.organization_menu.is_visible() && self.organization_menu_valid() {
+                visitor(&self.organization_menu);
+            }
+        }
         if self.event_once_menu.is_visible() && self.event_once_menu_valid() {
             visitor(&self.event_once_menu);
         }
@@ -4027,6 +4329,13 @@ impl Widget for View {
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if matches!(self.kind, Kind::Canvas) {
+            self.visit_organization_properties_mut(visitor);
+            self.organization_controls.visit_mut(visitor);
+            if self.organization_menu.is_visible() && self.organization_menu_valid() {
+                visitor(&mut self.organization_menu);
+            }
+        }
         if self.event_once_menu.is_visible() && self.event_once_menu_valid() {
             visitor(&mut self.event_once_menu);
         }
@@ -4048,6 +4357,9 @@ impl Widget for View {
     }
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if matches!(self.kind, Kind::Canvas) {
+            self.visit_organization_properties(visitor);
+            self.organization_controls.visit(visitor);
+            visitor(&self.organization_menu);
             visitor(&self.field_input);
             visitor(&self.field_select);
             visitor(&self.field_checkbox);
@@ -4056,6 +4368,9 @@ impl Widget for View {
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if matches!(self.kind, Kind::Canvas) {
+            self.visit_organization_properties_mut(visitor);
+            self.organization_controls.visit_mut(visitor);
+            visitor(&mut self.organization_menu);
             visitor(&mut self.field_input);
             visitor(&mut self.field_select);
             visitor(&mut self.field_checkbox);
@@ -4073,7 +4388,23 @@ impl Widget for View {
         }
         let was_gesture = self.gesture.is_some();
         self.cancel_stale();
-        if ctx.target() == self.event_once_menu.id() {
+        // Properties are a local Draft. Child controls keep their event path;
+        // backdrop gestures cannot submit unrelated author commands.
+        if self.state.borrow().organization_properties.is_some() {
+            if editor_input::is_key_event(event)
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel)
+            {
+                self.state.borrow_mut().cancel_organization_properties();
+                ctx.request_layout();
+                ctx.stop_propagation();
+                return;
+            }
+            if ctx.target() == self.id {
+                return;
+            }
+        }
+        if ctx.target() == self.event_once_menu.id() || ctx.target() == self.organization_menu.id()
+        {
             return;
         }
         if self.gesture.is_some() && !self.gesture_at_presented_bounds() {
@@ -4153,10 +4484,14 @@ impl Widget for View {
             // A field is an active child. Moving focus from the canvas to that
             // child also sends an Out event to this composite; the child's own
             // handler owns cancellation when focus later leaves the field.
-            if self.field.is_some() || self.event_once_menu.is_visible() {
+            if self.field.is_some()
+                || self.event_once_menu.is_visible()
+                || self.organization_menu.is_visible()
+            {
                 return;
             }
             ctx.set_cursor_icon(eui::CursorIcon::Default);
+            self.cancel_organization_point();
             self.cancel_pointer_intents(false);
             self.gesture = None;
             self.drag = None;
@@ -4173,6 +4508,9 @@ impl Widget for View {
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 ctx.set_cursor_icon(eui::CursorIcon::Default);
                 self.cancel_pointer_intents(true);
+                self.cancel_organization_point();
+                self.cancel_organization_region(false);
+                self.state.borrow_mut().organization_layout = None;
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -4256,6 +4594,9 @@ impl Widget for View {
             }
         }
         if let Some(wheel) = editor_input::wheel(event) {
+            self.cancel_organization_point();
+            self.organization_menu.set_visible(false);
+            self.state.borrow_mut().organization_menu = None;
             self.close_event_once_menu();
             if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
                 ctx.stop_propagation();
@@ -4323,12 +4664,26 @@ impl Widget for View {
                         return;
                     }
                 }
+                self.organization_secondary_start = self
+                    .state
+                    .borrow()
+                    .context
+                    .map(|context| (position, context));
             }
         }
         if matches!(self.kind, Kind::Inspector) {
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
+            if self.handle_organization_region(ctx, &pointer, &document) {
+                return;
+            }
+            if self.handle_organization_point(ctx, &pointer, &document) {
+                return;
+            }
+            if self.organization_context_release(ctx, &pointer, &document) {
+                return;
+            }
             if self.handle_pointer_intents(ctx, &pointer) {
                 return;
             }
@@ -4571,6 +4926,9 @@ impl Widget for View {
             }
         }
         if pointer.phase != editor_input::PointerPhase::Begin {
+            return;
+        }
+        if self.organization_pointer_begin(ctx, &pointer, &document) {
             return;
         }
         self.released_fusion = None;

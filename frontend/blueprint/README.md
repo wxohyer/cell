@@ -1,8 +1,8 @@
 # Blueprint frontend
 
 Owns the Blueprint editor's registration, author intents, canvas, palette, node and Pin
-painting, interaction Draft, GPU pan projection, runtime status and messages. It preserves
-the M0 current running UI. Author graph and Project Adapter remain in `editor/blueprint`;
+painting, interaction Draft, GPU pan projection, runtime status and messages.
+Author graph and Project Adapter remain in `editor/blueprint`;
 ProjectSession, accepted commands and GPU submission remain in the shell/host. The
 public modules are `blueprint_actions`, `blueprint_surface`, `blueprint_palette`,
 `blueprint_runtime`, `blueprint_messages` and `inspector_rows`; internal paint/cache modules are public
@@ -11,7 +11,8 @@ with `cargo test --locked -p blueprint_editor_frontend` and Cell Editor host tes
 `document` mounts [`ui/document.eui.xml`](ui/document.eui.xml) into the existing
 Workbench UiScene. The document root is the retained canvas leaf.
 Document commands, view navigation controls and runtime status are presented by
-the Shell's TitleBar; the canvas has no duplicate floating toolbar.
+the Shell's TitleBar. The retained canvas organization strip provides graph-specific
+organization and extraction actions; it does not duplicate document save, history or runtime controls.
 The Shell passes read-only capability/status values and keeps the sole
 ProjectSession and author command path.
 `BlueprintViews::zoom_factor` reports the last presented logical-pixel scale
@@ -39,12 +40,64 @@ The Workbench Inspector slot is declared in
 values into one author intent. `inspector_rows` mounts retained TextInput, Checkbox and
 Select templates by project/asset/node/field/editor identity; an ordinary author
 revision changes values without rebuilding the widgets or overwriting an active
-input/IME buffer. The old Inspector field painting and click handler are removed.
-Canvas inline edits still use their existing Draft and the same command queue.
+input/IME buffer. Canvas inline edits use their local Draft and the same command queue.
 Disconnect mode paints only the registered icon on a transparent background.
 Compatible Pin wire fusion has a narrow bright rim and bounded colored glow;
 its SDF geometry and GPU paint share the same radii, while hit testing and
 command submission remain independent.
+
+## 当前画布组织入口
+
+组织控件由 [`ui/organization.eui.xml`](ui/organization.eui.xml) 挂在 retained canvas，
+右键点击画布打开组织菜单；右键拖动仍是视图平移。工具栏与菜单复用正式 `cell/editor/*`
+图标及完整 `BlueprintEditContext`，旧选区、画布几何或作者租约不能被迟到事件重新解释。
+
+- 多选节点后，工具栏提供左对齐和水平等距；右键菜单提供六种对齐、水平／垂直等距。
+- “布局”预览选区；没有节点选区时预览整个图。菜单也可明确选择整理选区或整个图。
+  “确认”才发出一次组织 intent；“取消”或 Escape 丢弃预览，不提交作者修改。
+- “注释”使用选区创建带真实成员引用的注释框；拖动注释标题移动框本身，勾选
+  “注释带成员”才连同成员移动。
+- “折叠”创建引用真实节点的组，隐藏组内节点并将跨组 wire 投影到边界 sockets，
+  不创建运行逻辑包装节点。拖动组产生一条包含真实成员位置的 `MoveMany` intent。
+  双击组进入其内部图视图，面包屑显示父链，“返回上层”离开；“展开”移除组容器。
+- 双击真实 wire 创建或追加 route point；拖动 point 只更新本地 Draft，释放才发出
+  一次 `PutRoute`。命名 route 使用原 `ConnectionData` 和稳定 `PresentationId`，
+  以带名称的两端 stub 展示，不生成同名逻辑节点或通过名称重连。
+- “抽取”产生普通函数抽取 intent；右键菜单还提供纯函数与异步任务选项。
+  `BlueprintEditKind::ExtractFunction { nodes, name, task, pure }` 交给正式作者 Command，
+  frontend 不自行复制函数正文或改写连接。
+
+标题输入配合“改名”修改选中的注释、组或 route；“移除”移除选中 presentation 对象。
+组织数据位于作者图的 `GraphData.presentation`，节点逻辑数据不存储绘制 position/size。
+Canvas 使用 projected `BlueprintNode` 几何，缺省几何由作者投影提供。
+
+`blueprint_editor::organization::OrganizationOperation` 是共享序列化操作契约。
+GUI 排队 `BlueprintEditKind::Organize { operation }`，正式请求为图作用域的
+`blueprint.organize`，参数 `blueprint.organization` 为 `Text(JSON)`。
+`reduce_organization` 先生成并校验候选 presentation；`apply_organization` 原子安装候选。
+真实节点的批量移动由 Command 适配器调用 `apply_member_move`，统一更新成员与随动组位置。
+这些 reducer 不建立独立历史或持久化通道。
+
+## 注释／组属性 Draft
+
+选中注释标题或折叠组卡片后，点击工具栏“尺寸/颜色”，打开
+[`ui/organization-properties.eui.xml`](ui/organization-properties.eui.xml)。
+注释提供宽、高、ColorPicker 与归一化 RGBA 数值；组提供宽、高。
+尺寸必须是 1–10000000 的有限值，RGBA 必须是 0–1 的有限值。
+
+字段值只形成本地 Draft 并绘制预览，组尺寸预览同步边界 wire sockets。
+“确认属性”校验候选后发出一次 `PutComment` 或保留原身份的 `Collapse` intent；
+未改变的值不提交。“取消属性”或 Escape 关闭 Draft，不排队 Command。
+未操作的 ColorPicker 不将作者浮点颜色量化写回；8 位色板选择才按所选值归一化。
+
+同一对象被修改或删除时保留字段、文本和冲突提示，禁止自动 rebase 或使用新作者版本强行提交。
+只有完整图身份不变且目标对象 readset 相同的刷新可以续租；图切换退休 Draft。
+属性、布局和 route-point Draft 都计入 `has_unconfirmed_draft` 与 `has_active_interaction`，
+由 Host 用于运行／自动保存的交互门控。Frontend 不直接写作者文档。
+
+组合根可使用 `BlueprintViews::begin_organization_properties(context, id)`、
+`confirm_organization_properties()`、`cancel_organization_properties()`。
+控件由 canvas 创建、维护 source lease 并路由动作，无需 Host 另建作者属性模型。
 
 ## Event testing
 
@@ -71,9 +124,8 @@ the same key. No graph switch creates or rewrites an author definition.
 
 ## Runtime node author presentation
 
-The node palette preserves the original 17 templates and groups. New templates follow
-`NodeTemplate::ALL` and the shared category registry; all 52 templates have canvas and
-hierarchy presentation. `Handle` and `Resource` Pin colors distinguish typed runtime
+The node palette follows `NodeTemplate::ALL` and the shared category registry, with
+canvas and hierarchy presentation for each registered template. `Handle` and `Resource` Pin colors distinguish typed runtime
 values from the existing `Object` string. Dynamic Pins come from the authored
 `dynamic_pins` signature, including owned labels, data types and `PortId`; the frontend
 never fills a node with a fixed set of `Any` ports. Declaration rebinding, stable Pin
@@ -108,14 +160,15 @@ Public-interface nodes (`PublicCall`, `GetPublicProperty`, `SetPublicProperty`,
 `SubscribePublicSignal`) use the owning definition's validated imports as typed
 Inspector choices. The subscriber's receiving event is constrained by the import
 signature; UUID text is not an authoring input. Their palette and painting share
-the existing function/property/event visual groups (41 runtime templates).
+the existing function/property/event visual groups.
 
 ## 声明表单与运行调试
 
 `author_members::BlueprintAuthorForm` 是声明表单的 retained 投影，名称、受约束类型选择和
 端口/字段/枚举项只构成临时 Draft。确认返回完整目标引用和正式行为操作，由组合根交给
 Project Command；成员改名携带原 Port / Field / Variant 引用，不能用名称替换稳定身份。
-图局部变量单独绑定 GraphTarget，与实例变量分开。作者版本变化重建表单并退休旧控件来源。
+图局部变量单独绑定 GraphTarget，与实例变量分开。结构变化需要重建时退休旧控件来源；
+无关节点编辑通过下述 readset 校验保留控件、焦点和 Draft，而不是每个作者版本都重建。
 Library 声明使用真实 Definition 上下文，图为可选；零图资源仍可创建函数、任务和类型，
 图局部变量只有实际图可用时启用。新局部变量发送显式有界类型初值；已有变量改名保留原初值。
 应用通过授权异步读取固定项目、文档、会话和作者游标租约，Busy 保留 Draft，确认仍只提交一次 Project Command。
@@ -151,11 +204,36 @@ Library 声明使用真实 Definition 上下文，图为可选；零图资源仍
 
 ## 当前变量面板
 
-`author_members::BlueprintAuthorForm::new_variables` 按完整资源/图上下文投影现有声明，
+Workbench 右侧 Functions／Variables tab 使用 `author_members::BlueprintAuthorForm`。
+声明列表是 `eui::TreeView`，行 key 采用稳定声明身份，选择后在同一面板的 Inspector 表单编辑，
+没有可编辑 UUID 字段。
+
+`BlueprintAuthorForm::new_variables` 按完整资源/图上下文投影现有声明，
 区分实例变量、图局部变量和函数参数。标量输入使用本地 Draft，Array/Struct/Enum
 默认值复用 SlotInspector 的受约束值树；子项编辑不提交作品命令，顶层确认才提交一次
 原 variable_set/local_set/interface_set。资源或来源变化退休旧选择及按钮，Busy 保留候选。
 名称、类型与引用风险遵守[变量作者契约](../../docs/architecture/blueprint-variable-authoring.md)。
+
+## 当前函数／成员面板
+
+`BlueprintAuthorForm::new_functions(context, definition, theme)` 返回 `(WidgetRef, Self)`，
+列表仅包含 Function／Task，初始化时选择当前 graph 对应的声明。
+Inspector 提供名称、参数及端口顺序、函数 pure 和 public/private visibility；Task 不允许 pure。
+参数重命名和排序保持真实 `PortId`，不能用新名称重新解释既有 wire。
+
+选中有实际正文 graph 的 Function／Task 后，“打开函数体”产生
+`MemberFormEvent::OpenGraph(GraphTarget)`。Host 经正常 graph 导航切换 canvas，
+保留完整 Definition／Graph 身份；这不是作者修改，不要求 edit 权限或新增历史。
+旧 lease 的提交仍拒绝，导航不将旧表单重新绑定到无关声明。
+
+组合根的 retained 刷新使用 `new_functions_shared`／`new_variables_shared`，传入
+`Arc<BlueprintDefinition>`，避免每次节点编辑克隆整个 Definition。
+`refresh_unchanged_context(new_context, latest_definition)` 仅在同一 project、asset、definition、graph
+及相同声明 readset 下续租：interfaces、variables、types、imports、bindings、events 和当前图 locals
+必须相同。成功时保留 tree、控件 ID、焦点和 Draft，同时更新到最新 Definition Arc，
+不保留过期函数正文。脏 pure toggle 还保守比较全部 owned logical graph bodies，
+防止选中函数或传递 effect body 改动被误判为无关更新。
+验证不能续租的脏表单返回冲突并保留 Draft，不能任意替换最新 revision 绕过校验。
 
 ## 当前 UI 控件引用
 

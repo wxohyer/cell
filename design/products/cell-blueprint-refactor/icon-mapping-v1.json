@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "status": "implemented",
+  "license": "Cell-owned",
+  "runtime_manifest": "../../../icons/packs/cell/manifest.json",
+  "icons": [
+    {
+      "label": "Collapse to graph",
+      "key": "cell/editor/collapse-nodes",
+      "constant": "cell_icons::builtin::editor::COLLAPSE_NODES",
+      "change": "new",
+      "meaning": "Collapse selected nodes into a graph"
+    },
+    {
+      "label": "Expand graph",
+      "key": "cell/editor/expand-nodes",
+      "constant": "cell_icons::builtin::editor::EXPAND_NODES",
+      "change": "new",
+      "meaning": "Expand a collapsed graph back into nodes"
+    },
+    {
+      "label": "Extract function",
+      "key": "cell/editor/extract-function",
+      "constant": "cell_icons::builtin::editor::EXTRACT_FUNCTION",
+      "change": "new",
+      "meaning": "Extract selected graph nodes into a reusable function"
+    },
+    {
+      "label": "Comment frame",
+      "key": "cell/editor/comment",
+      "constant": "cell_icons::builtin::editor::COMMENT",
+      "change": "new",
+      "meaning": "Comment frame around graph nodes; no execution semantics"
+    },
+    {
+      "label": "Variable",
+      "key": "cell/editor/variable",
+      "constant": "cell_icons::builtin::editor::VARIABLE",
+      "change": "new",
+      "meaning": "Blueprint variable: a named stored value"
+    },
+    {
+      "label": "Reroute",
+      "key": "cell/editor/reroute",
+      "constant": "cell_icons::builtin::editor::REROUTE",
+      "change": "new",
+      "meaning": "Reroute a wire through one graph point"
+    },
+    {
+      "label": "Named reroute",
+      "key": "cell/editor/named-reroute",
+      "constant": "cell_icons::builtin::editor::NAMED_REROUTE",
+      "change": "new",
+      "meaning": "Named wire endpoint shared by matching named reroutes"
+    },
+    {
+      "label": "Align left",
+      "key": "cell/editor/align-left",
+      "constant": "cell_icons::builtin::editor::ALIGN_LEFT",
+      "change": "new",
+      "meaning": "Align selected nodes to their left edges"
+    },
+    {
+      "label": "Align centers X",
+      "key": "cell/editor/align-center-x",
+      "constant": "cell_icons::builtin::editor::ALIGN_CENTER_X",
+      "change": "new",
+      "meaning": "Align selected nodes by horizontal centers"
+    },
+    {
+      "label": "Align right",
+      "key": "cell/editor/align-right",
+      "constant": "cell_icons::builtin::editor::ALIGN_RIGHT",
+      "change": "new",
+      "meaning": "Align selected nodes to their right edges"
+    },
+    {
+      "label": "Align top",
+      "key": "cell/editor/align-top",
+      "constant": "cell_icons::builtin::editor::ALIGN_TOP",
+      "change": "new",
+      "meaning": "Align selected nodes to their top edges"
+    },
+    {
+      "label": "Align centers Y",
+      "key": "cell/editor/align-center-y",
+      "constant": "cell_icons::builtin::editor::ALIGN_CENTER_Y",
+      "change": "new",
+      "meaning": "Align selected nodes by vertical centers"
+    },
+    {
+      "label": "Align bottom",
+      "key": "cell/editor/align-bottom",
+      "constant": "cell_icons::builtin::editor::ALIGN_BOTTOM",
+      "change": "new",
+      "meaning": "Align selected nodes to their bottom edges"
+    },
+    {
+      "label": "Distribute horizontal",
+      "key": "cell/editor/distribute-horizontal",
+      "constant": "cell_icons::builtin::editor::DISTRIBUTE_HORIZONTAL",
+      "change": "new",
+      "meaning": "Distribute selected nodes with equal horizontal gaps"
+    },
+    {
+      "label": "Distribute vertical",
+      "key": "cell/editor/distribute-vertical",
+      "constant": "cell_icons::builtin::editor::DISTRIBUTE_VERTICAL",
+      "change": "new",
+      "meaning": "Distribute selected nodes with equal vertical gaps"
+    },
+    {
+      "label": "Pure function",
+      "key": "cell/editor/function-pure",
+      "constant": "cell_icons::builtin::editor::FUNCTION_PURE",
+      "change": "new",
+      "meaning": "Pure function: value transformation without execution effects"
+    },
+    {
+      "label": "Impure function",
+      "key": "cell/editor/function-impure",
+      "constant": "cell_icons::builtin::editor::FUNCTION_IMPURE",
+      "change": "new",
+      "meaning": "Impure function: execution flow and observable effects"
+    },
+    {
+      "label": "Function",
+      "key": "cell/editor/function",
+      "constant": "cell_icons::builtin::editor::FUNCTION",
+      "change": "reuse / optical 16",
+      "meaning": "Function identity and call; extraction has its own action icon"
+    },
+    {
+      "label": "Auto layout",
+      "key": "cell/editor/auto-layout",
+      "constant": "cell_icons::builtin::editor::AUTO_LAYOUT",
+      "change": "reuse / optical 16",
+      "meaning": "Automatic graph arrangement; distinct from edge alignment"
+    },
+    {
+      "label": "Show",
+      "key": "cell/actions/visibility",
+      "constant": "cell_icons::builtin::actions::VISIBILITY",
+      "change": "reuse / optical 16",
+      "meaning": "Show graph content; not member access"
+    },
+    {
+      "label": "Hide",
+      "key": "cell/actions/hidden",
+      "constant": "cell_icons::builtin::actions::HIDDEN",
+      "change": "reuse / optical 16",
+      "meaning": "Hide graph content; not member access"
+    },
+    {
+      "label": "Public access",
+      "key": "cell/actions/unlock",
+      "constant": "cell_icons::builtin::actions::UNLOCK",
+      "change": "reuse / optical 16",
+      "meaning": "Public member access with a visible Public label"
+    },
+    {
+      "label": "Private access",
+      "key": "cell/actions/lock",
+      "constant": "cell_icons::builtin::actions::LOCK",
+      "change": "reuse / optical 16",
+      "meaning": "Private member access with a visible Private label"
+    }
+  ]
+}

@@ -3,6 +3,12 @@ use super::*;
 use std::collections::BTreeMap;
 
 struct HitWire {
+    start: Vec2,
+    end: Vec2,
+    scale: f32,
+    route_points: Vec<[f32; 2]>,
+    named: bool,
+    part: usize,
     edge: blueprint_editor::BlueprintConnection,
     bounds: Rect,
     points: Vec<Vec2>,
@@ -11,16 +17,18 @@ struct HitWire {
 pub(super) struct WireHitCache {
     document: Option<Arc<BlueprintEditor>>,
     scale: f32,
+    scope: Option<blueprint_editor::PresentationId>,
     moving: Vec<(NodeId, Vec2)>,
     nodes: Vec<Rect>,
     wires: Vec<HitWire>,
     last_query: Option<(Vec2, Option<WirePreview>, Option<(NodeId, usize)>)>,
     #[cfg(test)]
     pub queries: usize,
-    #[cfg(test)]
     pub builds: usize,
+    pub curves_rebuilt: usize,
 }
 impl WireHitCache {
+    #[cfg(test)]
     pub(super) fn prepare(
         &mut self,
         document: &Arc<BlueprintEditor>,
@@ -29,11 +37,30 @@ impl WireHitCache {
     ) -> bool {
         self.prepare_many(document, scale, moving.as_slice())
     }
+    #[cfg(test)]
     pub(super) fn prepare_many(
         &mut self,
         document: &Arc<BlueprintEditor>,
         scale: f32,
         moving: &[(NodeId, Vec2)],
+    ) -> bool {
+        self.prepare_many_scope(document, scale, moving, None)
+    }
+    pub(super) fn prepare_scope(
+        &mut self,
+        document: &Arc<BlueprintEditor>,
+        scale: f32,
+        moving: Option<(NodeId, Vec2)>,
+        scope: Option<blueprint_editor::PresentationId>,
+    ) -> bool {
+        self.prepare_many_scope(document, scale, moving.as_slice(), scope)
+    }
+    pub(super) fn prepare_many_scope(
+        &mut self,
+        document: &Arc<BlueprintEditor>,
+        scale: f32,
+        moving: &[(NodeId, Vec2)],
+        scope: Option<blueprint_editor::PresentationId>,
     ) -> bool {
         // Same bounded author-display budget as BlueprintController. No unbounded hit allocation.
         if !scale.is_finite()
@@ -48,8 +75,20 @@ impl WireHitCache {
             .as_ref()
             .is_some_and(|d| Arc::ptr_eq(d, document))
             && self.scale == scale
+            && self.scope == scope
             && self.moving == moving
         {
+            return true;
+        }
+        if self.scale == scale
+            && self.scope == scope
+            && self.moving == moving
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|old| crate::organization_view::same_geometry(old, document))
+        {
+            self.document = Some(document.clone());
             return true;
         }
         let position = |n: &BlueprintNode| {
@@ -62,9 +101,32 @@ impl WireHitCache {
         self.nodes = document
             .nodes
             .iter()
+            .filter(|n| crate::organization_view::node_visible(document, scope, n.id))
             .map(|n| Rect::from_min_max(position(n) * scale, (position(n) + n.size) * scale))
             .collect();
-        self.wires.clear();
+        self.nodes.extend(
+            document
+                .presentation
+                .groups
+                .values()
+                .filter(|g| g.parent == scope)
+                .map(|g| crate::organization_view::group_rect(g, Vec2::ZERO, scale)),
+        );
+        let mut previous: BTreeMap<_, _> = std::mem::take(&mut self.wires)
+            .into_iter()
+            .map(|wire| {
+                (
+                    (
+                        wire.edge.from_node,
+                        wire.edge.from_pin,
+                        wire.edge.to_node,
+                        wire.edge.to_pin,
+                        wire.part,
+                    ),
+                    wire,
+                )
+            })
+            .collect();
         self.last_query = None;
         for &edge in &document.connections {
             let (Some(from), Some(to)) = (nodes.get(&edge.from_node), nodes.get(&edge.to_node))
@@ -89,28 +151,71 @@ impl WireHitCache {
             ) else {
                 continue;
             };
-            let points = BlueprintPaint::wire_points(start, end);
-            let mut min = Vec2::splat(f32::INFINITY);
-            let mut max = Vec2::splat(f32::NEG_INFINITY);
-            for point in &points {
-                min.x = min.x.min(point.x);
-                min.y = min.y.min(point.y);
-                max.x = max.x.max(point.x);
-                max.y = max.y.max(point.y);
+            let Some((start, end)) = crate::organization_view::wire_endpoints(
+                document,
+                scope,
+                &edge,
+                start,
+                end,
+                Vec2::ZERO,
+                scale,
+            ) else {
+                continue;
+            };
+            let route = crate::organization_view::route_for_edge(document, &edge);
+            let route_points = route.map_or(&[][..], |route| route.points.as_slice());
+            let named = route.is_some_and(|route| route.name.is_some());
+            let mut paths = None;
+            for part in 0..if named { 2 } else { 1 } {
+                let key = (
+                    edge.from_node,
+                    edge.from_pin,
+                    edge.to_node,
+                    edge.to_pin,
+                    part,
+                );
+                if let Some(mut wire) = previous.remove(&key).filter(|wire| {
+                    wire.start == start
+                        && wire.end == end
+                        && wire.scale == scale
+                        && wire.named == named
+                        && wire.route_points == route_points
+                }) {
+                    wire.edge = edge;
+                    self.wires.push(wire);
+                    continue;
+                }
+                let paths = paths.get_or_insert_with(|| {
+                    crate::organization_view::wire_paths(start, end, route, Vec2::ZERO, scale)
+                });
+                let points = std::mem::take(&mut paths[part]);
+                self.curves_rebuilt += 1;
+                let mut min = Vec2::splat(f32::INFINITY);
+                let mut max = Vec2::splat(f32::NEG_INFINITY);
+                for point in &points {
+                    min.x = min.x.min(point.x);
+                    min.y = min.y.min(point.y);
+                    max.x = max.x.max(point.x);
+                    max.y = max.y.max(point.y);
+                }
+                self.wires.push(HitWire {
+                    start,
+                    end,
+                    scale,
+                    route_points: route_points.to_vec(),
+                    named,
+                    part,
+                    edge,
+                    bounds: Rect::from_min_max(min - Vec2::splat(6.), max + Vec2::splat(6.)),
+                    points,
+                });
             }
-            self.wires.push(HitWire {
-                edge,
-                bounds: Rect::from_min_max(min - Vec2::splat(6.), max + Vec2::splat(6.)),
-                points,
-            });
         }
         self.document = Some(document.clone());
         self.scale = scale;
+        self.scope = scope;
         self.moving = moving.to_vec();
-        #[cfg(test)]
-        {
-            self.builds += 1;
-        }
+        self.builds += 1;
         true
     }
     pub(super) fn hit(

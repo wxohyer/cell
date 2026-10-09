@@ -190,6 +190,63 @@ impl BlueprintPaint {
         );
     }
 
+    pub fn draw_routed_wire(
+        renderer: &mut Renderer<'_>,
+        start: Vec2,
+        end: Vec2,
+        data_type: PinType,
+        route: Option<&blueprint_editor::WireRoute>,
+        origin: Vec2,
+        scale: f32,
+        hover: bool,
+    ) {
+        if route.is_none() && !hover {
+            Self::draw_wire(renderer, start, end, data_type, 1.);
+            return;
+        }
+        let color = pin_color(data_type);
+        for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
+            if hover {
+                renderer.draw_polyline_aa(
+                    &path,
+                    StrokeStyle::new(Color32::white().with_alpha(205), WIRE_CORE_WIDTH + 1.6),
+                );
+            }
+            renderer.draw_polyline_aa(
+                &path,
+                StrokeStyle::new(color.with_alpha(48), WIRE_FEATHER_WIDTH),
+            );
+            renderer.draw_polyline_aa(&path, StrokeStyle::new(color, WIRE_CORE_WIDTH));
+        }
+        if let Some(route) = route {
+            if let Some(name) = &route.name {
+                for point in [
+                    start + Vec2::new(54., 0.) * scale,
+                    end - Vec2::new(54., 0.) * scale,
+                ] {
+                    renderer.draw_circle(point, 4. * scale, Some(color), None);
+                    renderer.draw_text(
+                        point + Vec2::new(0., -20.) * scale,
+                        name,
+                        color,
+                        11. * scale,
+                        Some(180. * scale),
+                    );
+                }
+            } else {
+                for point in &route.points {
+                    let point = origin + Vec2::new(point[0], point[1]) * scale;
+                    renderer.draw_circle(
+                        point,
+                        (4. * scale).max(3.),
+                        Some(color),
+                        Some(StrokeStyle::new(Color32::white(), 1.)),
+                    );
+                }
+            }
+        }
+    }
+
     /// Only distance deforms the cursor/target union; no periodic target halo.
     pub fn draw_wire_fusion_overlay(
         renderer: &mut Renderer<'_>,

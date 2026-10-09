@@ -1,10 +1,14 @@
 <ScrollView><VBox padding="12" spacing="8">
   <Label text="当前蓝图变量"/>
+  <TreeView id="member-tree"/>
   <Label text="从当前蓝图定义与选中图读取。切换类别可编辑实例变量、图局部变量和函数参数。"/>
   <Select id="member-category"/>
   <Label id="member-scope" text="实例变量 · 属于当前蓝图定义，实例各自持有值"/>
   <Select id="member-existing"/>
+  <Button id="member-open-graph" text="打开函数体" icon-ref="cell/editor/function"/>
   <Label text="名称"/><TextInput id="member-name"/>
+  <Checkbox id="member-pure" text="纯函数"/>
+  <Select id="member-visibility"/>
   <Label text="值类型"/><Select id="member-type"/>
   <Label text="作者默认值 · 函数参数由调用输入提供（无作者默认值）"/><TextInput id="member-initial" text="0"/>
   <OverlayPanel id="member-complex-editor"/>

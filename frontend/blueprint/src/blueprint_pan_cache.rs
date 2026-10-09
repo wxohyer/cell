@@ -11,6 +11,10 @@ use std::{
 };
 
 pub(crate) struct PanCache {
+    node_meshes: BTreeMap<NodeId, NodeSlice>,
+    wire_mesh: Arc<UiMesh>,
+    pub node_rebuilds: u64,
+    pub wire_rebuilds: u64,
     document: Option<Arc<BlueprintEditor>>,
     epoch: u64,
     wire_preview: Option<WirePreview>,
@@ -23,10 +27,20 @@ pub(crate) struct PanCache {
     pub rebuilds: u64,
     pub hits: u64,
 }
+struct NodeSlice {
+    node: blueprint_editor::BlueprintNode,
+    selected: bool,
+    connected: Vec<usize>,
+    mesh: Arc<UiMesh>,
+}
 
 impl Default for PanCache {
     fn default() -> Self {
         Self {
+            node_meshes: BTreeMap::new(),
+            wire_mesh: Arc::default(),
+            node_rebuilds: 0,
+            wire_rebuilds: 0,
             document: None,
             epoch: 0,
             wire_preview: None,
@@ -99,7 +113,10 @@ impl PanCache {
         wire_preview: Option<WirePreview>,
     ) -> bool {
         // Larger documents retain their existing visible-only path instead of allocating an unbounded cache.
-        if document.nodes.len() > 1024 || document.connections.len() > 4096 {
+        if document.nodes.len() > 1024
+            || document.connections.len() > 4096
+            || crate::organization_view::organization_active(document)
+        {
             return false;
         }
         let valid = self
@@ -120,48 +137,105 @@ impl PanCache {
             let connected: BTreeSet<_> = presented_edges(document, wire_preview)
                 .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
                 .collect();
-            let mesh = r.capture_unclipped(|r| {
-                for edge in presented_edges(document, wire_preview) {
-                    let (Some(from), Some(to)) =
-                        (nodes.get(&edge.from_node), nodes.get(&edge.to_node))
-                    else {
-                        continue;
-                    };
-                    let Some(a) = BlueprintPaint::pin_screen_position(
-                        from,
-                        from.position,
-                        edge.from_pin,
-                        Vec2::ZERO,
-                        scale,
-                    ) else {
-                        continue;
-                    };
-                    let Some(b) = BlueprintPaint::pin_screen_position(
-                        to,
-                        to.position,
-                        edge.to_pin,
-                        Vec2::ZERO,
-                        scale,
-                    ) else {
-                        continue;
-                    };
-                    BlueprintPaint::draw_wire(r, a, b, edge.data_type, 1.);
-                }
-                let all =
-                    Rect::from_min_max(Vec2::splat(f32::NEG_INFINITY), Vec2::splat(f32::INFINITY));
-                for node in &document.nodes {
-                    BlueprintPaint::draw_node_with_pin_state(
-                        r,
-                        &connected,
-                        all,
-                        node,
-                        selected.contains(&node.id),
-                        node.position,
-                        Vec2::ZERO,
-                        scale,
+            let atlas_same = self.icons == r.icon_paint_stamp();
+            let wire_same = self.scale == scale
+                && self.wire_preview == wire_preview
+                && atlas_same
+                && self
+                    .document
+                    .as_ref()
+                    .is_some_and(|old| crate::organization_view::same_geometry(old, document))
+                && r.mesh_is_reusable(&self.wire_mesh);
+            if !wire_same {
+                self.wire_mesh = Arc::new(r.capture_unclipped(|r| {
+                    for edge in presented_edges(document, wire_preview) {
+                        let (Some(from), Some(to)) =
+                            (nodes.get(&edge.from_node), nodes.get(&edge.to_node))
+                        else {
+                            continue;
+                        };
+                        let Some(a) = BlueprintPaint::pin_screen_position(
+                            from,
+                            from.position,
+                            edge.from_pin,
+                            Vec2::ZERO,
+                            scale,
+                        ) else {
+                            continue;
+                        };
+                        let Some(b) = BlueprintPaint::pin_screen_position(
+                            to,
+                            to.position,
+                            edge.to_pin,
+                            Vec2::ZERO,
+                            scale,
+                        ) else {
+                            continue;
+                        };
+                        BlueprintPaint::draw_wire(r, a, b, edge.data_type, 1.);
+                    }
+                }));
+                self.wire_rebuilds += 1;
+            }
+            let all = Rect::from_min_max(Vec2::splat(-1e9), Vec2::splat(1e9));
+            self.node_meshes.retain(|id, _| nodes.contains_key(id));
+            for node in &document.nodes {
+                let selected = selected.contains(&node.id);
+                let pins: Vec<_> = connected
+                    .range((node.id, 0)..=(node.id, usize::MAX))
+                    .map(|(_, pin)| *pin)
+                    .collect();
+                let valid = self.node_meshes.get(&node.id).is_some_and(|cached| {
+                    crate::organization_view::same_node_paint(&cached.node, node)
+                        && cached.selected == selected
+                        && cached.connected == pins
+                        && self.scale == scale
+                        && atlas_same
+                        && r.mesh_is_reusable(&cached.mesh)
+                });
+                if !valid {
+                    let piece = r.capture_unclipped(|r| {
+                        BlueprintPaint::draw_node_with_pin_state(
+                            r,
+                            &connected,
+                            all,
+                            node,
+                            selected,
+                            node.position,
+                            Vec2::ZERO,
+                            scale,
+                        );
+                    });
+                    self.node_meshes.insert(
+                        node.id,
+                        NodeSlice {
+                            node: node.clone(),
+                            selected,
+                            connected: pins,
+                            mesh: Arc::new(piece),
+                        },
                     );
+                    self.node_rebuilds += 1;
+                }
+            }
+            let mut replay_error = false;
+            let mesh = r.capture_unclipped(|r| {
+                replay_error |= r
+                    .draw_mesh_translated_clipped(&self.wire_mesh, all, Vec2::ZERO)
+                    .is_err();
+                for node in &document.nodes {
+                    if let Some(piece) = self.node_meshes.get(&node.id) {
+                        replay_error |= r
+                            .draw_mesh_translated_clipped(&piece.mesh, all, Vec2::ZERO)
+                            .is_err();
+                    }
                 }
             });
+            if replay_error {
+                self.node_meshes.clear();
+                self.document = None;
+                return false;
+            }
             let bytes = mesh.vertices.len() * std::mem::size_of::<cell_graphics::Vertex>()
                 + mesh.indices.len() * 4
                 + mesh.glyphs.len() * std::mem::size_of::<cell_graphics::GlyphQuad>();
@@ -175,6 +249,8 @@ impl PanCache {
             if self.rejected {
                 // A pan must not rebuild a rejected projection before taking the fallback.
                 self.mesh = Arc::default();
+                self.node_meshes.clear();
+                self.wire_mesh = Arc::default();
                 return false;
             }
             self.mesh = Arc::new(mesh);

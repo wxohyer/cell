@@ -1,0 +1,916 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1728" viewBox="0 0 1200 1728">
+<title>Cell Blueprint refactor icons v1</title><desc>17 new icons and 6 reused identities, 24 and 16 optical sources on light and dark surfaces.</desc>
+<rect width="1200" height="1728" fill="#e9edf1"/>
+<g font-family="Verdana,sans-serif">
+<text x="28" y="42" font-size="12" letter-spacing="2" fill="#536173">CELL / BLUEPRINT / ICON PACK V1</text>
+<text x="28" y="86" font-size="32" font-weight="600" fill="#18222e">Refactor, route, arrange.</text>
+<text x="28" y="118" font-size="12" fill="#536173">17 new + 6 reused / Cell-owned / Symbolic / implemented / native 24 + 16 / optical 16@2x</text>
+<g transform="translate(28 144)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Collapse to graph</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/collapse-nodes</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M3 12h5m-3-3 3 3-3 3m16-3h-5m3-3-3 3 3 3" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M3 12h5m-3-3 3 3-3 3m16-3h-5m3-3-3 3 3 3" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M2 8h3.5m-2-2 2 2-2 2M14 8h-3.5m2-2-2 2 2 2" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 144)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Expand graph</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/expand-nodes</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M8 12H3m3-3-3 3 3 3m10-3h5m-3-3 3 3-3 3" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <rect x="8" y="7" width="8" height="10" rx="2" /><path d="M8 12H3m3-3-3 3 3 3m10-3h5m-3-3 3 3-3 3" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="5.5" y="4" width="5" height="8" rx="1" /><path d="M5.5 8H2m2-2-2 2 2 2m6.5-2H14m-2-2 2 2-2 2" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 144)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Extract function</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/extract-function</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M9 4H4v16h5M4 12h5m-2-2 2 2-2 2M19 5h-1a2 2 0 0 0-2 2v12m-3-8h7" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M9 4H4v16h5M4 12h5m-2-2 2 2-2 2M19 5h-1a2 2 0 0 0-2 2v12m-3-8h7" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M5 2.5H2.5v11H5M2.5 8H6m-1.5-1.5L6 8l-1.5 1.5M13 3h-1a1.5 1.5 0 0 0-1.5 1.5V13M8.5 7h5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 334)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Comment frame</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/comment</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M7 20v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 4Z" /><path d="M7 8h10M7 12h6" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M7 20v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 4Z" /><path d="M7 8h10M7 12h6" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M5 13.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7.5L5 13.5Z" /><path d="M5 6h6M5 8.5h3" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 334)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Variable</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/variable</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M7 4H5v16h2M17 4h2v16h-2M9 9l3 6 3-6" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M7 4H5v16h2M17 4h2v16h-2M9 9l3 6 3-6" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M4.5 2.5h-2v11h2m7-11h2v11h-2M6 6l2 4 2-4" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 334)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Reroute</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/reroute</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 7h4a2 2 0 0 1 2 2v1m6 4v1a2 2 0 0 0 2 2h4" /><circle cx="12" cy="12" r="3" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 7h4a2 2 0 0 1 2 2v1m6 4v1a2 2 0 0 0 2 2h4" /><circle cx="12" cy="12" r="3" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 4.5h2a2 2 0 0 1 2 2m4 3a2 2 0 0 0 2 2h2" /><circle cx="8" cy="8" r="2.5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 524)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Named reroute</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/named-reroute</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 8h3l4-4h9a2 2 0 0 1 2 2v7l-4 4h-7l-4-4H3" /><circle cx="10" cy="9" r="1.25" /><path d="M14 8h4M14 12h3" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 8h3l4-4h9a2 2 0 0 1 2 2v7l-4 4h-7l-4-4H3" /><circle cx="10" cy="9" r="1.25" /><path d="M14 8h4M14 12h3" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 5.5h2l3-3h5.5A1.5 1.5 0 0 1 14 4v5l-3 3H7l-3-3H2" /><circle cx="7.5" cy="6" r=".75" fill="currentColor" stroke="none" /><path d="M10 5.5h1.5M10 8h1.5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 524)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Align left</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/align-left</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 3v18" /><rect x="7" y="5" width="13" height="5" rx="1" /><rect x="7" y="14" width="8" height="5" rx="1" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 3v18" /><rect x="7" y="5" width="13" height="5" rx="1" /><rect x="7" y="14" width="8" height="5" rx="1" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2.5 2v12" /><rect x="5.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 524)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Align centers X</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/align-center-x</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M12 3v2m0 5v4m0 5v2" /><rect x="3" y="5" width="18" height="5" rx="1" /><rect x="7" y="14" width="10" height="5" rx="1" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M12 3v2m0 5v4m0 5v2" /><rect x="3" y="5" width="18" height="5" rx="1" /><rect x="7" y="14" width="10" height="5" rx="1" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M8 2v1m0 3.5v3m0 3.5v1" /><rect x="2.5" y="3" width="11" height="3.5" rx=".5" /><rect x="5" y="9.5" width="6" height="3.5" rx=".5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 714)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Align right</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/align-right</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M21 3v18" /><rect x="4" y="5" width="13" height="5" rx="1" /><rect x="9" y="14" width="8" height="5" rx="1" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M21 3v18" /><rect x="4" y="5" width="13" height="5" rx="1" /><rect x="9" y="14" width="8" height="5" rx="1" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M13.5 2v12" /><rect x="2.5" y="3" width="8" height="3.5" rx=".5" /><rect x="5.5" y="9.5" width="5" height="3.5" rx=".5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 714)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Align top</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/align-top</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 3h18" /><rect x="5" y="7" width="5" height="13" rx="1" /><rect x="14" y="7" width="5" height="8" rx="1" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 3h18" /><rect x="5" y="7" width="5" height="13" rx="1" /><rect x="14" y="7" width="5" height="8" rx="1" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 2.5h12" /><rect x="3" y="5.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 714)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Align centers Y</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/align-center-y</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 12h2m5 0h4m5 0h2" /><rect x="5" y="3" width="5" height="18" rx="1" /><rect x="14" y="7" width="5" height="10" rx="1" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 12h2m5 0h4m5 0h2" /><rect x="5" y="3" width="5" height="18" rx="1" /><rect x="14" y="7" width="5" height="10" rx="1" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 8h1m3.5 0h3m3.5 0h1" /><rect x="3" y="2.5" width="3.5" height="11" rx=".5" /><rect x="9.5" y="5" width="3.5" height="6" rx=".5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 904)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Align bottom</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/align-bottom</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 21h18" /><rect x="5" y="4" width="5" height="13" rx="1" /><rect x="14" y="9" width="5" height="8" rx="1" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 21h18" /><rect x="5" y="4" width="5" height="13" rx="1" /><rect x="14" y="9" width="5" height="8" rx="1" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 13.5h12" /><rect x="3" y="2.5" width="3.5" height="8" rx=".5" /><rect x="9.5" y="5.5" width="3.5" height="5" rx=".5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 904)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Distribute horizontal</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/distribute-horizontal</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <rect x="3" y="6" width="3" height="12" rx=".5" /><rect x="10.5" y="6" width="3" height="12" rx=".5" /><rect x="18" y="6" width="3" height="12" rx=".5" /><path d="M7.5 12H9m6 0h1.5" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <rect x="3" y="6" width="3" height="12" rx=".5" /><rect x="10.5" y="6" width="3" height="12" rx=".5" /><rect x="18" y="6" width="3" height="12" rx=".5" /><path d="M7.5 12H9m6 0h1.5" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="2" y="4" width="2" height="8" rx=".5" /><rect x="7" y="4" width="2" height="8" rx=".5" /><rect x="12" y="4" width="2" height="8" rx=".5" /><path d="M5.25 8h.5m4.5 0h.5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 904)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Distribute vertical</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/distribute-vertical</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <rect x="6" y="3" width="12" height="3" rx=".5" /><rect x="6" y="10.5" width="12" height="3" rx=".5" /><rect x="6" y="18" width="12" height="3" rx=".5" /><path d="M12 7.5V9m0 6v1.5" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <rect x="6" y="3" width="12" height="3" rx=".5" /><rect x="6" y="10.5" width="12" height="3" rx=".5" /><rect x="6" y="18" width="12" height="3" rx=".5" /><path d="M12 7.5V9m0 6v1.5" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="4" y="2" width="8" height="2" rx=".5" /><rect x="4" y="7" width="8" height="2" rx=".5" /><rect x="4" y="12" width="8" height="2" rx=".5" /><path d="M8 5.25v.5m0 4.5v.5" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 1094)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Pure function</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/function-pure</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="m12 3 7 9-7 9-7-9 7-9ZM3 12h2m14 0h2M9 10h6m-6 4h6" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="m12 3 7 9-7 9-7-9 7-9ZM3 12h2m14 0h2M9 10h6m-6 4h6" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="m8 2 4.5 6L8 14 3.5 8 8 2ZM2 8h1.5m9 0H14M6.5 6.5h3m-3 3h3" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 1094)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Impure function</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/function-impure</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0">
+
+  <path d="M3 12h4m10 0h4m-3-3 3 3-3 3M14 3l-6 10h4l-2 8 6-10h-4l2-8Z" />
+</svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0">
+
+  <path d="M3 12h4m10 0h4m-3-3 3 3-3 3M14 3l-6 10h4l-2 8 6-10h-4l2-8Z" />
+</svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 8h2m8 0h2m-1.5-1.5L14 8l-1.5 1.5M9.5 2l-4 6.5h3L6.5 14l4-6.5h-3L9.5 2Z" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">new / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 1094)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Function</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/function</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0"><path d="M8 4.5H7a2 2 0 0 0-2 2V19M2.5 10H8M11 5.5c-2 3.5-2 9.5 0 13m2-9 4 5m0-5-4 5m7-9c2 3.5 2 9.5 0 13" /></svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0"><path d="M8 4.5H7a2 2 0 0 0-2 2V19M2.5 10H8M11 5.5c-2 3.5-2 9.5 0 13m2-9 4 5m0-5-4 5m7-9c2 3.5 2 9.5 0 13" /></svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M5.5 2.5h-1A1.5 1.5 0 0 0 3 4v9.5M2 6.5h4M8 3c-1.5 2.5-1.5 7.5 0 10m2-7 2.5 4m0-4L10 10m3-7c1.5 2.5 1.5 7.5 0 10" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">reuse / optical 16 / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 1284)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Auto layout</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/editor/auto-layout</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0"><rect x="3" y="4" width="6" height="5" rx="1" /><rect x="15" y="4" width="6" height="5" rx="1" /><rect x="9" y="15" width="6" height="5" rx="1" /><path d="M6 9v3h12V9M12 12v3" /></svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0"><rect x="3" y="4" width="6" height="5" rx="1" /><rect x="15" y="4" width="6" height="5" rx="1" /><rect x="9" y="15" width="6" height="5" rx="1" /><path d="M6 9v3h12V9M12 12v3" /></svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="2" y="3" width="4" height="3.5" rx=".5" /><rect x="10" y="3" width="4" height="3.5" rx=".5" /><rect x="6" y="10.5" width="4" height="3.5" rx=".5" /><path d="M4 6.5v2h8v-2M8 8.5v2" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">reuse / optical 16 / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 1284)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Show</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/actions/visibility</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="3" /></svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="3" /></svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="M2 8s2-4 6-4 6 4 6 4-2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="2" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">reuse / optical 16 / Cell-owned / Symbolic</text></g>
+<g transform="translate(804 1284)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Hide</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/actions/hidden</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0"><path d="M4 4l16 16M10.5 6.2c.5-.1 1-.2 1.5-.2 6 0 9.5 6 9.5 6a18 18 0 0 1-2.6 3.3M6.1 7.1A18 18 0 0 0 2.5 12s3.5 6 9.5 6c1 0 2-.2 2.8-.5M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0"><path d="M4 4l16 16M10.5 6.2c.5-.1 1-.2 1.5-.2 6 0 9.5 6 9.5 6a18 18 0 0 1-2.6 3.3M6.1 7.1A18 18 0 0 0 2.5 12s3.5 6 9.5 6c1 0 2-.2 2.8-.5M9.9 9.9a3 3 0 0 0 4.2 4.2" /></svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <path d="m2.5 2.5 11 11M6.5 4.2A8 8 0 0 1 8 4c4 0 6 4 6 4a12 12 0 0 1-1.8 2.2M9.5 11.8A8 8 0 0 1 8 12c-4 0-6-4-6-4a12 12 0 0 1 1.8-2.2" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">reuse / optical 16 / Cell-owned / Symbolic</text></g>
+<g transform="translate(28 1474)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Public access</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/actions/unlock</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 7.5-2M12 14v3" /></svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 7.5-2M12 14v3" /></svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0M8 9.5V11" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">reuse / optical 16 / Cell-owned / Symbolic</text></g>
+<g transform="translate(416 1474)">
+<rect width="368" height="174" rx="10" fill="#ffffff" stroke="#d5d8de"/>
+<text x="14" y="24" font-size="15" font-weight="600" fill="#18222e">Private access</text>
+<text x="14" y="44" font-size="10" fill="#536173">cell/actions/lock</text>
+<rect x="14" y="58" width="162" height="82" rx="5" fill="#f0f2f5"/>
+<g color="#263445" fill="#263445">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="27" y="80.0"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></svg>
+<text x="27" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="80" y="84.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg>
+<text x="80" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="128" y="76.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg>
+<text x="128" y="126" font-size="9">16@2x</text>
+</g>
+<rect x="192" y="58" width="162" height="82" rx="5" fill="#17212d"/>
+<g color="#d7e0eb" fill="#d7e0eb">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="205" y="80.0"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></svg>
+<text x="205" y="126" font-size="9">24</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="258" y="84.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg>
+<text x="258" y="126" font-size="9">16</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" x="306" y="76.0">
+
+  <rect x="4" y="7" width="8" height="6.5" rx="1" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5V11" />
+</svg>
+<text x="306" y="126" font-size="9">16@2x</text>
+</g>
+<text x="14" y="158" font-size="10" fill="#536173">reuse / optical 16 / Cell-owned / Symbolic</text></g>
+<text x="28" y="1710" font-size="11" fill="#536173">Formal pack snapshots. GUI integration and physical DPI acceptance remain with the consumer.</text>
+</g></svg>

@@ -1,0 +1,19 @@
+<ScrollView><VBox padding="12" spacing="8">
+  <Label text="当前蓝图函数与任务"/>
+  <TreeView id="member-tree"/>
+  <Select id="member-category"/>
+  <Label id="member-scope" text="选择函数或任务查看声明"/>
+  <Select id="member-existing"/>
+  <Button id="member-open-graph" text="打开函数体" icon-ref="cell/editor/function"/>
+  <Label text="名称"/><TextInput id="member-name"/>
+  <Checkbox id="member-pure" text="纯函数"/>
+  <Select id="member-visibility"/>
+  <Label text="参数类型"/><Select id="member-type"/>
+  <OverlayPanel id="member-complex-editor"/>
+  <Label text="输入参数"/><VBox id="member-inputs" spacing="6"/>
+  <Button id="member-add-input" text="添加输入参数"/>
+  <Label text="返回值"/><VBox id="member-outputs" spacing="6"/>
+  <Button id="member-add-output" text="添加返回值"/>
+  <HBox spacing="6"><Button id="member-apply" text="确认声明"/><Button id="member-delete" text="删除声明"/><Button id="member-cancel" text="取消修改"/></HBox>
+  <Label id="member-status" text="确认后提交一次作品修改"/>
+</VBox></ScrollView>

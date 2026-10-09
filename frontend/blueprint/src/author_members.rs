@@ -4,13 +4,15 @@ use blueprint_editor::*;
 use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance};
 use eui::{
-    Button, DeclarativeUi, Label, Select, SelectOption, TextInput, Theme, UiAction, UiActionKind,
-    UiActionValue, UiSelectionKey, WidgetRef,
+    Button, DeclarativeUi, Label, Select, SelectOption, TextInput, Theme, TreeNode, TreeView,
+    UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetRef,
 };
 use std::collections::BTreeMap;
+use std::sync::Arc;
 thread_local! {
  static FORM:ParsedTemplate=ParsedTemplate::parse("blueprint","author-members",1,include_str!("../ui/author-members.eui.xml"),"").expect("members form");
  static VARIABLES:ParsedTemplate=ParsedTemplate::parse("blueprint","author-variables",1,include_str!("../ui/author-variables.eui.xml"),"").expect("variables form");
+ static FUNCTIONS:ParsedTemplate=ParsedTemplate::parse("blueprint","author-functions",1,include_str!("../ui/author-functions.eui.xml"),"").expect("functions form");
  static ROW:ParsedTemplate=ParsedTemplate::parse("blueprint","author-member-row",1,include_str!("../ui/author-member-row.eui.xml"),"").expect("members row");
 }
 /// Definition authoring does not require inventing a canvas graph.
@@ -69,7 +71,7 @@ impl MemberCategory {
         Self::Enum,
         Self::Variable,
     ];
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Variable => "变量",
             Self::Function => "函数",
@@ -81,14 +83,16 @@ impl MemberCategory {
         }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct RowDraft {
     name: String,
     ty: PinType,
     reference: Option<SemanticRef>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Draft {
+    pure: bool,
+    visibility: InterfaceVisibility,
     target: Option<SemanticRef>,
     name: String,
     ty: PinType,
@@ -101,6 +105,8 @@ struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
+            pure: false,
+            visibility: InterfaceVisibility::Public,
             target: None,
             name: String::new(),
             ty: PinType::Integer,
@@ -112,33 +118,64 @@ impl Default for Draft {
         }
     }
 }
+#[derive(Clone, PartialEq)]
 pub struct AuthorMemberRequest {
     pub target: SemanticRef,
     pub operation: SemanticName,
     pub arguments: BTreeMap<SemanticName, SemanticValue>,
 }
+
+/// A declaration tree choice carries its exact author lease and existing identity.
+#[derive(Clone)]
+pub struct AuthorMemberSelection {
+    pub context: DeclarationContext,
+    pub category: MemberCategory,
+    pub target: Option<SemanticRef>,
+    /// Host navigation may open the function/task body; inspecting does not navigate.
+    pub graph: Option<GraphTarget>,
+}
 pub enum MemberFormEvent {
+    OpenGraph(GraphTarget),
     Changed,
     Rebuild,
     Submit(AuthorMemberRequest),
 }
 pub struct BlueprintAuthorForm {
     pub context: DeclarationContext,
-    definition: BlueprintDefinition,
+    definition: Arc<BlueprintDefinition>,
     category: MemberCategory,
     draft: Draft,
     dirty: bool,
+    submitted: Option<SubmittedDraft>,
     selected: usize,
     template: TemplateInstance,
     rows: Vec<(bool, usize, TemplateInstance)>,
     types: Vec<(String, PinType)>,
     choices: Vec<(String, Draft)>,
     variables_page: bool,
+    functions_page: bool,
+    member_tree: Vec<TreeNode>,
     complex: Option<crate::slot_inspector::SlotInspector>,
     complex_error: Option<String>,
 }
+struct SubmittedDraft {
+    context: DeclarationContext,
+    definition: Arc<BlueprintDefinition>,
+    request: AuthorMemberRequest,
+    category: MemberCategory,
+    draft: Draft,
+}
 fn name(value: &str) -> SemanticName {
     value.parse().unwrap()
+}
+fn tree_rows_equal(a: &[TreeNode], b: &[TreeNode]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.key == b.key
+                && a.label == b.label
+                && a.secondary == b.secondary
+                && tree_rows_equal(&a.children, &b.children)
+        })
 }
 fn scalar_text(value: &AuthorValue) -> Option<String> {
     Some(match value {
@@ -234,6 +271,466 @@ fn convert_default(value: &AuthorValue, from: PinType, to: PinType) -> Option<Au
     }
 }
 impl BlueprintAuthorForm {
+    /// Freeze only this disposable Draft. The Host supplies the original-source
+    /// acceptance receipt separately; dispatch alone never clears the Draft.
+    pub fn mark_submitted(&mut self, request: &AuthorMemberRequest) {
+        self.submitted = Some(SubmittedDraft {
+            context: self.context,
+            definition: self.definition.clone(),
+            request: request.clone(),
+            category: self.category,
+            draft: self.draft.clone(),
+        });
+    }
+
+    pub fn reject_submission(&mut self) {
+        self.submitted = None;
+    }
+
+    /// Called only with a matched Core delivery. Validate the declared member
+    /// against that shared image; never infer acceptance from a repaint or Save.
+    pub fn accept_submission(
+        &mut self,
+        before: DeclarationContext,
+        after: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+    ) -> bool {
+        let Some(submitted) = self.submitted.as_ref() else {
+            return false;
+        };
+        let same_author = |a: DeclarationContext, b: DeclarationContext| {
+            a.project == b.project
+                && a.asset == b.asset
+                && a.definition == b.definition
+                && a.graph == b.graph
+                && a.document_revision == b.document_revision
+        };
+        if !same_author(submitted.context, before)
+            || definition.id != after.definition
+            || before.project != after.project
+            || before.asset != after.asset
+            || before.definition != after.definition
+            || before.graph != after.graph
+            || after.document_revision != before.document_revision.saturating_add(1)
+        {
+            return false;
+        }
+        let request = &submitted.request;
+        let expected_name = request.arguments.get(&name("behavior.name"));
+        let member = |group: &str, id: &dyn std::fmt::Display| {
+            blueprint_editor::behavior::member_ref(
+                after.asset.into_raw(),
+                after.definition,
+                group,
+                id,
+            )
+        };
+        let operation = request.operation.as_str();
+        let matched = match operation {
+            "behavior.function_create" | "behavior.task_create" | "behavior.interface_set" => {
+                definition.interfaces.iter().any(|item| {
+                    let existing = submitted.definition.interfaces.iter().find(|old| old.id == item.id);
+                    let identity = if operation == "behavior.interface_set" {
+                        member("interfaces", &item.id) == request.target
+                    } else { existing.is_none() };
+                    let expected_kind = if operation == "behavior.task_create"
+                        || submitted.category == MemberCategory::Task { InterfaceKind::Task }
+                        else { InterfaceKind::Function };
+                    identity && item.kind == expected_kind
+                        && expected_name == Some(&SemanticValue::Text(item.name.clone()))
+                        && request.arguments.get(&name("behavior.pure"))
+                            == Some(&SemanticValue::Bool(item.purity == FunctionPurity::Pure))
+                        && request.arguments.get(&name("behavior.visibility"))
+                            == Some(&SemanticValue::Text(if item.visibility == InterfaceVisibility::Public { "public" } else { "private" }.into()))
+                        && [(&item.inputs, "behavior.inputs"), (&item.outputs, "behavior.outputs")].into_iter().all(|(ports, key)| {
+                            let Some(SemanticValue::List(rows)) = request.arguments.get(&name(key)) else { return false; };
+                            rows.len() == ports.len() && rows.iter().zip(ports).all(|(row, port)| {
+                                let SemanticValue::Object(row) = row else { return false; };
+                                row.get(&name("behavior.name")) == Some(&SemanticValue::Text(port.name.clone()))
+                                    && row.get(&name("behavior.type")) == Some(&blueprint_editor::public_interface::pin_type_semantic(port.data_type))
+                                    && row.get(&name("behavior.port")).is_none_or(|reference| {
+                                        reference == &SemanticValue::Reference(Box::new(blueprint_editor::behavior::declaration_port_ref(
+                                            after.asset.into_raw(), after.definition, "interfaces", item.id, port.id)))
+                                    })
+                            })
+                        })
+                })
+            }
+            "behavior.variable_create" | "behavior.variable_set" => definition.variables.iter().any(|item| {
+                let identity = if operation == "behavior.variable_set" { member("variables", &item.id) == request.target }
+                    else { !submitted.definition.variables.iter().any(|old| old.id == item.id) };
+                identity && expected_name == Some(&SemanticValue::Text(item.name.clone()))
+                    && request.arguments.get(&name("behavior.type")) == Some(&blueprint_editor::public_interface::pin_type_semantic(item.data_type))
+                    && request.arguments.get(&name("behavior.value")) == Some(&blueprint_editor::behavior::author_value_semantic(&item.default))
+            }),
+            "behavior.interface_delete" => submitted.definition.interfaces.iter().any(|item|
+                member("interfaces", &item.id) == request.target && !definition.interfaces.iter().any(|after| after.id == item.id)),
+            "behavior.variable_delete" => submitted.definition.variables.iter().any(|item|
+                member("variables", &item.id) == request.target && !definition.variables.iter().any(|after| after.id == item.id)),
+            "behavior.local_create" | "behavior.local_set" | "behavior.local_delete" => {
+                let old = submitted.definition.graphs.iter().find(|graph| Some(graph.id) == before.graph);
+                let current = definition.graphs.iter().find(|graph| Some(graph.id) == after.graph);
+                match (old, current) {
+                    (Some(old), Some(graph)) => {
+                        let reference = |id| blueprint_editor::local_authoring::local_ref(after.asset.into_raw(), after.definition, graph.id, id);
+                        if operation == "behavior.local_delete" {
+                            old.locals.iter().any(|item| reference(item.id) == request.target && !graph.locals.iter().any(|after| after.id == item.id))
+                        } else {
+                            graph.locals.iter().any(|item| {
+                                let identity = if operation == "behavior.local_set" { reference(item.id) == request.target } else { !old.locals.iter().any(|old| old.id == item.id) };
+                                identity && expected_name == Some(&SemanticValue::Text(item.name.clone()))
+                                    && request.arguments.get(&name("behavior.type")) == Some(&blueprint_editor::public_interface::pin_type_semantic(item.data_type))
+                                    && request.arguments.get(&name("behavior.value")).is_none_or(|value| *value == blueprint_editor::behavior::author_value_semantic(&item.default))
+                            })
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if !matched {
+            return false;
+        }
+        // A later local Draft must survive even when the earlier submission won.
+        let unchanged = self.category == submitted.category && self.draft == submitted.draft;
+        self.submitted = None;
+        if unchanged {
+            self.dirty = false;
+            self.complex = None;
+            self.complex_error = None;
+        }
+        true
+    }
+    pub fn new_functions_shared(
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        Self::new_functions(context, definition, theme)
+    }
+    pub fn new_variables_shared(
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        Self::new_variables(context, definition, theme)
+    }
+    pub fn new_declaration_shared(
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        Self::new_declaration(context, definition, theme)
+    }
+    /// Renew only after proving the declaration Draft's full read set is unchanged.
+    /// Current graph bodies may change; the form always retains the latest shared image.
+    pub fn refresh_unchanged_context(
+        &mut self,
+        context: DeclarationContext,
+        definition: Arc<BlueprintDefinition>,
+    ) -> Result<bool, String> {
+        if self.context.project != context.project
+            || self.context.asset != context.asset
+            || self.context.definition != context.definition
+            || self.context.graph != context.graph
+            || definition.id != context.definition
+            || context.document_revision < self.context.document_revision
+        {
+            return Err("声明表单所属资源、图或作者租约已失效".into());
+        }
+        fn locals(
+            definition: &BlueprintDefinition,
+            graph: Option<GraphId>,
+        ) -> Option<&[LocalVariableDeclaration]> {
+            definition
+                .graphs
+                .iter()
+                .find(|g| Some(g.id) == graph)
+                .map(|g| g.locals.as_slice())
+        }
+        let before = &self.definition;
+        let purity_sensitive = self.dirty
+            && self.category == MemberCategory::Function
+            && self.draft.target.is_some()
+            && (self.draft.pure
+                || self
+                    .choices
+                    .iter()
+                    .find(|(_, draft)| draft.target == self.draft.target)
+                    .is_some_and(|(_, draft)| draft.pure != self.draft.pure));
+        if purity_sensitive {
+            let bodies_equal = before.graphs.len() == definition.graphs.len()
+                && before.graphs.iter().all(|graph| {
+                    definition
+                        .graphs
+                        .iter()
+                        .find(|other| other.id == graph.id)
+                        .is_some_and(|other| {
+                            graph.id == other.id
+                                && graph.locals == other.locals
+                                && graph.data.nodes == other.data.nodes
+                                && graph.data.connections == other.data.connections
+                        })
+                });
+            if !bodies_equal {
+                return Err("纯度草稿的函数正文或调用闭包已变化；请取消或重新核对草稿".into());
+            }
+        }
+        let same = before.interfaces == definition.interfaces
+            && before.variables == definition.variables
+            && before.types == definition.types
+            && before.imports == definition.imports
+            && before.bindings == definition.bindings
+            && before.events == definition.events
+            && locals(before, context.graph) == locals(&definition, context.graph);
+        if !same {
+            if self.dirty {
+                return Err("声明读集已变化；保留原草稿，请取消或重新核对后提交".into());
+            }
+            return Ok(false);
+        }
+        if context.graph.is_some() && locals(&definition, context.graph).is_none() {
+            return Ok(false);
+        }
+        self.context = context;
+        self.definition = definition;
+        Ok(true)
+    }
+    pub fn selected_member(&self) -> AuthorMemberSelection {
+        AuthorMemberSelection {
+            context: self.context,
+            category: self.category,
+            target: self.draft.target.clone(),
+            graph: self.selected_member_graph(),
+        }
+    }
+    /// Transfer stable selection to a fresh mount; never silently transfer a dirty Draft.
+    pub fn selection_for_context(
+        &self,
+        context: DeclarationContext,
+    ) -> Result<AuthorMemberSelection, String> {
+        if self.context.project != context.project
+            || self.context.asset != context.asset
+            || self.context.definition != context.definition
+            || self.category == MemberCategory::Local && self.context.graph != context.graph
+            || self.dirty && self.context != context
+        {
+            return Err("声明草稿或所属资源已变化，不能自动转移选择".into());
+        }
+        Ok(AuthorMemberSelection {
+            context,
+            ..self.selected_member()
+        })
+    }
+    pub fn selected_member_graph(&self) -> Option<GraphTarget> {
+        let target = self.draft.target.as_ref()?;
+        self.definition
+            .interfaces
+            .iter()
+            .find(|interface| {
+                matches!(
+                    interface.kind,
+                    InterfaceKind::Function | InterfaceKind::Task
+                ) && blueprint_editor::behavior::member_ref(
+                    self.context.asset.into_raw(),
+                    self.definition.id,
+                    "interfaces",
+                    interface.id,
+                ) == *target
+            })?
+            .graph
+            .map(|graph| GraphTarget::Definition {
+                definition: self.definition.id,
+                graph,
+            })
+    }
+    /// Reorders Draft rows while carrying the existing Port/Field references unchanged.
+    pub fn reorder_port(
+        &mut self,
+        context: DeclarationContext,
+        output: bool,
+        from: usize,
+        to: usize,
+    ) -> Result<MemberFormEvent, String> {
+        if self.context != context {
+            return Err("参数顺序编辑的作者租约已失效".into());
+        }
+        let rows = if output {
+            &mut self.draft.outputs
+        } else {
+            &mut self.draft.inputs
+        };
+        if from >= rows.len() || to >= rows.len() {
+            return Err("参数顺序目标已失效".into());
+        }
+        let row = rows.remove(from);
+        rows.insert(to, row);
+        self.dirty = true;
+        Ok(MemberFormEvent::Rebuild)
+    }
+    pub fn new_functions(
+        context: DeclarationContext,
+        definition: impl Into<Arc<BlueprintDefinition>>,
+        theme: &Theme,
+    ) -> (WidgetRef, Self) {
+        let (_, mut form) = Self::new_declaration(context, definition, theme);
+        form.functions_page = true;
+        form.refresh_choices();
+        if let Some(interface) = form.definition.interfaces.iter().find(|interface| {
+            interface.graph.is_some()
+                && interface.graph == context.graph
+                && matches!(
+                    interface.kind,
+                    InterfaceKind::Function | InterfaceKind::Task
+                )
+        }) {
+            let selection = AuthorMemberSelection {
+                context,
+                category: if interface.kind == InterfaceKind::Task {
+                    MemberCategory::Task
+                } else {
+                    MemberCategory::Function
+                },
+                target: Some(blueprint_editor::behavior::member_ref(
+                    context.asset.into_raw(),
+                    form.definition.id,
+                    "interfaces",
+                    interface.id,
+                )),
+                graph: Some(GraphTarget::Definition {
+                    definition: form.definition.id,
+                    graph: interface.graph.unwrap(),
+                }),
+            };
+            form.select_member(&selection)
+                .expect("current graph interface came from this definition");
+        }
+        let root = form.rebuild(theme);
+        (root, form)
+    }
+    /// Keep mounted controls for irrelevant canvas edits. A stale Draft never rebases.
+    /// Returns true only when declaration changes require the existing rebuild/install path.
+    pub fn refresh_author(
+        &mut self,
+        context: DeclarationContext,
+        definition: impl Into<Arc<BlueprintDefinition>>,
+    ) -> Result<bool, String> {
+        let definition = definition.into();
+        if self.context.project != context.project
+            || self.context.asset != context.asset
+            || self.context.definition != context.definition
+            || self.context.graph != context.graph
+            || definition.id != context.definition
+        {
+            return Err("声明资源或图已切换，需要重新挂载表单".into());
+        }
+        if self.dirty && self.context != context {
+            return Err("作者版本已变化；请取消旧草稿后重新编辑".into());
+        }
+        let locals = |definition: &BlueprintDefinition| {
+            definition
+                .graphs
+                .iter()
+                .find(|g| Some(g.id) == context.graph)
+                .map(|g| g.locals.clone())
+        };
+        let changed = self.definition.interfaces != definition.interfaces
+            || self.definition.variables != definition.variables
+            || self.definition.types != definition.types
+            || self.definition.imports != definition.imports
+            || locals(&self.definition) != locals(&definition);
+        let target = self.draft.target.clone();
+        self.context = context;
+        self.definition = definition;
+        if changed {
+            self.refresh_choices();
+            self.selected = target
+                .and_then(|target| {
+                    self.choices
+                        .iter()
+                        .position(|(_, d)| d.target.as_ref() == Some(&target))
+                })
+                .map_or(0, |index| index + 1);
+            self.draft = if self.selected == 0 {
+                Draft::default()
+            } else {
+                self.choices[self.selected - 1].1.clone()
+            };
+            self.complex = None;
+            self.complex_error = None;
+        }
+        Ok(changed)
+    }
+    pub fn member_navigation(&self, action: &UiAction) -> Option<GraphTarget> {
+        if self.template.id("member-tree") != Some(action.source)
+            || action.kind != UiActionKind::Activated
+        {
+            return None;
+        }
+        let UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(key)),
+            ..
+        } = &action.value
+        else {
+            return None;
+        };
+        crate::hierarchy::member_selection(self.context, &self.definition, key)?.graph
+    }
+    /// Reuse the full declaration editor for a keyed member-tree selection.
+    pub fn new_for_member(
+        selection: &AuthorMemberSelection,
+        definition: BlueprintDefinition,
+        theme: &Theme,
+    ) -> Result<(WidgetRef, Self), String> {
+        if selection.context.definition != definition.id {
+            return Err("声明所属定义已改变".into());
+        }
+        let (_, mut form) = Self::new_declaration(selection.context, definition, theme);
+        form.select_member(selection)?;
+        let root = form.rebuild(theme);
+        Ok((root, form))
+    }
+    /// Changes only form Draft; callers install rows on Rebuild as for existing forms.
+    pub fn select_member(
+        &mut self,
+        selection: &AuthorMemberSelection,
+    ) -> Result<MemberFormEvent, String> {
+        if self.context != selection.context
+            || !self.categories().contains(&selection.category)
+            || selection.category == MemberCategory::Local && self.context.graph.is_none()
+        {
+            return Err("声明选择的资源、图或作者版本已失效".into());
+        }
+        let previous_category = self.category;
+        self.category = selection.category;
+        self.refresh_choices();
+        let selected = match &selection.target {
+            None => 0,
+            Some(target) => match self
+                .choices
+                .iter()
+                .position(|(_, draft)| draft.target.as_ref() == Some(target))
+            {
+                Some(index) => index + 1,
+                None => {
+                    self.category = previous_category;
+                    self.refresh_choices();
+                    return Err("声明引用已失效".into());
+                }
+            },
+        };
+        self.selected = selected;
+        self.draft = if selected == 0 {
+            Draft::default()
+        } else {
+            self.choices[selected - 1].1.clone()
+        };
+        self.complex = None;
+        self.complex_error = None;
+        self.dirty = false;
+        Ok(MemberFormEvent::Rebuild)
+    }
     pub fn new(
         context: BlueprintEditContext,
         definition: BlueprintDefinition,
@@ -247,9 +744,10 @@ impl BlueprintAuthorForm {
     }
     pub fn new_declaration(
         context: DeclarationContext,
-        definition: BlueprintDefinition,
+        definition: impl Into<Arc<BlueprintDefinition>>,
         theme: &Theme,
     ) -> (WidgetRef, Self) {
+        let definition = definition.into();
         let mut template = FORM.with(|p| {
             p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
                 .expect("members build")
@@ -261,12 +759,15 @@ impl BlueprintAuthorForm {
             category: MemberCategory::Function,
             draft: Draft::default(),
             dirty: false,
+            submitted: None,
             selected: 0,
             template,
             rows: vec![],
             types: vec![],
             choices: vec![],
             variables_page: false,
+            functions_page: false,
+            member_tree: vec![],
             complex: None,
             complex_error: None,
         };
@@ -275,9 +776,10 @@ impl BlueprintAuthorForm {
     }
     pub fn new_variables(
         context: DeclarationContext,
-        definition: BlueprintDefinition,
+        definition: impl Into<Arc<BlueprintDefinition>>,
         theme: &Theme,
     ) -> (WidgetRef, Self) {
+        let definition = definition.into();
         let mut template = VARIABLES.with(|p| {
             p.instantiate(&eui::WidgetFactoryRegistry::new(), theme)
                 .expect("variables build")
@@ -289,12 +791,15 @@ impl BlueprintAuthorForm {
             category: MemberCategory::Variable,
             draft: Draft::default(),
             dirty: false,
+            submitted: None,
             selected: 0,
             template,
             rows: vec![],
             types: vec![],
             choices: vec![],
             variables_page: true,
+            functions_page: false,
+            member_tree: vec![],
             complex: None,
             complex_error: None,
         };
@@ -302,7 +807,9 @@ impl BlueprintAuthorForm {
         (root, value)
     }
     fn categories(&self) -> &'static [MemberCategory] {
-        if self.variables_page {
+        if self.functions_page {
+            &[MemberCategory::Function, MemberCategory::Task]
+        } else if self.variables_page {
             &[
                 MemberCategory::Variable,
                 MemberCategory::Local,
@@ -379,7 +886,9 @@ impl BlueprintAuthorForm {
         self.context
     }
     pub fn rebuild(&mut self, theme: &Theme) -> WidgetRef {
-        let template = if self.variables_page {
+        let template = if self.functions_page {
+            &FUNCTIONS
+        } else if self.variables_page {
             &VARIABLES
         } else {
             &FORM
@@ -392,6 +901,16 @@ impl BlueprintAuthorForm {
         self.template.take_root()
     }
     fn refresh_choices(&mut self) {
+        self.member_tree = crate::hierarchy::member_roots(self.context, &self.definition);
+        let allowed: &[&str] = if self.functions_page {
+            &["函数", "异步任务"]
+        } else if self.variables_page {
+            &["实例变量", "图局部变量", "函数"]
+        } else {
+            &["函数", "异步任务", "实例变量", "图局部变量"]
+        };
+        self.member_tree
+            .retain(|root| allowed.contains(&root.label.as_str()));
         self.types = [
             ("布尔", PinType::Boolean),
             ("整数", PinType::Integer),
@@ -472,6 +991,8 @@ impl BlueprintAuthorForm {
                     self.choices.push((
                         item.name.clone(),
                         Draft {
+                            pure: item.purity == FunctionPurity::Pure,
+                            visibility: item.visibility,
                             target: Some(blueprint_editor::behavior::member_ref(
                                 doc,
                                 def,
@@ -697,6 +1218,78 @@ impl BlueprintAuthorForm {
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
         let scene = ui.runtime_mut().scene_mut();
+        if let Some(id) = self.template.id("member-open-graph") {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let button = widget
+                    .as_any_mut()
+                    .downcast_mut::<Button>()
+                    .expect("function body navigation");
+                button.set_enabled(self.selected_member_graph().is_some());
+                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+            });
+        }
+        if let Some(id) = self.template.id("member-tree") {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let tree = widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeView>()
+                    .expect("member tree");
+                if !tree_rows_equal(tree.roots(), &self.member_tree) {
+                    tree.set_roots(self.member_tree.clone());
+                }
+                let selected = self
+                    .member_tree
+                    .iter()
+                    .flat_map(|root| &root.children)
+                    .find_map(|row| {
+                        crate::hierarchy::member_selection(self.context, &self.definition, &row.key)
+                            .filter(|choice| {
+                                choice.category == self.category
+                                    && choice.target == self.draft.target
+                            })
+                            .map(|_| row.key.clone())
+                    });
+                tree.set_selected_keys(
+                    &selected.iter().cloned().collect::<Vec<_>>(),
+                    selected.as_deref(),
+                );
+            });
+        }
+        if let Some(id) = self.template.id("member-pure") {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let checkbox = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Checkbox>()
+                    .expect("function purity");
+                checkbox.set_checked(self.draft.pure);
+                checkbox.set_enabled(enabled && self.category == MemberCategory::Function);
+            });
+        }
+        if let Some(id) = self.template.id("member-visibility") {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let select = widget
+                    .as_any_mut()
+                    .downcast_mut::<Select>()
+                    .expect("function visibility");
+                let options = vec![
+                    SelectOption::new("public", "公开"),
+                    SelectOption::new("private", "私有"),
+                ];
+                if select.options() != options.as_slice() {
+                    select.set_option_items(options);
+                }
+                select.set_selected(Some(usize::from(
+                    self.draft.visibility == InterfaceVisibility::Private,
+                )));
+                select.set_enabled(
+                    enabled
+                        && matches!(
+                            self.category,
+                            MemberCategory::Function | MemberCategory::Task
+                        ),
+                );
+            });
+        }
         for (key, options, selected) in [
             (
                 "member-category",
@@ -728,12 +1321,13 @@ impl BlueprintAuthorForm {
                     .collect();
                 let mut options = options;
                 if key == "member-category" && self.context.graph.is_none() {
-                    let index = self
+                    if let Some(index) = self
                         .categories()
                         .iter()
                         .position(|c| *c == MemberCategory::Local)
-                        .unwrap();
-                    options[index] = options[index].clone().with_disabled(true);
+                    {
+                        options[index] = options[index].clone().with_disabled(true);
+                    }
                 }
                 if select.options() != options.as_slice() {
                     select.set_option_items(options);
@@ -823,6 +1417,26 @@ impl BlueprintAuthorForm {
                 button.set_enabled(enabled);
                 button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
             });
+            for (key, allowed) in [
+                ("row-up", *index > 0),
+                (
+                    "row-down",
+                    *index + 1
+                        < if *output {
+                            self.draft.outputs.len()
+                        } else {
+                            self.draft.inputs.len()
+                        },
+                ),
+            ] {
+                if let Some(id) = row.id(key) {
+                    scene.with_widget_mut_preserving_structure(id, |widget| {
+                        let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
+                        button.set_enabled(enabled && allowed);
+                        button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                    });
+                }
+            }
         }
         for key in [
             "member-apply",
@@ -876,6 +1490,14 @@ impl BlueprintAuthorForm {
         }
     }
     pub fn is_navigation(&self, action: &UiAction) -> bool {
+        if self.template.id("member-tree") == Some(action.source)
+            && matches!(
+                action.kind,
+                UiActionKind::SelectionChanged | UiActionKind::Activated
+            )
+        {
+            return true;
+        }
         self.complex
             .as_ref()
             .is_some_and(|complex| complex.is_navigation(action))
@@ -887,6 +1509,78 @@ impl BlueprintAuthorForm {
                 && self.template.id("member-cancel") == Some(action.source)
     }
     pub fn action(&mut self, action: &UiAction) -> Result<Option<MemberFormEvent>, String> {
+        if self.template.id("member-open-graph") == Some(action.source)
+            && action.kind == UiActionKind::Activated
+        {
+            return Ok(self.selected_member_graph().map(MemberFormEvent::OpenGraph));
+        }
+        if action.kind == UiActionKind::Activated {
+            let movement = self.rows.iter().find_map(|(output, index, row)| {
+                if row.id("row-up") == Some(action.source) {
+                    index.checked_sub(1).map(|next| (*output, *index, next))
+                } else if row.id("row-down") == Some(action.source) {
+                    Some((*output, *index, *index + 1))
+                } else {
+                    None
+                }
+            });
+            if let Some((output, from, to)) = movement {
+                return self.reorder_port(self.context, output, from, to).map(Some);
+            }
+        }
+        if self.template.id("member-pure") == Some(action.source)
+            && action.kind == UiActionKind::ValueChanged
+        {
+            if let UiActionValue::Bool(value) = &action.value {
+                if self.category != MemberCategory::Function {
+                    return Err("异步任务不能标记为纯函数".into());
+                }
+                self.draft.pure = *value;
+                self.dirty = true;
+                return Ok(Some(MemberFormEvent::Changed));
+            }
+        }
+        if self.template.id("member-visibility") == Some(action.source)
+            && action.kind == UiActionKind::SelectionChanged
+        {
+            if let UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(value)),
+                ..
+            } = &action.value
+            {
+                self.draft.visibility = match value.as_str() {
+                    "public" => InterfaceVisibility::Public,
+                    "private" => InterfaceVisibility::Private,
+                    _ => return Err("函数可见性选项已失效".into()),
+                };
+                self.dirty = true;
+                return Ok(Some(MemberFormEvent::Changed));
+            }
+        }
+        if self.template.id("member-tree") == Some(action.source)
+            && matches!(
+                action.kind,
+                UiActionKind::SelectionChanged | UiActionKind::Activated
+            )
+        {
+            if let UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            {
+                if let Some(selection) =
+                    crate::hierarchy::member_selection(self.context, &self.definition, key)
+                {
+                    if action.kind == UiActionKind::Activated
+                        && let Some(graph) = selection.graph
+                    {
+                        return Ok(Some(MemberFormEvent::OpenGraph(graph)));
+                    }
+                    return self.select_member(&selection).map(Some);
+                }
+            }
+            return Ok(None);
+        }
         if let Some(complex) = &mut self.complex {
             if let Some(event) = complex.action(action)? {
                 self.dirty = true;
@@ -1140,6 +1834,25 @@ impl BlueprintAuthorForm {
             SemanticValue::Text(self.draft.name.clone()),
         )]
         .into();
+        if matches!(
+            self.category,
+            MemberCategory::Function | MemberCategory::Task
+        ) {
+            arguments.insert(
+                name("behavior.pure"),
+                SemanticValue::Bool(self.category == MemberCategory::Function && self.draft.pure),
+            );
+            arguments.insert(
+                name("behavior.visibility"),
+                SemanticValue::Text(
+                    match self.draft.visibility {
+                        InterfaceVisibility::Public => "public",
+                        InterfaceVisibility::Private => "private",
+                    }
+                    .into(),
+                ),
+            );
+        }
         let row_value = |row: &RowDraft, reference_key: &str, typed: bool| {
             let mut value: BTreeMap<_, _> =
                 [(name("behavior.name"), SemanticValue::Text(row.name.clone()))].into();
@@ -1359,7 +2072,7 @@ mod tests {
             .clone();
         assert_eq!(definition.variables[0].default, AuthorValue::Number(1.5));
         let id = definition.variables[0].id;
-        form.definition = definition;
+        form.definition = definition.into();
         form.refresh_choices();
         form.draft = form.choices[0].1.clone();
         form.draft.name = "播放速度".into();
@@ -1461,12 +2174,14 @@ mod tests {
     #[test]
     fn existing_default_type_change_keeps_nonzero_value_and_rejects_incompatible_choice() {
         let (_, _, mut form, mut ids) = fixture();
-        form.definition.variables.push(VariableDeclaration {
-            id: ids.generate(),
-            name: "count".into(),
-            data_type: PinType::Integer,
-            default: AuthorValue::Integer(37),
-        });
+        Arc::make_mut(&mut form.definition)
+            .variables
+            .push(VariableDeclaration {
+                id: ids.generate(),
+                name: "count".into(),
+                data_type: PinType::Integer,
+                default: AuthorValue::Integer(37),
+            });
         form.category = MemberCategory::Variable;
         form.refresh_choices();
         form.draft = form.choices[0].1.clone();
@@ -1479,8 +2194,9 @@ mod tests {
             AuthorValue::Number(37.)
         );
 
-        form.definition.variables[0].data_type = PinType::String;
-        form.definition.variables[0].default = AuthorValue::String("true".into());
+        Arc::make_mut(&mut form.definition).variables[0].data_type = PinType::String;
+        Arc::make_mut(&mut form.definition).variables[0].default =
+            AuthorValue::String("true".into());
         form.refresh_choices();
         form.draft = form.choices[0].1.clone();
         let error = match select_type(&mut form, PinType::Boolean) {
@@ -1496,7 +2212,7 @@ mod tests {
         );
 
         let graph = form.context.graph.unwrap();
-        form.definition
+        Arc::make_mut(&mut form.definition)
             .graphs
             .iter_mut()
             .find(|value| value.id == graph)
@@ -1544,7 +2260,12 @@ mod tests {
             },
         });
         let bytes = encode_program(&document).unwrap();
-        form.definition = document.attachment.inline_definition().unwrap().clone();
+        form.definition = document
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .clone()
+            .into();
         form.category = MemberCategory::Variable;
         form.refresh_choices();
         form.draft = form.choices[0].1.clone();
@@ -1753,7 +2474,7 @@ mod tests {
             .unwrap();
         let id = graph.locals[0].id;
         assert_eq!(graph.locals[0].default, AuthorValue::Vector([1., 2., 3.]));
-        form.definition = definition;
+        form.definition = definition.into();
         form.refresh_choices();
         form.draft = form.choices[0].1.clone();
         form.draft.initial = "4, 5, 6".into();
@@ -1854,6 +2575,193 @@ mod tests {
             adapter
                 .apply_action(context.asset, &result.bytes, 2, &request)
                 .is_err()
+        );
+    }
+    #[test]
+    fn functions_panel_is_restricted_retains_controls_for_canvas_revisions_and_rejects_stale_draft_rebase()
+     {
+        let (_, _, form, _) = fixture();
+        let (_, mut functions) = BlueprintAuthorForm::new_functions(
+            form.context,
+            form.definition.clone(),
+            &Theme::default(),
+        );
+        assert_eq!(
+            functions.categories(),
+            &[MemberCategory::Function, MemberCategory::Task]
+        );
+        let control = functions.template.id("member-name").unwrap();
+        let keys: Vec<_> = functions
+            .member_tree
+            .iter()
+            .map(|row| row.key.clone())
+            .collect();
+        let mut next = functions.context;
+        next.document_revision += 1;
+        assert!(
+            !functions
+                .refresh_author(next, functions.definition.clone())
+                .unwrap()
+        );
+        assert_eq!(functions.template.id("member-name"), Some(control));
+        assert_eq!(
+            functions
+                .member_tree
+                .iter()
+                .map(|row| row.key.clone())
+                .collect::<Vec<_>>(),
+            keys
+        );
+        functions.draft.name = "draft".into();
+        functions.dirty = true;
+        let previous = functions.context;
+        next.document_revision += 1;
+        assert!(
+            functions
+                .refresh_author(next, functions.definition.clone())
+                .is_err()
+        );
+        assert_eq!(functions.context, previous);
+        assert_eq!(functions.draft.name, "draft");
+    }
+    #[test]
+    fn function_form_flags_are_typed_and_task_cannot_be_pure() {
+        let (_, _, form, _) = fixture();
+        let (_, mut functions) = BlueprintAuthorForm::new_functions(
+            form.context,
+            form.definition.clone(),
+            &Theme::default(),
+        );
+        functions.draft.name = "value".into();
+        functions
+            .action(
+                &UiAction::new(
+                    functions.template.id("member-pure").unwrap(),
+                    UiActionKind::ValueChanged,
+                )
+                .with_value(UiActionValue::Bool(true)),
+            )
+            .unwrap();
+        functions
+            .action(
+                &UiAction::new(
+                    functions.template.id("member-visibility").unwrap(),
+                    UiActionKind::SelectionChanged,
+                )
+                .with_value(UiActionValue::Selection {
+                    index: 1,
+                    key: Some(UiSelectionKey::Text("private".into())),
+                }),
+            )
+            .unwrap();
+        let request = functions.request(false).unwrap();
+        assert_eq!(
+            request.arguments[&name("behavior.pure")],
+            SemanticValue::Bool(true)
+        );
+        assert_eq!(
+            request.arguments[&name("behavior.visibility")],
+            SemanticValue::Text("private".into())
+        );
+        functions.category = MemberCategory::Task;
+        assert!(
+            functions
+                .action(
+                    &UiAction::new(
+                        functions.template.id("member-pure").unwrap(),
+                        UiActionKind::ValueChanged
+                    )
+                    .with_value(UiActionValue::Bool(true))
+                )
+                .is_err()
+        );
+    }
+    #[test]
+    fn function_tree_navigation_and_reordering_keep_exact_graph_and_port_identity() {
+        let (adapter, bytes, mut form, mut ids) = fixture();
+        form.draft.name = "organized".into();
+        for label in ["first", "second"] {
+            form.draft.inputs.push(RowDraft {
+                name: label.into(),
+                ty: PinType::Integer,
+                reference: None,
+            });
+        }
+        let intent = form.request(false).unwrap();
+        let created = adapter
+            .apply_action(
+                form.context.asset,
+                &bytes,
+                0,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: intent.target,
+                    operation: intent.operation,
+                    arguments: intent.arguments,
+                    expected_revision: Some(0),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let definition = decode_program(&created.bytes)
+            .unwrap()
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .clone();
+        let interface = &definition.interfaces[0];
+        let target_graph = GraphTarget::Definition {
+            definition: definition.id,
+            graph: interface.graph.unwrap(),
+        };
+        let ports: Vec<_> = interface.inputs.iter().map(|port| port.id).collect();
+        let next = DeclarationContext {
+            document_revision: 1,
+            ..form.context
+        };
+        let roots = crate::hierarchy::member_roots(next, &definition);
+        let selected =
+            crate::hierarchy::member_selection(next, &definition, &roots[0].children[1].key)
+                .unwrap();
+        let (_, mut functions) =
+            BlueprintAuthorForm::new_functions(next, definition, &Theme::default());
+        functions.select_member(&selected).unwrap();
+        let old_source = functions.template.id("member-open-graph").unwrap();
+        assert!(
+            matches!(functions.action(&UiAction::new(old_source, UiActionKind::Activated)).unwrap(), Some(MemberFormEvent::OpenGraph(graph)) if graph == target_graph)
+        );
+        functions.reorder_port(next, false, 1, 0).unwrap();
+        let changed = functions.request(false).unwrap();
+        let result = adapter
+            .apply_action(
+                next.asset,
+                &created.bytes,
+                1,
+                &cell_semantics::SemanticActionRequest {
+                    request_id: ids.generate(),
+                    target: changed.target,
+                    operation: changed.operation,
+                    arguments: changed.arguments,
+                    expected_revision: Some(1),
+                    dry_run: false,
+                },
+            )
+            .unwrap();
+        let reopened = decode_program(&result.bytes).unwrap();
+        assert_eq!(
+            reopened.attachment.inline_definition().unwrap().interfaces[0]
+                .inputs
+                .iter()
+                .map(|port| port.id)
+                .collect::<Vec<_>>(),
+            vec![ports[1], ports[0]]
+        );
+        functions.rebuild(&Theme::default());
+        assert!(
+            functions
+                .action(&UiAction::new(old_source, UiActionKind::Activated))
+                .unwrap()
+                .is_none()
         );
     }
     #[test]

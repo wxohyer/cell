@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 138 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 155 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -70,6 +70,29 @@ Frame 与 FrameContainer 复用 Frame；Canvas 与横纵 Box 的别名保留同�
 默认 24px 源采用 1.75 描边，16px 源采用 2.25（实际 1.5px）描边。
 Grid 用不等分格线，UniformGrid 用等分格线；ScrollView 以独立滚动轨道区别通用容器。
 未知扩展控件保留各入口原有后备图标。
+
+## Blueprint 重构图标
+
+[Blueprint 重构图标 v1](../design/products/cell-blueprint-refactor/README.md)提供完整常量映射与深浅主题评审页。
+正式包新增 17 个 `Cell-owned` / `Symbolic` 图标，默认 24 px 使用 1.75 px 描边，独立 16 px 源使用
+16 viewBox 与 1.5 px 描边。新增稳定引用位于 `cell/editor/`，对应 `builtin::editor`：
+
+| 用途 | 名称 | 常量 |
+| --- | --- | --- |
+| 图折叠/展开 | `collapse-nodes` / `expand-nodes` | `COLLAPSE_NODES` / `EXPAND_NODES` |
+| 函数提取 | `extract-function` | `EXTRACT_FUNCTION` |
+| 注释与变量 | `comment` / `variable` | `COMMENT` / `VARIABLE` |
+| 重路由 | `reroute` / `named-reroute` | `REROUTE` / `NAMED_REROUTE` |
+| 横向对齐 | `align-left` / `align-center-x` / `align-right` | `ALIGN_LEFT` / `ALIGN_CENTER_X` / `ALIGN_RIGHT` |
+| 纵向对齐 | `align-top` / `align-center-y` / `align-bottom` | `ALIGN_TOP` / `ALIGN_CENTER_Y` / `ALIGN_BOTTOM` |
+| 等距分布 | `distribute-horizontal` / `distribute-vertical` | `DISTRIBUTE_HORIZONTAL` / `DISTRIBUTE_VERTICAL` |
+| 纯度标记 | `function-pure` / `function-impure` | `FUNCTION_PURE` / `FUNCTION_IMPURE` |
+
+复用 `editor::FUNCTION` 与 `editor::AUTO_LAYOUT`，更新/补齐其 16 px 光学源；自动布局与六向对齐语义独立。
+显示/隐藏复用 `actions::VISIBILITY` / `HIDDEN`；公开/私有复用 `actions::UNLOCK` / `LOCK` 并配合文字，
+四个 actions 引用补齐独立 16 px 光学源。所有复用项保持既有身份、默认源和默认尺寸。
+纯度标记配合 Pure / Impure 文本使用，不能作为编译器判定依据。运行时仅加载本包，不读取设计快照；
+本轮资源集成不代表 Blueprint 编辑功能或 GUI 接入已经实现和验收。
 
 ## EUI 接入
 
@@ -174,3 +197,13 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 设置页签、项目文件夹与保存继续复用 `cell/editor/settings`、
 `cell/navigation/folder`、`cell/actions/save`。标记是界面展示选择，
 不表示资源类型改变；项目元数据的存储与校验属于项目层。
+
+## 既有静态引用校正
+
+基线 `app/cell_editor/ui/cell_editor.eui.xml` 引用 `cell/resources/prefab-3d`，而正式图标为
+`cell/resources/prefab`。本轮增加包内 alias `resources/prefab-3d -> resources/prefab`，
+复用同一 Prefab SVG、不新增语义或 Rust 常量；应用 XML 保持不变。这使正式生成器能够校验全部静态引用。
+
+Blueprint 重构图标的消费方遵循[已批准使用规范](../docs/product/ui/blueprint-refactor-icons.md)，
+其中定义 16/24 px、字体角色与字号、状态着色及标签要求。
+[独立视觉检查](../design/products/cell-blueprint-refactor/visual-verification-v1.md)是离线设计证据，不代表 GUI 验收。

@@ -68,9 +68,10 @@ fn dynamic_pin_names_types_and_port_identity_survive_real_author_projection() {
         locals: Vec::new(),
         id: graph,
         name: "main".into(),
-        data: GraphData {
-            nodes: vec![NodeData::new(id, NodeTemplate::WaitEvent, [10., 20.])],
-            connections: vec![],
+        data: {
+            let mut data = GraphData::default();
+            data.push_node(NodeData::new(id, NodeTemplate::WaitEvent), [10., 20.]);
+            data
         },
     }];
     blueprint_editor::author_signature::configure_node(

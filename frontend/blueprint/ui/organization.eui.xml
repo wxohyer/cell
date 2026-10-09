@@ -1,0 +1,19 @@
+<VBox padding="4" spacing="4"><HBox spacing="4">
+  <TextInput id="org-title" text="区块" width="96" height="32"/>
+  <Button id="org-layout" text="布局" icon-ref="cell/editor/auto-layout"/>
+  <Button id="org-layout-confirm" text="确认"/>
+  <Button id="org-layout-cancel" text="取消"/>
+  <Checkbox id="org-comment-members" text="注释带成员"/>
+  <Button id="org-back" text="返回上层"/>
+</HBox><HBox spacing="4">
+  <Button id="org-align" text="对齐" icon-ref="cell/editor/align-left"/>
+  <Button id="org-distribute" text="等距" icon-ref="cell/editor/distribute-horizontal"/>
+  <Button id="org-comment" text="注释" icon-ref="cell/editor/comment"/>
+  <Button id="org-collapse" text="折叠" icon-ref="cell/editor/collapse-nodes"/>
+  <Button id="org-expand" text="展开" icon-ref="cell/editor/expand-nodes"/>
+  <Button id="org-tunnel" text="命名" icon-ref="cell/editor/named-reroute"/>
+  <Button id="org-extract" text="抽取" icon-ref="cell/editor/extract-function"/>
+  <Button id="org-rename" text="改名"/>
+  <Button id="org-properties" text="尺寸/颜色" icon-ref="cell/editor/comment"/>
+  <Button id="org-remove" text="移除"/>
+</HBox></VBox>

@@ -151,6 +151,18 @@ pub struct PoolCpuMetadataForecast {
     pub footprint: Option<CpuMetadataFootprint>,
     pub coverage: PoolCpuMetadataForecastCoverage,
 }
+/// Static registered-owner subset, not a lifetime forecast or CPU allowance.
+/// The caller must establish the actual maximum registered set. External
+/// strong/weak allocations, drop tails, retirement, factory and eviction peaks
+/// are excluded, not proven absent by transient_upper_bytes == 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaticRegisteredPoolCpuMetadata {
+    pub max_registered_entries: usize,
+    pub direct: CpuMetadataFootprint,
+    pub nested: ImmutableNestedCpuMetadata,
+    /// None for nonempty Unknown values; an empty set has no T to account for.
+    pub registered_upper: Option<CpuMetadataFootprint>,
+}
 fn add(a: u64, b: u64) -> Result<u64> {
     a.checked_add(b).ok_or(ResourceBudgetError::Overflow)
 }
@@ -203,6 +215,43 @@ impl<T> SharedGpuResource<T> {
     }
 }
 impl<T> SharedGpuPool<T> {
+    pub(crate) fn static_registered_cpu_metadata(
+        max_registered_entries: usize,
+        nested: ImmutableNestedCpuMetadata,
+    ) -> Result<StaticRegisteredPoolCpuMetadata> {
+        let direct = CpuMetadataFootprint {
+            inline_bytes: direct::<Self>(),
+            owned_heap_upper_bytes: add(
+                tree::<PhysicalKey, Entry<T>>(max_registered_entries)?,
+                mul(
+                    arc_layout::<SharedGpuResource<T>>()?,
+                    max_registered_entries,
+                )?,
+            )?,
+            // This result excludes transient owners; it grants no zero lifetime bound.
+            transient_upper_bytes: 0,
+        };
+        direct.total_upper_bytes()?;
+        let registered_upper = match nested {
+            ImmutableNestedCpuMetadata::Unknown if max_registered_entries != 0 => None,
+            ImmutableNestedCpuMetadata::Unknown => Some(direct),
+            ImmutableNestedCpuMetadata::ImmutableOwnedMetadataUpper(n) => {
+                let mut upper = direct;
+                upper.owned_heap_upper_bytes = add(
+                    upper.owned_heap_upper_bytes,
+                    mul(n, max_registered_entries)?,
+                )?;
+                upper.total_upper_bytes()?;
+                Some(upper)
+            }
+        };
+        Ok(StaticRegisteredPoolCpuMetadata {
+            max_registered_entries,
+            direct,
+            nested,
+            registered_upper,
+        })
+    }
     /// No query containers, T callbacks or Arc upgrades/clones. A cold platform
     /// mutex may initialize opaque private storage, excluded from this layout.
     pub fn cpu_metadata(&self) -> Result<PoolCpuMetadata> {
@@ -426,6 +475,84 @@ mod tests {
             max_concurrent_evictions: Some(2),
             eviction_scratch_upper_bytes: Some(512),
         }
+    }
+    #[test]
+    fn static_registered_subset_preserves_unknown_and_the_empty_root() {
+        let unknown = ImmutableNestedCpuMetadata::Unknown;
+        let nonempty =
+            SharedGpuPool::<Vec<u8>>::static_registered_cpu_metadata(2, unknown).unwrap();
+        assert_eq!(nonempty.max_registered_entries, 2);
+        assert_eq!(nonempty.nested, unknown);
+        assert!(nonempty.registered_upper.is_none());
+        assert_eq!(nonempty.direct.transient_upper_bytes, 0);
+        let empty = SharedGpuPool::<Vec<u8>>::static_registered_cpu_metadata(0, unknown).unwrap();
+        assert_eq!(empty.nested, unknown);
+        assert_eq!(empty.registered_upper, Some(empty.direct));
+        assert_eq!(
+            empty.direct.owned_heap_upper_bytes,
+            tree_node::<PhysicalKey, Entry<Vec<u8>>>().unwrap()
+        );
+        assert!(empty.direct.owned_heap_upper_bytes > 0);
+    }
+    #[test]
+    fn static_registered_known_subset_matches_actual_pool_without_counting_gpu_bytes() {
+        let b = budget();
+        let c = consumer(&b);
+        let pool = SharedGpuPool::new(b);
+        let value = Vec::<u8>::with_capacity(97);
+        let capacity = value.capacity() as u64;
+        let resource = pool
+            .acquire_with_cpu_metadata(&c, key(1), info(), || {
+                Ok::<_, ResourceBudgetError>(PoolValue::with_owned_metadata_upper(value, capacity))
+            })
+            .unwrap();
+        let plan = SharedGpuPool::<Vec<u8>>::static_registered_cpu_metadata(
+            1,
+            ImmutableNestedCpuMetadata::ImmutableOwnedMetadataUpper(capacity),
+        )
+        .unwrap();
+        let current = pool.cpu_metadata().unwrap();
+        assert_eq!(plan.direct, current.direct);
+        assert_eq!(plan.registered_upper, current.registered_and_retiring_upper);
+        assert_eq!(
+            plan.registered_upper.unwrap().owned_heap_upper_bytes,
+            plan.direct.owned_heap_upper_bytes + capacity
+        );
+        assert_eq!(resource.resource.info().bytes, 64);
+        let two = SharedGpuPool::<Vec<u8>>::static_registered_cpu_metadata(
+            2,
+            ImmutableNestedCpuMetadata::ImmutableOwnedMetadataUpper(capacity),
+        )
+        .unwrap();
+        assert_eq!(
+            two.registered_upper.unwrap().owned_heap_upper_bytes,
+            two.direct.owned_heap_upper_bytes + 2 * capacity
+        );
+    }
+    #[test]
+    fn static_registered_layout_checks_alignment_counts_and_nested_overflow() {
+        #[repr(align(64))]
+        struct Aligned([u8; 64]);
+        assert_eq!(Aligned([13; 64]).0[0], 13);
+        let known = ImmutableNestedCpuMetadata::ImmutableOwnedMetadataUpper(0);
+        let plan = SharedGpuPool::<Aligned>::static_registered_cpu_metadata(1, known).unwrap();
+        assert_eq!(plan.direct.inline_bytes, direct::<SharedGpuPool<Aligned>>());
+        assert_eq!(
+            plan.direct.owned_heap_upper_bytes,
+            tree::<PhysicalKey, Entry<Aligned>>(1).unwrap()
+                + arc_layout::<SharedGpuResource<Aligned>>().unwrap()
+        );
+        assert_eq!(
+            SharedGpuPool::<Aligned>::static_registered_cpu_metadata(usize::MAX, known),
+            Err(ResourceBudgetError::Overflow)
+        );
+        assert_eq!(
+            SharedGpuPool::<Aligned>::static_registered_cpu_metadata(
+                2,
+                ImmutableNestedCpuMetadata::ImmutableOwnedMetadataUpper(u64::MAX)
+            ),
+            Err(ResourceBudgetError::Overflow)
+        );
     }
     #[test]
     fn unknown_is_not_zero_and_cache_hits_never_run_or_upgrade_factory() {

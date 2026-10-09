@@ -267,6 +267,49 @@ fn live_ledger_heap(
     ];
     values.into_iter().try_fold(0, add)
 }
+/// The two tree envelopes are affine in their entry counts. Every allowed
+/// split r+p<=limit is bounded by one of the endpoints, including both roots.
+fn combined_pin_tree_upper(limit: usize) -> Result<u64> {
+    Ok(pin_trees(limit, 0)?.max(pin_trees(0, limit)?))
+}
+impl DeviceBudget {
+    /// Registered ledger owners only, computed from the actual enforced caps.
+    /// No query, allocation, or caller promise about external lifetimes. A zero
+    /// transient field means unmodelled, not that open/retiring/drop tails vanish.
+    /// Its inline bytes are already included when the parent counts Arc<Self>.
+    pub(crate) fn static_registered_cpu_metadata(
+        limits: DeviceBudgetLimits,
+    ) -> Result<CpuMetadataFootprint> {
+        let members = limits
+            .max_consumers
+            .checked_mul(limits.max_resources)
+            .ok_or(ResourceBudgetError::Overflow)?;
+        let member_trees = mul(
+            tree::<PhysicalKey, Weak<ConsumerBinding>>(limits.max_resources)?,
+            limits.max_consumers,
+        )?;
+        // FramePins::retain enforces the combined resource+physical count.
+        let frame_trees = mul(
+            combined_pin_tree_upper(limits.max_frame_pins)?,
+            limits.max_inflight_frames,
+        )?;
+        let footprint = CpuMetadataFootprint {
+            inline_bytes: direct::<Self>(),
+            owned_heap_upper_bytes: live_ledger_heap(
+                limits.max_resources,
+                limits.max_consumers,
+                members,
+                limits.max_inflight_frames,
+                member_trees,
+                frame_trees,
+            )?,
+            transient_upper_bytes: 0,
+        };
+        footprint.total_upper_bytes()?;
+        Ok(footprint)
+    }
+}
+
 impl DeviceBudget {
     /// No temporary trees, Vecs, Arc upgrades or GPU/driver queries. This is an
     /// accounting-owner observation, never future free CPU allowance. Platform
@@ -615,5 +658,121 @@ mod stats_layout_tests {
             tree::<ResourceClass, u64>(classes.len()).unwrap()
         );
         assert!(plan.missing_result_lifetime_bound);
+    }
+}
+
+#[cfg(test)]
+mod static_registered_layout_tests {
+    use super::*;
+    #[test]
+    fn endpoint_bound_covers_every_allowed_combined_pin_split() {
+        for cap in 0..32 {
+            let upper = combined_pin_tree_upper(cap).unwrap();
+            for resources in 0..=cap {
+                for physical in 0..=cap - resources {
+                    assert!(pin_trees(resources, physical).unwrap() <= upper);
+                }
+            }
+            assert_eq!(
+                upper,
+                pin_trees(cap, 0).unwrap().max(pin_trees(0, cap).unwrap())
+            );
+        }
+    }
+    #[test]
+    fn registered_subset_covers_real_cpu_ledger_without_claiming_open_or_retired_owners() {
+        let limits = DeviceBudgetLimits {
+            max_resources: 2,
+            max_consumers: 2,
+            max_inflight_frames: 1,
+            max_frame_pins: 3,
+            ..Default::default()
+        };
+        let budget = DeviceBudget::new(173, limits);
+        let first = budget
+            .register_consumer(ConsumerKind::Other, ConsumerBudgetLimits::default())
+            .unwrap();
+        let second = budget
+            .register_consumer(ConsumerKind::Other, ConsumerBudgetLimits::default())
+            .unwrap();
+        let make = |consumer: &ConsumerLease, id| {
+            budget
+                .reserve(
+                    consumer,
+                    PhysicalKey {
+                        digest: [id; 32],
+                        representation: [0; 32],
+                    },
+                    ResourceInfo {
+                        class: ResourceClass::Geometry,
+                        bytes: 4,
+                    },
+                )
+                .unwrap()
+                .commit()
+                .unwrap()
+        };
+        let a = make(&first, 1);
+        let b = make(&second, 2);
+        let mut pins = FramePins::new(&budget).unwrap();
+        pins.retain_resource(&a).unwrap();
+        pins.retain_resource(&b).unwrap();
+        let submitted = pins.submit().unwrap();
+        let actual = budget.cpu_metadata().unwrap();
+        let known = DeviceBudget::static_registered_cpu_metadata(limits).unwrap();
+        assert!(known.owned_heap_upper_bytes >= actual.footprint.owned_heap_upper_bytes);
+        assert_eq!(known.inline_bytes, actual.footprint.inline_bytes);
+        assert_eq!(known.transient_upper_bytes, 0); // absent from this subset, not a lifetime promise
+        assert!(actual.coverage_gaps.unsubmitted_frames);
+        assert!(actual.coverage_gaps.external_weak_consumer_owners);
+        assert!(actual.coverage_gaps.ordinary_owner_drop_chains);
+        submitted.complete();
+    }
+    #[test]
+    fn registered_empty_roots_monotonic_caps_and_checked_overflow() {
+        let empty = DeviceBudgetLimits {
+            max_resources: 0,
+            max_consumers: 0,
+            max_inflight_frames: 0,
+            max_frame_pins: 0,
+            ..Default::default()
+        };
+        let baseline = DeviceBudget::static_registered_cpu_metadata(empty).unwrap();
+        assert!(baseline.owned_heap_upper_bytes > 0);
+        let one = DeviceBudget::static_registered_cpu_metadata(DeviceBudgetLimits {
+            max_resources: 1,
+            max_consumers: 1,
+            max_inflight_frames: 1,
+            max_frame_pins: 1,
+            ..empty
+        })
+        .unwrap();
+        assert!(one.owned_heap_upper_bytes > baseline.owned_heap_upper_bytes);
+        for limits in [
+            DeviceBudgetLimits {
+                max_resources: usize::MAX,
+                max_consumers: 2,
+                ..empty
+            },
+            DeviceBudgetLimits {
+                max_resources: 2,
+                max_consumers: usize::MAX,
+                ..empty
+            },
+            DeviceBudgetLimits {
+                max_inflight_frames: usize::MAX,
+                max_frame_pins: 2,
+                ..empty
+            },
+            DeviceBudgetLimits {
+                max_frame_pins: usize::MAX,
+                ..empty
+            },
+        ] {
+            assert_eq!(
+                DeviceBudget::static_registered_cpu_metadata(limits),
+                Err(ResourceBudgetError::Overflow)
+            );
+        }
     }
 }

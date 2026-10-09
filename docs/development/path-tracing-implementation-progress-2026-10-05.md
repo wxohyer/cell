@@ -1422,3 +1422,52 @@ SPP1同快照发布、暂停不采样、恢复SPP2、reset新epoch，再丢弃�
 Root独立解析12份CPU图像捕获／3,072像素，计数及有限值正确、匹配IOR每像素RGBA全1，
 两ABI对应捕获逐字节相同。GPU scope清空、26项源／binary身份不变。正式Project/CLI
 薄片来源、保存重开及输出PNG/report还需接入验收；旧场景严格1 ULP差异仍开放。
+
+正式Project→CLI薄片目标随后通过，3.74秒，两ABI PNG逐字相同。材质与配方由统一
+Command确认并SaveAll，只读Session重开核作者字节；报告来源对应generation11／RR2的
+真实保存版本。测试再由Command保存RR1负例，generation13仅该值变化；创建GPU前拒绝、
+无输出、值与历史保持，未拿当前负例误判先前成功报告。PNG16×16／2 SPP、invalid0、
+pending0，40项源／历史对象／产物身份核对通过；cursor为null，未覆盖非空cursor。
+
+Mac恢复可控后，质量控件历史归档包补Native验收：合法值进入Draft，越界33保留最后
+合法7，Cancel回原6；五项质量草稿不改保存，Apply确认未保存，CmdS只发布五项修改，
+重开UI为8／8／8／8及batch2048。该包质量三源与当前相同，旧shader背景不当新Thin证据。
+当前源码另构建隔离Thin包，14.49秒、签名binary `ca9cdf8b…`，实际GUI从RR1不可用修成
+RR2；再编辑Material的IOR1.5／factor0.5及输出256²／16SPP／2048batch。每次Draft文件
+不变，Apply/Save只改期望字段；菜单退出后重新打开空文档启动状态，UI与文件均保留。
+重开的当前源码光追再次完成16/16 SPP，可见受控薄片画面。native进程退出未另以OS验证，
+几次CUA调用长延迟不当GPU耗时；前台图未raw导出，不宣称GUI/CLI逐像素等价或复杂玻璃画质。
+
+正式运输特化随后接入：同一canonical WGSL的mandatory常量从实际PreparedScene派生，
+缓存四个trace key（两ABI×Opaque/Thin）与一个display key，费用按实际类型和登记上界
+同步，Missing不减少。四种精确v7快照身份核capture/replay实际变体与input profile，旧v6
+拒绝。153项CPU通过；正式四场景×两ABI的全Pixel80旧/new守等通过，1.43秒，原两处1 ULP
+恢复相同且旧失败原件保留。311项独立检查确认输入未改、所有旧/new记录相同。
+特化Thin四场景×两ABI目标通过，2.48秒；12份图像与上一版逐字节相同，309项独立检查
+通过。新CLI再实际完成双ABI PNG/report，2.72秒，输出仍为原d2711793摘要且作者负例保真；
+shared wasm及默认关闭编译通过，快照十项CPU通过，实际缓存变体资格不借原型结论。
+
+清漆scalar作者首片也已落源：typed weight/roughness/IOR/tint，全默认省略；weight0非
+默认其它值继续保存但不启用渲染。旧IOR/spec操作保留Thin与Coat，完整Definition/Diff、
+Draft、取消、单事务、Undo/Redo、保存及只读重开沿现有路径。Domain9／Importer17／
+Command17／Project9／Form2／Inspector8共62项CPU通过，active两renderer明确Unsupported；
+另两项renderer guard回归与feature-off清漆用例通过。没有新纹理角色或KHR clearcoat部分
+映射声明；清漆BRDF与Native清漆控件验收仍待后片，不能据参数保存称清漆画面已实现。
+
+### 清漆作者独立提交与独立 CLI 进程（2026-10-09）
+
+清漆作者首片 `3fe84a68` 提交 11 个源码/回归文件与 5 个文档：weight/roughness/IOR/tint、
+严格 wire、完整 Project Definition/Diff、Draft/Cancel、保存重开及 ImportLoss 边界。
+仅 HEAD `3de63f62` + 11 文件 overlay 的独立副本 Cargo check 通过（42.52s）；
+当前工作树相关 CPU 62 项通过，另 2 renderer guard 回归通过。没有开启 active coat 渲染。
+
+当前工作树正式 CLI binary 的两次独立进程出图均 exit0，实际 Compact4/Extended8、256²
+每像素16SPP、invalid0/pending0、三类 scope 核实；PNG 与独立解码 RGBA 全字节相等。
+同一只读项目109个文件 SHA 前后不变，证据见 `native-current-01/cli-standalone-proof.json`。
+此前 library 函数调用的证据继续保留，本记录补齐真实 standalone process 入口；不扩展为
+质量或性能资格，完整 CPU budget Missing 仍保持。
+
+新版 Native 包 binary `98814832…`、前置快照134项无漂移，当前 Startup worker 实际卡在
+`ProjectWorkspace::open_current→fs::read→open`。TCC 日志明确 RemovableVolumes prompt；
+CUA 对 UserNotificationCenter 安全禁止，已请求用户系统授权。没有改 TaskHost，也未将
+空项目窗口记作 Native 作者/光追验收通过。清漆 BSDF scalar layer 后片继续实现。

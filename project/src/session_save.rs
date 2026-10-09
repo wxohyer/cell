@@ -91,6 +91,7 @@ enum SavePhase {
 }
 struct SaveFlight {
     request: ProjectCommandRequest,
+    history_policy: crate::ProjectSessionSaveHistory,
     cursor: ProjectEditCursor,
     phase: SavePhase,
     prepared: Option<Arc<PreparedSessionSave>>,
@@ -126,6 +127,7 @@ impl IdGenerator for ReservedIds {
 }
 
 struct FrozenAuthor {
+    history_policy: crate::ProjectSessionSaveHistory,
     state: ProjectResourceState,
     published: ProjectResourceState,
     revision: ProjectRevision,
@@ -229,7 +231,10 @@ impl FrozenSessionSave {
                 last_publication: None,
                 imports: Default::default(),
             };
-            match snapshot.prepare_session_save_candidate(&request).await {
+            match snapshot
+                .prepare_session_save_candidate(&request, author.history_policy)
+                .await
+            {
                 Err(error) => self.set_outcome(Err(error), false),
                 Ok(prepared) => {
                     let prepared = Arc::new(prepared);
@@ -614,7 +619,31 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         request: &ProjectCommandRequest,
         expected: ProjectEditCursor,
     ) -> Result<Option<FrozenSessionSave>, ProjectSessionSaveResult> {
+        self.freeze_session_save_with_history(
+            request,
+            expected,
+            crate::ProjectSessionSaveHistory::Checkpoint,
+        )
+    }
+
+    pub fn freeze_session_save_with_history(
+        &mut self,
+        request: &ProjectCommandRequest,
+        expected: ProjectEditCursor,
+        history_policy: crate::ProjectSessionSaveHistory,
+    ) -> Result<Option<FrozenSessionSave>, ProjectSessionSaveResult> {
         let fail = |session: &Self, error| session.save_failure(request, error);
+        if history_policy == crate::ProjectSessionSaveHistory::Preserve
+            && !matches!(request.command, ProjectCommand::SaveAll)
+        {
+            return Err(fail(
+                self,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "history-preserving automatic publication requires SaveAll",
+                ),
+            ));
+        }
         if !matches!(
             request.command,
             ProjectCommand::SaveAll | ProjectCommand::CommitWorkingCopy { .. }
@@ -640,7 +669,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     ),
                 ));
             }
-            if pending.request != *request || pending.cursor != expected {
+            if pending.request != *request
+                || pending.cursor != expected
+                || pending.history_policy != history_policy
+            {
                 return Err(fail(
                     self,
                     ProjectCommandError::new(
@@ -704,6 +736,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
         }
         if self.published_state.is_none() {
+            if history_policy == crate::ProjectSessionSaveHistory::Preserve {
+                return Err(ProjectSessionSaveResult {
+                    command: self.validated(request),
+                    saved_through: ProjectEditCursor {
+                        session: self.edit_session,
+                        seq: self.saved_through_seq,
+                    },
+                });
+            }
             return Ok(None);
         }
         if registry.len() >= MAX_SAVE_FLIGHTS {
@@ -737,6 +778,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let ids = ReservedIds((0..dirty * 2 + 1).map(|_| self.ids.next_raw()).collect());
         self.review_allocation_epoch = allocation_epoch;
         let author = FrozenAuthor {
+            history_policy,
             state: self.state.clone(),
             published: self
                 .published_state
@@ -753,6 +795,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         let flight = Arc::new(Mutex::new(SaveFlight {
             request: request.clone(),
+            history_policy,
             cursor: expected,
             phase: SavePhase::Preparing,
             prepared: None,
@@ -1096,6 +1139,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     async fn prepare_session_save_candidate(
         &self,
         request: &ProjectCommandRequest,
+        history_policy: crate::ProjectSessionSaveHistory,
     ) -> Result<PreparedSessionSave, ProjectCommandError> {
         if matches!(request.command, ProjectCommand::SaveSettings) {
             return self.prepare_settings_save_candidate(request).await;
@@ -1131,7 +1175,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             reverse_chunks.push(change.reverse_changes().to_vec());
             change.apply(&mut candidate).map_err(operation_error)?;
         }
-        let checkpoint = ProjectChangeSet::from_states(
+        let mut checkpoint = ProjectChangeSet::from_states(
             ids.generate::<ChangeSetId>(),
             &request.label,
             None,
@@ -1146,6 +1190,21 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             },
         );
         self.authorize_change_set(&request.principal, &checkpoint, false)?;
+        if history_policy == crate::ProjectSessionSaveHistory::Preserve {
+            // Authorization and the published versions above are unchanged.
+            // Only the extra author-history effect is omitted; never clear Redo.
+            checkpoint = ProjectChangeSet::from_states(
+                checkpoint.id,
+                &request.label,
+                None,
+                &candidate,
+                &candidate,
+                Vec::new(),
+                Vec::new(),
+                "project.domain.commit",
+                crate::ProjectDependencyImpact::default(),
+            );
+        }
         // The existing history/version contract includes an UndoSave checkpoint.
         let mut checked = self.state.clone();
         if !checkpoint.operations().is_empty() {
@@ -1174,6 +1233,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 &crate::AuthorizationRequirement::asset(&self.state.catalog, "asset.view", *asset),
             )?;
         }
+        let history = if history_policy == crate::ProjectSessionSaveHistory::Preserve {
+            let (undo, redo) = self.history.entries_for_backup();
+            let rebase = |entries: &[ProjectChangeSet]| {
+                entries
+                    .iter()
+                    .map(|change| change.rebase_publication_metadata(&self.state, &candidate))
+                    .collect()
+            };
+            OperationHistory::from_entries::<ProjectResourceState>(
+                rebase(undo),
+                rebase(redo),
+                self.history.limits(),
+            )
+            .map_err(history_error)?
+        } else {
+            self.history.clone()
+        };
         Ok(PreparedSessionSave {
             published,
             author: self.state.clone(),
@@ -1182,7 +1258,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             next_revision: self.next_revision()?,
             forward,
             evidence,
-            history: self.history.clone(),
+            history,
             checkpoint,
             settings_only: false,
             saved_through: self.edit_seq,

@@ -132,6 +132,7 @@ pub(crate) fn prepare_domain_change_set_with_sources<G: IdGenerator>(
         &state.catalog,
         asset,
         before_working_copy,
+        before_copy,
         after_copy,
         dependency_change,
         forward,

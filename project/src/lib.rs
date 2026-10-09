@@ -27,6 +27,15 @@ pub use history::ProjectPreparedSessionEdit;
 pub use history::ProjectPreparedSessionSave;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectSessionSaveScope;
+
+/// Automatic publication retains the author Undo/Redo branch; explicit Save
+/// keeps the existing reversible publication checkpoint.
+#[cfg(feature = "memory-first-authoring")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSessionSaveHistory {
+    Checkpoint,
+    Preserve,
+}
 mod host;
 mod identity;
 mod import_graph;

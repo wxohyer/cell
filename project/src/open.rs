@@ -907,6 +907,24 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
         expected_published_revision: ProjectRevision,
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        self.save_all_session_edits_with_history(
+            command_id,
+            label,
+            expected_published_revision,
+            expected_edit,
+            crate::ProjectSessionSaveHistory::Checkpoint,
+        )
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_all_session_edits_with_history(
+        &self,
+        command_id: ProjectCommandId,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+        history: crate::ProjectSessionSaveHistory,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
         Box::pin(async move {
             let reconcile = {
                 let resource = self.import_resource("save all session edits", false)?;
@@ -943,7 +961,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                         "another frozen save is active",
                     ));
                 }
-                match resource.freeze_session_save(&request, expected_edit) {
+                match resource.freeze_session_save_with_history(&request, expected_edit, history) {
                     Err(result) => return Ok(result),
                     Ok(None) => {
                         let result = pollster::block_on(

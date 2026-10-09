@@ -734,6 +734,24 @@ impl ProjectSessionCommandPort for WebProjectSession {
         expected_published_revision: ProjectRevision,
         expected_edit: crate::ProjectEditCursor,
     ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        self.save_all_session_edits_with_history(
+            command_id,
+            label,
+            expected_published_revision,
+            expected_edit,
+            crate::ProjectSessionSaveHistory::Checkpoint,
+        )
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_all_session_edits_with_history(
+        &self,
+        command_id: crate::ProjectCommandId,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+        history: crate::ProjectSessionSaveHistory,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
         Box::pin(async move {
             let mut resource = self
                 .writable_resource()
@@ -763,30 +781,32 @@ impl ProjectSessionCommandPort for WebProjectSession {
                     "another frozen save is active",
                 ));
             }
-            let frozen = match resource.freeze_session_save(&request, expected_edit) {
-                Err(result) => return Ok(result),
-                Ok(None) => {
-                    resource.begin_write();
-                    let mut result = resource.save_all_in_session(&request, expected_edit).await;
-                    resource.finish();
-                    if result.command.status == ProjectCommandStatus::Applied {
-                        if let Err(error) = self.generation.publish(result.command.revision) {
-                            result
-                                .command
-                                .diagnostics
-                                .push(crate::ProjectDiagnostic::new(
-                                    crate::ProjectErrorCode::OperationFailed,
-                                    format!(
-                                        "generation notification failed after save: {}",
-                                        js_message(error)
-                                    ),
-                                ));
+            let frozen =
+                match resource.freeze_session_save_with_history(&request, expected_edit, history) {
+                    Err(result) => return Ok(result),
+                    Ok(None) => {
+                        resource.begin_write();
+                        let mut result =
+                            resource.save_all_in_session(&request, expected_edit).await;
+                        resource.finish();
+                        if result.command.status == ProjectCommandStatus::Applied {
+                            if let Err(error) = self.generation.publish(result.command.revision) {
+                                result
+                                    .command
+                                    .diagnostics
+                                    .push(crate::ProjectDiagnostic::new(
+                                        crate::ProjectErrorCode::OperationFailed,
+                                        format!(
+                                            "generation notification failed after save: {}",
+                                            js_message(error)
+                                        ),
+                                    ));
+                            }
                         }
+                        return Ok(result);
                     }
-                    return Ok(result);
-                }
-                Ok(Some(frozen)) => frozen,
-            };
+                    Ok(Some(frozen)) => frozen,
+                };
             drop(resource); // Put the live author authority back before validation/I/O.
             let storage = WebHybridStorage::open(&self.database)
                 .await

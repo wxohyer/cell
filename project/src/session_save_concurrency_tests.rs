@@ -352,6 +352,175 @@ struct Fixture {
     ids: SequenceIdGenerator,
     encodes: Arc<AtomicUsize>,
 }
+
+#[test]
+fn automatic_publication_preserves_author_undo_redo_and_saved_versions() {
+    for working in [false, true] {
+        for typed in [false, true] {
+            let mut f = Fixture::new(typed, working);
+            f.edit(1);
+            let history = f.session.history_state();
+            let revision = f.session.revision();
+            let publish = |f: &mut Fixture| {
+                let request = f.request(ProjectCommand::SaveAll);
+                let cursor = f.session.edit_cursor();
+                let frozen = f
+                    .session
+                    .freeze_session_save_with_history(
+                        &request,
+                        cursor,
+                        crate::ProjectSessionSaveHistory::Preserve,
+                    )
+                    .unwrap()
+                    .unwrap();
+                let completed = pollster::block_on(frozen.publish(&f.storage));
+                let saved = f.session.complete_session_save(completed);
+                assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+                assert_eq!(saved.saved_through, cursor);
+                assert!(!f.session.state.working_copies[&f.asset].dirty);
+            };
+            publish(&mut f);
+            assert!(f.session.revision() > revision);
+            assert!(
+                f.session.state.catalog.assets[&f.asset]
+                    .current_revision
+                    .is_some()
+            );
+            assert_eq!(f.session.history_state(), history);
+            f.history_move(true);
+            assert_eq!(f.value(), 0);
+            assert!(
+                f.session.state.working_copies.contains_key(&f.asset),
+                "Undo after publication must not fall back to the edited saved body"
+            );
+            let undone = f.session.history_state();
+            assert!(undone.can_redo);
+            publish(&mut f);
+            assert_eq!(f.session.history_state(), undone);
+            assert_eq!(f.value(), 0);
+            f.history_move(false);
+            assert_eq!(f.value(), 1);
+        }
+    }
+}
+
+#[test]
+fn automatic_publication_retains_concurrent_tail_without_a_checkpoint() {
+    for typed in [false, true] {
+        let mut f = Fixture::new(typed, true);
+        f.edit(1);
+        let request = f.request(ProjectCommand::SaveAll);
+        let cursor = f.session.edit_cursor();
+        let frozen = f
+            .session
+            .freeze_session_save_with_history(
+                &request,
+                cursor,
+                crate::ProjectSessionSaveHistory::Preserve,
+            )
+            .unwrap()
+            .unwrap();
+        f.storage.arm(GateAt::HeadWrite);
+        let storage = f.storage.clone();
+        let worker = std::thread::spawn(move || pollster::block_on(frozen.publish(&storage)));
+        f.storage.entered();
+        f.edit(2);
+        f.history_move(true);
+        let history = f.session.history_state();
+        f.storage.release();
+        let saved = f.session.complete_session_save(worker.join().unwrap());
+        assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(f.value(), 1);
+        f.history_move(false);
+        assert_eq!(f.value(), 2);
+    }
+}
+
+#[test]
+fn automatic_publication_unknown_result_requires_original_history_policy() {
+    let mut f = Fixture::new(true, true);
+    f.edit(1);
+    let history = f.session.history_state();
+    let request = f.request(ProjectCommand::SaveAll);
+    let cursor = f.session.edit_cursor();
+    let frozen = f
+        .session
+        .freeze_session_save_with_history(
+            &request,
+            cursor,
+            crate::ProjectSessionSaveHistory::Preserve,
+        )
+        .unwrap()
+        .unwrap();
+    f.storage.0.fail_after_head.store(true, Ordering::SeqCst);
+    let completed = pollster::block_on(frozen.publish(&f.storage));
+    let failed = f.session.complete_session_save(completed);
+    assert_ne!(failed.command.status, ProjectCommandStatus::Applied);
+    assert!(f.session.session_save_needs_reconciliation());
+    assert!(
+        f.session
+            .freeze_session_save_with_history(
+                &request,
+                cursor,
+                crate::ProjectSessionSaveHistory::Checkpoint,
+            )
+            .is_err(),
+        "reconciliation must not change the original history policy"
+    );
+    let original = f
+        .session
+        .freeze_session_save_with_history(
+            &request,
+            cursor,
+            crate::ProjectSessionSaveHistory::Preserve,
+        )
+        .unwrap()
+        .unwrap();
+    let completed = pollster::block_on(original.publish(&f.storage));
+    let saved = f.session.complete_session_save(completed);
+    assert_eq!(saved.command.status, ProjectCommandStatus::Applied);
+    assert_eq!(f.session.history_state(), history);
+    f.history_move(true);
+    assert_eq!(f.value(), 0);
+}
+
+#[test]
+fn automatic_publication_keeps_explicit_save_checkpoint_reversible() {
+    for typed in [false, true] {
+        let mut f = Fixture::new(typed, true);
+        f.edit(1);
+        let request = f.request(ProjectCommand::SaveAll);
+        let cursor = f.session.edit_cursor();
+        let frozen = f
+            .session
+            .freeze_session_save_with_history(
+                &request,
+                cursor,
+                crate::ProjectSessionSaveHistory::Preserve,
+            )
+            .unwrap()
+            .unwrap();
+        let completed = pollster::block_on(frozen.publish(&f.storage));
+        assert_eq!(
+            f.session.complete_session_save(completed).command.status,
+            ProjectCommandStatus::Applied
+        );
+        f.edit(2);
+        let before_save = f.session.history_state().undo_len;
+        assert_eq!(f.save().command.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.session.history_state().undo_len, before_save + 1);
+        f.history_move(true); // Explicit UndoSave, not the author edit.
+        assert_eq!(f.value(), 2);
+        assert!(f.session.state.working_copies[&f.asset].dirty);
+        f.history_move(true);
+        assert_eq!(f.value(), 1);
+        f.history_move(false);
+        assert_eq!(f.value(), 2);
+        f.history_move(false);
+        assert!(!f.session.state.working_copies[&f.asset].dirty);
+    }
+}
 impl Fixture {
     fn new(typed: bool, working: bool) -> Self {
         pollster::block_on(async {

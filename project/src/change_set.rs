@@ -35,6 +35,158 @@ pub struct ProjectChangeSet {
 }
 
 impl ProjectChangeSet {
+    /// Rebase save-only metadata while preserving the original command identity,
+    /// payloads, mappings and permission requirements. No author effect is replayed.
+    pub(crate) fn rebase_publication_metadata(
+        &self,
+        author: &ProjectResourceState,
+        published: &ProjectResourceState,
+    ) -> Self {
+        let mut next = self.clone();
+        let mut operations = ChangeSet::new(self.id, self.label.clone());
+        if let Some(key) = &self.merge_key {
+            operations = operations.with_merge_key(key.clone());
+        }
+        let mut dirty_before = BTreeMap::new();
+        let mut dirty_after = BTreeMap::new();
+        // A cold domain edit captures the exact original body before its final
+        // replacement. After publication, Undo must keep that body resident:
+        // absence would instead fall back to the newly saved edited version.
+        let initial_bodies: BTreeMap<_, _> = self
+            .operations()
+            .windows(2)
+            .filter_map(|pair| match (&pair[0], &pair[1]) {
+                (
+                    ProjectResourceOperation::SetWorkingCopy {
+                        asset,
+                        before: None,
+                        after: Some(initial),
+                    },
+                    ProjectResourceOperation::SetWorkingCopy {
+                        asset: next_asset,
+                        before: Some(before),
+                        ..
+                    },
+                ) if asset == next_asset && initial == before => Some((*asset, initial.clone())),
+                _ => None,
+            })
+            .collect();
+        let saved_copy = |asset: &AssetId| {
+            let old = author.working_copies.get(asset)?;
+            let saved = published.working_copies.get(asset)?;
+            (old.dirty
+                && !saved.dirty
+                && old.domain == saved.domain
+                && old.revision == saved.revision)
+                .then_some(saved)
+        };
+        for mut operation in self.operations().iter().cloned() {
+            match &mut operation {
+                ProjectResourceOperation::SetWorkingCopy {
+                    asset,
+                    before,
+                    after,
+                } => {
+                    if let Some(saved) = saved_copy(asset) {
+                        if before.is_none()
+                            && let Some(initial) = initial_bodies.get(asset)
+                        {
+                            *before = Some(initial.clone());
+                        }
+                        for copy in before.iter_mut().chain(after.iter_mut()) {
+                            if copy.domain == saved.domain {
+                                copy.dirty = copy.revision != saved.revision;
+                                if !copy.dirty {
+                                    copy.bytes = saved.bytes.clone();
+                                }
+                            }
+                        }
+                        dirty_before.insert(*asset, before.as_ref().is_some_and(|copy| copy.dirty));
+                        dirty_after.insert(*asset, after.as_ref().is_some_and(|copy| copy.dirty));
+                    }
+                }
+                ProjectResourceOperation::ApplyDomainDelta {
+                    asset,
+                    before,
+                    after,
+                    reversed,
+                    ..
+                } => {
+                    if let Some(saved) = saved_copy(asset) {
+                        for copy in [&mut *before, &mut *after] {
+                            if copy.domain == saved.domain {
+                                copy.dirty = copy.revision != saved.revision;
+                            }
+                        }
+                        dirty_before
+                            .insert(*asset, if *reversed { after.dirty } else { before.dirty });
+                        dirty_after
+                            .insert(*asset, if *reversed { before.dirty } else { after.dirty });
+                    }
+                }
+                ProjectResourceOperation::SetAsset { id, before, after }
+                | ProjectResourceOperation::SetRetiredAsset { id, before, after } => {
+                    if let (Some(old), Some(saved)) = (
+                        author.catalog.assets.get(id),
+                        published.catalog.assets.get(id),
+                    ) {
+                        for record in before.iter_mut().chain(after.iter_mut()) {
+                            if record.current_revision == old.current_revision {
+                                record.current_revision = saved.current_revision;
+                            }
+                            if record.updated_at == old.updated_at {
+                                record.updated_at = saved.updated_at;
+                            }
+                        }
+                    }
+                }
+                ProjectResourceOperation::SetCatalogUpdatedAt { before, after } => {
+                    for value in [&mut *before, &mut *after] {
+                        if *value == author.catalog.updated_at {
+                            *value = published.catalog.updated_at;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            operations.push(operation);
+        }
+        next.operations = operations;
+        for (changes, flags) in [
+            (&mut next.forward_changes, &dirty_after),
+            (&mut next.reverse_changes, &dirty_before),
+        ] {
+            for change in changes {
+                match change {
+                    ProjectChange::WorkingCopyChanged { asset, dirty } => {
+                        if let Some(value) = flags.get(asset) {
+                            *dirty = *value;
+                        }
+                    }
+                    ProjectChange::AssetRevisionChanged {
+                        asset,
+                        before,
+                        after,
+                    } => {
+                        if let (Some(old), Some(saved)) = (
+                            author.catalog.assets.get(asset),
+                            published.catalog.assets.get(asset),
+                        ) {
+                            if *before == old.current_revision {
+                                *before = saved.current_revision;
+                            }
+                            if *after == old.current_revision {
+                                *after = saved.current_revision;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        next
+    }
+
     pub(crate) fn recovery_record(&self) -> crate::session_recovery::RecoveryHistoryRecord {
         let mut objects = self.staged_objects.as_ref().clone();
         objects.extend(
@@ -198,6 +350,7 @@ impl ProjectChangeSet {
         catalog: &db::ResourceCatalog,
         asset: AssetId,
         before_copy: Option<ProjectWorkingCopy>,
+        initial_copy: ProjectWorkingCopy,
         after_copy: ProjectWorkingCopy,
         dependencies: Option<(Vec<db::DependencyEdge>, Vec<db::DependencyEdge>)>,
         forward_changes: Vec<ProjectChange>,
@@ -210,6 +363,18 @@ impl ProjectChangeSet {
         if let Some(merge_key) = &merge_key {
             operations = operations.with_merge_key(merge_key.clone());
         }
+        let before_copy = if before_copy.is_none() {
+            // Both operations belong to one atomic command and one history
+            // entry. Keep exact cold input as reversible publication evidence.
+            operations.push(ProjectResourceOperation::SetWorkingCopy {
+                asset,
+                before: None,
+                after: Some(Box::new(initial_copy.clone())),
+            });
+            Some(initial_copy)
+        } else {
+            before_copy
+        };
         operations.push(ProjectResourceOperation::SetWorkingCopy {
             asset,
             before: before_copy.map(Box::new),

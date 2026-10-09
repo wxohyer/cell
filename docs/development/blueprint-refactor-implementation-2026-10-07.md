@@ -626,3 +626,31 @@ SpatialEnsure 首次可能没有 inline graph/snapshot，不能机械调用要�
 - 本次 CPU 预算实测失败，`resumed-layout-gpu/report.json` 与 `logs/resumed-layout-gpu.log` 保留：fit CPU P99 10.482 ms、one-to-one 9.915 ms、mouse drag 10.001 ms。三个场景 layout pass / cached geometry rebuild / retained mesh upload 都是零；不修改 10ms 阈值、不以以前一次通过覆盖这次失败。
 - 源码未增加性能或布局旁路；后续 Release profile 需独立验证。最后模板改动不回写作品文档，未影响既有 Core/Command 状态合同。
 - 继续保留原完整门禁 868/0/25 + 恢复提示24/0。新模板相关 GUI 调用方门禁、wasm/fmt/docs/diff 检查分别记录 `resumed-layout-callers.log`、`resumed-layout-wasm.log`、`resumed-fmt.log`、`resumed-docs.log`、`resumed-diff-check.log`，不冒充重新运行全量门禁。
+
+### 正式优化 profile 与 App 阶段提交
+
+- App 已提交 `72f7c8fd`：`统一编辑器内存作者接入并收敛蓝图交互与恢复`，91 文件；没有推送。提交保留完整作者接入、增量回执、独立发布与恢复及对应回归，不只提交测试期望修改。
+- 最后布局相关调用方 62 通过、0 失败、5 忽略，`resumed-layout-callers.log`；Native/wasm 编译与 fmt/docs/diff 检查通过。此前完整 App 868/0/25 与恢复24/0为独立证据，不将定向通过按减法算全量。
+- 正式 `perf` profile（inherits release）CPU预算门禁通过，360 samples/场景，`resumed-perf-profile/report.json` 与 `logs/resumed-perf-profile.log`：CPU P99 1.561 / 1.858 / 2.924 ms，布局次数均0；输入到GPU完成 P99 10.923 / 8.579 / 10.105 ms。未开启端到端10ms门禁，保留其两个超阈值事实，不声称窗口/vsync验收。
+- 用户已授权独占原生验收窗口。旧验收实例通过正式菜单退出，原PID退出已确认；新验收包在 `NativeFinalAcceptance-20261009/Cell Editor.app`，bundle `dev.cell.blueprint-final-c03e`，build metadata HEAD=72f7c8fd、source_dirty=false、实际启动独立 NativeIntegrated.cell。当前新窗口已读取；后续折叠/提取/路由与冷重开仍需实际操作，不因成功启动宣布完成。
+
+### 原生交互发现的自动保存历史问题（2026-10-09）
+
+- 独立窗口接管获得用户明确批准。当前验收包基线为 `72f7c8fd`，正常退出旧实例后启动；实际完成布局预览取消、折叠组进入/退出、双击连线创建路由与拖动、从数据折叠组右键提取纯函数、函数树与签名/可见性查看。
+- 原生路由拖动后 Undo 的 Redo 入口短暂出现又被自动保存清除；画布未恢复旧位置，未将其记录为通过。定位到自动保存插入 UndoSave 检查点，Undo 后自动保存又补回检查点。
+- 用户批准策略：自动保存只发布版本、不占作者撤销步骤；手动保存保留原 UndoSave 检查点。新增类型化 `ProjectSessionSaveHistory::{Checkpoint, Preserve}`，共享 Core 与 Desktop/Web 使用同一冻结发布实现，后台保存明确选择 Preserve，不通过标签推断策略。
+- 保存时同步既有历史中的保存元数据，保持 Command ID、原作者效果、映射、权限需求与 Undo/Redo 分支；不放宽 WorkingCopy/Revision 检查。恢复同一未知写结果同时核对原历史策略，不改策略重试。
+- 初始定向复现用了手动 Save，不能按旧 UndoSave 合同断言一次撤销位置；随后改为真实 idle 自动保存。该回归先失败，元数据重基后通过：自动保存、一次撤销恢复位置、再次自动保存保留 Redo、重做恢复移动位置。日志分别保留在生成物根的 `logs/native-undo-publication-regression.log`、`logs/native-autosave-undo-diagnostic.log` 与 `logs/native-autosave-undo-rebased.log`。
+- Core 全目标门禁：359 passed / 0 failed / 1 ignored；新增第四项后四项自动保存专题回归全部通过，覆盖 typed/byte-backed 正文、并发编辑尾部、未知结果原策略恢复和手动检查点可逆。日志为 `logs/core-autosave-all-targets.log` 与 `logs/core-autosave-final-regressions.log`，不把零测试的未启用 feature 运行当作覆盖。
+- 原生 QA 新提取函数 `NativeExtracted` 为私有纯函数、0 输入/1 整数输出；原图保留 3 节点/2 连线，函数实现为 3 节点/2 连线。验收作品原有 `ImmediateVisible` 缺失返回数据连线，经实际 GUI 创建整数常量并连线补齐。主图随后能够进入运行区域并正常终止；这不代表提取函数返回值输出已经验收。
+- 本阶段实际冷重开、新包 Undo/Redo、Web 浏览器交互和最终整合仍待完成，不宣称整体收口。全部可控日志、构建、独立作品及验收包继续位于 `/Volumes/App/codex/cell-blueprint-refactor`。
+
+### 自动保存历史阶段复核与未关闭项
+
+- 首次编辑前没有 WorkingCopy 时，直接 Undo 到 None 会错误地回读新发布的正文。首次领域编辑现将原始作者正文与最终修改一起保留在同一原子 Command/历史项中；自动发布重基后，Undo 保留确切原始正文，不分配新的历史身份、不复放命令，也不增加 GUI 独占写入路径。
+- 真实默认事件节点回归先失败：author revision 已退回 0，但权威正文与投影位置仍为 `[64, 32]`；修复后两者都恢复 `[0, 0]`。新增节点与冷默认节点均覆盖自动保存、Undo、再次自动保存保留 Redo、Redo。原始诊断和修复日志为 `logs/autosave-cold-event-author-diagnostic.log`、`logs/autosave-cold-body-app.log`。
+- 最新 Core all-targets：360 passed / 0 failed / 1 ignored；蓝图 App 调用方 46 passed / 0 failed / 5 ignored；三域 Session 作者调用方 14 passed / 0 failed。Native 编译、wasm all-targets 与锁定依赖的 Web 实际资源打包通过。对应 `logs/autosave-cold-body-core-all-targets.log`、`logs/autosave-cold-body-blueprint-callers.log`、`logs/autosave-cold-body-session-callers.log`、`logs/autosave-cold-body-wasm.log`、`logs/web-cold-body-final-tools-ready.log`。
+- 原生窗口：旧 QA 正常退出、冷重开后仍有 4 张图；提取的私有纯函数、原 main 折叠组及 QA 修补连线保留。节点与路由的自动保存后单次 Undo、Redo 已观察到位置恢复；持久 `.bp` 逻辑内容比较保持一致，只有 presentation 变化。原始快照与比较位于生成物根的 `native-before-autosave-fix-cold-reopen.bp`、`native-history-fix-semantic-isolation.json`。
+- Web 实际窗口：本机 origin `http://127.0.0.1:18761`，独立项目 `project:01a11eb7-27e1-7e93-b8d2-b499f4b7152a`（显示名称 `W`）。正式菜单创建 `.bp`、节点拖动、双节点参照下 Undo、框选折叠、显式保存、页面重载并重新打开通过；重开仍显示 WebGroup 与 2 个逻辑节点。初始化工具返回 ready=true/error=null，运行日志只有已分类的 ResizeObserver 通知。
+- 全量 App 仍不得记为通过：默认并发运行 858 passed / 11 failed / 25 ignored，串行运行 866 passed / 3 failed / 25 ignored。串行剩余的 Effect binding、Spatial local target picker、UI control reference 三项隔离复测均通过，但隔离结果不替代失败的整合门禁；日志全部保留。
+- 新发现的 Web 卡片/引脚绘制刷新不一致仍待独立显示层阶段处理；权威正文修复不能冒充视觉问题已解决。纯函数实际返回值输出、最终稳定整合门禁与完整 Web 组织编辑闭环尚未全部关闭，整体重构仍未收口。

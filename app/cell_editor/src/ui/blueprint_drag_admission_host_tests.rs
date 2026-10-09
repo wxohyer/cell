@@ -2,6 +2,133 @@
 use super::*;
 
 #[test]
+fn autosaved_blueprint_move_undo_survives_subsequent_publication() {
+    fn idle_publication(app: &mut CellEditor) {
+        let before = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .project_revision;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(outcome) = app.project_controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                app.apply_project_outcome(outcome);
+            }
+            let frame = app.update(&Default::default(), SIZE);
+            app.process_frame(frame, SIZE);
+            if app
+                .project_controller
+                .blueprint_snapshot()
+                .is_some_and(|s| s.project_revision != before)
+                && !app.project_controller.has_pending_publication()
+                && !app.project_controller.has_pending_operation()
+            {
+                settle(app, None);
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "idle publication timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    for create_extra_node in [true, false] {
+        let (_tmp, mut app, _) = fixture();
+        let node = if create_extra_node {
+            create_node(&mut app, NodeTemplate::Float)
+        } else {
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .nodes[0]
+                .id
+        };
+        idle_publication(&mut app);
+        let original = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .position;
+        let moved = original + Vec2::new(64., 32.);
+        edit(
+            &mut app,
+            BlueprintEditKind::Move {
+                node,
+                position: moved,
+            },
+        );
+        idle_publication(&mut app);
+        app.handle_blueprint_command("blueprint-undo");
+        settle(&mut app, None);
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        let source = app.project_controller.automation_session().unwrap();
+        let read_context = cell_storage::OperationContext::default();
+        let read_request = cell_project::ProjectAuthorDocumentRequest {
+            project: snapshot.project,
+            asset: snapshot.asset,
+            expected_project_revision: snapshot.project_revision,
+            max_bytes: 16 * 1024 * 1024,
+        };
+        let author = pollster::block_on(crate::run_input::read_with_backoff(&read_context, || {
+            source.read_author_document(read_request.clone(), read_context.clone())
+        }))
+        .unwrap();
+        let (_, actual) = blueprint_editor::BlueprintProjectAdapter::new()
+            .decode_graph(&author.document.bytes, Some(snapshot.graph))
+            .unwrap();
+        assert_eq!(
+            actual.node(node).unwrap().position,
+            original,
+            "authority must undo the move"
+        );
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .position,
+            original
+        );
+        assert!(app.project_controller.can_redo());
+        idle_publication(&mut app);
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .position,
+            original
+        );
+        assert!(
+            app.project_controller.can_redo(),
+            "publication must retain redo"
+        );
+        app.handle_blueprint_command("blueprint-redo");
+        settle(&mut app, None);
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .position,
+            moved
+        );
+    }
+}
+
+#[test]
 fn drag_admission_host_receipt_before_input_preserves_next_drag_and_single_commit() {
     let (_tmp, mut app, _) = fixture();
     let other = create_node(&mut app, NodeTemplate::Add);

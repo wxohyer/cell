@@ -212,7 +212,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 snapshot.accepted_edit_ids = self.accepted_edit_ids.clone();
                 snapshot.published_state =
                     Some(self.published_state.as_ref().unwrap_or(&self.state).clone());
-                let prepared = snapshot.prepare_session_save_candidate(request).await?;
+                let prepared = snapshot
+                    .prepare_session_save_candidate(
+                        request,
+                        crate::ProjectSessionSaveHistory::Checkpoint,
+                    )
+                    .await?;
                 self.check_review_body_budget(&prepared.candidate)?;
                 requirements
                     .extend_from_slice(prepared.checkpoint.authorization_requirements(false));
@@ -336,6 +341,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             }
             let pending = flight.lock().expect("save flight lock");
             if pending.request != plan.request
+                || pending.history_policy != crate::ProjectSessionSaveHistory::Checkpoint
                 || pending.cursor != plan.expected
                 || matches!(pending.phase, SavePhase::Preparing | SavePhase::Publishing)
             {
@@ -410,6 +416,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         let flight = Arc::new(Mutex::new(SaveFlight {
             request: plan.request,
+            history_policy: crate::ProjectSessionSaveHistory::Checkpoint,
             cursor: plan.expected,
             phase: SavePhase::Publishing,
             prepared: Some(prepared),

@@ -549,6 +549,34 @@ pub trait ProjectSessionCommandPort {
         })
     }
 
+    /// Publish with an explicit history policy. Providers must not silently
+    /// turn automatic publication into a manual Save checkpoint.
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_all_session_edits_with_history(
+        &self,
+        command_id: crate::ProjectCommandId,
+        label: String,
+        expected_published_revision: crate::ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+        history: crate::ProjectSessionSaveHistory,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        if history == crate::ProjectSessionSaveHistory::Checkpoint {
+            return self.save_all_session_edits(
+                command_id,
+                label,
+                expected_published_revision,
+                expected_edit,
+            );
+        }
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "automatic session publication",
+                "provider has no history-preserving publication protocol",
+            ))
+        })
+    }
+
     #[cfg(feature = "memory-first-authoring")]
     fn save_all_session_edits(
         &self,

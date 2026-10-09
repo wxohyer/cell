@@ -19,6 +19,11 @@ ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Rev
 会话内 typed 正文、可逆 delta、惰性字节物化及明确回退范围见
 [会话内增量作者正文](docs/session-incremental-authoring.md)。
 
+自动保存使用 `save_all_session_edits_with_history(..., Preserve)`：发布正式版本，保留
+作者 Undo/Redo 分支，不插入保存检查点。手动保存继续使用 `Checkpoint`，保留现有
+UndoSave 语义。Desktop/Web 共用同一冻结发布协议；未知保存结果仍只允许原请求、
+原作者游标和原历史策略进行恢复，不按命令标签判断保存策略。
+
 `memory-first-authoring` 的现有 Command 接受范围、CAS 对象暂存、冻结项目保存、
 Undo/recovery 与尚未覆盖入口见[AcceptedRoot 命令与恢复 API](docs/accepted-root-commands.md)。
 

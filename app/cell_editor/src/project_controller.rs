@@ -4339,11 +4339,12 @@ impl ProjectController {
             return Some(self.dispatch_session_save(
                 move || async move {
                     let result = source
-                        .save_all_session_edits(
+                        .save_all_session_edits_with_history(
                             cell_id::SystemIdGenerator.generate(),
                             "自动保存项目".into(),
                             revision,
                             cursor,
+                            cell_project::ProjectSessionSaveHistory::Preserve,
                         )
                         .await;
                     ProjectTaskEvent::SessionAutosaved {

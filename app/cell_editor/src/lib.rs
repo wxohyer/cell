@@ -28,6 +28,8 @@ pub mod frozen_resource_input;
 pub mod frozen_scene_input;
 pub mod material_draft_input;
 mod output_service;
+#[cfg(feature = "pathtrace")]
+pub mod recipe_render_png;
 pub mod render_recipe_input;
 pub mod run_compile;
 pub mod run_input;

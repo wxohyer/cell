@@ -5,6 +5,7 @@
   <Label id="member-scope" text="选择函数或任务查看声明"/>
   <Select id="member-existing"/>
   <Button id="member-open-graph" text="打开函数体" icon-ref="cell/editor/function"/>
+  <Button id="member-normalize" text="升级函数接口节点" icon-ref="cell/editor/function"/>
   <Label text="名称"/><TextInput id="member-name"/>
   <Checkbox id="member-pure" text="纯函数"/>
   <Select id="member-visibility"/>

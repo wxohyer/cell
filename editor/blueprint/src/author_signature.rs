@@ -89,7 +89,15 @@ pub(crate) fn configure_node_in_candidate(
                 .filter(|p| p.direction == PinDirection::Output)
                 .count(),
         );
-    let minimum_height = next.template.default_size_array()[1].max(70. + rows as f32 * 26.);
+    let row_gap = if matches!(
+        next.template,
+        NodeTemplate::FunctionEntry | NodeTemplate::Return
+    ) {
+        28.
+    } else {
+        26.
+    };
+    let minimum_height = next.template.default_size_array()[1].max(70. + rows as f32 * row_gap);
     next.validate().map_err(|e| failure(e.to_string()))?;
     let data = &mut definition
         .graphs

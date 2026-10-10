@@ -1072,6 +1072,33 @@ mod tests {
     }
 
     #[test]
+    fn short_wire_shape_is_invariant_under_zoom() {
+        let start = Vec2::new(120., 20.);
+        let end = Vec2::new(150., 220.);
+        let handle = 90. * 0.52;
+        let c1 = start + Vec2::new(handle, 0.);
+        let c2 = end - Vec2::new(handle, 0.);
+        let origin = Vec2::new(320., 140.);
+        for scale in [0.1, 0.5, 1., 2., 8.] {
+            let points = BlueprintPaint::wire_points_at_scale(
+                origin + start * scale,
+                origin + end * scale,
+                scale,
+            );
+            let segments = points.len() - 1;
+            for (index, point) in points.iter().enumerate() {
+                let t = index as f32 / segments as f32;
+                let u = 1. - t;
+                let expected = start * (u * u * u)
+                    + c1 * (3. * u * u * t)
+                    + c2 * (3. * u * t * t)
+                    + end * (t * t * t);
+                assert!(((*point - origin) / scale).distance(expected) < 0.002);
+            }
+        }
+    }
+
+    #[test]
     fn wire_curve_sampling_adapts_to_screen_length() {
         let short = sample_wire_curve(
             Vec2::ZERO,

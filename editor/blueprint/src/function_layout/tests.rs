@@ -136,6 +136,28 @@ fn migrated_entry_parameters_compile_to_invocation_inputs() {
 }
 
 #[test]
+fn many_parameters_fit_the_actual_canvas_pin_spacing() {
+    let (mut definition, export, graph) = fixture();
+    let mut ids = cell_id::SequenceIdGenerator::new(88_000_000);
+    for index in 0..32 {
+        definition.interfaces[0].inputs.push(PortDeclaration {
+            id: ids.generate(),
+            name: format!("extra{index}"),
+            data_type: PinType::Integer,
+        });
+    }
+    normalize_function(&mut definition, export, &[]).unwrap();
+    let data = definition.graph(graph).unwrap();
+    let entry = data
+        .nodes
+        .iter()
+        .find(|node| node.template == NodeTemplate::FunctionEntry)
+        .unwrap();
+    let height = data.node_presentation(entry).size[1];
+    assert!(height >= 58. + 33. * 28. + 10.);
+}
+
+#[test]
 fn multiple_returns_are_rejected_without_partial_migration() {
     let (mut definition, export, _) = fixture();
     let mut ids = cell_id::SequenceIdGenerator::new(86_000_000);

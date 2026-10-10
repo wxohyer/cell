@@ -52,6 +52,12 @@ Stroke widths and pointer hit tolerances remain screen-space interaction values.
 
 ## 当前画布组织入口
 
+函数子图以唯一的“函数入口”和“函数返回”显示接口；输入参数是入口输出，返回值是返回节点输入。
+两个节点由右侧函数声明管理，不出现在普通新增节点库中，节点 Inspector 的签名字段只读。
+选中旧函数后，“升级函数接口节点”通过 `behavior.function_normalize` 提交一次可撤销作者事务，
+转换旧入口并把独立参数节点的连接迁移到入口；读取文件、选择函数或打开函数体不自动写入。
+有声明草稿时须先确认或取消，再升级。函数图的新建、抽取和声明确认直接使用新结构。
+
 组织控件由 [`ui/organization.eui.xml`](ui/organization.eui.xml) 挂在 retained canvas，
 右键点击画布打开组织菜单；右键拖动仍是视图平移。工具栏与菜单复用正式 `cell/editor/*`
 图标及完整 `BlueprintEditContext`，旧选区、画布几何或作者租约不能被迟到事件重新解释。

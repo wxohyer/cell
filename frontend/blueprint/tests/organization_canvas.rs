@@ -537,7 +537,7 @@ fn actual_group_drag_uses_draft_then_one_move_many_for_real_members() {
 }
 
 #[test]
-fn actual_comment_drag_respects_explicit_member_movement_toggle() {
+fn actual_comment_drag_always_moves_members_without_a_toggle() {
     let (mut doc, nodes) = document();
     let id = new_presentation_id();
     apply_organization(
@@ -555,7 +555,7 @@ fn actual_comment_drag_respects_explicit_member_movement_toggle() {
     )
     .unwrap();
     let (views, mut scene, _) = fixture(doc, &[]);
-    click(&views, &mut scene, "注释带成员");
+    assert!(control(scene.root(), "注释带成员").is_none());
     scene.render(SIZE);
     let g = views.canvas_geometry().unwrap();
     let point = g.origin + Vec2::new(36., 46.) * g.scale;

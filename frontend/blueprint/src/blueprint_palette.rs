@@ -153,6 +153,9 @@ fn groups() -> Vec<(&'static str, Vec<NodeTemplate>)> {
     // Keep existing groups and ordering; new templates follow the shared
     // registry category rather than a second manually maintained allowlist.
     for template in NodeTemplate::ALL {
+        if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return) {
+            continue;
+        }
         if groups
             .iter()
             .any(|(_, templates)| templates.contains(&template))
@@ -827,7 +830,10 @@ mod tests {
         assert_eq!(widget.collapse().active_keys(), vec!["常用"]);
         let all: Vec<_> = groups().into_iter().flat_map(|(_, g)| g).collect();
         for t in NodeTemplate::ALL {
-            assert!(all.contains(&t));
+            assert_eq!(
+                all.contains(&t),
+                !matches!(t, NodeTemplate::FunctionEntry | NodeTemplate::Return)
+            );
         }
         widget
             .scroll

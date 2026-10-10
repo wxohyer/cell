@@ -88,6 +88,13 @@ pub struct FieldSpec {
 }
 
 pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
+    if matches!(
+        node.template,
+        crate::NodeTemplate::FunctionEntry | crate::NodeTemplate::Return
+    ) && !matches!(field, Field::X | Field::Y)
+    {
+        return FieldEditorKind::ReadOnly;
+    }
     use crate::NodeProperty as P;
     match field {
         Field::Symbol

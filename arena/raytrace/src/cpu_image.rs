@@ -62,6 +62,7 @@ mod tests {
             albedo: Some(vec![[0.2; 3]; 2]),
             normals: Some(vec![[0., 0., 1.]; 2]),
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         }

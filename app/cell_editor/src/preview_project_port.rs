@@ -8,6 +8,29 @@ use db::AssetId;
 use std::sync::Arc;
 
 impl PreviewProjectPort for ProjectController {
+    #[cfg(feature = "pathtrace")]
+    fn request_render_recipe_trace_preview(&mut self, asset: AssetId) -> bool {
+        self.request_trace_recipe_preview(asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn clear_render_recipe_trace_preview(&mut self, asset: AssetId) {
+        self.clear_trace_recipe_preview_for_asset(asset);
+    }
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_data(
+        &self,
+        asset: AssetId,
+    ) -> Option<Arc<asset_preview::trace_recipe_data::TraceRecipePreviewData>> {
+        self.trace_recipe_preview_data(asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_error(&self, asset: AssetId) -> Option<&str> {
+        self.trace_recipe_preview_error(asset)
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_render_recipe_trace_external_cpu_bytes(&mut self, bytes: u64) {
+        self.set_trace_recipe_external_cpu_bytes(bytes);
+    }
     fn request_render_recipe_preview(&mut self, asset: AssetId) -> bool {
         self.request_recipe_preview(asset)
     }

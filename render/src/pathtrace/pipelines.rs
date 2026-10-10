@@ -1,12 +1,17 @@
 //! Device-local sharing through the formal pool. Pipeline driver sizes are unknown.
-use super::TraceAbi;
+use super::{TraceAbi, tracer::TraceTransportSpecialization};
 use crate::core::{
     resource_budget::{
         ConsumerLease, DeviceBudget, PhysicalKey, ResourceBudgetError, ResourceClass, ResourceInfo,
     },
-    shared_gpu_pool::{SharedGpuAcquire, SharedGpuPool, SharedGpuPoolStats},
+    shared_gpu_pool::{PoolValue, SharedGpuAcquire, SharedGpuPool, SharedGpuPoolStats},
 };
 use sha2::{Digest, Sha256};
+
+mod cpu_metadata;
+
+const TRACE_PIPELINE_KEY_COUNT: usize = 8;
+const DISPLAY_PIPELINE_KEY_COUNT: usize = 1;
 
 pub(super) struct TracePipeline {
     pub layout: wgpu::BindGroupLayout,
@@ -20,7 +25,7 @@ pub(super) struct DisplayPipeline {
 pub(super) struct PipelineCache {
     trace: SharedGpuPool<TracePipeline>,
     display: SharedGpuPool<DisplayPipeline>,
-    trace_keys: [PhysicalKey; 2],
+    trace_keys: [PhysicalKey; TRACE_PIPELINE_KEY_COUNT],
     display_key: PhysicalKey,
 }
 /// Committed pool creations/hits, not driver compilation time or GPU byte sizes.
@@ -31,7 +36,7 @@ pub struct TracePipelinePoolStats {
 }
 fn key(family: u8, source: &str) -> PhysicalKey {
     let mut representation = [0; 32];
-    let tag = b"cell.pathtrace.pipeline.v1";
+    let tag = b"cell.pathtrace.pipeline.v2";
     representation[..tag.len()].copy_from_slice(tag);
     representation[31] = family;
     PhysicalKey {
@@ -48,16 +53,22 @@ fn info() -> ResourceInfo {
 }
 impl PipelineCache {
     // Retain the budget only, never DeviceResources or another service owner.
-    // These three compile-time keys bound cached resources without a second LRU.
+    // These nine compile-time keys bound cached resources without a second LRU.
     pub fn new(budget: DeviceBudget) -> Self {
         Self {
             trace: SharedGpuPool::new(budget.clone()),
             display: SharedGpuPool::new(budget),
             trace_keys: [
-                key(0, super::INTEGRATOR_SOURCE),
-                key(1, super::EXTENDED_INTEGRATOR_SOURCE),
+                key(0, super::INTEGRATOR_SOURCE),          // Compact4 Opaque
+                key(1, super::INTEGRATOR_SOURCE),          // Compact4 Thin
+                key(2, super::INTEGRATOR_SOURCE),          // Compact4 Coat
+                key(3, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Opaque
+                key(4, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Thin
+                key(5, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Coat
+                key(7, super::CONTROLLED_R1_COMPACT_SOURCE),
+                key(8, super::CONTROLLED_R1_EXTENDED_SOURCE),
             ],
-            display_key: key(2, super::RESOLVE_SOURCE),
+            display_key: key(6, super::RESOLVE_SOURCE),
         }
     }
     pub fn stats(&self) -> TracePipelinePoolStats {
@@ -71,34 +82,15 @@ impl PipelineCache {
         device: &wgpu::Device,
         consumer: &ConsumerLease,
         abi: TraceAbi,
+        specialization: TraceTransportSpecialization,
     ) -> Result<SharedGpuAcquire<TracePipeline>, ResourceBudgetError> {
-        let index = match abi {
-            TraceAbi::Compact4 => 0,
-            TraceAbi::Extended8 => 1,
-        };
+        let index = specialization.key_index(abi);
         self.trace
-            .acquire(consumer, self.trace_keys[index], info(), || {
-                let pixel_binding = match abi {
-                    TraceAbi::Compact4 => 4,
-                    TraceAbi::Extended8 => 8,
-                };
-                let mut bindings = vec![buffer_layout(
-                    0,
-                    wgpu::ShaderStages::COMPUTE,
-                    wgpu::BufferBindingType::Uniform,
-                )];
-                for i in 1..=pixel_binding {
-                    bindings.push(buffer_layout(
-                        i,
-                        wgpu::ShaderStages::COMPUTE,
-                        wgpu::BufferBindingType::Storage {
-                            read_only: i != pixel_binding,
-                        },
-                    ));
-                }
+            .acquire_with_cpu_metadata(consumer, self.trace_keys[index], info(), || {
+                let bindings = TraceLayoutBindings::new(abi);
                 let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("raytrace trace layout"),
-                    entries: &bindings,
+                    entries: bindings.as_slice(),
                 });
                 let pipeline_layout =
                     device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -108,19 +100,23 @@ impl PipelineCache {
                     });
                 let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("raytrace integrator"),
-                    source: wgpu::ShaderSource::Wgsl(
-                        super::shader_sources_for_abi(abi)[0].1.into(),
-                    ),
+                    source: wgpu::ShaderSource::Wgsl(specialization.source(abi).into()),
                 });
                 let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some("raytrace trace"),
                     layout: Some(&pipeline_layout),
                     module: &shader,
-                    entry_point: Some("trace_main"),
-                    compilation_options: Default::default(),
+                    entry_point: Some(specialization.entry()),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: specialization.constants(),
+                        ..Default::default()
+                    },
                     cache: None,
                 });
-                Ok(TracePipeline { layout, pipeline })
+                Ok(PoolValue::with_owned_metadata_upper(
+                    TracePipeline { layout, pipeline },
+                    0,
+                ))
             })
     }
     pub fn display(
@@ -129,7 +125,7 @@ impl PipelineCache {
         consumer: &ConsumerLease,
     ) -> Result<SharedGpuAcquire<DisplayPipeline>, ResourceBudgetError> {
         self.display
-            .acquire(consumer, self.display_key, info(), || {
+            .acquire_with_cpu_metadata(consumer, self.display_key, info(), || {
                 let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some("raytrace display"),
                     source: wgpu::ShaderSource::Wgsl(super::RESOLVE_SOURCE.into()),
@@ -155,12 +151,46 @@ impl PipelineCache {
                         bind_group_layouts: &[Some(&layout)],
                         immediate_size: 0,
                     });
-                Ok(DisplayPipeline {
-                    shader,
-                    layout,
-                    pipeline_layout,
-                })
+                Ok(PoolValue::with_owned_metadata_upper(
+                    DisplayPipeline {
+                        shader,
+                        layout,
+                        pipeline_layout,
+                    },
+                    0,
+                ))
             })
+    }
+}
+struct TraceLayoutBindings {
+    entries: [wgpu::BindGroupLayoutEntry; 9],
+    len: usize,
+}
+impl TraceLayoutBindings {
+    fn new(abi: TraceAbi) -> Self {
+        let pixel_binding = match abi {
+            TraceAbi::Compact4 => 4,
+            TraceAbi::Extended8 => 8,
+        };
+        Self {
+            entries: std::array::from_fn(|i| {
+                buffer_layout(
+                    i as u32,
+                    wgpu::ShaderStages::COMPUTE,
+                    if i == 0 {
+                        wgpu::BufferBindingType::Uniform
+                    } else {
+                        wgpu::BufferBindingType::Storage {
+                            read_only: i != pixel_binding,
+                        }
+                    },
+                )
+            }),
+            len: pixel_binding + 1,
+        }
+    }
+    fn as_slice(&self) -> &[wgpu::BindGroupLayoutEntry] {
+        &self.entries[..self.len]
     }
 }
 fn buffer_layout(

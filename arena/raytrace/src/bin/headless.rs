@@ -824,8 +824,8 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             "argv": args,
             "identity": {
                 "executable_path": std::env::current_exe().ok().map(|value| value.to_string_lossy().into_owned()),
-                "renderer_profile": snapshot::renderer_profile(resolved_abi),
-                "prepared_input_profile": raytrace::prepare::PREPARED_INPUT_PROFILE,
+                "renderer_profile": snapshot::renderer_profile(resolved_abi, job.tracer.compiled_transport()),
+                "prepared_input_profile": prepared.input_profile(),
                 "trace_shader_sha256": db::BlobId::for_bytes(shaders[0].1.as_bytes()).hex(),
                 "resolve_shader_sha256": db::BlobId::for_bytes(shaders[1].1.as_bytes()).hex(),
                 "frozen_recipe_sha256": frozen_recipe_sha256,

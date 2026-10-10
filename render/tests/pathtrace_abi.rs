@@ -28,11 +28,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-static GPU_SERIAL: Mutex<()> = Mutex::new(());
+pub(crate) static GPU_SERIAL: Mutex<()> = Mutex::new(());
 const SIZE: (u32, u32) = (32, 32);
-const SEED: u32 = 137;
+pub(crate) const SEED: u32 = 137;
 
-fn domain(slots: u32) -> Arc<DeviceResources> {
+pub(crate) fn domain(slots: u32) -> Arc<DeviceResources> {
     assert!(
         slots == 4 || slots == 8,
         "never request more than eight storage slots"
@@ -103,6 +103,12 @@ fn binding(role: usize) -> TraceTextureBinding {
 }
 
 fn fixture() -> Arc<PreparedScene> {
+    fixture_materials(None, true)
+}
+pub(crate) fn fixture_with_metallic(metallic: Option<f32>) -> Arc<PreparedScene> {
+    fixture_materials(metallic, false)
+}
+fn fixture_materials(metallic: Option<f32>, extended: bool) -> Arc<PreparedScene> {
     let uv = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
     let geometry = DecodedPrimitive {
         positions: vec![
@@ -164,7 +170,7 @@ fn fixture() -> Arc<PreparedScene> {
             }
         })
         .collect();
-    let source = TraceScene {
+    let mut source = TraceScene {
         name: "ABI mapped Opaque Mask Blend with emitter HDR and receiver".into(),
         meshes: vec![TraceMesh {
             name: "three instances of mapped quad".into(),
@@ -235,6 +241,44 @@ fn fixture() -> Arc<PreparedScene> {
         },
         ..Default::default()
     };
+    if let Some(metallic) = metallic {
+        for material in &mut source.materials {
+            material.metallic = metallic;
+            material.maps[1] = None;
+        }
+    }
+    if extended {
+        source.textures.extend([
+            texture([
+                [255, 0, 64, 0],
+                [0, 255, 32, 64],
+                [128, 32, 255, 128],
+                [64, 128, 0, 255],
+            ]),
+            texture([
+                [0, 64, 128, 255],
+                [64, 128, 255, 0],
+                [128, 255, 0, 64],
+                [255, 0, 64, 128],
+            ]),
+        ]);
+        for (i, material) in source.materials.iter_mut().enumerate() {
+            material.extensions = cell_3d::asset::PbrExtensions {
+                ior: [0., 1.5, 2.5][i],
+                specular_weight: [0.25, 0.75, 1.][i],
+                specular_color: [[0.2, 1., 4.], [2.5, 0.3, 0.7], [0.6, 1.2, 0.1]][i],
+                ..Default::default()
+            };
+            let mut weight = binding(4);
+            weight.uv_set = 1;
+            weight.sampler.wrap_v = WrapMode::ClampToEdge;
+            let mut color = binding(5);
+            color.uv_set = 3;
+            color.transform.offset = [-0.375, 0.25];
+            color.transform.rotation = -0.31;
+            material.specular_maps = [Some(weight), Some(color)];
+        }
+    }
     assert!(source.materials[0].alpha_cutoff.is_none() && !source.materials[0].alpha_blend);
     assert!(source.materials[1].alpha_cutoff.is_some());
     assert!(source.materials[2].alpha_blend);
@@ -250,7 +294,7 @@ fn fixture() -> Arc<PreparedScene> {
     scene
 }
 
-fn settings(scene: &PreparedScene, sampling: RecipeSampling) -> TraceSettings {
+pub(crate) fn settings(scene: &PreparedScene, sampling: RecipeSampling) -> TraceSettings {
     TraceSettings {
         sampling,
         seed: SEED,
@@ -289,7 +333,7 @@ fn new_job(
     job
 }
 
-fn initialize_job(
+pub(crate) fn initialize_job(
     domain: &Arc<DeviceResources>,
     abi: TraceAbi,
     create: impl FnOnce() -> Result<RenderJob, String>,
@@ -545,7 +589,7 @@ fn abi_material_patches_camera_reuse_and_resize_preserve_exact_contracts() {
         extended.tracer.preparation_progress(),
     ];
     for job in [&mut compact, &mut extended] {
-        job.set_material_factors_tagged(&[(0, 0.95, 0.15), (1, 0.1, 0.8)], 73)
+        job.set_material_factors_tagged(&[(0, 0.95, 0.15), (1, 0.1, 0.8), (2, 0.6, 0.3)], 73)
             .unwrap();
     }
     let patched = finish(&mut compact, &admission, SIZE, Some(progress[0]));
@@ -662,4 +706,67 @@ fn exact_four_slot_device_rejects_extended_and_default_job_still_renders_compact
         pollster::block_on(errors.pop()).is_none(),
         "unsupported ABI must return before creating an invalid GPU pipeline"
     );
+}
+
+#[test]
+#[ignore = "Actual GPU baseline capture; run serially with CELL_RT6_BASELINE_OUTPUT"]
+fn capture_ior_specular_profile_neutral_endpoints_and_semimetal() {
+    use sha2::{Digest, Sha256};
+    let _serial = GPU_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let domain = domain(8);
+    let errors = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let admission = domain
+        .shared(GpuWorkScheduler::default)
+        .register(GpuWorkPriority::Background);
+    let directory = std::env::var_os("CELL_RT6_BASELINE_OUTPUT").map(std::path::PathBuf::from);
+    if let Some(path) = &directory {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let mut report = format!(
+        "prepared_profile={}\nshader_sha256={:x}\nseed={SEED}\nsize={}x{}\nspp=128\n",
+        prepare::PREPARED_INPUT_PROFILE,
+        Sha256::digest(pathtrace::shader_sources()[0].1.as_bytes()),
+        SIZE.0,
+        SIZE.1
+    );
+    for (label, metallic) in [("dielectric", 0.), ("semimetal", 0.5), ("metal", 1.)] {
+        let scene = fixture_with_metallic(Some(metallic));
+        let start = Instant::now();
+        let mut job = new_job(
+            &domain,
+            &scene,
+            TraceAbi::Compact4,
+            RecipeSampling::CounterHash,
+            128,
+        );
+        let image = finish(&mut job, &admission, SIZE, None);
+        let elapsed = start.elapsed();
+        let mean = std::array::from_fn::<_, 3, _>(|c| {
+            image.pixels.iter().map(|p| f64::from(p[c])).sum::<f64>() / image.pixels.len() as f64
+        });
+        report += &format!(
+            "{label}: mean={mean:?}, elapsed_ms={}, input_sha={:?}\n",
+            elapsed.as_secs_f64() * 1000.,
+            scene.render_input_digest()
+        );
+        if let Some(path) = &directory {
+            std::fs::write(
+                path.join(format!("{label}.rgba32le")),
+                bytemuck::cast_slice(&image.pixels),
+            )
+            .unwrap();
+            std::fs::write(
+                path.join(format!("{label}.samples32le")),
+                bytemuck::cast_slice(&image.samples),
+            )
+            .unwrap();
+        }
+    }
+    assert!(pollster::block_on(errors.pop()).is_none());
+    if let Some(path) = directory {
+        std::fs::write(path.join("capture.txt"), &report).unwrap();
+    }
+    eprintln!("{report}");
 }

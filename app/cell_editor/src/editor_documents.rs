@@ -79,6 +79,8 @@ pub struct EditorDocuments {
     material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
     effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
+    #[cfg(feature = "pathtrace")]
+    recipe_trace_waker: Option<eui_winit::HostWaker>,
 }
 impl EditorDocuments {
     pub(crate) fn blueprint_navigation_ids(
@@ -163,6 +165,8 @@ impl EditorDocuments {
             material_images: Default::default(),
             scene_camera_inertia_active: false,
             effect_bindings: None,
+            #[cfg(feature = "pathtrace")]
+            recipe_trace_waker: None,
         }
     }
 
@@ -185,6 +189,11 @@ impl EditorDocuments {
         controller: &mut ProjectController,
         preview_blocked: bool,
     ) {
+        #[cfg(feature = "pathtrace")]
+        {
+            self.sync_recipe_trace_peer_cpu_budget();
+            controller.set_trace_recipe_external_cpu_bytes(self.recipe_trace_cpu_upper_bytes());
+        }
         if let Some(dialog) = &mut self.effect_bindings {
             dialog.sync(ui, controller);
         }
@@ -337,6 +346,8 @@ impl EditorDocuments {
                         )
                     }
                 };
+                #[cfg(feature = "pathtrace")]
+                let mut surface = surface;
                 let (content, spatial) = if matches!(kind, EditorKind::Scene | EditorKind::Prefab) {
                     let (root, spatial) = crate::spatial_author_document::SpatialAuthorView::wrap(
                         content,
@@ -387,6 +398,14 @@ impl EditorDocuments {
                     })
                     .unwrap_or(false);
                 if inserted {
+                    #[cfg(feature = "pathtrace")]
+                    if let (Some(wake), Surface::Preview(document)) =
+                        (&self.recipe_trace_waker, &mut surface)
+                        && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                            document.as_mut()
+                    {
+                        view.set_host_waker(wake.clone());
+                    }
                     self.records.insert(
                         key.clone(),
                         Record {
@@ -1285,6 +1304,76 @@ impl EditorDocuments {
     pub(crate) fn render_recipe_view_identity(&self, asset: AssetId) -> Option<WidgetId> {
         self.records.values().find(|record|record.asset==asset&&matches!(&record.surface,Surface::Preview(document) if matches!(document.as_ref(),asset_preview::document::PreviewDocument::RenderRecipe(_)))).map(|record|record.root)
     }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn set_recipe_trace_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                view.set_host_waker(wake.clone());
+            }
+        }
+        self.recipe_trace_waker = Some(wake);
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn recipe_trace_cpu_upper_bytes(&self) -> u64 {
+        self.records
+            .values()
+            .try_fold(0u64, |sum, record| {
+                let extra = match &record.surface {
+                    Surface::Preview(document) => match document.as_ref() {
+                        asset_preview::document::PreviewDocument::RenderRecipe(view) => {
+                            view.trace_external_cpu_upper_bytes()
+                        }
+                        _ => 0,
+                    },
+                    _ => 0,
+                };
+                sum.checked_add(extra)
+            })
+            .unwrap_or(u64::MAX)
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn retire_recipe_trace_receipts(&mut self) -> bool {
+        self.sync_recipe_trace_peer_cpu_budget();
+        let mut changed = false;
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                changed |= view.retire_trace_after_host_poll().unwrap_or(true);
+            }
+        }
+        changed
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn withdraw_recipe_trace_surface_work(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                view.suspend_gpu_preparation();
+            }
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    fn sync_recipe_trace_peer_cpu_budget(&mut self) {
+        let total = self.recipe_trace_cpu_upper_bytes();
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_mut()
+            {
+                let peers = total
+                    .checked_sub(view.trace_external_cpu_upper_bytes())
+                    .unwrap_or(u64::MAX);
+                view.set_trace_other_document_cpu_upper_bytes(peers);
+            }
+        }
+    }
     pub(crate) fn set_recipe_candidate(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -1516,6 +1605,26 @@ impl EditorDocuments {
                 .flatten()
         })
     }
+    /// Submitted Recipe maps must drain even when their tab or editor area is hidden.
+    /// This contributes only readback polling, never hidden sampling/preparation.
+    pub(crate) fn recipe_trace_readback_demand(&self) -> eui_winit::FrameDemand {
+        let mut demand = eui_winit::FrameDemand::default();
+        #[cfg(feature = "pathtrace")]
+        for record in self.records.values() {
+            if let Surface::Preview(document) = &record.surface
+                && let asset_preview::document::PreviewDocument::RenderRecipe(view) =
+                    document.as_ref()
+            {
+                let view = view.gpu_frame_demand();
+                demand.merge(eui_winit::FrameDemand {
+                    gpu_readback_pending: view.gpu_readback_pending,
+                    gpu_readback_generation: view.gpu_readback_generation,
+                    ..Default::default()
+                });
+            }
+        }
+        demand
+    }
     pub(crate) fn scene_gpu_frame_demand(&self, ui: &DeclarativeUi) -> eui_winit::FrameDemand {
         let mut demand = eui_winit::FrameDemand::default();
         for key in self.visible_keys(ui) {
@@ -1544,8 +1653,7 @@ impl EditorDocuments {
                 Surface::Preview(document) => document.gpu_frame_demand(),
                 _ => Default::default(),
             };
-            demand.cpu_preparation_pending |= view.cpu_preparation_pending;
-            demand.budget_deferred |= view.budget_deferred;
+            demand.merge(view);
         }
         demand
     }
@@ -2480,6 +2588,8 @@ impl EditorDocuments {
         frame: &mut eui_winit::UiGpuFrame<'_>,
     ) -> Result<bool, String> {
         self.release_unused_material_images(frame);
+        #[cfg(feature = "pathtrace")]
+        self.retire_recipe_trace_receipts();
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {

@@ -6,12 +6,13 @@ use super::{
     tracer::{PathTracer, ReadbackTicket, TraceImage, TraceSettings, TraceTile},
 };
 use crate::core::{
-    device_resources::DeviceResources, frame_resources::FrameResourceBudget,
+    device_resources::DeviceResources,
+    frame_resources::{FixedNoWakeFrameQualification, FrameResourceBudget, FrameResourceLimits},
     resource_budget::FramePins,
 };
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
 };
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -37,12 +38,15 @@ impl EncodedJobBatch {
     }
     pub fn into_completion(self) -> impl FnOnce() + Send + 'static {
         self.outcome.store(SUBMITTED, Ordering::Release);
-        move || {
-            self.outcome.store(COMPLETED, Ordering::Release);
-            self.ready.store(true, Ordering::Release);
-            if let Some(wake) = &self.wake {
-                wake();
-            }
+        batch_completion(self)
+    }
+}
+pub(crate) fn batch_completion(batch: EncodedJobBatch) -> impl FnOnce() + Send + 'static {
+    move || {
+        batch.outcome.store(COMPLETED, Ordering::Release);
+        batch.ready.store(true, Ordering::Release);
+        if let Some(wake) = &batch.wake {
+            wake();
         }
     }
 }
@@ -57,6 +61,53 @@ impl Drop for EncodedJobBatch {
         }
     }
 }
+
+#[cfg(test)]
+mod static_callback_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    #[test]
+    fn completion_factory_preserves_submitted_complete_abandon_and_capture_lifetime() {
+        for complete in [false, true] {
+            let ready = Arc::new(AtomicBool::new(false));
+            let outcome = Arc::new(AtomicU8::new(ENCODED));
+            let wake_count = Arc::new(AtomicUsize::new(0));
+            let captured = wake_count.clone();
+            let batch = EncodedJobBatch {
+                ready: ready.clone(),
+                outcome: outcome.clone(),
+                wake: Some(Arc::new(move || {
+                    captured.fetch_add(1, Ordering::Relaxed);
+                })),
+                sampling_tile: Some(TraceTile { start: 0, count: 1 }),
+            };
+            let callback = batch.into_completion();
+            assert_eq!(
+                RenderJob::static_known_cpu_metadata(TraceAbi::Compact4)
+                    .unwrap()
+                    .batch_completion_callback_box_bytes,
+                std::mem::size_of_val(&callback) as u64
+            );
+            assert_eq!(outcome.load(Ordering::Acquire), SUBMITTED);
+            assert_eq!(Arc::strong_count(&ready), 2);
+            assert_eq!(Arc::strong_count(&outcome), 2);
+            if complete {
+                callback();
+            } else {
+                drop(callback);
+            }
+            assert_eq!(
+                outcome.load(Ordering::Acquire),
+                if complete { COMPLETED } else { ABANDONED }
+            );
+            assert!(ready.load(Ordering::Acquire));
+            assert_eq!(wake_count.load(Ordering::Relaxed), 1);
+            assert_eq!(Arc::strong_count(&ready), 1);
+            assert_eq!(Arc::strong_count(&outcome), 1);
+            assert_eq!(Arc::strong_count(&wake_count), 1);
+        }
+    }
+}
 struct BatchCommit {
     next_pixel: u32,
     completes_sweep: bool,
@@ -68,6 +119,128 @@ struct BatchCommit {
 pub struct InstanceRefitRequest {
     owner: Weak<()>,
     generation: u64,
+}
+
+const STATIC_ACTIVE: u8 = 0;
+const STATIC_DRAIN: u8 = 1;
+const STATIC_VIOLATION: u8 = 2;
+const STATIC_UNSUPPORTED: &str =
+    "Unsupported operation or changed owner/configuration in static recipe profile";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StaticRecipeConfig {
+    pub abi: TraceAbi,
+    pub size: (u32, u32),
+    pub camera: TraceCamera,
+    pub settings: TraceSettings,
+    pub target_spp: u32,
+    pub tile_pixels: u32,
+    pub epoch: u32,
+}
+impl StaticRecipeConfig {
+    fn matches(&self, current: Self, desired_size: (u32, u32)) -> bool {
+        *self == current && self.size == desired_size
+    }
+    fn validate(&self) -> Result<(), String> {
+        if !self.camera.fov_y.is_finite()
+            || self.size.0 == 0
+            || self.size.1 == 0
+            || self.size.0 > 8192
+            || self.size.1 > 8192
+            || !(1..=65536).contains(&self.target_spp)
+            || !(1..=1_048_576).contains(&self.tile_pixels)
+        {
+            return Err("Invalid static recipe dimensions or sampling budget".into());
+        }
+        super::tracer::validate_settings(self.settings)?;
+        super::camera::frame(self.camera, self.size.0, self.size.1)?;
+        Ok(())
+    }
+}
+/// One shared runtime restriction record, never an authoring authority. The two
+/// Arc handles alias existing owners; only this record introduces an allocation.
+pub(super) struct StaticRecipeProfile {
+    pub config: StaticRecipeConfig,
+    pub domain: Arc<DeviceResources>,
+    pub tracer_identity: Arc<AtomicU64>,
+    frame_qualification: Option<Arc<FixedNoWakeFrameQualification>>,
+    mode: StaticRecipeMode,
+}
+struct StaticRecipeMode(AtomicU8);
+impl StaticRecipeMode {
+    fn active(&self) -> bool {
+        self.0.load(Ordering::Acquire) == STATIC_ACTIVE
+    }
+    fn drain(&self) {
+        self.0.store(STATIC_DRAIN, Ordering::Release);
+    }
+    fn violate(&self) {
+        let _ = self.0.compare_exchange(
+            STATIC_ACTIVE,
+            STATIC_VIOLATION,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+    fn draining(&self) -> bool {
+        self.0.load(Ordering::Acquire) == STATIC_DRAIN
+    }
+}
+impl StaticRecipeProfile {
+    pub(super) fn validate_frame(&self, frame: &FrameResourceBudget) -> Result<(), String> {
+        self.check_active()?;
+        if self
+            .frame_qualification
+            .as_ref()
+            .is_some_and(|owner| !owner.matches_frame(frame))
+        {
+            return Err(self.reject());
+        }
+        Ok(())
+    }
+    pub fn active(&self) -> bool {
+        self.mode.active()
+    }
+    pub fn drain(&self) {
+        self.mode.drain();
+    }
+    pub fn violate(&self) {
+        self.mode.violate();
+    }
+    pub fn reject(&self) -> String {
+        self.drain();
+        STATIC_UNSUPPORTED.into()
+    }
+    pub fn check_active(&self) -> Result<(), String> {
+        if self.active() {
+            Ok(())
+        } else {
+            Err(self.reject())
+        }
+    }
+}
+/// Stack-only view of actual job restrictions; normal progress/receipts do not
+/// appear here, since they remain legal after the first pristine qualification.
+#[derive(Clone, Copy, Default)]
+struct StaticJobRestrictions {
+    request_generation: u64,
+    refit_deferred: bool,
+    wake: bool,
+    presentation: bool,
+    raw_publish: bool,
+    cancelled: bool,
+    reset: bool,
+}
+impl StaticJobRestrictions {
+    fn allows_work(self) -> bool {
+        self.request_generation == 0
+            && !self.refit_deferred
+            && !self.wake
+            && !self.presentation
+            && !self.raw_publish
+            && !self.cancelled
+            && !self.reset
+    }
 }
 
 pub struct RenderJob {
@@ -100,6 +273,9 @@ pub struct RenderJob {
     reset_pending: bool,
     snapshot_requested: bool,
     pub snapshot_serial: u64,
+    diagnostic_failed: bool,
+    // Last: keeps the original domain alive through receipt and tracer drops.
+    static_profile: Option<Arc<StaticRecipeProfile>>,
 }
 impl RenderJob {
     pub fn new(
@@ -133,7 +309,19 @@ impl RenderJob {
             return Err("目标 SPP 必须在 1–65536 之间".into());
         }
         let tracer = PathTracer::new_with_abi(domain.clone(), scene, width, height, abi)?;
-        Ok(Self {
+        Ok(Self::from_fresh_tracer(
+            domain, tracer, camera, width, height, target_spp,
+        ))
+    }
+    fn from_fresh_tracer(
+        domain: Arc<DeviceResources>,
+        tracer: PathTracer,
+        camera: TraceCamera,
+        width: u32,
+        height: u32,
+        target_spp: u32,
+    ) -> Self {
+        Self {
             refit_request_owner: Arc::new(()),
             refit_request_generation: 0,
             refit_snapshot_deferred: false,
@@ -162,16 +350,254 @@ impl RenderJob {
             reset_pending: false,
             snapshot_requested: false,
             snapshot_serial: 0,
-        })
+            diagnostic_failed: false,
+            static_profile: None,
+        }
+    }
+    /// Controlled first rough Recipe. The request carries no capability flag;
+    /// source and actual configuration derive the private owner before GPU work.
+    pub fn new_controlled_normalview_r1(
+        domain: Arc<DeviceResources>,
+        source: &super::input::TraceScene,
+        camera: TraceCamera,
+        settings: TraceSettings,
+        size: (u32, u32),
+        target_spp: u32,
+        abi: TraceAbi,
+        frame_limits: Option<FrameResourceLimits>,
+    ) -> Result<Self, String> {
+        let owner = super::controlled_rough::R1SourceQualification::check(
+            source, camera, settings, size, target_spp, abi,
+        )?;
+        let scene = Arc::new(super::prepare::prepare_with_qualification(
+            owner.scene(),
+            &|| false,
+            Some(&owner),
+        )?);
+        Self::from_controlled_plan(
+            domain,
+            scene,
+            camera,
+            settings,
+            size,
+            target_spp,
+            abi,
+            frame_limits,
+        )
+    }
+    pub(in crate::pathtrace) fn from_controlled_plan(
+        domain: Arc<DeviceResources>,
+        scene: Arc<PreparedScene>,
+        camera: TraceCamera,
+        settings: TraceSettings,
+        size: (u32, u32),
+        target_spp: u32,
+        abi: TraceAbi,
+        frame_limits: Option<FrameResourceLimits>,
+    ) -> Result<Self, String> {
+        let owner = scene
+            .controlled_r1
+            .ok_or("Controlled Recipe plan has no private source qualification")?;
+        if owner.camera != camera
+            || owner.settings != settings
+            || owner.size != size
+            || owner.spp != target_spp
+        {
+            return Err(
+                "Controlled Recipe plan configuration differs from its prepared owner".into(),
+            );
+        }
+        let tracer = PathTracer::new_owned_profile(domain.clone(), scene, size.0, size.1, abi)?;
+        let mut job = Self::from_fresh_tracer(domain, tracer, camera, size.0, size.1, target_spp);
+        job.settings = settings;
+        job.tile_pixels = 4096;
+        job.presentation_enabled = false;
+        job.qualify_static_recipe_profile_with_frame_policy(frame_limits)?;
+        Ok(job)
+    }
+    fn static_recipe_config(&self) -> StaticRecipeConfig {
+        StaticRecipeConfig {
+            abi: self.actual_abi(),
+            size: (self.width, self.height),
+            camera: self.camera,
+            settings: self.settings,
+            target_spp: self.target_spp,
+            tile_pixels: self.tile_pixels,
+            epoch: self.tracer.epoch(),
+        }
+    }
+    fn static_restrictions(&self) -> StaticJobRestrictions {
+        StaticJobRestrictions {
+            request_generation: self.refit_request_generation,
+            refit_deferred: self.refit_snapshot_deferred,
+            wake: self.wake.is_some(),
+            presentation: self.presentation_enabled,
+            raw_publish: self.raw_publish_requested,
+            cancelled: self.cancelled,
+            reset: self.reset_pending,
+        }
+    }
+    /// Freeze the actual fresh job after applying all saved recipe settings.
+    /// Requalification cannot replace the original record or clear its latch.
+    pub fn qualify_static_recipe_profile(&mut self) -> Result<(), String> {
+        self.qualify_static_recipe_profile_with_frame_policy(None)
+    }
+    /// Freeze this actual fresh Job with a private fixed-capacity, no-wake frame
+    /// factory. Public callers receive frames, never a forgeable qualifier.
+    pub fn qualify_static_recipe_profile_with_no_wake_frames(
+        &mut self,
+        limits: FrameResourceLimits,
+    ) -> Result<(), String> {
+        self.qualify_static_recipe_profile_with_frame_policy(Some(limits))
+    }
+    fn qualify_static_recipe_profile_with_frame_policy(
+        &mut self,
+        limits: Option<FrameResourceLimits>,
+    ) -> Result<(), String> {
+        if let Some(profile) = &self.static_profile {
+            if profile
+                .frame_qualification
+                .as_ref()
+                .map(|owner| owner.limits())
+                != limits
+            {
+                return Err(profile.reject());
+            }
+            return self.validate_static_recipe_for_new_work();
+        }
+        let config = self.static_recipe_config();
+        config.validate()?;
+        if self.diagnostic_failed
+            || !self.static_restrictions().allows_work()
+            || self.image.is_some()
+            || self.batch_outcome.is_some()
+            || !self.ready.load(Ordering::Acquire)
+            || self.pending_commit.is_some()
+            || self.readback.is_some()
+            || self.reset_pending
+            || self.snapshot_requested
+            || self.snapshot_serial != 0
+            || self.tile_start != 0
+            || self.completed_sweeps != 0
+            || self.desired_size != config.size
+            || !Arc::ptr_eq(&self.domain, self.tracer.device_resources())
+        {
+            return Err(STATIC_UNSUPPORTED.into());
+        }
+        self.tracer.validate_static_recipe_pristine(&config)?;
+        let profile = Arc::new(StaticRecipeProfile {
+            config,
+            domain: self.domain.clone(),
+            tracer_identity: self.tracer.static_recipe_identity(),
+            frame_qualification: limits.map(FixedNoWakeFrameQualification::new),
+            mode: StaticRecipeMode(AtomicU8::new(STATIC_ACTIVE)),
+        });
+        self.tracer.attach_static_recipe_profile(profile.clone());
+        self.static_profile = Some(profile);
+        Ok(())
+    }
+    /// Create a frame only from this Job's original strict profile. Limits and
+    /// identity come from the qualifier, not from the caller at each encode.
+    pub fn new_static_recipe_frame(&mut self) -> Result<FrameResourceBudget, String> {
+        self.validate_static_recipe_for_new_work()?;
+        let profile = self
+            .static_profile
+            .as_ref()
+            .ok_or("Static recipe profile is not qualified")?;
+        let owner = profile
+            .frame_qualification
+            .as_ref()
+            .ok_or("Static recipe profile has no fixed no-wake frame qualification")?;
+        owner.create_frame().map_err(|error| error.to_string())
+    }
+    pub(super) fn fixed_no_wake_frame_limits(&self) -> Option<FrameResourceLimits> {
+        self.static_profile
+            .as_ref()?
+            .frame_qualification
+            .as_ref()
+            .map(|owner| owner.limits())
+    }
+    /// Checks identity/configuration, including during normal pending/complete
+    /// states. The first mismatch latches drain-only before any new allocation.
+    pub fn validate_static_recipe_for_new_work(&mut self) -> Result<(), String> {
+        let Some(profile) = &self.static_profile else {
+            return Ok(());
+        };
+        profile.check_active()?;
+        let c = profile.config;
+        if !c.matches(self.static_recipe_config(), self.desired_size)
+            || !self.static_restrictions().allows_work()
+            || !Arc::ptr_eq(&self.domain, &profile.domain)
+            || !self.tracer.matches_static_recipe_profile(profile)
+        {
+            return Err(profile.reject());
+        }
+        Ok(())
+    }
+    pub fn validate_static_recipe_for_export(&mut self) -> Result<(), String> {
+        if self.static_profile.is_none() {
+            return Err("Static recipe profile is not qualified".into());
+        }
+        self.validate_static_recipe_for_new_work()
+    }
+    pub fn cleanup_device_resources(&self) -> &Arc<DeviceResources> {
+        self.static_profile
+            .as_ref()
+            .map_or(&self.domain, |p| &p.domain)
+    }
+    fn reject_static_operation(&self) -> Result<(), String> {
+        match &self.static_profile {
+            Some(p) => Err(p.reject()),
+            None => Ok(()),
+        }
+    }
+    fn static_draining(&self) -> bool {
+        self.static_profile.as_ref().is_some_and(|p| !p.active())
+    }
+    fn fail_diagnostics(&mut self) {
+        self.diagnostic_failed = true;
+        self.cancelled = true;
+        self.snapshot_requested = false;
+        self.raw_publish_requested = false;
+        self.image = None;
+        self.tracer.fail_verified_sweep();
+        if let Some(profile) = &self.static_profile {
+            profile.drain();
+        }
+    }
+    fn retire_static_drain(&mut self) -> Result<bool, String> {
+        // Do not use a possibly replaced public tracer/domain or decode arrays.
+        if !self.ready.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let mut changed = self.pending_commit.take().is_some();
+        self.batch_outcome = None;
+        if let Some(ticket) = &mut self.readback {
+            let Some(result) = ticket.retire_without_decode() else {
+                return Ok(changed);
+            };
+            self.readback = None;
+            result?;
+            changed = true;
+        }
+        Ok(changed)
     }
     pub fn actual_abi(&self) -> TraceAbi {
         self.tracer.actual_abi()
     }
     pub fn set_waker(&mut self, wake: Option<Wake>) {
+        if let Some(p) = &self.static_profile {
+            p.violate();
+            return;
+        }
         self.wake = wake;
     }
     /// Coalesces interaction changes. Existing scene buffers and pipelines remain resident.
     pub fn set_view(&mut self, camera: TraceCamera, settings: TraceSettings, size: (u32, u32)) {
+        if let Some(p) = &self.static_profile {
+            p.violate();
+            return;
+        }
         if self.camera != camera || self.settings != settings || self.desired_size != size {
             self.desired_size = size;
             self.reset(camera, settings);
@@ -183,6 +609,7 @@ impl RenderJob {
         &mut self,
         candidate: Arc<super::prepare::InstanceRefitCandidate>,
     ) -> Result<bool, String> {
+        self.reject_static_operation()?;
         let next = self
             .refit_request_generation
             .checked_add(1)
@@ -196,6 +623,7 @@ impl RenderJob {
         Ok(changed)
     }
     pub fn begin_instance_refit_request(&mut self) -> Result<InstanceRefitRequest, String> {
+        self.reject_static_operation()?;
         self.refit_request_generation = self
             .refit_request_generation
             .checked_add(1)
@@ -211,6 +639,7 @@ impl RenderJob {
         candidate: Arc<super::prepare::InstanceRefitCandidate>,
         tag: u64,
     ) -> Result<bool, String> {
+        self.reject_static_operation()?;
         if request.generation != self.refit_request_generation
             || !request
                 .owner
@@ -233,6 +662,7 @@ impl RenderJob {
         Ok(changed)
     }
     pub fn set_material_factors(&mut self, patches: &[(usize, f32, f32)]) -> Result<(), String> {
+        self.reject_static_operation()?;
         self.tracer.queue_material_factors(patches)?;
         self.reset(self.camera, self.settings);
         Ok(())
@@ -249,6 +679,13 @@ impl RenderJob {
         Ok(())
     }
     pub fn reset(&mut self, camera: TraceCamera, settings: TraceSettings) {
+        if let Some(p) = &self.static_profile {
+            p.drain();
+            self.cancelled = true;
+            return;
+        }
+        self.diagnostic_failed = false;
+        self.tracer.invalidate_verified_sweep();
         self.refit_request_generation = self
             .refit_request_generation
             .checked_add(1)
@@ -260,17 +697,39 @@ impl RenderJob {
         self.image = None;
     }
     pub fn restore_raw_presentation(&mut self) {
+        if let Some(p) = &self.static_profile {
+            p.violate();
+            return;
+        }
+        if self.tracer.requires_verified_sweeps()
+            && self
+                .tracer
+                .verified_sweep_complete(self.completed_sweeps, true)
+        {
+            self.raw_publish_requested = false;
+            return;
+        }
         self.raw_publish_requested = true;
         self.tracer.discard_pending_publication();
     }
     /// A fresh accepted derived result supersedes an outstanding raw restore.
     /// Cancelled GPU copies still retire before the new upload reuses the back buffer.
     pub fn present_denoised(&mut self, image: Arc<TraceImage>) -> Result<(), String> {
+        self.reject_static_operation()?;
         self.tracer.queue_denoised_image(image)?;
         self.raw_publish_requested = false;
         Ok(())
     }
     pub fn cancel(&mut self) {
+        if let Some(p) = &self.static_profile {
+            p.drain();
+            self.cancelled = true;
+            return;
+        }
+        if self.tracer.requires_verified_sweeps() {
+            self.fail_diagnostics();
+            return;
+        }
         self.refit_request_generation = self
             .refit_request_generation
             .checked_add(1)
@@ -279,6 +738,9 @@ impl RenderJob {
         self.snapshot_requested = true;
     }
     pub fn snapshot(&mut self) -> u64 {
+        if self.static_draining() {
+            return self.snapshot_serial;
+        }
         self.snapshot_requested = true;
         self.snapshot_serial + 1 + u64::from(self.readback.is_some())
     }
@@ -291,7 +753,13 @@ impl RenderJob {
         }
     }
     pub fn is_complete(&self) -> bool {
-        self.domain.budget().is_valid()
+        !self.static_draining()
+            && !self.diagnostic_failed
+            && (!self.tracer.requires_verified_sweeps()
+                || self
+                    .tracer
+                    .verified_sweep_complete(self.target_spp, self.presentation_enabled))
+            && self.domain.budget().is_valid()
             && !self.reset_pending
             && self.completed_sweeps >= self.target_spp
             && self
@@ -303,7 +771,11 @@ impl RenderJob {
         !self.ready.load(Ordering::Acquire) || self.readback.is_some()
     }
     pub fn active(&self) -> bool {
-        !self.cancelled && !self.paused && !self.is_complete()
+        !self.static_draining()
+            && !self.diagnostic_failed
+            && !self.cancelled
+            && !self.paused
+            && !self.is_complete()
     }
     /// Retire completed receipts and apply coalesced view changes. Host polls the device first.
     pub fn retire_completed(&mut self) -> Result<bool, String> {
@@ -316,7 +788,14 @@ impl RenderJob {
         mut admit: impl FnMut(usize) -> Result<G, String>,
         mut freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
     ) -> Result<bool, String> {
-        if !self.domain.budget().is_valid() {
+        if self
+            .static_profile
+            .as_ref()
+            .is_some_and(|p| !p.mode.draining())
+        {
+            self.validate_static_recipe_for_new_work()?;
+        }
+        if !self.cleanup_device_resources().budget().is_valid() {
             self.submission_failed();
             self.image = None;
             self.readback = None;
@@ -325,6 +804,9 @@ impl RenderJob {
             return Err(
                 "Tracing device was lost; rebuild the job on the host replacement device".into(),
             );
+        }
+        if self.static_draining() || self.diagnostic_failed {
+            return self.retire_static_drain();
         }
         if self
             .batch_outcome
@@ -355,21 +837,62 @@ impl RenderJob {
             }
         }
         if let Some(ticket) = &mut self.readback {
+            if !self.reset_pending {
+                if let Err(error) = self.tracer.validate_readback_origin(
+                    ticket,
+                    self.camera,
+                    self.settings,
+                    (self.width, self.height),
+                ) {
+                    self.fail_diagnostics();
+                    return Err(error);
+                }
+            }
             let result = if self.reset_pending {
-                // Preserve the previous policy of ignoring a retired old-view
-                // readback error; no arrays or registration are needed for it.
                 ticket.retire_without_decode().map(|_| None)
+            } else if ticket.requires_verified_sweep() {
+                ticket
+                    .poll_verified_with_admission(self.completed_sweeps, &mut admit)
+                    .map(|result| {
+                        Some(result.map(|(image, guard, proof)| (image, guard, Some(proof))))
+                    })
             } else {
-                ticket.poll_with_admission(&mut admit).map(Some)
+                ticket
+                    .poll_with_admission(&mut admit)
+                    .map(|result| Some(result.map(|(image, guard)| (image, guard, None))))
             };
             let Some(result) = result else {
                 return Ok(changed);
             };
             self.readback = None;
-            // A reset retires an old-view readback rather than publishing it to the new view.
             if !self.reset_pending {
-                let (image, guard) = result.expect("current-view readback")?;
-                self.image = Some(freeze(image, guard)?);
+                let accepted = (|| {
+                    let (image, guard, proof) = result.expect("current-view readback")?;
+                    // The low-level opaque Job keeps its diagnostic-image API.
+                    // Formal Hosts and tone mapping validate every image; only
+                    // a Thin ticket grants the stronger publication proof here.
+                    if proof.is_some() {
+                        image.validate_diagnostics()?;
+                    }
+                    let frozen = freeze(image, guard)?;
+                    if let Some(proof) = proof {
+                        self.tracer.accept_verified_sweep(proof)?;
+                        if !self.presentation_enabled {
+                            self.tracer.finish_verified_without_presentation();
+                        }
+                    }
+                    Ok::<_, String>(frozen)
+                })();
+                let image = match accepted {
+                    Ok(image) => image,
+                    Err(error) => {
+                        if self.tracer.requires_verified_sweeps() {
+                            self.fail_diagnostics();
+                        }
+                        return Err(error);
+                    }
+                };
+                self.image = Some(image);
                 self.snapshot_serial += 1;
                 changed = true;
             }
@@ -399,13 +922,47 @@ impl RenderJob {
             self.reset_pending = false;
             changed = true;
         }
-        if !self.cancelled && self.completed_sweeps >= self.target_spp && !self.is_complete() {
+        if !self.cancelled
+            && self.completed_sweeps >= self.target_spp
+            && !self.is_complete()
+            && (!self.tracer.requires_verified_sweeps() || self.tracer.thin_sampling_ready())
+        {
             self.snapshot_requested = true;
         }
         Ok(changed)
     }
 
     pub fn needs_encode(&self) -> bool {
+        if self.diagnostic_failed || self.static_draining() {
+            return false;
+        }
+        if self.tracer.requires_verified_sweeps() {
+            if self.pending() || self.reset_pending || self.cancelled {
+                return false;
+            }
+            if self.tracer.expected_validation_spp().is_some() {
+                return self.tracer.can_encode_validation_readback();
+            }
+            if self.presentation_enabled && self.tracer.verified_publication_ready() {
+                return true;
+            }
+            if !self.tracer.thin_sampling_ready() && !self.tracer.instance_refit_pending() {
+                return false;
+            }
+            if self.snapshot_requested
+                && self.tile_start == 0
+                && self.completed_sweeps > 0
+                && self.tracer.thin_sampling_ready()
+            {
+                return true;
+            }
+            if self.paused {
+                return false;
+            }
+        }
+        if self.static_draining() {
+            return false;
+        }
         if self.tracer.instance_refit_pending() {
             return self.domain.budget().is_valid()
                 && !self.pending()
@@ -438,18 +995,64 @@ impl RenderJob {
         budget: &mut FrameResourceBudget,
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<Option<EncodedJobBatch>, String> {
+        if self.diagnostic_failed {
+            return Ok(None);
+        }
+        if self
+            .static_profile
+            .as_ref()
+            .is_some_and(|p| p.mode.draining())
+        {
+            return Ok(None);
+        }
+        self.validate_static_recipe_for_new_work()?;
+        if let Some(profile) = &self.static_profile {
+            profile.validate_frame(budget)?;
+        }
+        self.tracer.validate_requested_settings(self.settings)?;
         if !self.ready.load(Ordering::Acquire) || self.readback.is_some() || self.reset_pending {
             return Ok(None);
         }
+        let thin = self.tracer.requires_verified_sweeps();
+        if thin && self.cancelled {
+            return Ok(None);
+        }
+        if thin
+            && self.snapshot_requested
+            && self.tile_start == 0
+            && self.completed_sweeps > 0
+            && self.tracer.expected_validation_spp().is_none()
+            && self.tracer.thin_sampling_ready()
+        {
+            self.tracer
+                .request_sweep_validation(self.completed_sweeps)?;
+        }
+        let thin_readback = thin && self.tracer.expected_validation_spp().is_some();
+        if thin_readback && !self.tracer.can_encode_validation_readback() {
+            return Ok(None);
+        }
         let running = (!self.paused && !self.cancelled && self.completed_sweeps < self.target_spp)
-            || (self.raw_publish_requested && self.tile_start > 0);
-        let can_publish_raw =
-            self.raw_publish_requested && self.tile_start == 0 && self.completed_sweeps > 0;
+            || (!thin && self.raw_publish_requested && self.tile_start > 0);
+        let can_publish_raw = if thin {
+            self.presentation_enabled && self.tracer.verified_publication_ready()
+        } else {
+            self.raw_publish_requested && self.tile_start == 0 && self.completed_sweeps > 0
+        };
+        if thin
+            && !thin_readback
+            && !can_publish_raw
+            && !self.tracer.thin_sampling_ready()
+            && !self.tracer.instance_refit_pending()
+        {
+            return Ok(None);
+        }
         if !running && !can_publish_raw {
             self.raw_publish_requested = false;
         }
         if !running
-            && !(self.snapshot_requested && !self.refit_snapshot_deferred)
+            && !thin_readback
+            && !can_publish_raw
+            && !(!thin && self.snapshot_requested && !self.refit_snapshot_deferred)
             && !self.raw_publish_requested
             && !self.tracer.has_pending_denoise()
         {
@@ -470,7 +1073,9 @@ impl RenderJob {
         } else if self.tracer.has_pending_denoise() {
             self.tracer
                 .encode_denoised_image_with_admission(encoder, pins, budget, admit)?;
-        } else if self.snapshot_requested && !self.refit_snapshot_deferred {
+        } else if thin_readback
+            || (!thin && self.snapshot_requested && !self.refit_snapshot_deferred)
+        {
             self.readback = Some(self.tracer.encode_readback(encoder, pins, budget)?);
             self.snapshot_requested = false;
         } else {
@@ -490,11 +1095,17 @@ impl RenderJob {
                 let next = self.tile_start + count;
                 let complete = next == self.width * self.height;
                 if complete {
-                    if self.presentation_enabled
+                    if !thin
+                        && self.presentation_enabled
                         && (self.completed_sweeps + 1 >= self.first_publication_spp
                             || self.completed_sweeps + 1 >= self.target_spp)
                     {
                         self.tracer.encode_publish(encoder, pins)?;
+                    }
+                    if thin {
+                        self.tracer
+                            .request_sweep_validation(self.completed_sweeps + 1)?;
+                        self.snapshot_requested = true;
                     }
                     // Read back for initial diagnostics and export/final output, not every eight SPP.
                     if self.completed_sweeps == 0
@@ -527,8 +1138,119 @@ impl RenderJob {
     }
     /// An unsuccessful/unknown submission must not be retried as a fresh sample batch.
     pub fn submission_failed(&mut self) {
+        if let Some(p) = &self.static_profile {
+            p.drain();
+        }
+        if self.tracer.requires_verified_sweeps() {
+            self.fail_diagnostics();
+        }
         self.ready.store(true, Ordering::Release);
         self.pending_commit = None;
         self.cancelled = true;
+    }
+}
+
+#[cfg(test)]
+mod static_profile_tests {
+    use super::*;
+    fn config() -> StaticRecipeConfig {
+        StaticRecipeConfig {
+            abi: TraceAbi::Compact4,
+            size: (32, 24),
+            camera: TraceCamera::default(),
+            settings: TraceSettings::default(),
+            target_spp: 4,
+            tile_pixels: 128,
+            epoch: 1,
+        }
+    }
+    #[test]
+    fn frozen_config_rejects_each_field_and_desired_size_drift() {
+        let frozen = config();
+        frozen.validate().unwrap();
+        assert!(frozen.matches(frozen, frozen.size));
+        let mutations: [fn(&mut StaticRecipeConfig); 9] = [
+            |c| c.abi = TraceAbi::Extended8,
+            |c| c.size.0 += 1,
+            |c| c.size.1 += 1,
+            |c| c.camera.position[0] += 1.,
+            |c| c.settings.seed += 1,
+            |c| c.target_spp += 1,
+            |c| c.tile_pixels += 1,
+            |c| c.epoch += 1,
+            |c| c.settings.environment_rotation += 1.,
+        ];
+        for mutation in mutations {
+            let mut next = frozen;
+            mutation(&mut next);
+            assert!(!frozen.matches(next, frozen.size));
+        }
+        assert!(!frozen.matches(frozen, (33, 24)));
+        assert!(!frozen.matches(frozen, (32, 25)));
+    }
+    #[test]
+    fn invalid_or_nonfinite_recipe_cannot_be_qualified() {
+        let mutations: [fn(&mut StaticRecipeConfig); 13] = [
+            |c| c.size.0 = 0,
+            |c| c.size.1 = 8193,
+            |c| c.target_spp = 0,
+            |c| c.target_spp = 65537,
+            |c| c.tile_pixels = 0,
+            |c| c.tile_pixels = 1_048_577,
+            |c| c.camera.position[0] = f32::NAN,
+            |c| c.camera.fov_y = f32::INFINITY,
+            |c| c.settings.environment_intensity = f32::NAN,
+            |c| c.settings.environment_rotation = f32::INFINITY,
+            |c| c.settings.max_bounces = 0,
+            |c| c.settings.background_mode = 5,
+            |c| c.settings.environment_intensity = -1.,
+        ];
+        for mutation in mutations {
+            let mut next = config();
+            mutation(&mut next);
+            assert!(next.validate().is_err());
+        }
+    }
+    #[test]
+    fn job_restrictions_reject_wake_refit_history_and_every_forbidden_state() {
+        let clean = StaticJobRestrictions::default();
+        assert!(clean.allows_work());
+        let mutations: [fn(&mut StaticJobRestrictions); 7] = [
+            |s| s.request_generation = 1,
+            |s| s.refit_deferred = true,
+            |s| s.wake = true,
+            |s| s.presentation = true,
+            |s| s.raw_publish = true,
+            |s| s.cancelled = true,
+            |s| s.reset = true,
+        ];
+        for mutation in mutations {
+            let mut next = clean;
+            mutation(&mut next);
+            assert!(!next.allows_work());
+        }
+        // Pending upload, batch/readback and completed image progress never alter
+        // these restrictions. Only the initial qualification demands no receipts.
+        assert!(clean.allows_work());
+    }
+    #[test]
+    fn violation_and_cancel_are_irreversible_and_late_retirement_stays_draining() {
+        let mode = StaticRecipeMode(AtomicU8::new(STATIC_ACTIVE));
+        assert!(mode.active());
+        mode.violate();
+        assert!(!mode.active());
+        assert!(!mode.draining()); // first validator must still report the void violation
+        mode.drain(); // reporting the mismatch consumes it into normal cleanup
+        assert!(mode.draining());
+        for _ in 0..3 {
+            mode.violate();
+            mode.drain();
+            assert!(mode.draining());
+            assert!(!mode.active());
+        }
+        let cancelled = StaticRecipeMode(AtomicU8::new(STATIC_ACTIVE));
+        cancelled.drain(); // reset/cancel do not create a fresh snapshot or violation
+        cancelled.violate();
+        assert!(cancelled.draining());
     }
 }

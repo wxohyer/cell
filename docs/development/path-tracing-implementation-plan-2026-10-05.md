@@ -224,6 +224,22 @@ GUI 与 CLI／Agent 的正式应用命令等价；冲突、取消、失败、未
 
 质量与性能对照约定：
 
+- 2026-10-10 按用户新方向，将 Blender Cycles 作为主要外观和光学质量参照；DropMesh继续
+  作为编辑流程、交互反馈与浏览器实现的参考。解析场景和独立数学验证保留，Cycles图像
+  本身不授能量、PDF或模型等价证明。已完成DropMesh对照和原始失败记录继续保留。
+- 共用场景冻结模型/纹理/HDR内容摘要、相机、材质语义、灯光单位、反弹与输出配置；
+  明确Cell与Cycles的模型差异，未支持能力单列，不靠中性材质替换或曝光补偿通过。
+  已固定实际Blender5.2.0 LTS/build fbe6228777e7，并运行CPU首片参照：64²/64SPP、
+  显式Lambert节点、恒白环境、无降噪、线性FLOAT EXR。该基础片不授全部材质模型等价，
+  Cycles Metal参照仍未验证。生产Cell不依赖Blender，参照转换器留在QA Host。
+- 借鉴`bhouston/three-gpu-pathtracer-fidelity`的场景registry、多renderer adapter、结果封存
+  与差分组织；其当前README已retired并指向`three-fidelity`。历史图片与新adapter不混用。
+  `fidelity-kit`可用于展示图比较，Cell另外保留lossless线性EXR、coverage与实际SPP证据。
+  8位sRGB评分或共享prefix显示图的噪声估计仅作对应诊断，不当无偏或完整收敛证明。
+- Cell质量门分别登记Cycles参照身份、baseline/candidate运行目录及逐场景/局部区域结果；
+  缺场景、来源失配或能力不支持不能跳过后仍记通过。保留原图/降噪图、线性/显示两轨，
+  质量比较与同耗时性能比较分别记录，不按同SPP推断不同引擎的效率。
+
 - 固定同一资产摘要、纹理分辨率、相机、灯光、环境、曝光、输出尺寸、反弹／RR 与 seed。
 - 16／64／256 SPP 及同耗时两条对照；性能至少 5 次冷／热重复，质量至少 8 个 seed。
 - 记录线性 HDR 误差、固定显示变换后的 PSNR／SSIM、边缘局部误差、firefly／invalid 计数。

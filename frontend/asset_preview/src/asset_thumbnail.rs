@@ -638,9 +638,7 @@ impl GpuState {
 struct MapSignal(Arc<Mutex<Option<MapOutcome>>>, u64, Arc<GpuReadbackSignal>);
 impl Default for MapSignal {
     fn default() -> Self {
-        static NEXT_MAPPING: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT_MAPPING
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+        let id = FrameDemand::allocate_readback_generation()
             .expect("thumbnail mapping identity exhausted");
         Self(Arc::new(Mutex::new(None)), id, GpuReadbackSignal::new())
     }

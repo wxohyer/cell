@@ -153,6 +153,7 @@ mod tests {
                 normals: guided.then(|| vec![[0., 0., 0.5]; count]),
                 samples: vec![4; count],
                 invalid_samples: 0,
+                diagnostics: Default::default(),
                 debug_mode: 0,
                 background_mode: 4,
             };

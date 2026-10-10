@@ -87,6 +87,8 @@ impl super::ProjectController {
             || self.recipe_previews.read_in_flight()
     }
     pub(super) fn cancel_background_reads(&self) {
+        #[cfg(feature = "pathtrace")]
+        self.recipe_traces.cancel_work();
         self.model_previews.cancel_read();
         self.recipe_previews.cancel_read();
         self.author_material_previews.cancel_read();

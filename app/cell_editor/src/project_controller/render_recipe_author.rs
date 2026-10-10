@@ -532,7 +532,11 @@ impl ProjectController {
             models: &self.render_recipe_author.models,
             environments: &self.render_recipe_author.environments,
             options_generation: self.render_recipe_author.options_generation,
-            capability: "光栅预览显示模型、相机与环境；采样与追踪质量仅保存，光栅不执行",
+            capability: if cfg!(feature = "pathtrace") {
+                "光栅预览显示模型、相机与环境；光追模式执行采样与追踪参数，当前降噪仅支持 Off"
+            } else {
+                "光栅预览显示模型、相机与环境；采样与追踪质量仅保存，光栅不执行"
+            },
         })
     }
     pub(super) fn finish_render_recipe_author_read(

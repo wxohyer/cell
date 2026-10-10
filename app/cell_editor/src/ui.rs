@@ -3086,6 +3086,9 @@ impl EuiApplication for CellEditor {
         Default::default()
     }
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        #[cfg(feature = "pathtrace")]
+        self.editor_documents
+            .set_recipe_trace_host_waker(wake.clone());
         self.blueprint_navigation
             .tasks
             .set_completion_waker(Some(wake.clone()));
@@ -3123,11 +3126,21 @@ impl EuiApplication for CellEditor {
     }
 
     fn service_host_work(&mut self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        let trace_changed = self.editor_documents.retire_recipe_trace_receipts();
+        #[cfg(not(feature = "pathtrace"))]
+        let trace_changed = false;
         let project_changed = self.pump_automation();
         // Resource receipts must be consumed even when the window has no visible frames.
         // A host notification does not advance the independent simulation clock.
         let prepared = self.service_application_run_preparation();
-        project_changed || prepared
+        project_changed || prepared || trace_changed
+    }
+    fn retire_gpu_receipts(&mut self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        return self.editor_documents.retire_recipe_trace_receipts();
+        #[cfg(not(feature = "pathtrace"))]
+        false
     }
     fn init() -> Self {
         Self::new()
@@ -3218,9 +3231,13 @@ impl EuiApplication for CellEditor {
         } else {
             Default::default()
         };
+        demand.merge(self.editor_documents.recipe_trace_readback_demand());
         let thumbnail = self.asset_thumbnail_host.frame_demand();
-        demand.gpu_readback_pending = thumbnail.gpu_readback_pending;
-        demand.gpu_readback_generation = self.asset_thumbnail_host.readback_ticket().unwrap_or(0);
+        demand.merge(eui_winit::FrameDemand {
+            gpu_readback_pending: thumbnail.gpu_readback_pending,
+            gpu_readback_generation: thumbnail.gpu_readback_generation,
+            ..Default::default()
+        });
         if self.thumbnail_activity.allows_background_work() {
             demand.cpu_preparation_pending |= thumbnail.cpu_preparation_pending;
             demand.budget_deferred |= thumbnail.budget_deferred;
@@ -4444,6 +4461,8 @@ impl EuiApplication for CellEditor {
 
     fn gpu_surface_unavailable(&mut self) {
         self.asset_thumbnail_host.suspend_background_work();
+        #[cfg(feature = "pathtrace")]
+        self.editor_documents.withdraw_recipe_trace_surface_work();
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {

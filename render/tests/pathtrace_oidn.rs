@@ -24,6 +24,7 @@ fn native_worker_reuses_storage_preserves_coverage_and_checks_cancellation() {
         normals: Some(vec![[0., 0., 0.5]; 512]),
         samples: vec![4; 512],
         invalid_samples: 0,
+        diagnostics: Default::default(),
         debug_mode: 0,
         background_mode: 4,
     };
@@ -140,6 +141,7 @@ fn native_prefilter_mode_size_and_guide_changes_match_fresh_workers() {
             normals: (guides > 1).then(|| vec![[0., 0., coverage]; count]),
             samples: vec![4; count],
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         };
@@ -222,6 +224,7 @@ fn native_prefilter_cold_and_reused_worker_pass_timings() {
         ),
         samples: vec![16; 256 * 256],
         invalid_samples: 0,
+        diagnostics: Default::default(),
         debug_mode: 0,
         background_mode: 4,
         shadow_catcher: None,

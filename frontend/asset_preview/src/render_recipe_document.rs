@@ -16,6 +16,8 @@ pub struct RenderRecipeDocument {
     pub toolbar: WidgetId,
     image: ExternalImageId,
     status: WidgetId,
+    #[cfg(feature = "pathtrace")]
+    trace: RecipeTraceView,
     retry: WidgetId,
     identity: Option<(RecipeAuthorVersion, RecipeViewLease)>,
     active: bool,
@@ -52,6 +54,19 @@ impl RenderRecipeDocument {
         let mut row = eui::WrapBox::new();
         row.set_padding(Vec2::new(6., 4.));
         row.push(retry);
+        #[cfg(feature = "pathtrace")]
+        let trace = {
+            let raster = eui_components::edit_toolbar_button("光栅", "cell/resources/model");
+            let trace = eui_components::edit_toolbar_button("光追", "cell/resources/camera");
+            let pause = eui_components::edit_toolbar_button("暂停", "cell/actions/pause");
+            let cancel = eui_components::edit_toolbar_button("取消", "cell/actions/stop");
+            let view = RecipeTraceView::new([raster.id(), trace.id(), pause.id(), cancel.id()]);
+            row.push(raster);
+            row.push(trace);
+            row.push(pause);
+            row.push(cancel);
+            view
+        };
         let toolbar = EditToolbar::new(Box::new(row));
         let toolbar_id = toolbar.id();
         let tools =
@@ -69,6 +84,8 @@ impl RenderRecipeDocument {
                 toolbar: toolbar_id,
                 image,
                 status: status_id,
+                #[cfg(feature = "pathtrace")]
+                trace,
                 retry: retry_id,
                 identity: None,
                 active: false,
@@ -106,6 +123,11 @@ impl RenderRecipeDocument {
             self.identity = None;
             self.expected_candidate = None;
             self.preview.invalidate("配方视图已隐藏");
+            #[cfg(feature = "pathtrace")]
+            {
+                self.trace.invalidate("配方视图已隐藏");
+                port.clear_render_recipe_trace_preview(asset);
+            }
             return;
         }
         let _ = port.request_render_recipe_author(asset);
@@ -115,6 +137,8 @@ impl RenderRecipeDocument {
                 self.baseline = None;
                 self.identity = None;
                 self.preview.invalidate("正在等待配方读取锁");
+                #[cfg(feature = "pathtrace")]
+                self.trace.hold_for_qualification();
                 self.message = "正在核对当前配方，请稍候…".into();
                 self.refresh(ui);
                 return;
@@ -127,6 +151,11 @@ impl RenderRecipeDocument {
                     self.retired_candidate = Some(stamp);
                 }
                 self.preview.invalidate("配方来源或完整作者资格已失效");
+                #[cfg(feature = "pathtrace")]
+                {
+                    self.trace.invalidate("配方来源或完整作者资格已失效");
+                    port.clear_render_recipe_trace_preview(asset);
+                }
                 self.message = "配方预览资格不可用，等待重新读取".into();
                 self.refresh(ui);
                 return;
@@ -137,6 +166,8 @@ impl RenderRecipeDocument {
                         self.retired_candidate = Some(stamp);
                     }
                     self.preview.invalidate("配方完整作者基线已改变");
+                    #[cfg(feature = "pathtrace")]
+                    self.trace.invalidate("配方完整作者基线已改变");
                 }
                 self.comparison_baseline = Some(baseline.clone());
                 self.baseline = Some(baseline);
@@ -160,6 +191,11 @@ impl RenderRecipeDocument {
                         self.retired_candidate = Some(stamp);
                     }
                     self.preview.invalidate(error);
+                    #[cfg(feature = "pathtrace")]
+                    {
+                        self.trace.invalidate(error);
+                        port.clear_render_recipe_trace_preview(asset);
+                    }
                     self.refresh(ui);
                     return;
                 }
@@ -204,6 +240,12 @@ impl RenderRecipeDocument {
         {
             self.expected_candidate = None;
         }
+        #[cfg(feature = "pathtrace")]
+        if self.trace.enabled {
+            self.sync_trace(port, asset);
+            self.refresh(ui);
+            return;
+        }
         if self.identity.is_none() || self.baseline.is_none() {
             self.preview.invalidate("配方来源或完整作者资格已失效");
         } else {
@@ -244,6 +286,10 @@ impl RenderRecipeDocument {
         }
         if self.expected_candidate != Some(stamp) {
             self.expected_candidate = Some(stamp);
+            #[cfg(feature = "pathtrace")]
+            if self.trace.enabled {
+                self.trace.hold_for_qualification();
+            }
             if self
                 .preview
                 .key()
@@ -276,7 +322,9 @@ impl RenderRecipeDocument {
         true
     }
     fn preview_matches(&self, data: &crate::render_recipe_data::RecipePreviewData) -> bool {
-        let k = data.key();
+        self.preview_key_matches(data.key())
+    }
+    fn preview_key_matches(&self, k: &crate::render_recipe_data::RecipePreviewKey) -> bool {
         if self.identity != Some((k.version, k.lease))
             || self.baseline.as_ref() != Some(&k.baseline)
         {
@@ -288,6 +336,14 @@ impl RenderRecipeDocument {
             })
     }
     pub fn rendered_key(&self) -> Option<&crate::render_recipe_data::RecipePreviewKey> {
+        #[cfg(feature = "pathtrace")]
+        if self.trace.enabled {
+            return self
+                .trace
+                .qualified
+                .then(|| self.trace.producer.presented_source_key())
+                .flatten();
+        }
         self.preview.rendered_key()
     }
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
@@ -299,6 +355,24 @@ impl RenderRecipeDocument {
             .scene()
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or_else(|| math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        #[cfg(feature = "pathtrace")]
+        {
+            if let Err(error) = self.trace.retire_after_host_poll() {
+                self.set_feedback_message(error);
+            }
+            if self.trace.enabled {
+                let eligible = self.active
+                    && self.identity.is_some()
+                    && self.baseline.is_some()
+                    && self.trace.qualified;
+                let next = match self.trace.encode(frame, self.image, bounds, eligible) {
+                    Err(error) => error,
+                    Ok(()) => self.trace.status_text(),
+                };
+                self.set_feedback_message(next);
+                return;
+            }
+        }
         if let Err(error) = self.preview.encode(frame, self.image, bounds) {
             self.message = error;
             self.preview_feedback_pending = true;
@@ -306,6 +380,8 @@ impl RenderRecipeDocument {
     }
     pub fn suspend_gpu_preparation(&mut self) {
         self.preview.suspend_gpu_preparation();
+        #[cfg(feature = "pathtrace")]
+        self.trace.withdraw();
     }
     #[cfg(test)]
     pub(crate) fn set_frame_demand_for_test(
@@ -322,6 +398,10 @@ impl RenderRecipeDocument {
         });
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        #[cfg(feature = "pathtrace")]
+        if self.trace.enabled || self.trace.producer.has_retiring_work() {
+            return self.trace.frame_demand(self.active);
+        }
         if !self.active {
             return Default::default();
         }
@@ -333,6 +413,13 @@ impl RenderRecipeDocument {
             cpu_preparation_pending: self.preview.cpu_preparation_pending(),
             budget_deferred: self.preview.budget_deferred(),
             ..Default::default()
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_feedback_message(&mut self, next: String) {
+        if self.message != next {
+            self.message = next;
+            self.preview_feedback_pending = true;
         }
     }
     pub fn feedback_pending(&self) -> bool {
@@ -351,7 +438,14 @@ impl RenderRecipeDocument {
         asset: AssetId,
         a: &UiAction,
     ) -> bool {
-        if !self.active || a.source != self.retry || a.kind != UiActionKind::Activated {
+        if !self.active || a.kind != UiActionKind::Activated {
+            return false;
+        }
+        #[cfg(feature = "pathtrace")]
+        if self.trace_action(ui, port, asset, a.source) {
+            return true;
+        }
+        if a.source != self.retry {
             return false;
         }
         self.identity = None;
@@ -359,7 +453,145 @@ impl RenderRecipeDocument {
         self.sync(ui, port, asset, true);
         true
     }
+    #[cfg(feature = "pathtrace")]
+    pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.trace.producer.set_waker(Some(wake.clone()));
+        if let Some((_, admission)) = &self.trace.admission {
+            admission.set_waker(Some(wake.clone()));
+        }
+        self.trace.wake = Some(wake);
+    }
+    /// Host calls after its normal device poll, including for hidden/retiring views.
+    #[cfg(feature = "pathtrace")]
+    pub fn retire_trace_after_host_poll(&mut self) -> Result<bool, String> {
+        let result = self.trace.retire_after_host_poll();
+        if result.as_ref().is_ok_and(|changed| *changed) || result.is_err() {
+            if self.trace.enabled {
+                self.set_feedback_message(
+                    result
+                        .as_ref()
+                        .err()
+                        .cloned()
+                        .unwrap_or_else(|| self.trace.status_text()),
+                );
+            }
+        }
+        result
+    }
+    #[cfg(feature = "pathtrace")]
+    pub fn trace_external_cpu_upper_bytes(&self) -> u64 {
+        self.trace
+            .cpu_snapshot()
+            .map_or(u64::MAX, |budget| budget.peak)
+    }
+    /// Host aggregates all other retained Recipe documents; excluded from our getter.
+    #[cfg(feature = "pathtrace")]
+    pub fn set_trace_other_document_cpu_upper_bytes(&mut self, bytes: u64) {
+        self.trace.other_document_cpu = bytes;
+    }
+    #[cfg(feature = "pathtrace")]
+    fn sync_trace(&mut self, port: &mut impl PreviewProjectPort, asset: AssetId) {
+        self.preview.invalidate("正在使用光追预览");
+        if self.identity.is_none() || self.baseline.is_none() {
+            self.trace.invalidate("配方来源或完整作者资格已失效");
+            port.clear_render_recipe_trace_preview(asset);
+        } else if !self.trace.cancelled {
+            port.request_render_recipe_trace_preview(asset);
+            if let Some(error) = port.render_recipe_trace_preview_error(asset) {
+                self.trace.invalidate(error);
+                self.message = format!("光追不可用：{error}");
+            } else if let Some(data) = port.render_recipe_trace_preview_data(asset) {
+                if self.preview_key_matches(data.key()) {
+                    match self.trace.producer.set_data(Some(data)) {
+                        Ok(()) => {
+                            self.trace.qualified = true;
+                            self.trace.producer.set_paused(self.trace.paused);
+                            self.capability = "光追原始采样 · 降噪 Off".into();
+                            self.message = self.trace.status_text();
+                        }
+                        Err(error) => {
+                            self.trace.qualified = false;
+                            self.message = error;
+                        }
+                    }
+                } else {
+                    self.trace
+                        .invalidate("Trace 配方基线、身份、租约或候选已过期");
+                    self.message = "等待当前配方候选的光追输入".into();
+                }
+            } else {
+                self.trace.hold_for_qualification();
+                self.message = "正在准备光追 模型与环境…".into();
+            }
+        } else {
+            self.message = "光追已取消；点击光追 重新开始".into();
+        }
+    }
+    #[cfg(feature = "pathtrace")]
+    fn trace_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        port: &mut impl PreviewProjectPort,
+        asset: AssetId,
+        source: WidgetId,
+    ) -> bool {
+        let [raster, trace, pause, cancel] = self.trace.buttons;
+        if source == raster {
+            self.trace.enabled = false;
+            self.trace.invalidate("已切换光栅预览");
+            port.clear_render_recipe_trace_preview(asset);
+        } else if source == trace {
+            if !self.trace.enabled
+                || self.trace.cancelled
+                || self.trace.producer.status().state
+                    == crate::trace_recipe_preview::TraceRecipeState::Failed
+            {
+                self.trace.enabled = true;
+                self.trace.paused = false;
+                self.trace.cancelled = false;
+                let _ = self.trace.producer.set_data(None);
+                self.trace.qualified = false;
+            }
+        } else if source == pause && self.trace.enabled && !self.trace.cancelled {
+            self.trace.paused = !self.trace.paused;
+            self.trace
+                .producer
+                .set_paused(self.trace.paused || !self.trace.qualified);
+            if self.trace.paused {
+                self.trace.withdraw();
+            }
+        } else if source == cancel && self.trace.enabled {
+            self.trace.cancelled = true;
+            self.trace.qualified = false;
+            self.trace.producer.cancel();
+            let _ = self.trace.producer.set_data(None);
+            self.trace.withdraw();
+            port.clear_render_recipe_trace_preview(asset);
+        } else {
+            return false;
+        }
+        self.sync(ui, port, asset, true);
+        true
+    }
     fn refresh(&self, ui: &mut DeclarativeUi) {
+        #[cfg(feature = "pathtrace")]
+        {
+            self.trace.refresh_buttons(ui, self.active);
+            let ratio = self
+                .trace
+                .enabled
+                .then(|| self.trace.producer.controlled_display_aspect_ratio())
+                .flatten();
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.viewport, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<ImageViewport>()
+                        .unwrap()
+                        .set_image_aspect_ratio(ratio)
+                        .expect("validated fixed Recipe dimensions");
+                });
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.status, |w| {
@@ -390,8 +622,43 @@ mod tests {
         retries: usize,
         busy: bool,
         unavailable: bool,
+        #[cfg(feature = "pathtrace")]
+        trace_data: Option<Arc<crate::trace_recipe_data::TraceRecipePreviewData>>,
+        #[cfg(feature = "pathtrace")]
+        trace_requests: usize,
+        #[cfg(feature = "pathtrace")]
+        trace_clears: usize,
+        #[cfg(feature = "pathtrace")]
+        trace_wanted: Option<AssetId>,
+        #[cfg(feature = "pathtrace")]
+        external_cpu: Vec<u64>,
     }
     impl PreviewProjectPort for Port {
+        #[cfg(feature = "pathtrace")]
+        fn request_render_recipe_trace_preview(&mut self, asset: AssetId) -> bool {
+            self.trace_requests += 1;
+            self.trace_wanted = Some(asset);
+            true
+        }
+        #[cfg(feature = "pathtrace")]
+        fn clear_render_recipe_trace_preview(&mut self, asset: AssetId) {
+            if self.trace_wanted == Some(asset) {
+                self.trace_clears += 1;
+                self.trace_data = None;
+                self.trace_wanted = None;
+            }
+        }
+        #[cfg(feature = "pathtrace")]
+        fn render_recipe_trace_preview_data(
+            &self,
+            _: AssetId,
+        ) -> Option<Arc<crate::trace_recipe_data::TraceRecipePreviewData>> {
+            self.trace_data.clone()
+        }
+        #[cfg(feature = "pathtrace")]
+        fn set_render_recipe_trace_external_cpu_bytes(&mut self, bytes: u64) {
+            self.external_cpu.push(bytes);
+        }
         fn render_recipe_preview_baseline(
             &self,
             _: AssetId,
@@ -495,6 +762,8 @@ mod tests {
             false
         }
     }
+    #[cfg(feature = "pathtrace")]
+    include!("render_recipe_document_trace_tests.rs");
     struct Unsupported;
     impl PreviewProjectPort for Unsupported {
         fn image_preview(&self, _: AssetId) -> Option<&ImagePreview> {
@@ -590,6 +859,16 @@ mod tests {
             retries: 0,
             busy: false,
             unavailable: false,
+            #[cfg(feature = "pathtrace")]
+            trace_data: None,
+            #[cfg(feature = "pathtrace")]
+            trace_requests: 0,
+            #[cfg(feature = "pathtrace")]
+            trace_clears: 0,
+            #[cfg(feature = "pathtrace")]
+            trace_wanted: None,
+            #[cfg(feature = "pathtrace")]
+            external_cpu: vec![],
         };
         let mut ui = DeclarativeUi::new_with_theme(
             "<VBox/>",
@@ -705,5 +984,376 @@ mod tests {
         assert!(view.image().is_some());
         assert!(!view.is_playing());
         assert_ne!(root.id(), view.toolbar());
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+const TRACE_CPU_CAP: u64 = 512 * 1024 * 1024;
+#[cfg(feature = "pathtrace")]
+const TRACE_FRAME_CPU_RESERVE: u64 = 16 * 1024 * 1024;
+#[cfg(feature = "pathtrace")]
+const TRACE_ARC_HEADER: u64 = 4 * std::mem::size_of::<usize>() as u64;
+#[cfg(feature = "pathtrace")]
+#[derive(Clone, Copy, Debug)]
+struct TraceCpuSnapshot {
+    retained: u64,
+    readback: u64,
+    peak: u64,
+}
+#[cfg(feature = "pathtrace")]
+impl TraceCpuSnapshot {
+    fn new(
+        inputs: impl IntoIterator<Item = u64>,
+        images: u64,
+        jobs: usize,
+        readback: u64,
+    ) -> Result<Self, String> {
+        use crate::trace_recipe_preview::TraceRecipePreview;
+        if jobs > 2 {
+            return Err("Trace job ownership exceeds two slots".into());
+        }
+        let input = inputs.into_iter().try_fold(0u64, |a, b| {
+            a.checked_add(b).ok_or("Trace input CPU sum overflow")
+        })?;
+        let add = |a: u64, b: u64| {
+            a.checked_add(b)
+                .ok_or_else(|| "Trace CPU budget overflow".to_string())
+        };
+        let retained = add(
+            add(input, images)?,
+            TraceRecipePreview::new_job_cpu_upper_bytes() * jobs as u64,
+        )?;
+        if retained == 0 {
+            return Ok(Self {
+                retained: 0,
+                readback: 0,
+                peak: 0,
+            });
+        }
+        let controls = TraceRecipePreview::new_job_cpu_upper_bytes() * (2 - jobs) as u64;
+        let peak = add(
+            add(add(retained, controls)?, readback)?,
+            TRACE_FRAME_CPU_RESERVE,
+        )?;
+        Ok(Self {
+            retained,
+            readback,
+            peak,
+        })
+    }
+    fn with_other_documents(mut self, bytes: u64) -> Result<Self, String> {
+        self.retained = self
+            .retained
+            .checked_add(bytes)
+            .ok_or("Trace global CPU residency overflow")?;
+        self.peak = self
+            .peak
+            .checked_add(bytes)
+            .ok_or("Trace global CPU peak overflow")?;
+        Ok(self)
+    }
+    fn can_start_or_encode(self) -> bool {
+        self.peak > 0 && self.peak <= TRACE_CPU_CAP
+    }
+    fn admit_image(self, bytes: usize) -> Result<u64, String> {
+        let bytes = (bytes as u64)
+            .checked_add(TRACE_ARC_HEADER)
+            .ok_or("Trace image bytes overflow")?;
+        let peak = self
+            .retained
+            .checked_add(bytes)
+            .and_then(|n| n.checked_add(TRACE_FRAME_CPU_RESERVE))
+            .ok_or("Trace image peak overflow")?;
+        if bytes > self.readback || peak > TRACE_CPU_CAP {
+            return Err("Trace CPU 图像与旧输入共存超过 512 MiB 预算".into());
+        }
+        Ok(bytes)
+    }
+}
+#[cfg(feature = "pathtrace")]
+fn trace_batch_permission(
+    client: &render::core::gpu_work::GpuWorkClient,
+    wants: bool,
+    cpu_admitted: bool,
+) -> Option<render::core::gpu_work::GpuWorkPermit> {
+    if wants && cpu_admitted {
+        client.try_acquire()
+    } else {
+        client.withdraw();
+        None
+    }
+}
+#[cfg(feature = "pathtrace")]
+fn hold_trace_batch_permit(
+    permit: Option<render::core::gpu_work::GpuWorkPermit>,
+    encoded: bool,
+    register: impl FnOnce(render::core::gpu_work::GpuWorkPermit),
+) {
+    if encoded {
+        if let Some(permit) = permit {
+            register(permit);
+        }
+    }
+}
+#[cfg(feature = "pathtrace")]
+struct RecipeTraceView {
+    enabled: bool,
+    buttons: [WidgetId; 4],
+    paused: bool,
+    cancelled: bool,
+    qualified: bool,
+    producer: crate::trace_recipe_preview::TraceRecipePreview,
+    admission: Option<(u64, render::core::gpu_work::GpuWorkClient)>,
+    wake: Option<eui_winit::HostWaker>,
+    other_document_cpu: u64,
+    deferred: bool,
+    actual_batch: Option<u32>,
+}
+#[cfg(feature = "pathtrace")]
+impl RecipeTraceView {
+    fn new(buttons: [WidgetId; 4]) -> Self {
+        Self {
+            enabled: false,
+            buttons,
+            paused: false,
+            cancelled: false,
+            qualified: false,
+            producer: Default::default(),
+            admission: None,
+            wake: None,
+            other_document_cpu: 0,
+            deferred: false,
+            actual_batch: None,
+        }
+    }
+    fn withdraw(&mut self) {
+        if let Some((_, client)) = &self.admission {
+            client.withdraw();
+        }
+        self.deferred = false;
+    }
+    fn hold_for_qualification(&mut self) {
+        self.qualified = false;
+        self.producer.set_paused(true);
+        self.withdraw();
+    }
+    fn invalidate(&mut self, reason: impl Into<String>) {
+        self.qualified = false;
+        self.producer.invalidate(reason);
+        self.withdraw();
+    }
+    fn cpu_snapshot(&self) -> Result<TraceCpuSnapshot, String> {
+        use render::pathtrace::tracer::TraceImage;
+        let owners = self.producer.retained_inputs();
+        let mut max_readback = 0u64;
+        for data in &owners {
+            let bytes = TraceImage::readback_layout_bytes_with_catcher(
+                data.output().size[0],
+                data.output().size[1],
+                data.settings().debug_mode,
+                data.settings().shadow_catcher.is_some(),
+            )? as u64;
+            max_readback = max_readback.max(
+                bytes
+                    .checked_add(TRACE_ARC_HEADER)
+                    .ok_or("Trace image upper overflow")?,
+            );
+        }
+        TraceCpuSnapshot::new(
+            owners
+                .iter()
+                .map(|data| data.retained_owned_cpu_upper_bytes()),
+            self.producer.retained_image_cpu_bytes()?,
+            self.producer.retained_job_count(),
+            max_readback,
+        )
+    }
+    fn retire_after_host_poll(&mut self) -> Result<bool, String> {
+        // Even an unavailable admission snapshot must allow retired old receipts
+        // to drain without decode. Only a new image allocation needs this budget.
+        let budget = self
+            .cpu_snapshot()
+            .and_then(|budget| budget.with_other_documents(self.other_document_cpu));
+        self.producer.retire_with_image_admission(
+            |bytes| budget.as_ref().map_err(Clone::clone)?.admit_image(bytes),
+            |image, admitted| {
+                let actual = (image.retained_layout_bytes()? as u64)
+                    .checked_add(TRACE_ARC_HEADER)
+                    .ok_or("Trace image actual overflow")?;
+                if actual > admitted {
+                    return Err("Trace CPU 图像 capacity 超过事前准入".into());
+                }
+                Ok(std::sync::Arc::new(image))
+            },
+        )
+    }
+    fn encode(
+        &mut self,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: math::Rect,
+        eligible: bool,
+    ) -> Result<(), String> {
+        use crate::trace_recipe_preview::{TraceRecipeAllowance, TraceRecipeState};
+        use render::core::gpu_work::{GpuWorkPriority, GpuWorkScheduler};
+        let generation = frame.context.device_resources().budget().generation();
+        if self
+            .admission
+            .as_ref()
+            .is_none_or(|(old, _)| *old != generation)
+        {
+            self.withdraw();
+            let client = frame
+                .context
+                .device_resources()
+                .shared(GpuWorkScheduler::default)
+                .register(GpuWorkPriority::Interactive);
+            client.set_waker(self.wake.clone());
+            self.admission = Some((generation, client));
+        }
+        if !eligible || self.cancelled {
+            self.withdraw();
+            frame.images.unregister(image);
+            return Ok(());
+        }
+        let state = self.producer.status();
+        // Paused Core needs_encode is bounded housekeeping, never a new sample.
+        let wants_work = self.producer.needs_encode()
+            || (!self.paused && state.state == TraceRecipeState::WaitingAdmission);
+        let budget = match self
+            .cpu_snapshot()
+            .and_then(|budget| budget.with_other_documents(self.other_document_cpu))
+        {
+            Ok(budget) => budget,
+            Err(error) => {
+                self.invalidate(error.clone());
+                frame.images.unregister(image);
+                return Err(error);
+            }
+        };
+        if wants_work
+            && (!budget.can_start_or_encode()
+                || frame.resources.limits().cpu_prepare_bytes > TRACE_FRAME_CPU_RESERVE)
+        {
+            self.invalidate("Trace 输入、旧图像、新批次峰值超过 512 MiB CPU 预算");
+            frame.images.unregister(image);
+            return Err("Trace 输入、旧图像、新批次峰值超过 512 MiB CPU 预算".into());
+        }
+        let client = &self.admission.as_ref().unwrap().1;
+        let quantum = client.priority().pixel_quantum();
+        let permit = trace_batch_permission(client, wants_work, budget.can_start_or_encode());
+        self.deferred = wants_work && permit.is_none();
+        let admitted = permit.is_some() && budget.can_start_or_encode();
+        let result = self.producer.encode_with_batch_cap(
+            frame,
+            image,
+            bounds,
+            TraceRecipeAllowance {
+                start_job: admitted,
+                encode_batch: admitted,
+            },
+            quantum,
+        );
+        // This includes Err after an actual batch was encoded. Unsubmitted encoder
+        // destruction drops the captured permit; a submitted batch holds it to completion.
+        hold_trace_batch_permit(permit, self.producer.last_encode_had_batch(), |permit| {
+            frame.encoder.on_submitted_work_done(move || drop(permit));
+        });
+        let work = result?;
+        self.actual_batch = work.sampling_pixels.or(self.actual_batch);
+        Ok(())
+    }
+    fn frame_demand(&self, active: bool) -> eui_winit::FrameDemand {
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: (active
+                && self.enabled
+                && self.qualified
+                && !self.cancelled
+                && (self.producer.needs_encode()
+                    || self.producer.has_controlled_pending_work()
+                    || (!self.paused
+                        && self.producer.status().state
+                            == crate::trace_recipe_preview::TraceRecipeState::WaitingAdmission)))
+                || self.producer.has_retiring_work(),
+            budget_deferred: active && self.qualified && self.deferred,
+            ..self.producer.controlled_readback_demand()
+        }
+    }
+    fn status_text(&self) -> String {
+        use crate::trace_recipe_preview::TraceRecipeState as State;
+        if self.cancelled {
+            return "光追已取消；点击光追 重新开始".into();
+        }
+        let s = self.producer.status();
+        if let Some(error) = s.error {
+            return format!("光追不可用：{error}");
+        }
+        if !self.qualified {
+            return "光追正在等待当前配方资格，采样已暂停".into();
+        }
+        let label = if self.paused {
+            "已暂停"
+        } else {
+            match s.state {
+                State::Empty => "等待输入",
+                State::WaitingAdmission => "等待准入",
+                State::Preparing => "准备中",
+                State::Running => "采样中",
+                State::Partial => "渐进预览",
+                State::Paused => "已暂停",
+                State::Complete => "采样完成",
+                State::Cancelled => "已取消",
+                State::Failed => "不可用",
+            }
+        };
+        let front = s.presented.map_or_else(
+            || "前台图像尚未完成".into(),
+            |v| {
+                let candidate = s
+                    .presented_source
+                    .as_ref()
+                    .map_or(0, |key| key.candidate_generation);
+                format!("前台候选 {candidate} / epoch {}", v.epoch)
+            },
+        );
+        let requested = self
+            .producer
+            .retained_inputs()
+            .into_iter()
+            .find(|d| s.desired.as_ref() == Some(d.key()))
+            .map_or(0, |d| d.output().batch_pixels);
+        format!(
+            "光追 · {label} · 工作 epoch {} · {}/{} SPP\n{front} · 批次请求 {requested} / 公平上限 {} / 最近实际 {} 像素 · 降噪 Off",
+            s.working_epoch.unwrap_or(0),
+            s.completed_spp,
+            s.target_spp,
+            requested.min(render::core::gpu_work::GpuWorkPriority::Interactive.pixel_quantum()),
+            self.actual_batch.unwrap_or(0)
+        )
+    }
+    fn refresh_buttons(&self, ui: &mut DeclarativeUi, active: bool) {
+        let labels = [
+            if self.enabled {
+                "光栅"
+            } else {
+                "光栅 · 当前"
+            },
+            if self.enabled {
+                "光追 · 当前"
+            } else {
+                "光追"
+            },
+            if self.paused { "恢复" } else { "暂停" },
+            "取消",
+        ];
+        for (i, id) in self.buttons.iter().copied().enumerate() {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |w| {
+                    let button = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                    button.set_label(labels[i]);
+                    button.set_enabled(active && (i < 2 || self.enabled && !self.cancelled));
+                });
+        }
     }
 }

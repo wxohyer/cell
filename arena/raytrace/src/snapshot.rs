@@ -33,13 +33,49 @@ pub const POSE_SNAPSHOT_SCHEMA_ID: &str = "cell.render_job_pose_snapshot";
 pub mod instance_pose;
 pub mod pose_source;
 use instance_pose::{PoseDescription, PreparedInstancePose, SharedPreparedInstancePose};
-pub const RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v2";
-pub const EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2";
-
-pub fn renderer_profile(abi: TraceAbi) -> &'static str {
-    match abi {
-        TraceAbi::Compact4 => RENDERER_PROFILE,
-        TraceAbi::Extended8 => EXTENDED_RENDERER_PROFILE,
+pub const RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v8";
+pub const EXTENDED_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-opaque-extended8-v8";
+pub const THIN_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-thin-flat-depth-verified-compact4-v8";
+pub const THIN_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-f90-ms-horizon95-scalar-u24-specialized-thin-flat-depth-verified-extended8-v8";
+pub const COAT_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-smooth-coat-same-point-verified-compact4-v8";
+pub const COAT_EXTENDED_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-smooth-coat-same-point-verified-extended8-v8";
+pub const ROUGH_LAMBERT_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-compact4-v2";
+pub const ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-extended8-v2";
+pub const ROUGH_PBR_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-compact4-v5";
+pub const ROUGH_PBR_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-extended8-v5";
+pub fn renderer_profile(
+    abi: TraceAbi,
+    transport: render::pathtrace::tracer::TraceTransportSpecialization,
+) -> &'static str {
+    if transport.is_rough_pbr() {
+        return match abi {
+            TraceAbi::Compact4 => ROUGH_PBR_RENDERER_PROFILE,
+            TraceAbi::Extended8 => ROUGH_PBR_EXTENDED_RENDERER_PROFILE,
+        };
+    }
+    if transport.is_rough_lambert() {
+        return match abi {
+            TraceAbi::Compact4 => ROUGH_LAMBERT_RENDERER_PROFILE,
+            TraceAbi::Extended8 => ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE,
+        };
+    }
+    if transport.is_coated() {
+        return match abi {
+            TraceAbi::Compact4 => COAT_RENDERER_PROFILE,
+            TraceAbi::Extended8 => COAT_EXTENDED_RENDERER_PROFILE,
+        };
+    }
+    match (abi, transport.is_thin()) {
+        (TraceAbi::Compact4, false) => RENDERER_PROFILE,
+        (TraceAbi::Extended8, false) => EXTENDED_RENDERER_PROFILE,
+        (TraceAbi::Compact4, true) => THIN_RENDERER_PROFILE,
+        (TraceAbi::Extended8, true) => THIN_EXTENDED_RENDERER_PROFILE,
     }
 }
 pub fn buffer_abi_key(abi: TraceAbi) -> &'static str {
@@ -239,8 +275,14 @@ impl SnapshotCapture {
             base_prepared_input_sha256: hex(&self.prepared.render_input_digest()),
             trace_shader_sha256,
             resolve_shader_sha256,
-            renderer_profile: renderer_profile(abi).into(),
-            prepared_profile: prepare::PREPARED_INPUT_PROFILE.into(),
+            renderer_profile: renderer_profile(
+                abi,
+                render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(
+                    &self.prepared,
+                ),
+            )
+            .into(),
+            prepared_profile: self.prepared.input_profile().into(),
             instance_pose: self.instance_pose.as_ref().map(|pose| SnapshotPose {
                 description: pose.description().clone(),
                 effective_prepared_input_sha256: hex(&pose.candidate().render_input_digest()),
@@ -443,8 +485,16 @@ impl RenderJobSnapshot {
     /// Only exact known renderer profiles select a layout; device capabilities never rewrite it.
     pub fn buffer_abi(&self) -> Result<TraceAbi, String> {
         match self.renderer_profile.as_str() {
-            RENDERER_PROFILE => Ok(TraceAbi::Compact4),
-            EXTENDED_RENDERER_PROFILE => Ok(TraceAbi::Extended8),
+            RENDERER_PROFILE
+            | THIN_RENDERER_PROFILE
+            | COAT_RENDERER_PROFILE
+            | ROUGH_LAMBERT_RENDERER_PROFILE
+            | ROUGH_PBR_RENDERER_PROFILE => Ok(TraceAbi::Compact4),
+            EXTENDED_RENDERER_PROFILE
+            | THIN_EXTENDED_RENDERER_PROFILE
+            | COAT_EXTENDED_RENDERER_PROFILE
+            | ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE
+            | ROUGH_PBR_EXTENDED_RENDERER_PROFILE => Ok(TraceAbi::Extended8),
             _ => Err("render snapshot requires a different renderer/shader/input profile".into()),
         }
     }
@@ -463,8 +513,44 @@ impl RenderJobSnapshot {
         self.parameters.validate().map_err(str::to_owned)?;
         validate_sources(&self.model, &self.environment, &self.camera_selection)?;
         let abi = self.buffer_abi()?;
+        let thin_variant = matches!(
+            self.renderer_profile.as_str(),
+            THIN_RENDERER_PROFILE | THIN_EXTENDED_RENDERER_PROFILE
+        );
+        let coat_variant = matches!(
+            self.renderer_profile.as_str(),
+            COAT_RENDERER_PROFILE | COAT_EXTENDED_RENDERER_PROFILE
+        );
+        if coat_variant != (self.prepared_profile == prepare::COAT_PREPARED_INPUT_PROFILE) {
+            return Err("snapshot coat specialization differs from its input profile".into());
+        }
+        let rough_variant = matches!(
+            self.renderer_profile.as_str(),
+            ROUGH_LAMBERT_RENDERER_PROFILE | ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE
+        );
+        if rough_variant != (self.prepared_profile == prepare::ROUGH_LAMBERT_PREPARED_INPUT_PROFILE)
+        {
+            return Err("snapshot rough Lambert model differs from its input profile".into());
+        }
+        let pbr_variant = matches!(
+            self.renderer_profile.as_str(),
+            ROUGH_PBR_RENDERER_PROFILE | ROUGH_PBR_EXTENDED_RENDERER_PROFILE
+        );
+        if pbr_variant != (self.prepared_profile == prepare::ROUGH_PBR_PREPARED_INPUT_PROFILE) {
+            return Err("snapshot rough PBR model differs from its input profile".into());
+        }
+        if thin_variant != (self.prepared_profile == prepare::THIN_PREPARED_INPUT_PROFILE) {
+            return Err("snapshot transport specialization differs from its input profile".into());
+        }
         let (trace, resolve) = shader_digests(abi);
-        if self.prepared_profile != prepare::PREPARED_INPUT_PROFILE
+        if ![
+            prepare::PREPARED_INPUT_PROFILE,
+            prepare::THIN_PREPARED_INPUT_PROFILE,
+            prepare::COAT_PREPARED_INPUT_PROFILE,
+            prepare::ROUGH_LAMBERT_PREPARED_INPUT_PROFILE,
+            prepare::ROUGH_PBR_PREPARED_INPUT_PROFILE,
+        ]
+        .contains(&self.prepared_profile.as_str())
             || self.trace_shader_sha256 != trace
             || self.resolve_shader_sha256 != resolve
         {
@@ -760,7 +846,13 @@ impl RenderJobSnapshot {
                 return Err("snapshot environment content/profile changed during loading".into());
             }
         }
-        if hex(&loaded.prepared.render_input_digest()) != self.base_prepared_input_sha256 {
+        if renderer_profile(
+            self.buffer_abi()?,
+            render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(&loaded.prepared),
+        ) != self.renderer_profile
+            || loaded.prepared.input_profile() != self.prepared_profile
+            || hex(&loaded.prepared.render_input_digest()) != self.base_prepared_input_sha256
+        {
             return Err("snapshot base prepared input differs; replay refused".into());
         }
         if self
@@ -1519,6 +1611,77 @@ mod tests {
         }
     }
     #[test]
+    fn transport_profiles_are_derived_and_reject_mismatched_input_domains() {
+        use render::pathtrace::input::*;
+        let loaded = loaded();
+        let budget = CpuBudget::new(16 * 1024 * 1024);
+        let snapshot = capture(&loaded, &budget).freeze(&budget).unwrap();
+        let mut material = TraceMaterial::default();
+        material.roughness = 0.;
+        material.double_sided = true;
+        material.extensions.transmission.factor = 1.;
+        let mut scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "controlled profile triangle".into(),
+                geometry: cell_3d::asset::DecodedPrimitive {
+                    positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                    indices: vec![0, 1, 2],
+                    normals: None,
+                    tangents: None,
+                    colors: None,
+                    texcoords: vec![],
+                    joints: None,
+                    weights: None,
+                },
+            }],
+            materials: vec![material],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            ..Default::default()
+        };
+        let thin = prepare::prepare(&scene).unwrap();
+        let derived = render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(&thin);
+        assert!(derived.is_thin());
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            let mut value = (*snapshot).clone();
+            value.renderer_profile = renderer_profile(abi, derived).into();
+            value.trace_shader_sha256 = shader_digests(abi).0;
+            assert!(value.validate().is_err());
+            value.prepared_profile = thin.input_profile().into();
+            assert!(value.validate().is_ok());
+            assert_eq!(value.buffer_abi().unwrap(), abi);
+            assert!(value.verify_loaded(&loaded).is_err());
+            value.renderer_profile = renderer_profile(
+                abi,
+                render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(
+                    &loaded.prepared,
+                ),
+            )
+            .into();
+            assert!(value.validate().is_err());
+        }
+        scene.materials[0].extensions.transmission.factor = 0.;
+        scene.materials[0].extensions.clearcoat.weight = 0.5;
+        let coat = prepare::prepare(&scene).unwrap();
+        let derived = render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(&coat);
+        assert!(derived.is_coated() && !derived.is_thin());
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            let mut value = (*snapshot).clone();
+            value.renderer_profile = renderer_profile(abi, derived).into();
+            value.trace_shader_sha256 = shader_digests(abi).0;
+            assert!(value.validate().is_err());
+            value.prepared_profile = coat.input_profile().into();
+            assert!(value.validate().is_ok());
+            assert_eq!(value.buffer_abi().unwrap(), abi);
+            assert!(value.verify_loaded(&loaded).is_err());
+            value.renderer_profile = "cell-pathtrace-material30-f90-ms-horizon95-scalar-u24-specialized-opaque-compact4-v7".into();
+            assert!(value.validate().is_err());
+        }
+    }
+    #[test]
     fn both_buffer_abis_roundtrip_with_the_same_canonical_input_and_parameters() {
         let loaded = loaded();
         let budget = CpuBudget::new(16 * 1024 * 1024);
@@ -1624,6 +1787,66 @@ mod tests {
         }
         let bytes = serde_json::to_string(&valid).unwrap();
         for (key, old_profile) in [
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-horizon95-scalar-diffuse-node-loss-u24-smooth-thin-flat-depth-verified-compact4-v6",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-horizon95-scalar-diffuse-node-loss-u24-smooth-thin-flat-depth-verified-extended8-v6",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-horizon95-scalar-diffuse-node-loss-u24-ray-interval-compact4-v5",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-horizon95-scalar-diffuse-node-loss-u24-ray-interval-extended8-v5",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-horizon95-scalar-diffuse-node-loss-u24-compact4-v4",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-horizon95-scalar-diffuse-node-loss-u24-extended8-v4",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-scalar-diffuse-node-loss-u24-compact4-v3",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-scalar-diffuse-node-loss-u24-extended8-v3",
+            ),
+            (
+                "prepared_input_profile",
+                "cell-pathtrace-material32-ior-specular-f90-unified-ms-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v2",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-scalar-diffuse-u24-compact4-v3",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ior-specular-f90-material30-unified-ms-scalar-diffuse-u24-extended8-v3",
+            ),
+            (
+                "prepared_input_profile",
+                "cell-pathtrace-material32-ior-specular-f90-unified-ms-scalar-diffuse-u24-mips-source-alpha-sah16-input-v2",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v2",
+            ),
+            (
+                "profile",
+                "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-extended8-v2",
+            ),
+            (
+                "prepared_input_profile",
+                "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1",
+            ),
             (
                 "profile",
                 "cell-pathtrace-ggx-ms-smooth-schlick-power-source-alpha-sah16-fixed-sampling-display-normal-mask-filter-v1-primary-mips-float-guides-compact4-v1",

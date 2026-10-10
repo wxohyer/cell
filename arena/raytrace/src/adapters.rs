@@ -1043,63 +1043,10 @@ fn adapt_material(
     decoded: &mut u64,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceMaterial> {
-    c.validate().map_err(|e| e.to_string())?;
-    if c.requires_pbr_extensions() {
-        return Err(
-            "Unsupported PBR IOR/specular extensions for this pathtrace material profile".into(),
-        );
-    }
-    let MaterialModel::Pbr {
-        base_color,
-        metallic,
-        roughness,
-        emissive,
-        normal_scale,
-        ..
-    } = c.model
-    else {
-        return Err(
-            "Unlit and MatCap are not physical BSDFs; conversion is intentionally unsupported"
-                .into(),
-        );
-    };
-    let mut m = TraceMaterial {
-        name: "GLB PBR".into(),
-        base_color: base_color.map(|x| x as f32),
-        metallic: metallic as f32,
-        roughness: roughness as f32,
-        emissive: emissive.map(|x| x as f32),
-        normal_scale: normal_scale as f32,
-        double_sided: c.double_sided,
-        alpha_cutoff: match c.alpha {
-            AlphaMode::Opaque => None,
-            AlphaMode::Mask { cutoff } => Some(cutoff as f32),
-            AlphaMode::Blend => None,
-        },
-        alpha_blend: matches!(c.alpha, AlphaMode::Blend),
-        ..Default::default()
-    };
-    if m.alpha_blend {
-        scene.diagnostics.push("Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.".into());
-    }
-    for binding in &c.textures {
+    let mut m = render::pathtrace::material_input::map_material(c, |binding| {
         if cancelled() {
             return Err("texture adaptation cancelled".into());
         }
-        let usage = match binding.usage {
-            TextureUsage::BaseColor => 0,
-            TextureUsage::MetallicRoughness => 1,
-            TextureUsage::Normal => 2,
-            TextureUsage::Emissive => 3,
-            TextureUsage::Occlusion => {
-                scene.diagnostics.push("Occlusion texture intentionally omitted: paths compute geometric indirect occlusion.".into());
-                continue;
-            }
-            TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
-                return Err("Unsupported PBR specular map".into());
-            }
-            TextureUsage::MatCap => return Err("MatCap texture is unsupported".into()),
-        };
         let version = resolve(source, binding.texture)?;
         let index = if let Some(i) = textures.get(&version) {
             *i
@@ -1155,12 +1102,20 @@ fn adapt_material(
             textures.insert(version, i);
             i
         };
-        m.maps[usage] = Some(TraceTextureBinding {
-            texture: index,
-            uv_set: binding.uv_set,
-            transform: binding.transform,
-            sampler: binding.sampler,
-        });
+        Ok(index)
+    })?;
+    m.name = "GLB PBR".into();
+    if m.alpha_blend {
+        scene.diagnostics.push("Alpha Blend uses stochastic coverage; this does not simulate glass refraction or volume transmission.".into());
+    }
+    if c.textures
+        .iter()
+        .any(|binding| binding.usage == TextureUsage::Occlusion)
+    {
+        scene.diagnostics.push(
+            "Occlusion texture intentionally omitted: paths compute geometric indirect occlusion."
+                .into(),
+        );
     }
     Ok(m)
 }
@@ -1330,7 +1285,7 @@ mod hdr_material_tests {
 mod pbr_extension_tests {
     use super::*;
     #[test]
-    fn nonneutral_extensions_and_new_maps_are_rejected_without_payload_work() {
+    fn extensions_are_preserved_and_missing_specular_resources_are_rejected() {
         let source = FrozenResources {
             assets: Default::default(),
             models: Default::default(),
@@ -1374,18 +1329,16 @@ mod pbr_extension_tests {
                 panic!()
             };
             *extensions = extension;
-            assert!(
-                adapt_material(
-                    &material,
-                    &source,
-                    &mut textures,
-                    &mut scene,
-                    &mut decoded,
-                    &|| false
-                )
-                .unwrap_err()
-                .contains("Unsupported PBR")
-            );
+            let mapped = adapt_material(
+                &material,
+                &source,
+                &mut textures,
+                &mut scene,
+                &mut decoded,
+                &|| false,
+            )
+            .unwrap();
+            assert_eq!(mapped.extensions, extension);
         }
         let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
             panic!()
@@ -1446,7 +1399,7 @@ mod pbr_extension_tests {
                     &|| false
                 )
                 .unwrap_err()
-                .contains("Unsupported PBR")
+                .contains("missing frozen resource revision")
             );
         }
         assert_eq!(decoded, 0);

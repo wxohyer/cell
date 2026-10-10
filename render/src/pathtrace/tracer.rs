@@ -1,5 +1,10 @@
 //! Window-independent, bounded GPU path tracing. Hosts own encoders, submission and polling.
-use super::{TraceAbi, input::TraceCamera, prepare::PreparedScene};
+use super::{
+    TraceAbi,
+    input::TraceCamera,
+    job::{StaticRecipeConfig, StaticRecipeProfile},
+    prepare::PreparedScene,
+};
 use crate::core::{
     device_resources::DeviceResources,
     frame_resources::{FrameResourceBudget, GpuReadbackSignal},
@@ -16,7 +21,13 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use wgpu::util::DeviceExt;
+mod cpu_metadata;
+mod diagnostics;
+pub use diagnostics::TraceDiagnosticSummary;
+use diagnostics::{PublicationValidation, ReadbackOrigin, SnapshotStamp, VerifiedSweepProof};
 mod instance_refit;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_interval_legacy_raw_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
@@ -57,6 +68,72 @@ impl Default for TraceSettings {
         }
     }
 }
+pub(super) fn validate_settings(settings: TraceSettings) -> Result<(), String> {
+    if settings
+        .shadow_catcher
+        .is_some_and(|v| v.validate().is_err())
+        || (settings.shadow_catcher.is_some() && settings.background_mode == 0)
+        || settings
+            .grounded_background
+            .is_some_and(|d| d.validate().is_err())
+        || settings.max_bounces == 0
+        || settings.max_bounces > 32
+        || settings.diffuse_bounces > 32
+        || settings.glossy_bounces > 32
+        || settings.roulette_start > 32
+        || !settings.environment_rotation.is_finite()
+        || !settings.environment_intensity.is_finite()
+        || settings.environment_intensity < 0.0
+        || settings.debug_mode > 2
+        || settings.background_mode > 4
+    {
+        return Err("Invalid tracing settings".into());
+    }
+    Ok(())
+}
+
+/// Borrowed capability check against the actual prepared scene. Never changes
+/// authored quality or creates an alternate scene/Host capability authority.
+pub fn validate_scene_settings(
+    scene: &PreparedScene,
+    settings: TraceSettings,
+) -> Result<(), String> {
+    validate_settings(settings)?;
+    if scene.has_thin_transmission() {
+        validate_thin_settings(settings)?;
+    }
+    if scene.has_clearcoat() && scene.controlled_r1.is_none() {
+        validate_ordinary_coat_settings(settings)?;
+    }
+    Ok(())
+}
+pub(super) fn validate_ordinary_coat_settings(settings: TraceSettings) -> Result<(), String> {
+    validate_settings(settings)?;
+    if settings.diffuse_bounces < settings.max_bounces
+        || settings.glossy_bounces < settings.max_bounces
+        || settings.roulette_start < settings.max_bounces
+        || settings.debug_mode != 0
+        || settings.shadow_catcher.is_some()
+        || settings.grounded_background.is_some()
+    {
+        return Err("Clearcoat requires D/G/RR >= max bounces and Beauty without catcher or grounded background; author value retained".into());
+    }
+    Ok(())
+}
+fn validate_thin_settings(settings: TraceSettings) -> Result<(), String> {
+    if settings.diffuse_bounces < settings.max_bounces
+        || settings.glossy_bounces < settings.max_bounces
+        || settings.roulette_start < settings.max_bounces
+        || settings.debug_mode != 0
+        || settings.background_mode != 0
+        || settings.shadow_catcher.is_some()
+        || settings.grounded_background.is_some()
+    {
+        return Err("Thin transmission requires D/G/RR >= max bounces and raw HDR without debug, catcher or grounded background".into());
+    }
+    Ok(())
+}
+
 /// A linear pixel interval. Each invocation adds exactly one sample to its own pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraceTile {
@@ -91,10 +168,14 @@ pub struct TraceImage {
     pub samples: Vec<u32>,
     /// Sum of per-pixel saturating eight-bit invalid-sample counters.
     pub invalid_samples: u64,
+    pub diagnostics: TraceDiagnosticSummary,
     pub debug_mode: u32,
     pub background_mode: u32,
 }
 impl TraceImage {
+    pub fn validate_diagnostics(&self) -> Result<(), String> {
+        self.diagnostics.validate(self.invalid_samples)
+    }
     /// Managed value and requested vector payloads, excluding allocator and Arc
     /// headers. This entry excludes the receiver; use the explicit variant below
     /// for enabled receiver snapshots. Admission precedes readback array creation.
@@ -187,7 +268,8 @@ impl TraceImage {
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<(Vec<u8>, G), String> {
         let scale = crate::display::exposure_gain(exposure)?;
-        if self.invalid_samples != 0 || self.pixels.iter().flatten().any(|v| !v.is_finite()) {
+        self.validate_diagnostics()?;
+        if self.pixels.iter().flatten().any(|v| !v.is_finite()) {
             return Err("invalid or non-finite HDR image".into());
         }
         if let Some(catcher) = &self.shadow_catcher {
@@ -304,6 +386,25 @@ fn catcher_alpha(c: [f32; 3]) -> f32 {
     }
 }
 
+fn accumulate_diagnostics(
+    epoch: u32,
+    counts: [u32; 4],
+    invalid_samples: &mut u64,
+    diagnostics: &mut TraceDiagnosticSummary,
+) -> Result<(), String> {
+    if counts[1] != epoch {
+        return Ok(());
+    }
+    if counts[2] > 255 {
+        return Err("invalid shader sample counter layout".into());
+    }
+    *invalid_samples = invalid_samples
+        .checked_add(u64::from(counts[2]))
+        .ok_or("invalid sample summary overflow")?;
+    diagnostics.include_observed(counts[3]);
+    Ok(())
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Pixel {
@@ -314,9 +415,34 @@ struct Pixel {
     normal: [f32; 4],
 }
 
+/// Retained callback outcome has no owned diagnostic heap. Keep the original
+/// wgpu error so its Display/source remains available at the Host boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReadbackCompletionError {
+    Map(wgpu::BufferAsyncError),
+    Discarded,
+}
+impl std::fmt::Display for ReadbackCompletionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Map(error) => std::fmt::Display::fmt(error, f),
+            Self::Discarded => f.write_str("Readback encoder was discarded before submission"),
+        }
+    }
+}
+impl std::error::Error for ReadbackCompletionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Map(error) => Some(error),
+            Self::Discarded => None,
+        }
+    }
+}
+type ReadbackCompletionResult = Result<(), ReadbackCompletionError>;
+
 pub struct ReadbackTicket {
     buffer: wgpu::Buffer,
-    result: Arc<Mutex<Option<Result<(), String>>>>,
+    result: Arc<Mutex<Option<ReadbackCompletionResult>>>,
     signal: Arc<GpuReadbackSignal>,
     _lease: ResourceLease,
     width: u32,
@@ -327,6 +453,7 @@ pub struct ReadbackTicket {
     debug_mode: u32,
     background_mode: u32,
     shadow_catcher: bool,
+    validation_origin: Option<ReadbackOrigin>,
 }
 impl ReadbackTicket {
     pub fn signal(&self) -> Arc<GpuReadbackSignal> {
@@ -352,8 +479,10 @@ impl ReadbackTicket {
             .unwrap_or_else(|e| e.into_inner())
             .take()?;
         self.consumed = true;
-        if let Err(e) = result {
-            return Some(Err(e));
+        if let Err(error) = result {
+            // Formatting belongs to the existing Host failure path, never to
+            // the driver callback or the retained ticket result allocation.
+            return Some(Err(error.to_string()));
         }
         let view = match self.buffer.slice(..).get_mapped_range() {
             Ok(view) => view,
@@ -398,6 +527,7 @@ impl ReadbackTicket {
                 None
             };
             let mut invalid_samples = 0;
+            let mut diagnostics = TraceDiagnosticSummary::default();
             for bytes in view.as_chunks::<{ std::mem::size_of::<Pixel>() }>().0 {
                 let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
                 let count = if p.count[1] == self.epoch {
@@ -435,12 +565,12 @@ impl ReadbackTicket {
                     albedo.as_mut().unwrap().push(guide_albedo);
                     normals.as_mut().unwrap().push(guide_normal);
                 }
-                if p.count[1] == self.epoch {
-                    if p.count[2] > 255 {
-                        return Err("invalid shader sample counter layout".into());
-                    }
-                    invalid_samples += p.count[2] as u64;
-                }
+                accumulate_diagnostics(
+                    self.epoch,
+                    p.count,
+                    &mut invalid_samples,
+                    &mut diagnostics,
+                )?;
             }
             Ok((
                 TraceImage {
@@ -453,6 +583,7 @@ impl ReadbackTicket {
                     normals,
                     samples,
                     invalid_samples,
+                    diagnostics,
                     debug_mode: self.debug_mode,
                     background_mode: self.background_mode,
                 },
@@ -462,6 +593,29 @@ impl ReadbackTicket {
         drop(view);
         self.buffer.unmap();
         Some(decoded)
+    }
+    pub(in crate::pathtrace) fn requires_verified_sweep(&self) -> bool {
+        self.validation_origin.is_some()
+    }
+    /// Private proof comes only from this ticket's actual mapped bytes. The
+    /// ordinary public poll API intentionally returns no publication authority.
+    pub(in crate::pathtrace) fn poll_verified_with_admission<G>(
+        &mut self,
+        expected_spp: u32,
+        admit: impl FnOnce(usize) -> Result<G, String>,
+    ) -> Option<Result<(TraceImage, G, VerifiedSweepProof), String>> {
+        let result = self.poll_with_admission(admit)?;
+        Some(result.and_then(|(image, guard)| {
+            image.validate_diagnostics()?;
+            if expected_spp == 0 || image.samples.iter().any(|spp| *spp != expected_spp) {
+                return Err("Thin readback is not the requested completed whole sweep".into());
+            }
+            let origin = self
+                .validation_origin
+                .as_ref()
+                .ok_or("Readback has no thin snapshot origin")?;
+            Ok((image, guard, origin.verified(expected_spp)))
+        }))
     }
     /// Old-epoch/reset readbacks need no CPU arrays. Retire mapping only once ready.
     pub fn retire_without_decode(&mut self) -> Option<Result<(), String>> {
@@ -477,16 +631,16 @@ impl ReadbackTicket {
         if result.is_ok() {
             self.buffer.unmap();
         }
-        Some(result)
+        Some(result.map_err(|error| error.to_string()))
     }
 }
 struct MapGuard {
-    result: Arc<Mutex<Option<Result<(), String>>>>,
+    result: Arc<Mutex<Option<ReadbackCompletionResult>>>,
     signal: Arc<GpuReadbackSignal>,
     finished: bool,
 }
 impl MapGuard {
-    fn finish(mut self, result: Result<(), String>) {
+    fn finish(mut self, result: ReadbackCompletionResult) {
         *self.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
         self.finished = true;
         self.signal.complete();
@@ -495,12 +649,14 @@ impl MapGuard {
 impl Drop for MapGuard {
     fn drop(&mut self) {
         if !self.finished {
-            *self.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(
-                "Readback encoder was discarded before submission".into(),
-            ));
+            *self.result.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(Err(ReadbackCompletionError::Discarded));
             self.signal.complete();
         }
     }
+}
+fn map_completion(guard: MapGuard) -> impl FnOnce(Result<(), wgpu::BufferAsyncError>) + 'static {
+    move |result| guard.finish(result.map_err(ReadbackCompletionError::Map))
 }
 
 static NEXT_RESOURCE: AtomicU64 = AtomicU64::new(1);
@@ -562,6 +718,76 @@ struct ManagedBuffer {
     buffer: wgpu::Buffer,
     lease: ResourceLease,
 }
+fn scene_minimum_bytes(abi: TraceAbi) -> &'static [usize] {
+    match abi {
+        TraceAbi::Compact4 => &[288, 16, 16],
+        // Triangle, nodes, instances, materials, lights, texture/HDR, BSDF.
+        // Runtime arrays still require one full element when lights are empty.
+        TraceAbi::Extended8 => &[288, 48, 160, super::prepare::MATERIAL_BYTES, 80, 16, 16],
+    }
+}
+fn scene_buffer_count(abi: TraceAbi) -> usize {
+    scene_minimum_bytes(abi).len()
+}
+fn reserve_scene_buffers(count: usize) -> Result<Vec<ManagedBuffer>, String> {
+    let mut buffers = Vec::new();
+    buffers
+        .try_reserve_exact(count)
+        .map_err(|_| "Cannot allocate scene buffer metadata")?;
+    if buffers.capacity() != count {
+        return Err("Scene buffer metadata capacity exceeds declared layout".into());
+    }
+    Ok(buffers)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DispatchSource {
+    Uniform,
+    Scene(usize),
+    Accumulation,
+}
+fn dispatch_source(scene_count: usize, slot: usize) -> DispatchSource {
+    if slot == 0 || slot > scene_count + 1 {
+        DispatchSource::Uniform
+    } else if slot == scene_count + 1 {
+        DispatchSource::Accumulation
+    } else {
+        DispatchSource::Scene(slot - 1)
+    }
+}
+struct TraceDispatchBindings<'a> {
+    entries: [wgpu::BindGroupEntry<'a>; 9],
+    len: usize,
+}
+impl<'a> TraceDispatchBindings<'a> {
+    fn new(
+        abi: TraceAbi,
+        uniform: &'a wgpu::Buffer,
+        scene: &'a [ManagedBuffer],
+        accumulation: &'a wgpu::Buffer,
+    ) -> Result<Self, String> {
+        let count = scene_buffer_count(abi);
+        if scene.len() != count {
+            return Err("Scene buffer count differs from tracing ABI".into());
+        }
+        Ok(Self {
+            entries: std::array::from_fn(|slot| {
+                let buffer = match dispatch_source(count, slot) {
+                    DispatchSource::Uniform => uniform,
+                    DispatchSource::Scene(index) => &scene[index].buffer,
+                    DispatchSource::Accumulation => accumulation,
+                };
+                wgpu::BindGroupEntry {
+                    binding: slot as u32,
+                    resource: buffer.as_entire_binding(),
+                }
+            }),
+            len: count + 2,
+        })
+    }
+    fn as_slice(&self) -> &[wgpu::BindGroupEntry<'a>] {
+        &self.entries[..self.len]
+    }
+}
 struct UploadReceipt {
     end: u64,
     state: Arc<std::sync::atomic::AtomicU8>,
@@ -576,6 +802,7 @@ struct PresentationMetadata {
     camera: TraceCamera,
     settings: TraceSettings,
     host_view_tag: u64,
+    validated_stamp: Option<SnapshotStamp>,
 }
 /// View that produced the GPU-completed front image. Hosts can render another
 /// backend with this pose while a newer interactive epoch is still sampling.
@@ -616,6 +843,118 @@ impl Drop for UploadGuard {
             .compare_exchange(0, 2, Ordering::Release, Ordering::Relaxed);
     }
 }
+fn upload_completion(guard: UploadGuard) -> impl FnOnce() + Send + 'static {
+    move || {
+        guard.0.store(1, Ordering::Release);
+    }
+}
+
+fn static_tracer_restrictions_clear(
+    refit_pristine: bool,
+    queued: [bool; 7],
+    denoise_serial: u64,
+    host_view_tag: u64,
+) -> bool {
+    refit_pristine && !queued.into_iter().any(|v| v) && denoise_serial == 1 && host_view_tag == 0
+}
+#[cfg(test)]
+mod static_profile_tests {
+    use super::*;
+    #[test]
+    fn every_private_queue_and_retained_presentation_rejects_static_profile() {
+        assert!(static_tracer_restrictions_clear(true, [false; 7], 1, 0));
+        for index in 0..7 {
+            let mut queued = [false; 7];
+            queued[index] = true;
+            assert!(!static_tracer_restrictions_clear(true, queued, 1, 0));
+        }
+        assert!(!static_tracer_restrictions_clear(false, [false; 7], 1, 0));
+        assert!(!static_tracer_restrictions_clear(true, [false; 7], 2, 0));
+        assert!(!static_tracer_restrictions_clear(true, [false; 7], 1, 1));
+        // Base-upload receipts and scene-use callback counts are legal progress,
+        // so this ongoing restriction predicate intentionally does not accept them.
+    }
+}
+
+/// Read-only compiled transport identity derived from the actual prepared source.
+/// This is not authoring state or permission to render an unqualified source.
+/// Its field is private: callers cannot supply a bare bool or arbitrary override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TraceTransportSpecialization {
+    thin: bool,
+    coat: bool,
+    controlled_r1: bool,
+    rough_lambert: bool,
+    rough_pbr: bool,
+}
+impl TraceTransportSpecialization {
+    pub fn for_prepared(scene: &PreparedScene) -> Self {
+        Self {
+            thin: scene.has_thin_transmission(),
+            coat: scene.has_clearcoat(),
+            controlled_r1: scene.controlled_r1.is_some(),
+            rough_lambert: scene.has_rough_lambert(),
+            rough_pbr: scene.has_rough_pbr(),
+        }
+    }
+    pub fn is_thin(self) -> bool {
+        self.thin
+    }
+    pub fn is_coated(self) -> bool {
+        self.coat
+    }
+    pub fn is_rough_lambert(self) -> bool {
+        self.rough_lambert
+    }
+    pub fn is_rough_pbr(self) -> bool {
+        self.rough_pbr
+    }
+    pub(in crate::pathtrace) fn key_index(self, abi: TraceAbi) -> usize {
+        if self.controlled_r1 {
+            return match abi {
+                TraceAbi::Compact4 => 6,
+                TraceAbi::Extended8 => 7,
+            };
+        }
+        let base = match abi {
+            TraceAbi::Compact4 => 0,
+            TraceAbi::Extended8 => 3,
+        };
+        base + if self.coat { 2 } else { usize::from(self.thin) }
+    }
+    pub(in crate::pathtrace) fn source(self, abi: TraceAbi) -> &'static str {
+        if self.controlled_r1 {
+            match abi {
+                TraceAbi::Compact4 => super::CONTROLLED_R1_COMPACT_SOURCE,
+                TraceAbi::Extended8 => super::CONTROLLED_R1_EXTENDED_SOURCE,
+            }
+        } else {
+            super::shader_sources_for_abi(abi)[0].1
+        }
+    }
+    pub(in crate::pathtrace) fn entry(self) -> &'static str {
+        if self.controlled_r1 {
+            "controlled_r1_trace_main"
+        } else {
+            "trace_main"
+        }
+    }
+    pub(in crate::pathtrace) fn constants(self) -> &'static [(&'static str, f64)] {
+        const OPAQUE: [(&str, f64); 2] =
+            [("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 0.0)];
+        const THIN: [(&str, f64); 2] = [("CELL_THIN_TRANSPORT", 1.0), ("CELL_COAT_TRANSPORT", 0.0)];
+        const COAT: [(&str, f64); 2] = [("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 1.0)];
+        if self.controlled_r1 {
+            &OPAQUE
+        } else if self.coat {
+            &COAT
+        } else if self.thin {
+            &THIN
+        } else {
+            &OPAQUE
+        }
+    }
+}
 
 /// Explicit four/eight storage ABI, no float atomics, texture arrays or ray queries.
 pub struct PathTracer {
@@ -648,6 +987,8 @@ pub struct PathTracer {
     uploaded: u64,
     upload_total: u64,
     pending_upload: Option<UploadReceipt>,
+    publication_validation: PublicationValidation,
+    static_profile: Option<Arc<StaticRecipeProfile>>,
 }
 impl PathTracer {
     pub fn new(
@@ -661,6 +1002,18 @@ impl PathTracer {
     /// Extended8 is an explicit request. It never silently falls back when the
     /// created device exposes fewer than eight compute storage bindings.
     pub fn new_with_abi(
+        domain: Arc<DeviceResources>,
+        scene: Arc<PreparedScene>,
+        width: u32,
+        height: u32,
+        abi: TraceAbi,
+    ) -> Result<Self, String> {
+        if scene.controlled_r1.is_some() {
+            return Err("Controlled rough tracing requires its qualified Recipe factory".into());
+        }
+        Self::new_owned_profile(domain, scene, width, height, abi)
+    }
+    pub(in crate::pathtrace) fn new_owned_profile(
         domain: Arc<DeviceResources>,
         scene: Arc<PreparedScene>,
         width: u32,
@@ -700,13 +1053,9 @@ impl PathTracer {
                 },
             )
             .map_err(|e| e.to_string())?;
-        let minimum_bytes: &[usize] = match abi {
-            TraceAbi::Compact4 => &[288, 16, 16],
-            // Triangle, nodes, instances, materials, lights, texture/HDR, BSDF.
-            // Runtime arrays still require one full element when lights are empty.
-            TraceAbi::Extended8 => &[288, 48, 160, 320, 80, 16, 16],
-        };
-        let mut scene_buffers = Vec::with_capacity(minimum_bytes.len());
+        let minimum_bytes = scene_minimum_bytes(abi);
+        // Reserve/check managed metadata before this constructor creates any GPU buffer.
+        let mut scene_buffers = reserve_scene_buffers(minimum_bytes.len())?;
         let mut upload_total = 0u64;
         for (i, &minimum) in minimum_bytes.iter().enumerate() {
             let bytes = scene.gpu_scene_bytes(abi, i);
@@ -752,12 +1101,13 @@ impl PathTracer {
             ResourceClass::ViewTarget,
             "raytrace complete presentation back",
         )?;
+        let specialization = TraceTransportSpecialization::for_prepared(&scene);
         let pipeline_cache =
             domain.shared(|| super::pipelines::PipelineCache::new(domain.budget().clone()));
         let (trace, display) = {
             let _transaction = domain.allocation_transaction();
             let trace = pipeline_cache
-                .trace(domain.device(), &consumer, abi)
+                .trace(domain.device(), &consumer, abi, specialization)
                 .map_err(|e| e.to_string())?;
             let display = pipeline_cache
                 .display(domain.device(), &consumer)
@@ -794,7 +1144,243 @@ impl PathTracer {
             uploaded: 0,
             upload_total,
             pending_upload: None,
+            publication_validation: PublicationValidation::default(),
+            static_profile: None,
         })
+    }
+    pub(in crate::pathtrace) fn validate_requested_settings(
+        &self,
+        settings: TraceSettings,
+    ) -> Result<(), String> {
+        validate_scene_settings(&self.scene, settings)
+    }
+    pub(in crate::pathtrace) fn requires_verified_sweeps(&self) -> bool {
+        self.scene.has_thin_transmission() || self.scene.has_clearcoat()
+    }
+    pub(in crate::pathtrace) fn invalidate_verified_sweep(&mut self) {
+        self.publication_validation.invalidate();
+        if self.requires_verified_sweeps() {
+            self.presentation = None;
+            if let Some(receipt) = &mut self.pending_publication {
+                receipt.cancelled = true;
+            }
+        }
+    }
+    pub(in crate::pathtrace) fn fail_verified_sweep(&mut self) {
+        self.publication_validation.fail();
+        self.presentation = None;
+        if let Some(receipt) = &mut self.pending_publication {
+            receipt.cancelled = true;
+        }
+    }
+    pub(in crate::pathtrace) fn request_sweep_validation(
+        &mut self,
+        spp: u32,
+    ) -> Result<(), String> {
+        if self.requires_verified_sweeps() {
+            self.publication_validation.request_readback(spp)?;
+        }
+        Ok(())
+    }
+    pub(in crate::pathtrace) fn expected_validation_spp(&self) -> Option<u32> {
+        self.requires_verified_sweeps()
+            .then(|| self.publication_validation.expected_spp())
+            .flatten()
+    }
+    pub(in crate::pathtrace) fn can_encode_validation_readback(&self) -> bool {
+        self.expected_validation_spp().is_some()
+            && self.scene_uses.load(Ordering::Acquire) == 0
+            && self.uploaded == self.upload_total
+            && self.pending_upload.is_none()
+            && !self.instance_refit_pending()
+            && self.pending_material_patches.is_empty()
+            && self.material_patch_receipt.is_none()
+    }
+    fn stamp_is_current(&self, stamp: SnapshotStamp) -> bool {
+        stamp.matches(
+            self.epoch,
+            self.publication_validation.mutation(),
+            self.size(),
+        )
+    }
+    pub(in crate::pathtrace) fn validate_readback_origin(
+        &self,
+        ticket: &ReadbackTicket,
+        camera: TraceCamera,
+        settings: TraceSettings,
+        size: (u32, u32),
+    ) -> Result<(), String> {
+        if self.requires_verified_sweeps() && ticket.validation_origin.is_none() {
+            return Err(
+                "Thin tracer cannot validate a readback from another unqualified owner".into(),
+            );
+        }
+        if let Some(origin) = &ticket.validation_origin {
+            if !self.requires_verified_sweeps()
+                || !Arc::ptr_eq(&origin.owner, &self.scene_uses)
+                || origin.epoch != self.epoch
+                || origin.mutation != self.publication_validation.mutation()
+                || (origin.width, origin.height) != self.size()
+                || self.size() != size
+                || self.configuration != Some((camera, settings))
+            {
+                return Err(
+                    "Thin readback belongs to a stale epoch, mutation or tracer owner".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+    pub(in crate::pathtrace) fn accept_verified_sweep(
+        &mut self,
+        proof: VerifiedSweepProof,
+    ) -> Result<(), String> {
+        if !self.requires_verified_sweeps()
+            || !Arc::ptr_eq(&proof.owner, &self.scene_uses)
+            || !self.stamp_is_current(proof.stamp)
+        {
+            return Err(
+                "Validated thin snapshot belongs to a stale tracer owner or generation".into(),
+            );
+        }
+        self.publication_validation.accept(proof.stamp)
+    }
+    pub(in crate::pathtrace) fn verified_publication_ready(&self) -> bool {
+        self.publication_validation
+            .ready()
+            .is_some_and(|s| self.stamp_is_current(s))
+            && self.pending_publication.is_none()
+            && self.scene_uses.load(Ordering::Acquire) == 0
+    }
+    pub(in crate::pathtrace) fn finish_verified_without_presentation(&mut self) {
+        self.publication_validation.finish_without_copy();
+    }
+    pub(in crate::pathtrace) fn verified_sweep_complete(
+        &self,
+        spp: u32,
+        presentation: bool,
+    ) -> bool {
+        self.publication_validation
+            .completed()
+            .is_some_and(|stamp| {
+                self.stamp_is_current(stamp)
+                    && stamp.spp >= spp
+                    && (!presentation
+                        || self
+                            .presentation
+                            .is_some_and(|p| p.validated_stamp == Some(stamp)))
+            })
+    }
+    pub(in crate::pathtrace) fn thin_sampling_ready(&self) -> bool {
+        self.publication_validation.can_sample() && self.scene_uses.load(Ordering::Acquire) == 0
+    }
+    pub(super) fn static_recipe_identity(&self) -> Arc<AtomicU64> {
+        self.scene_uses.clone()
+    }
+    pub(super) fn attach_static_recipe_profile(&mut self, profile: Arc<StaticRecipeProfile>) {
+        debug_assert!(self.static_profile.is_none());
+        self.static_profile = Some(profile);
+    }
+    fn static_recipe_queues_empty(&self) -> bool {
+        static_tracer_restrictions_clear(
+            self.instance_refit.is_static_pristine(),
+            [
+                !self.pending_material_patches.is_empty(),
+                self.material_patch_receipt.is_some(),
+                self.pending_denoise.is_some(),
+                self.denoise_copy_receipt.is_some(),
+                self.presentation.is_some(),
+                self.pending_publication.is_some(),
+                self.resolve_pipeline.is_some(),
+            ],
+            self.next_denoise_serial,
+            self.host_view_tag,
+        )
+    }
+    pub(super) fn validate_static_recipe_pristine(
+        &self,
+        config: &StaticRecipeConfig,
+    ) -> Result<(), String> {
+        if self.static_profile.is_some()
+            || !self.static_recipe_queues_empty()
+            || self.configuration.is_some()
+            || self.uploaded != 0
+            || self.pending_upload.is_some()
+            || self.scene_uses.load(Ordering::Acquire) != 0
+            || self.epoch != 1
+            || config.epoch != self.epoch
+            || config.abi != self.actual_abi
+            || config.size != self.size()
+        {
+            return Err("Static recipe requires a fresh unmodified tracer".into());
+        }
+        if let Some(owner) = self.scene.controlled_r1 {
+            if owner.camera != config.camera
+                || owner.settings != config.settings
+                || owner.size != config.size
+                || owner.spp != config.target_spp
+                || config.tile_pixels != 4096
+            {
+                return Err(
+                    "Controlled rough Recipe configuration differs from its source qualification"
+                        .into(),
+                );
+            }
+        }
+        validate_scene_settings(&self.scene, config.settings)?;
+        self.validate_effective_environment(config.settings)
+    }
+    pub(super) fn matches_static_recipe_profile(&self, profile: &Arc<StaticRecipeProfile>) -> bool {
+        let c = profile.config;
+        self.static_profile
+            .as_ref()
+            .is_some_and(|p| Arc::ptr_eq(p, profile))
+            && Arc::ptr_eq(&self.domain, &profile.domain)
+            && Arc::ptr_eq(&self.scene_uses, &profile.tracer_identity)
+            && self.actual_abi == c.abi
+            && self.size() == c.size
+            && self.epoch == c.epoch
+            && self
+                .configuration
+                .is_none_or(|v| v == (c.camera, c.settings))
+            && self.static_recipe_queues_empty()
+    }
+    fn check_static_recipe_work(&self) -> Result<(), String> {
+        if self.scene.controlled_r1.is_some() && self.static_profile.is_none() {
+            return Err(
+                "Controlled rough work requires the original qualified Recipe owner".into(),
+            );
+        }
+        if let Some(p) = &self.static_profile {
+            p.check_active()?;
+            if !self.matches_static_recipe_profile(p) {
+                return Err(p.reject());
+            }
+        }
+        Ok(())
+    }
+    fn check_static_recipe_frame(&self, budget: &FrameResourceBudget) -> Result<(), String> {
+        self.check_static_recipe_work()?;
+        if let Some(profile) = &self.static_profile {
+            profile.validate_frame(budget)?;
+        }
+        Ok(())
+    }
+    fn reject_static_recipe_operation(&self) -> Result<(), String> {
+        match &self.static_profile {
+            Some(p) => Err(p.reject()),
+            None => Ok(()),
+        }
+    }
+    fn validate_effective_environment(&self, settings: TraceSettings) -> Result<(), String> {
+        let effective = self.scene.env_intensity * settings.environment_intensity;
+        if !effective.is_finite()
+            || !(self.scene.env_radiance_max * effective).is_finite()
+            || !(self.scene.env_rotation + settings.environment_rotation).is_finite()
+        {
+            return Err("Invalid effective static recipe environment".into());
+        }
+        Ok(())
     }
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
@@ -804,6 +1390,11 @@ impl PathTracer {
     }
     pub fn actual_abi(&self) -> TraceAbi {
         self.actual_abi
+    }
+    /// Selected once from the immutable qualified scene. Refits and supported
+    /// material patches cannot change this transport specialization.
+    pub fn compiled_transport(&self) -> TraceTransportSpecialization {
+        TraceTransportSpecialization::for_prepared(&self.scene)
     }
     /// Immutable scene storage allocations, excluding Pixel and presentation buffers.
     pub fn scene_buffer_count(&self) -> usize {
@@ -829,11 +1420,19 @@ impl PathTracer {
     /// Call with a queued reset/material change; it never edits an existing front
     /// and is neither an author revision nor a persistent resource identity.
     pub fn set_host_view_tag(&mut self, tag: u64) {
+        if let Some(p) = &self.static_profile {
+            p.violate();
+            return;
+        }
+        if self.host_view_tag != tag {
+            self.invalidate_verified_sweep();
+        }
         self.host_view_tag = tag;
     }
     /// Reuses immutable scene buffers and pipelines. A smaller working image retains capacity.
     /// The previous completed front image stays visible until a new complete sweep is published.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        self.reject_static_recipe_operation()?;
         if (width, height) == (self.width, self.height) {
             return Ok(());
         }
@@ -891,6 +1490,10 @@ impl PathTracer {
     /// Stops a queued publication from replacing the front image, while still draining its GPU
     /// completion. Working samples remain available for a requested readback or later resume.
     pub fn discard_pending_publication(&mut self) {
+        if let Some(p) = &self.static_profile {
+            p.violate();
+            return;
+        }
         self.pending_denoise = None;
         if let Some(receipt) = &mut self.pending_publication {
             receipt.cancelled = true;
@@ -918,10 +1521,20 @@ impl PathTracer {
         }
         if completion != 1
             || receipt.cancelled
+            || (self.requires_verified_sweeps() && receipt.metadata.validated_stamp.is_none())
+            || receipt.metadata.validated_stamp.is_some_and(|stamp| {
+                !self.stamp_is_current(stamp) || !self.publication_validation.copy_matches(stamp)
+            })
             || receipt.metadata.epoch != self.epoch
             || (receipt.metadata.width, receipt.metadata.height) != (self.width, self.height)
         {
+            if let Some(stamp) = receipt.metadata.validated_stamp {
+                self.publication_validation.copy_abandoned(stamp);
+            }
             return false;
+        }
+        if let Some(stamp) = receipt.metadata.validated_stamp {
+            self.publication_validation.copy_finished(stamp);
         }
         std::mem::swap(&mut self.presentation_front, &mut self.presentation_back);
         self.presentation = Some(receipt.metadata);
@@ -935,6 +1548,7 @@ impl PathTracer {
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
     ) -> Result<bool, String> {
+        self.reject_static_recipe_operation()?;
         if self.instance_refit_pending() {
             return Ok(false);
         }
@@ -947,6 +1561,21 @@ impl PathTracer {
         if self.pending_publication.is_some() {
             return Ok(false);
         }
+        let validated_stamp = if self.requires_verified_sweeps() {
+            let stamp = self
+                .publication_validation
+                .ready()
+                .ok_or("Thin publication requires a verified current whole-sweep readback")?;
+            if !self.stamp_is_current(stamp) {
+                return Err("Thin publication proof is stale".into());
+            }
+            if self.scene_uses.load(Ordering::Acquire) != 0 {
+                return Ok(false);
+            }
+            Some(stamp)
+        } else {
+            None
+        };
         let Some((camera, settings)) = self.configuration else {
             return Ok(false);
         };
@@ -968,6 +1597,9 @@ impl PathTracer {
             .map_err(|e| e.to_string())?;
         pins.retain_resource(&self.presentation_back.lease)
             .map_err(|e| e.to_string())?;
+        if let Some(stamp) = validated_stamp {
+            self.publication_validation.begin_copy(stamp);
+        }
         encoder.copy_buffer_to_buffer(
             &self.accumulation.buffer,
             0,
@@ -977,9 +1609,7 @@ impl PathTracer {
         );
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let guard = UploadGuard(state.clone());
-        encoder.on_submitted_work_done(move || {
-            guard.0.store(1, Ordering::Release);
-        });
+        encoder.on_submitted_work_done(upload_completion(guard));
         self.track_scene_use(encoder)?;
         self.pending_publication = Some(PublicationReceipt {
             metadata: PresentationMetadata {
@@ -991,6 +1621,7 @@ impl PathTracer {
                 camera,
                 settings,
                 host_view_tag: self.host_view_tag,
+                validated_stamp,
             },
             state,
             cancelled: false,
@@ -1000,6 +1631,11 @@ impl PathTracer {
     }
     /// Invalidates pixels lazily in the shader. A dropped encoder cannot lose a required clear.
     pub fn reset(&mut self) {
+        if let Some(p) = &self.static_profile {
+            p.violate();
+            return;
+        }
+        self.invalidate_verified_sweep();
         self.retire_denoise();
         self.epoch = self.epoch.checked_add(1).expect("raytrace epoch exhausted");
         self.configuration = None;
@@ -1018,6 +1654,12 @@ impl PathTracer {
     /// The composition root additionally checks its scene generation and snapshot serial.
     /// Pixel validation/packing is deferred to bounded chunks, not a whole-image UI-thread pass.
     pub fn queue_denoised_image(&mut self, image: Arc<TraceImage>) -> Result<(), String> {
+        self.reject_static_recipe_operation()?;
+        if self.requires_verified_sweeps() {
+            return Err(
+                "Thin transmission denoised publication lacks a verified source snapshot".into(),
+            );
+        }
         if self.instance_refit_pending() {
             return Err("Instance refit is pending".into());
         }
@@ -1046,6 +1688,7 @@ impl PathTracer {
                     .into(),
             );
         }
+        image.validate_diagnostics()?;
         let serial = self.next_denoise_serial;
         self.next_denoise_serial = serial
             .checked_add(1)
@@ -1107,6 +1750,12 @@ impl PathTracer {
         budget: &mut FrameResourceBudget,
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<bool, String> {
+        self.reject_static_recipe_operation()?;
+        if self.requires_verified_sweeps() {
+            return Err(
+                "Thin transmission denoised publication lacks a verified source snapshot".into(),
+            );
+        }
         if !self.poll_denoise_copy() || self.pending_publication.is_some() {
             return Ok(false);
         }
@@ -1262,9 +1911,7 @@ impl PathTracer {
         );
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let guard = UploadGuard(state.clone());
-        encoder.on_submitted_work_done(move || {
-            guard.0.store(1, Ordering::Release);
-        });
+        encoder.on_submitted_work_done(upload_completion(guard));
         self.track_scene_use(encoder)?;
         let end_pixel = first_pixel + count;
         self.denoise_copy_receipt = Some(DenoiseCopyReceipt {
@@ -1287,6 +1934,7 @@ impl PathTracer {
                     camera,
                     settings,
                     host_view_tag: self.host_view_tag,
+                    validated_stamp: None,
                 },
                 state,
                 cancelled: false,
@@ -1298,6 +1946,13 @@ impl PathTracer {
     /// Coalesces scratch preview MR edits. The host resets sampling once for its accepted draft.
     /// Normal scale, alpha cutoff, emission, geometry, BVH and immutable resources stay intact.
     pub fn queue_material_factors(&mut self, updates: &[(usize, f32, f32)]) -> Result<(), String> {
+        self.reject_static_recipe_operation()?;
+        if self.requires_verified_sweeps() {
+            return Err(
+                "Controlled transmission/clearcoat material patches are unsupported; prepare a new validated scene"
+                    .into(),
+            );
+        }
         for &(index, metallic, roughness) in updates {
             if index >= self.scene.materials.len()
                 || !metallic.is_finite()
@@ -1384,9 +2039,14 @@ impl PathTracer {
             let (buffer_index, destination) = match self.actual_abi {
                 TraceAbi::Compact4 => (
                     1,
-                    16 * (self.scene.record_offsets[2] as u64 + *index as u64 * 20 + 2),
+                    16 * (self.scene.record_offsets[2] as u64
+                        + *index as u64 * super::prepare::MATERIAL_RECORDS as u64
+                        + 2),
                 ),
-                TraceAbi::Extended8 => (3, *index as u64 * 320 + 32),
+                TraceAbi::Extended8 => (
+                    3,
+                    *index as u64 * super::prepare::MATERIAL_BYTES as u64 + 32,
+                ),
             };
             encoder.copy_buffer_to_buffer(
                 &staging,
@@ -1398,9 +2058,7 @@ impl PathTracer {
         }
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let guard = UploadGuard(state.clone());
-        encoder.on_submitted_work_done(move || {
-            guard.0.store(1, Ordering::Release);
-        });
+        encoder.on_submitted_work_done(upload_completion(guard));
         let all_encoded = count == self.pending_material_patches.len();
         self.track_scene_use(encoder)?;
         self.material_patch_receipt = Some(MaterialPatchReceipt { patches, state });
@@ -1488,9 +2146,7 @@ impl PathTracer {
                 // still have a receipt and scene-use fence before returning Err.
                 let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
                 let guard = UploadGuard(state.clone());
-                encoder.on_submitted_work_done(move || {
-                    guard.0.store(1, Ordering::Release);
-                });
+                encoder.on_submitted_work_done(upload_completion(guard));
                 self.track_scene_use(encoder)?;
                 self.pending_upload = Some(UploadReceipt { end: offset, state });
             }
@@ -1508,6 +2164,33 @@ impl PathTracer {
         settings: TraceSettings,
         tile: TraceTile,
     ) -> Result<bool, String> {
+        self.check_static_recipe_frame(budget)?;
+        if let Some(p) = &self.static_profile {
+            if camera != p.config.camera
+                || settings != p.config.settings
+                || tile.count > p.config.tile_pixels
+            {
+                return Err(p.reject());
+            }
+        }
+        validate_scene_settings(&self.scene, settings)?;
+        if self.requires_verified_sweeps() {
+            if self.publication_validation.failed() {
+                return Err(
+                    "Thin sweep validation failed; reset with a supported view before sampling"
+                        .into(),
+                );
+            }
+            if self
+                .configuration
+                .is_some_and(|old| old != (camera, settings))
+            {
+                self.reset();
+            }
+            if !self.thin_sampling_ready() {
+                return Ok(false);
+            }
+        }
         let effective_environment = self.scene.env_intensity * settings.environment_intensity;
         if !effective_environment.is_finite()
             || !(self.scene.env_radiance_max * effective_environment).is_finite()
@@ -1544,26 +2227,7 @@ impl PathTracer {
         {
             return Err("Trace tile exceeds dispatch limit".into());
         }
-        if settings
-            .shadow_catcher
-            .is_some_and(|v| v.validate().is_err())
-            || (settings.shadow_catcher.is_some() && settings.background_mode == 0)
-            || settings
-                .grounded_background
-                .is_some_and(|d| d.validate().is_err())
-            || settings.max_bounces == 0
-            || settings.max_bounces > 32
-            || settings.diffuse_bounces > 32
-            || settings.glossy_bounces > 32
-            || settings.roulette_start > 32
-            || !settings.environment_rotation.is_finite()
-            || !settings.environment_intensity.is_finite()
-            || settings.environment_intensity < 0.0
-            || settings.debug_mode > 2
-            || settings.background_mode > 4
-        {
-            return Err("Invalid tracing settings".into());
-        }
+        validate_settings(settings)?;
         let camera_frame = super::camera::frame(camera, self.width, self.height)?;
         if self.configuration != Some((camera, settings)) {
             if self.configuration.is_some() {
@@ -1651,7 +2315,7 @@ impl PathTracer {
                     cell_3d::render_recipe::RecipeMaskFilter::MipThreshold => 0,
                     cell_3d::render_recipe::RecipeMaskFilter::PrimaryBase => 1,
                 },
-                0,
+                u32::from(self.scene.has_thin_transmission()),
             ],
             catcher: settings
                 .shadow_catcher
@@ -1666,28 +2330,28 @@ impl PathTracer {
         if budget.upload_remaining() < std::mem::size_of::<TraceUniform>() as u64 {
             return Ok(false);
         }
-        let uniform = self.uniform(bytemuck::bytes_of(&uniform), pins, budget)?;
-        let mut entries = vec![wgpu::BindGroupEntry {
-            binding: 0,
-            resource: uniform.as_entire_binding(),
-        }];
-        for (i, b) in self.scene_buffers.iter().enumerate() {
-            entries.push(wgpu::BindGroupEntry {
-                binding: i as u32 + 1,
-                resource: b.buffer.as_entire_binding(),
-            });
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        thin_interval_legacy_raw_tests::capture_uniform(&uniform);
+        if self.requires_verified_sweeps() {
+            self.publication_validation.invalidate();
+            if self.publication_validation.failed() {
+                return Err("Thin snapshot mutation counter exhausted".into());
+            }
         }
-        entries.push(wgpu::BindGroupEntry {
-            binding: self.scene_buffers.len() as u32 + 1,
-            resource: self.accumulation.buffer.as_entire_binding(),
-        });
+        let uniform = self.uniform(bytemuck::bytes_of(&uniform), pins, budget)?;
+        let entries = TraceDispatchBindings::new(
+            self.actual_abi,
+            &uniform,
+            &self.scene_buffers,
+            &self.accumulation.buffer,
+        )?;
         let group = self
             .domain
             .device()
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("raytrace dispatch"),
                 layout: &self.trace.resource.layout,
-                entries: &entries,
+                entries: entries.as_slice(),
             });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("raytrace tile"),
@@ -1755,6 +2419,7 @@ impl PathTracer {
         exposure: f32,
         profile: RecipeDisplayProfile,
     ) -> Result<(), String> {
+        self.reject_static_recipe_operation()?;
         let TraceResolveTarget {
             view: target,
             format,
@@ -1809,6 +2474,7 @@ impl PathTracer {
             camera: TraceCamera::default(),
             settings: TraceSettings::default(),
             host_view_tag: 0,
+            validated_stamp: None,
         });
         let params = DisplayUniform {
             image: [
@@ -1870,9 +2536,27 @@ impl PathTracer {
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
     ) -> Result<ReadbackTicket, String> {
+        self.check_static_recipe_frame(budget)?;
         if self.instance_refit_pending() {
             return Err("Instance refit is pending; readback is gated".into());
         }
+        if self.requires_verified_sweeps() && !self.can_encode_validation_readback() {
+            return Err(
+                "Thin readback requires a completed sweep and retired prior scene uses".into(),
+            );
+        }
+        let validation_origin = self.requires_verified_sweeps().then(|| ReadbackOrigin {
+            owner: self.scene_uses.clone(),
+            epoch: self.epoch,
+            mutation: self.publication_validation.mutation(),
+            width: self.width,
+            height: self.height,
+        });
+        // A restricted frame rejects a second signal before buffer/result
+        // allocation, pins or callback registration can create another owner.
+        let signal = budget
+            .create_readback_signal()
+            .map_err(|error| error.to_string())?;
         self.pin(pins)?;
         let size = self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64;
         let buffer = allocate_buffer(
@@ -1886,7 +2570,6 @@ impl PathTracer {
         pins.retain_resource(&buffer.lease)
             .map_err(|e| e.to_string())?;
         let result = Arc::new(Mutex::new(None));
-        let signal = GpuReadbackSignal::new();
         budget
             .register_readback(signal.clone())
             .map_err(|e| e.to_string())?;
@@ -1896,9 +2579,12 @@ impl PathTracer {
             signal: signal.clone(),
             finished: false,
         };
-        encoder.map_buffer_on_submit(&buffer.buffer, wgpu::MapMode::Read, .., move |r| {
-            guard.finish(r.map_err(|e| e.to_string()))
-        });
+        encoder.map_buffer_on_submit(
+            &buffer.buffer,
+            wgpu::MapMode::Read,
+            ..,
+            map_completion(guard),
+        );
         self.track_scene_use(encoder)?;
         Ok(ReadbackTicket {
             buffer: buffer.buffer,
@@ -1908,6 +2594,7 @@ impl PathTracer {
             width: self.width,
             height: self.height,
             consumed: false,
+            validation_origin,
             generation: NEXT_READBACK.fetch_add(1, Ordering::Relaxed),
             epoch: self.epoch,
             debug_mode: self.configuration.map_or(0, |(_, s)| s.debug_mode),
@@ -1941,3 +2628,114 @@ fn allocate_buffer(
         lease: allocation,
     })
 }
+
+#[cfg(test)]
+mod diagnostic_settings_tests {
+    use super::*;
+    #[test]
+    fn thin_settings_gate_preserves_exact_values_and_rejects_each_unsupported_axis() {
+        let valid = TraceSettings {
+            max_bounces: 4,
+            diffuse_bounces: 4,
+            glossy_bounces: 4,
+            roulette_start: 4,
+            ..Default::default()
+        };
+        validate_thin_settings(valid).unwrap();
+        let changed: [fn(&mut TraceSettings); 7] = [
+            |s| s.diffuse_bounces = 3,
+            |s| s.glossy_bounces = 3,
+            |s| s.roulette_start = 3,
+            |s| s.debug_mode = 1,
+            |s| s.background_mode = 1,
+            |s| {
+                s.shadow_catcher = Some(cell_3d::render_recipe::ShadowCatcher { ground_height: 0. })
+            },
+            |s| s.grounded_background = Some(Default::default()),
+        ];
+        for mutate in changed {
+            let mut invalid = valid;
+            mutate(&mut invalid);
+            let before = invalid;
+            assert!(validate_thin_settings(invalid).is_err());
+            assert_eq!(invalid, before);
+        }
+        assert_eq!(valid.max_bounces, 4);
+    }
+    #[test]
+    fn borrowed_scene_gate_leaves_real_opaque_default_quality_legal() {
+        use super::super::input::*;
+        let scene = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "diagnostic settings triangle".into(),
+                geometry: cell_3d::asset::DecodedPrimitive {
+                    positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                    normals: None,
+                    tangents: None,
+                    texcoords: vec![],
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                    indices: vec![0, 1, 2],
+                },
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            materials: vec![TraceMaterial::default()],
+            ..Default::default()
+        };
+        let prepared = super::super::prepare::prepare(&scene).unwrap();
+        assert!(!prepared.has_thin_transmission());
+        let settings = TraceSettings::default();
+        validate_scene_settings(&prepared, settings).unwrap();
+        assert!(settings.diffuse_bounces < settings.max_bounces);
+        assert!(
+            validate_scene_settings(
+                &prepared,
+                TraceSettings {
+                    max_bounces: 0,
+                    ..settings
+                }
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn mapped_count_summary_ignores_old_epoch_and_keeps_current_faults() {
+        let mut invalid = 0;
+        let mut summary = TraceDiagnosticSummary::default();
+        accumulate_diagnostics(7, [9, 6, 999, u32::MAX], &mut invalid, &mut summary).unwrap();
+        assert_eq!((invalid, summary.bits()), (0, 0));
+        accumulate_diagnostics(
+            7,
+            [2, 7, 255, TraceDiagnosticSummary::BSDF],
+            &mut invalid,
+            &mut summary,
+        )
+        .unwrap();
+        accumulate_diagnostics(7, [2, 7, 1, 512], &mut invalid, &mut summary).unwrap();
+        assert_eq!(invalid, 256);
+        assert_eq!(summary.known_bits(), TraceDiagnosticSummary::BSDF);
+        assert_eq!(summary.unknown_bits(), 512);
+        assert!(summary.validate(invalid).is_err());
+        assert!(accumulate_diagnostics(7, [2, 7, 256, 0], &mut invalid, &mut summary).is_err());
+    }
+    #[test]
+    fn same_epoch_summary_keeps_unknown_bits_and_legacy_invalid_independent() {
+        let mut summary = TraceDiagnosticSummary::default();
+        summary.include_observed(TraceDiagnosticSummary::QUERY);
+        summary.include_observed(TraceDiagnosticSummary::BSDF);
+        summary.include_observed(1 << 20);
+        assert_eq!(summary.known_bits(), 2 | 64);
+        assert_eq!(summary.unknown_bits(), 1 << 20);
+        assert!(summary.validate(0).is_err());
+        assert!(TraceDiagnosticSummary::default().validate(1).is_err());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "tracer/controlled_r1_gpu_tests.rs"]
+mod controlled_r1_gpu_tests;

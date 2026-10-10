@@ -28,6 +28,12 @@ pub mod frozen_resource_input;
 pub mod frozen_scene_input;
 pub mod material_draft_input;
 mod output_service;
+#[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
+pub mod recipe_render_cli;
+#[cfg(feature = "pathtrace")]
+pub mod recipe_render_exr;
+#[cfg(all(feature = "pathtrace", not(target_arch = "wasm32")))]
+pub mod recipe_render_job_cli;
 #[cfg(feature = "pathtrace")]
 pub mod recipe_render_png;
 pub mod render_recipe_input;
@@ -42,6 +48,8 @@ mod spatial_author_document;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_session;
 mod titlebar_toolbar;
+#[cfg(feature = "pathtrace")]
+pub mod trace_recipe_input;
 mod ui_editor_document;
 mod ui_test_layer;
 use scene_editor_frontend::effect_binding_dialog;

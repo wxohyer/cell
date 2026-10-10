@@ -180,6 +180,11 @@ fn compute_refit(
             .get(old.meta[3] as usize)
             .ok_or("invalid source instance ordinal")?;
         let (world, gpu) = pack_instance_transform(absolute, base.origin, old.meta)?;
+        // Original material/root metadata is passed through unchanged by this
+        // worker. Thin state is base-owned; only the new packed world is checked.
+        // Any error precedes all candidate/exclusive installation.
+        base.thin_state
+            .check_refit_instance(old.meta[3], &absolute, &gpu)?;
         let mut item = Bounds::empty();
         for corner in local.corners() {
             let point = point64(world, corner);

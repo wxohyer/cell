@@ -67,6 +67,13 @@ read versions, permissions, source options and view leases retire stale Widget a
 [Recipe Raster preview](docs/render-recipe-preview.md). The Host supplies a frozen Model and prepared HDR
 source with a complete author/candidate/baseline key; no saved snapshot or GPU completion is fabricated.
 Unsupported Stage/Studio and trace-only settings have explicit capability feedback.
+With the optional `pathtrace` feature, the [Trace Recipe producer](docs/trace-recipe-preview.md)
+accepts one trusted frozen CPU handoff, encodes finite batches in the Host's shared frame,
+and keeps raw working, pending publication and displayed-source identities separate.
+The existing document toolbar selects 光栅 (default) or 光追, with pause/resume and cancel;
+these choices are disposable view state. The [document contract](docs/trace-recipe-document.md)
+describes full-source qualification, shared CPU admission, bounded Interactive batches and
+hidden-job retirement. Native/Web rendering and application-wide acceptance remain separate checks.
 [Recipe frontend contract](docs/render-recipe-authoring.md) describes the API, full candidate,
 receipt/cancellation and actual Host rendering/GUI acceptance still required.
 

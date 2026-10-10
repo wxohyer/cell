@@ -384,6 +384,49 @@ fn actual_pose_snapshot_replay_four_and_eight_match_raw_guides_samples_and_png()
                 qualified_png(&original_job, &snapshot).unwrap(),
                 qualified_png(&replay_job, &decoded).unwrap()
             );
+            if let Some(output) = std::env::var_os("CELL_RT6_REPLAY_OUTPUT") {
+                let path = std::path::PathBuf::from(output).join(format!(
+                    "{abi:?}-{}",
+                    if materials { "materials" } else { "cornell" }
+                ));
+                std::fs::create_dir_all(&path).unwrap();
+                std::fs::write(path.join("snapshot.json"), &*bytes).unwrap();
+                for (name, source) in render::pathtrace::shader_sources_for_abi(abi) {
+                    std::fs::write(path.join(format!("{name}.wgsl")), source).unwrap();
+                }
+                for (name, image) in [("original", &original), ("replay", &replay_image)] {
+                    std::fs::write(
+                        path.join(format!("{name}.rgba32le")),
+                        bytemuck::cast_slice(&image.pixels),
+                    )
+                    .unwrap();
+                    std::fs::write(
+                        path.join(format!("{name}.samples32le")),
+                        bytemuck::cast_slice(&image.samples),
+                    )
+                    .unwrap();
+                    std::fs::write(
+                        path.join(format!("{name}.albedo32le")),
+                        bytemuck::cast_slice(image.albedo.as_ref().unwrap()),
+                    )
+                    .unwrap();
+                    std::fs::write(
+                        path.join(format!("{name}.normals32le")),
+                        bytemuck::cast_slice(image.normals.as_ref().unwrap()),
+                    )
+                    .unwrap();
+                }
+                std::fs::write(
+                    path.join("original.png"),
+                    qualified_png(&original_job, &snapshot).unwrap(),
+                )
+                .unwrap();
+                std::fs::write(
+                    path.join("replay.png"),
+                    qualified_png(&replay_job, &decoded).unwrap(),
+                )
+                .unwrap();
+            }
             let mut forged = value(&snapshot);
             forged["instance_pose"]["effective_prepared_input_sha256"] = json!("0".repeat(64));
             let forged = decode(&forged).unwrap();

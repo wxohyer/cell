@@ -6,7 +6,11 @@ struct Triangle {
 struct BvhNode { minimum:vec4<f32>, maximum:vec4<f32>, links:vec4<u32> }
 struct Instance { world:array<vec4<f32>,3>, inverse:array<vec4<f32>,3>, normal:array<vec4<f32>,3>, header:vec4<u32> }
 struct TextureBinding { image:vec4<u32>, transform:vec4<f32>, rotation:vec4<f32>, sampling:vec4<u32> }
-struct Material { base_color:vec4<f32>, emission:vec4<f32>, factors:vec4<f32>, flags:vec4<u32>, maps:array<TextureBinding,4> }
+const MATERIAL_RECORDS:u32=32u;
+struct Material {
+    base_color:vec4<f32>, emission:vec4<f32>, factors:vec4<f32>, flags:vec4<u32>, maps:array<TextureBinding,4>,
+    extension_factors:vec4<f32>, specular_color:vec4<f32>, specular_maps:array<TextureBinding,2>, coat_factors:vec4<f32>, coat_tint:vec4<f32>
+}
 struct Light { header:vec4<u32>, p0:vec4<f32>, p1:vec4<f32>, p2:vec4<f32>, emission:vec4<f32> }
 struct Pixel { sum:vec4<f32>, count:vec4<u32>, catcher:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
 struct Parameters {

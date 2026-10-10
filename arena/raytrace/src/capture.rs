@@ -483,6 +483,7 @@ mod tests {
             normals: Some(vec![[0., 1., 0.]]),
             samples: vec![16],
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         }

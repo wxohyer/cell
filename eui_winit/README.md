@@ -204,6 +204,12 @@ Host成功提交后才订阅弱窗口通知，早于订阅的完成也只通知�
 实际map完成信号补足queue-done早于映射的情况。回调仅持CPU token，不持GPU句柄。
 未提交command buffer的guard须标记abandoned，生产者才能重排；等待已提交回读不授权新建隐藏缩略图。
 
+严格静态 NoWake 配方不订阅 signal。Host 使用共享 checked 票据分配与需求合并，保留已提交的
+旧票据（允许当前 ticket 不超过已成功提交的上界），避免新 map 先完成时遗漏较旧 map。
+`retire_gpu_receipts` 是默认无操作的窄应用 hook；完成轮询后、判断剩余回读之前消费结果，
+不启动作者操作或隐藏采样。迟到的 map 无须第二次 ApplicationWork 通知才能退役；暂停绘制
+期间只保留一次恢复重绘需求。Native 使用既有非阻塞轮询，Web GPU 实际运行仍需单独验收。
+
 EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标；Host 隐藏系统光标，
 切回任何普通光标时恢复可见性。自定义光标的命中和动作仍由原有 Input / EUI 路由负责。
 

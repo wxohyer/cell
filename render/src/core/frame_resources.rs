@@ -240,6 +240,66 @@ pub struct FrameDemand {
     pub gpu_readback_generation: u64,
 }
 
+impl FrameDemand {
+    /// Combine Host consumers without dropping a late map. The newest active
+    /// ticket arms a submission wake; pending remains true until every map drains.
+    pub fn merge(&mut self, other: Self) {
+        self.cpu_preparation_pending |= other.cpu_preparation_pending;
+        self.budget_deferred |= other.budget_deferred;
+        self.gpu_readback_pending |= other.gpu_readback_pending;
+        if other.gpu_readback_pending {
+            self.gpu_readback_generation = self
+                .gpu_readback_generation
+                .max(other.gpu_readback_generation);
+        }
+    }
+    /// Host polling identity for an actual encoded map. Shared across producers;
+    /// allocating this ticket installs no callback on a restricted NoWake signal.
+    pub fn allocate_readback_generation() -> Result<u64, FrameResourceError> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.try_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |value| value.checked_add(1),
+        )
+        .map_err(|_| FrameResourceError::ReadbackIdentityExhausted)
+    }
+}
+
+#[cfg(test)]
+mod demand_tests {
+    use super::*;
+    #[test]
+    fn merged_readbacks_survive_other_consumers_and_adjacent_tickets() {
+        let first = FrameDemand::allocate_readback_generation().unwrap();
+        let next = FrameDemand::allocate_readback_generation().unwrap();
+        assert!(next > first && first != 0);
+        let older = FrameDemand {
+            gpu_readback_pending: true,
+            gpu_readback_generation: first,
+            ..Default::default()
+        };
+        let newer = FrameDemand {
+            gpu_readback_pending: true,
+            gpu_readback_generation: next,
+            ..Default::default()
+        };
+        let mut demand = older;
+        demand.merge(newer);
+        demand.merge(FrameDemand {
+            cpu_preparation_pending: true,
+            ..Default::default()
+        });
+        assert!(demand.gpu_readback_pending && demand.cpu_preparation_pending);
+        assert_eq!(demand.gpu_readback_generation, next);
+        // Once the newer consumer is gone, the older map still requests polling.
+        let mut demand = FrameDemand::default();
+        demand.merge(older);
+        assert!(demand.gpu_readback_pending);
+        assert_eq!(demand.gpu_readback_generation, first);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameResourceStats {
     pub cpu_prepared_bytes: u64,

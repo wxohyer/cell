@@ -563,6 +563,92 @@ impl ProjectController {
         self.start_recipe_preview();
         None
     }
+    /// Trace preparation consumes the same qualified read result. It never pairs a late input
+    /// with a newer wanted candidate or treats the frozen asset list as current permission.
+    #[cfg(feature = "pathtrace")]
+    pub(super) fn recipe_trace_frozen_input(
+        &self,
+        asset: AssetId,
+    ) -> Result<Option<(RecipePreviewKey, Arc<FrozenRecipeInput>)>, ProjectSessionPortError> {
+        let Some(wanted) = self
+            .recipe_previews
+            .wanted
+            .as_ref()
+            .filter(|w| w.key.version.asset == asset)
+        else {
+            return Ok(None);
+        };
+        let baseline = match self.recipe_preview_baseline_state(asset) {
+            RecipePreviewBaselineState::Ready(baseline) => baseline,
+            RecipePreviewBaselineState::PendingBusy => {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "recipe trace source",
+                    "Recipe baseline is temporarily pending",
+                ));
+            }
+            RecipePreviewBaselineState::Unavailable => return Ok(None),
+        };
+        let Some(input) = self.recipe_previews.input.as_ref() else {
+            return Ok(None);
+        };
+        let Some(session) = self.session.as_ref() else {
+            return Ok(None);
+        };
+        let author = input.author_key();
+        if !input.belongs_to_session(session)
+            || self.render_recipe_author.lease != Some(wanted.key.lease)
+            || wanted.key.lease.session_generation != self.session_binding_generation
+            || wanted.key.options != self.render_recipe_author.options_generation
+            || wanted.key.baseline != baseline
+            || author.project != wanted.key.version.project
+            || author.asset != wanted.key.version.asset
+            || author.project_revision != wanted.key.version.project_revision
+            || author.author_revision != wanted.key.version.author_revision
+            || author.author_cursor != baseline.author_cursor
+            || author.saved_revision != baseline.saved_revision
+            || author.dirty != baseline.dirty
+            || author.content_hash != baseline.content_hash
+            || input.definition() != wanted.definition.as_ref()
+            || input.definition().settings.camera.origin.map(f64::to_bits)
+                != wanted.definition.settings.camera.origin.map(f64::to_bits)
+        {
+            return Ok(None);
+        }
+        session.authorize_asset_views(
+            author.project,
+            input.view_asset_ids(),
+            author.project_revision,
+        )?;
+        let environment = match input.environment_provenance() {
+            RecipeEnvironmentProvenance::Black => RecipePreviewEnvironmentKey::Black,
+            RecipeEnvironmentProvenance::BuiltinNeutral => {
+                RecipePreviewEnvironmentKey::BuiltinNeutral
+            }
+            RecipeEnvironmentProvenance::Texture {
+                version,
+                content_hash,
+                mip_fingerprint,
+            } => RecipePreviewEnvironmentKey::Texture {
+                version: *version,
+                content_hash: *content_hash,
+                mip_fingerprint: *mip_fingerprint,
+            },
+        };
+        Ok(Some((
+            RecipePreviewKey {
+                baseline,
+                version: wanted.key.version,
+                lease: wanted.key.lease,
+                options_generation: wanted.key.options,
+                candidate_generation: wanted.key.generation,
+                kind: wanted.key.kind,
+                model: input.model().root,
+                environment,
+            },
+            input.clone(),
+        )))
+    }
     pub(crate) fn recipe_preview_data(&self, asset: AssetId) -> Option<Arc<RecipePreviewData>> {
         let data = self.recipe_previews.data.as_ref()?;
         if data.key().version.asset != asset

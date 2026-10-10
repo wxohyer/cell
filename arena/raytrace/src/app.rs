@@ -2122,6 +2122,7 @@ mod denoise_controls_tests {
             normals: Some(vec![[0., 0., 1.]]),
             shadow_catcher: None,
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         });
@@ -2262,6 +2263,7 @@ mod denoise_controls_tests {
             normals: Some(vec![[0., 0., 1.]]),
             shadow_catcher: None,
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         });
@@ -2363,6 +2365,7 @@ mod denoise_controls_tests {
             normals: Some(vec![[0., 0., 0.5]]),
             shadow_catcher: None,
             invalid_samples: 0,
+            diagnostics: Default::default(),
             debug_mode: 0,
             background_mode: 4,
         });

@@ -23,7 +23,7 @@ pub(super) fn key(
     (
         binding.texture,
         match usage {
-            0 | 3 => 0,
+            0 | 3 | 5 => 0,
             2 => 1,
             _ => 2,
         },
@@ -436,5 +436,48 @@ mod tests {
             &prepared.texels[data_start..data_start + 3]
         );
         assert!(prepared.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
+    }
+}
+
+#[cfg(test)]
+mod specular_tests {
+    use super::*;
+    #[test]
+    fn specular_roles_have_independent_color_and_linear_alpha_cache_purposes() {
+        use cell_3d::asset::*;
+        let binding = TraceTextureBinding {
+            texture: 7,
+            uv_set: 0,
+            transform: TextureTransform {
+                offset: [0.; 2],
+                scale: [1.; 2],
+                rotation: 0.,
+            },
+            sampler: Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: None,
+            },
+        };
+        let source = TraceTexture {
+            mips: vec![DecodedTextureMip {
+                width: 1,
+                height: 1,
+                pixels: TexturePixels::Rgba8Unorm(vec![128, 64, 32, 127]),
+            }],
+        };
+        assert_eq!(key(&binding, 4, &source), key(&binding, 1, &source));
+        assert_eq!(key(&binding, 5, &source), key(&binding, 0, &source));
+        assert_ne!(key(&binding, 4, &source), key(&binding, 5, &source));
+        let mut linear = Vec::with_capacity(1);
+        let mut color = Vec::with_capacity(1);
+        append(&source, 2, false, &mut linear, &|| Ok(())).unwrap();
+        append(&source, 0, false, &mut color, &|| Ok(())).unwrap();
+        assert_eq!(linear[0][3], 127. / 255.);
+        assert_eq!(color[0][3], linear[0][3]);
+        assert_eq!(linear[0][0], 128. / 255.);
+        assert!(color[0][0] < linear[0][0]);
     }
 }

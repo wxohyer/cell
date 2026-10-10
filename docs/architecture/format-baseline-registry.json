@@ -996,6 +996,39 @@
         "three_d/src/render_recipe/asset.rs"
       ],
       "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.render_recipe_inspection",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/recipe_render_cli.rs",
+      "type": "InspectionReport",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "INSPECTION_SCHEMA",
+      "version_constant": "INSPECTION_VERSION",
+      "constant_source": "app/cell_editor/src/recipe_render_cli.rs",
+      "codec_sources": [
+        "app/cell_editor/src/recipe_render_cli.rs"
+      ]
+    },
+    {
+      "schema_id": "cell.render_recipe_render_report",
+      "schema_version": 1,
+      "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "type": "RenderReport",
+      "generation_field": "format_generation",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "identity_constant": "RENDER_SCHEMA",
+      "version_constant": "RENDER_SCHEMA_VERSION",
+      "constant_source": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "codec_sources": [
+        "app/cell_editor/src/recipe_render_job_cli.rs"
+      ],
+      "decode_policy": "bounded_encode_only_derived_render_result; fresh_readonly_source_guard; success_manifest_published_after_image_png_or_linear_exr"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1355,12 +1388,22 @@
     {
       "owner": "arena/raytrace/src/snapshot.rs",
       "format": "cell.render_job_snapshot",
-      "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_verified_before_replay; derived_artifact_only_no_project_authority"
+      "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_and_actual_prepared_input_profile_verified_before_replay; exact_renderer_shader_identity_old_profile_rejected; derived_artifact_only_no_project_authority"
     },
     {
       "owner": "three_d/src/render_recipe/asset.rs",
       "format": "cell.render_recipe",
       "policy": "decode_then_validate"
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_cli.rs",
+      "format": "cell.render_recipe_inspection",
+      "policy": "bounded_derived_cpu_inspection_encode_only; original_readonly_session_and_fresh_author_permission_before_publication; no_gpu_image_or_project_authority"
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "format": "cell.render_recipe_render_report",
+      "policy": "bounded_derived_render_report_encode_only; shared_job_completed_spp_and_fresh_original_session_verified_before_no_overwrite_manifest; no_project_authority"
     }
   ],
   "serialization_boundary_audit": [
@@ -3811,6 +3854,26 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_cli.rs",
+      "function": "encode_report",
+      "serde_call": "serde_json::to_writer",
+      "count": 2,
+      "review": "envelope",
+      "families": [
+        "cell.render_recipe_inspection"
+      ]
+    },
+    {
+      "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
+      "function": "encode_render_report",
+      "serde_call": "serde_json::to_writer",
+      "count": 2,
+      "review": "envelope",
+      "families": [
+        "cell.render_recipe_render_report"
+      ]
     }
   ]
 }

@@ -333,6 +333,13 @@ pub trait EuiApplication: 'static {
         false
     }
 
+    /// Consume only GPU completion receipts after the Host polls its device.
+    /// Maps may finish later than the submission callback. This hook also runs
+    /// while drawing is unavailable; it must not start sampling or author work.
+    fn retire_gpu_receipts(&mut self) -> bool {
+        false
+    }
+
     /// Release queued surface-only GPU admission while drawing is unavailable.
     /// Submitted work and window-independent jobs continue to retire/advance normally.
     fn gpu_surface_unavailable(&mut self) {}
@@ -1107,6 +1114,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn service_host_work(&mut self) -> bool {
         self.app.service_host_work()
+    }
+
+    fn retire_gpu_receipts(&mut self) -> bool {
+        self.app.retire_gpu_receipts()
     }
 
     fn gpu_surface_unavailable(&mut self) {
@@ -2371,11 +2382,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             .iter()
             .filter_map(std::sync::Weak::upgrade)
             .any(|signal| !signal.is_complete())
-            || (demand.gpu_readback_pending
-                && Some(demand.gpu_readback_generation) == self.readback_generation)
+            || readback_generation_submitted(self.readback_generation, demand)
     }
 
     fn collect_resource_completions(&mut self, drawing_allowed: bool) {
+        let receipts_changed = self.app.retire_gpu_receipts();
         let completed = self
             .uploads
             .collect_completed()
@@ -2404,7 +2415,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         if resource_completion_redraw(
             drawing_allowed,
-            completed > 0 || completion_changed || admission_ready || readback_finished,
+            completed > 0
+                || completion_changed
+                || admission_ready
+                || readback_finished
+                || receipts_changed,
             &mut self.resource_ready_pending,
         ) {
             self.window.request_redraw();
@@ -2700,6 +2715,15 @@ fn arm_readback_generation(last: &mut Option<u64>, demand: FrameDemand) -> bool 
     true
 }
 
+fn readback_generation_submitted(last: Option<u64>, demand: FrameDemand) -> bool {
+    // A newer map may complete first. The remaining older ticket was already
+    // submitted and must still be polled, including while drawing is suspended.
+    // A newly encoded newer ticket is armed only after its successful submission.
+    demand.gpu_readback_pending
+        && demand.gpu_readback_generation != 0
+        && last.is_some_and(|submitted| demand.gpu_readback_generation <= submitted)
+}
+
 fn resource_completion_epoch_progress(
     last_seen: u64,
     before_producers: u64,
@@ -2799,6 +2823,96 @@ mod tests {
                 gpu_readback_generation: 0,
                 ..first
             }
+        ));
+    }
+    #[test]
+    fn older_submitted_readback_still_polls_after_newer_ticket_finishes() {
+        let demand = FrameDemand {
+            gpu_readback_pending: true,
+            gpu_readback_generation: 17,
+            ..Default::default()
+        };
+        assert!(!readback_generation_submitted(None, demand));
+        assert!(!readback_generation_submitted(Some(16), demand));
+        assert!(readback_generation_submitted(Some(17), demand));
+        assert!(readback_generation_submitted(Some(18), demand));
+        assert!(!readback_generation_submitted(
+            Some(18),
+            FrameDemand {
+                gpu_readback_pending: false,
+                ..demand
+            }
+        ));
+        assert!(!readback_generation_submitted(
+            Some(18),
+            FrameDemand {
+                gpu_readback_generation: 0,
+                ..demand
+            }
+        ));
+    }
+    #[test]
+    fn late_readback_receipt_hook_drains_while_drawing_is_suspended() {
+        struct App {
+            runtime: UiRuntime,
+            ready: bool,
+            pending: bool,
+        }
+        impl EuiApplication for App {
+            fn init() -> Self {
+                Self {
+                    runtime: UiRuntime::new(eui::UiScene::new(eui::TextInput::new())),
+                    ready: false,
+                    pending: true,
+                }
+            }
+            fn runtime(&self) -> &UiRuntime {
+                &self.runtime
+            }
+            fn runtime_mut(&mut self) -> &mut UiRuntime {
+                &mut self.runtime
+            }
+            fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
+                FrameOutput {
+                    mesh: frame.mesh,
+                    mesh_changed: frame.mesh_changed,
+                }
+            }
+            fn service_host_work(&mut self) -> bool {
+                panic!("receipt polling must not run author/application work")
+            }
+            fn retire_gpu_receipts(&mut self) -> bool {
+                if self.pending && self.ready {
+                    self.pending = false;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        let mut app = App::init();
+        let mut redraw_pending = false;
+        // Submission callback has already fired, but mapping is not ready yet.
+        assert!(!resource_completion_redraw(
+            false,
+            app.retire_gpu_receipts(),
+            &mut redraw_pending
+        ));
+        assert!(app.pending && !redraw_pending);
+        // A later device poll makes the map ready with no ApplicationWork wake.
+        app.ready = true;
+        assert!(!resource_completion_redraw(
+            false,
+            app.retire_gpu_receipts(),
+            &mut redraw_pending
+        ));
+        assert!(!app.pending && redraw_pending);
+        assert!(!app.retire_gpu_receipts());
+        assert!(resource_completion_redraw(true, false, &mut redraw_pending));
+        assert!(!resource_completion_redraw(
+            true,
+            false,
+            &mut redraw_pending
         ));
     }
     #[test]

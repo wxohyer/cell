@@ -594,3 +594,34 @@ fn digest_queries_leave_all_base_and_candidate_storage_and_values_unchanged() {
     // temporary records copy is separately established by the production slice
     // streaming path; this test does not claim allocator instrumentation.
 }
+
+#[test]
+fn every_material30_append_lane_is_in_base_and_effective_refit_digest() {
+    let source = input();
+    let original = prepare(&source).unwrap();
+    for record in 20..30 {
+        for lane in 0..4 {
+            let base = Arc::new(original.clone());
+            let mut refit = candidate(&base, &transformed(&source, 0));
+            let base_digest = base.render_input_digest();
+            let effective = refit.render_input_digest();
+            let dynamic = candidate_payload_bytes(&refit);
+            drop(base);
+            let owned = Arc::get_mut(&mut refit.base).unwrap();
+            bytemuck::cast_slice_mut::<GpuMaterial, [u32; 4]>(&mut owned.materials)[record]
+                [lane] ^= 1;
+            repack(owned);
+            assert_ne!(
+                owned.render_input_digest(),
+                base_digest,
+                "append record {record} lane {lane}"
+            );
+            assert_ne!(
+                refit.render_input_digest(),
+                effective,
+                "effective append record {record} lane {lane}"
+            );
+            assert_eq!(candidate_payload_bytes(&refit), dynamic);
+        }
+    }
+}

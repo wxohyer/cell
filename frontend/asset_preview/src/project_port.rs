@@ -66,6 +66,25 @@ pub trait PreviewProjectPort {
     fn render_recipe_preview_error(&self, _asset: AssetId) -> Option<&str> {
         None
     }
+    #[cfg(feature = "pathtrace")]
+    fn request_render_recipe_trace_preview(&mut self, _asset: AssetId) -> bool {
+        false
+    }
+    #[cfg(feature = "pathtrace")]
+    fn clear_render_recipe_trace_preview(&mut self, _asset: AssetId) {}
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_data(
+        &self,
+        _asset: AssetId,
+    ) -> Option<Arc<crate::trace_recipe_data::TraceRecipePreviewData>> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn render_recipe_trace_preview_error(&self, _asset: AssetId) -> Option<&str> {
+        None
+    }
+    #[cfg(feature = "pathtrace")]
+    fn set_render_recipe_trace_external_cpu_bytes(&mut self, _bytes: u64) {}
     fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview>;
     fn image_preview_error(&self, asset: AssetId) -> Option<&str>;
     fn request_model_preview(&mut self, asset: AssetId) -> bool;

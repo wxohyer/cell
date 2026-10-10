@@ -1422,7 +1422,7 @@ mod tests {
                 let shader_sources = render::pathtrace::shader_sources_for_abi(abi);
                 let run = serde_json::json!({
                     "label":label,"baseline_commit":M45_BASELINE,"repeat":repeat,"abi":key,
-                    "renderer_profile":crate::snapshot::renderer_profile(abi),
+                    "renderer_profile":crate::snapshot::renderer_profile(abi, app.job.as_ref().unwrap().tracer.compiled_transport()),
                     "trace_shader_sha256":m45_sha(shader_sources[0].1.as_bytes()),
                     "resolve_shader_sha256":m45_sha(shader_sources[1].1.as_bytes()),
                     "source":source,"gpu":m45_gpu(&info,&ctx),"navigation_report":report_path,

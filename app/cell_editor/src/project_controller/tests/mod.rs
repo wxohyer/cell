@@ -388,6 +388,8 @@ fn browser_state_controller(
         material_author: Default::default(),
         render_recipe_author: Default::default(),
         recipe_previews: Default::default(),
+        #[cfg(feature = "pathtrace")]
+        recipe_traces: Default::default(),
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
@@ -857,6 +859,7 @@ fn assert_editor_domains(session: &dyn ProjectSessionPort) {
         "cell.resource3d",
         "cell.import_record",
         "cell.effect",
+        "cell.render_recipe",
     ]
     .into_iter()
     .collect();
@@ -935,6 +938,8 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         material_author: Default::default(),
         render_recipe_author: Default::default(),
         recipe_previews: Default::default(),
+        #[cfg(feature = "pathtrace")]
+        recipe_traces: Default::default(),
         hdr_imports: Default::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),

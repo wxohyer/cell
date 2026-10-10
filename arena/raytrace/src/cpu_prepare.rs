@@ -359,12 +359,12 @@ mod tests {
             "fixture must exercise compaction"
         );
         // Current Compact4 wire widths in vec4 records: node3/instance10/
-        // material20/light5. Each group checks once per 16,384-row block.
+        // material30/light5. Each group checks once per 16,384-row block.
         // Host checks once more after prepare returns. Count back from this
         // deterministic successful pass to the first compact-copy check.
         let packed_checks = (nodes * 3).div_ceil(16_384)
             + (forecast.instances * 10).div_ceil(16_384)
-            + (forecast.materials * 20).div_ceil(16_384)
+            + (forecast.materials * render::pathtrace::prepare::MATERIAL_RECORDS).div_ceil(16_384)
             + (forecast.lights * 5).div_ceil(16_384);
         let compact_checks = nodes.div_ceil(16_384);
         let cancel_at = calls.get() - packed_checks - compact_checks;

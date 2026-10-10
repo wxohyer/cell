@@ -511,15 +511,20 @@ impl MaterialDocument {
                     (PreviewShape::Model, Some(id))
                 }
             };
+            let model_changed = self.selected_model != model;
             self.selected_model = model;
             self.preview.set_shape(shape);
             self.preview.fit_requested = true;
             self.render_error = None;
-            self.data = None;
-            if let Some((lease, _)) = &self.source_update {
-                self.set_material_source(*lease, Err("等待所选模型的同版本作者闭包".into()));
+            // Built-in shape changes retain the same material/model authority.
+            // Only a different saved model requires another source closure.
+            if model_changed {
+                self.data = None;
+                if let Some((lease, _)) = &self.source_update {
+                    self.set_material_source(*lease, Err("等待所选模型的同版本作者闭包".into()));
+                }
+                controller.request_material_preview(asset, model);
             }
-            controller.request_material_preview(asset, model);
             return true;
         }
         if action.source == self.ground

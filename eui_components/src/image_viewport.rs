@@ -255,6 +255,8 @@ pub struct ImageViewport {
     press: Option<Press>,
     emit_gestures: bool,
     secondary_policy: ImageViewportSecondaryPolicy,
+    image_aspect_ratio: Option<f32>,
+    image_fit_dirty: bool,
 }
 
 impl ImageViewport {
@@ -264,6 +266,8 @@ impl ImageViewport {
             press: None,
             emit_gestures: false,
             secondary_policy: ImageViewportSecondaryPolicy::Pan,
+            image_aspect_ratio: None,
+            image_fit_dirty: false,
         }
     }
     pub fn image_id(&self) -> ExternalImageId {
@@ -277,6 +281,36 @@ impl ImageViewport {
     }
     pub fn set_alt(&mut self, alt: impl Into<String>) {
         self.image.set_alt(alt);
+    }
+
+    /// Fits a fixed-size image inside the viewport without changing layout or
+    /// input coordinates. None retains the existing fill behavior.
+    pub fn set_image_aspect_ratio(&mut self, ratio: Option<f32>) -> Result<(), &'static str> {
+        if ratio.is_some_and(|value| !value.is_finite() || value <= 0.) {
+            return Err("image aspect ratio must be finite and positive");
+        }
+        if self.image_aspect_ratio != ratio {
+            self.image_aspect_ratio = ratio;
+            self.image_fit_dirty = true;
+        }
+        Ok(())
+    }
+    pub fn image_draw_bounds(&self) -> Rect {
+        let bounds = self.image.bounds();
+        let Some(ratio) = self.image_aspect_ratio else {
+            return bounds;
+        };
+        let size = bounds.size();
+        if size.x <= 0. || size.y <= 0. {
+            return bounds;
+        }
+        let fitted = if size.x / size.y >= ratio {
+            Vec2::new(size.y * ratio, size.y)
+        } else {
+            Vec2::new(size.x, size.x / ratio)
+        };
+        let min = bounds.min + (size - fitted) * 0.5;
+        Rect::from_min_max(min, min + fitted)
     }
 
     /// Enables detailed pointer actions in addition to the unchanged legacy actions.
@@ -399,16 +433,28 @@ impl Widget for ImageViewport {
         self.image.bounds()
     }
     fn render(&self, renderer: &mut Renderer) {
-        self.image.render(renderer);
+        if self.image_aspect_ratio.is_some() {
+            renderer.draw_external_image(
+                self.image_id(),
+                self.image_draw_bounds(),
+                self.image.tint(),
+            );
+        } else {
+            self.image.render(renderer);
+        }
     }
     fn is_dirty(&self) -> bool {
-        self.image.is_dirty()
+        self.image_fit_dirty || self.image.is_dirty()
     }
     fn invalidation(&self) -> WidgetInvalidation {
-        self.image.invalidation()
+        match self.image.invalidation() {
+            WidgetInvalidation::Clean if self.image_fit_dirty => WidgetInvalidation::Paint,
+            other => other,
+        }
     }
     fn mark_clean(&mut self) {
         self.image.mark_clean();
+        self.image_fit_dirty = false;
     }
     fn focus_policy(&self) -> FocusPolicy {
         FocusPolicy::Strong
@@ -589,6 +635,36 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn fixed_image_fit_preserves_viewport_layout_and_only_invalidates_paint() {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        let bounds = Rect::from_min_max(Vec2::new(10., 20.), Vec2::new(210., 120.));
+        viewport.arrange_in_slot(bounds);
+        viewport.mark_clean();
+        assert_eq!(viewport.image_draw_bounds(), bounds);
+        viewport.set_image_aspect_ratio(Some(1.)).unwrap();
+        assert_eq!(viewport.bounds(), bounds);
+        assert_eq!(
+            viewport.image_draw_bounds(),
+            Rect::from_min_max(Vec2::new(60., 20.), Vec2::new(160., 120.))
+        );
+        assert_eq!(viewport.invalidation(), WidgetInvalidation::Paint);
+        viewport.mark_clean();
+        viewport.set_image_aspect_ratio(Some(1.)).unwrap();
+        assert_eq!(viewport.invalidation(), WidgetInvalidation::Clean);
+        for invalid in [0., -1., f32::NAN, f32::INFINITY] {
+            assert!(viewport.set_image_aspect_ratio(Some(invalid)).is_err());
+            assert_eq!(viewport.invalidation(), WidgetInvalidation::Clean);
+        }
+        viewport.set_image_aspect_ratio(Some(4.)).unwrap();
+        assert_eq!(
+            viewport.image_draw_bounds(),
+            Rect::from_min_max(Vec2::new(10., 45.), Vec2::new(210., 95.))
+        );
+        viewport.set_image_aspect_ratio(None).unwrap();
+        assert_eq!(viewport.image_draw_bounds(), bounds);
+    }
     use super::*;
     use cell_graphics::paint_image::{EXTERNAL_IMAGE_MODE, PaintImage};
     use eui::{FontAtlas, PointerState, UiInput, UiScene};

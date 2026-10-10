@@ -90,6 +90,8 @@ mod material_previews;
 mod model_previews;
 mod render_recipe_author;
 mod render_recipe_preview;
+#[cfg(feature = "pathtrace")]
+mod trace_recipe_preview;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 pub use asset_preview::material_data::MaterialPreviewData;
 pub use asset_preview::model_data::{
@@ -121,6 +123,8 @@ pub struct ProjectController {
     material_author: material_author::MaterialAuthorState,
     render_recipe_author: render_recipe_author::RecipeAuthorState,
     recipe_previews: render_recipe_preview::RecipePreviewState,
+    #[cfg(feature = "pathtrace")]
+    recipe_traces: trace_recipe_preview::TraceRecipeState,
     hdr_imports: hdr_imports::HdrImportState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
@@ -452,6 +456,8 @@ impl ProjectController {
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
                 recipe_previews: Default::default(),
+                #[cfg(feature = "pathtrace")]
+                recipe_traces: Default::default(),
                 hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -503,6 +509,8 @@ impl ProjectController {
                 material_author: Default::default(),
                 render_recipe_author: Default::default(),
                 recipe_previews: Default::default(),
+                #[cfg(feature = "pathtrace")]
+                recipe_traces: Default::default(),
                 hdr_imports: Default::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
@@ -660,6 +668,10 @@ impl ProjectController {
     }
 
     pub fn needs_background_poll(&self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        if self.recipe_traces.is_pending() {
+            return true;
+        }
         #[cfg(feature = "memory-authoring-test")]
         let recovery_pending = self.session_recovery.has_work();
         #[cfg(not(feature = "memory-authoring-test"))]
@@ -3886,6 +3898,8 @@ impl ProjectController {
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
+        #[cfg(feature = "pathtrace")]
+        let trace_outcome = self.service_trace_recipe_preview();
         #[cfg(feature = "memory-authoring-test")]
         let recovery_project = self.current_project_id();
         #[cfg(feature = "memory-authoring-test")]
@@ -3966,6 +3980,10 @@ impl ProjectController {
             if let Some(outcome) = self.poll_asset_thumbnails() {
                 return Some(outcome);
             }
+        }
+        #[cfg(feature = "pathtrace")]
+        if trace_outcome.is_some() {
+            return trace_outcome;
         }
         self.browser_state_warnings
             .pop_front()

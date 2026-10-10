@@ -4,12 +4,24 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
-pub const PREPARED_INPUT_PROFILE: &str =
-    "cell-pathtrace-compact4-mips-normal-certificate-source-alpha-sah16-energy-power-input-v1";
+pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3";
+pub const THIN_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-smooth-thin-flat-axis-finite-depth-u24-input-v1";
 /// Fixed rendering coefficients included in the texel binding and its budget.
+pub const COAT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-smooth-coat-same-point-reciprocal-u24-ms-horizon95-source-alpha-sah16-input-v4";
+pub const ROUGH_LAMBERT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-node-loss-eb-bounded-normal-r1-u24-input-v2";
+pub const ROUGH_PBR_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-u24-input-v5";
+pub const LAYER_DIFFUSE_ENERGY_TEXELS: usize =
+    super::bsdf_layer_diffuse_energy_data::ENERGY_TABLE.len();
 pub const BSDF_ENERGY_TEXELS: usize = super::bsdf_energy_data::ENERGY_TABLE.len();
+pub const COAT_FRESNEL_ENERGY_TEXELS: usize =
+    super::bsdf_coat_fresnel_energy_data::ENERGY_TABLE.len();
+pub const CORRELATED_BSDF_ENERGY_TEXELS: usize =
+    super::bsdf_correlated_energy_data::ENERGY_TABLE.len();
 #[cfg(test)]
 mod abi_bytes_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod abi_gpu_tests;
 mod bvh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
@@ -26,9 +38,31 @@ pub use refit::{
 #[cfg(test)]
 mod source_identity_tests;
 mod textures;
+mod thin_capability;
+#[cfg(test)]
+mod thin_flat_geometry_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_flat_surface_gpu_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_optical_gpu_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod thin_ray_interval_tests;
+mod thin_state;
 #[cfg(test)]
 mod work_item_tests;
-pub use memory::{PreparationEstimate, estimate_preparation, estimate_preparation_with_cancel};
+pub use memory::{
+    PreparationEstimate, estimate_preparation, estimate_preparation_preflight_bytes,
+    estimate_preparation_with_cancel,
+};
+
+/// Shared borrowed static material check. No Source authority or resource reads.
+pub(super) fn controlled_thin_material_inputs(
+    material: &TraceMaterial,
+) -> TraceResult<Option<(f32, f32)>> {
+    thin_capability::ThinMaterialInputs::from_trace_material(material)
+        .map(|v| v.map(|v| (v.factor(), v.eta())))
+        .map_err(|e| format!("Unsupported pathtrace thin transmission: {e}; author value retained"))
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -82,7 +116,27 @@ pub(super) struct GpuMaterial {
     /// double sided, unused,unused,unused
     pub flags: [u32; 4],
     pub maps: [GpuTextureBinding; 4],
+    /// Reserved zero, derived IOR F0, specular weight, IOR-zero mode (0/1).
+    pub extension_factors: [f32; 4],
+    /// Linear specular color factor RGB, reserved zero.
+    pub specular_color: [f32; 4],
+    pub specular_maps: [GpuTextureBinding; 2],
+    /// Smooth coating weight, authored perceptual roughness, raw IOR, reserved0.
+    pub coat_factors: [f32; 4],
+    /// Linear per-pass coating transmission tint RGB, reserved0.
+    pub coat_tint: [f32; 4],
 }
+pub const MATERIAL_RECORDS: usize = 32;
+pub const MATERIAL_BYTES: usize = 512;
+const _: () = {
+    assert!(std::mem::size_of::<GpuMaterial>() == MATERIAL_BYTES);
+    assert!(std::mem::offset_of!(GpuMaterial, maps) == 64);
+    assert!(std::mem::offset_of!(GpuMaterial, extension_factors) == 320);
+    assert!(std::mem::offset_of!(GpuMaterial, specular_color) == 336);
+    assert!(std::mem::offset_of!(GpuMaterial, specular_maps) == 352);
+    assert!(std::mem::offset_of!(GpuMaterial, coat_factors) == 480);
+    assert!(std::mem::offset_of!(GpuMaterial, coat_tint) == 496);
+};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct GpuLight {
@@ -133,18 +187,60 @@ pub struct PreparedScene {
     pub(super) bounds_min: [f32; 3],
     pub(super) bounds_max: [f32; 3],
     pub(super) diagnostics: Vec<String>,
+    /// Private derived qualification; never author data or Source permission.
+    thin_state: thin_state::PreparedThinState,
+    /// Immutable derived transport fact; never supplied by a Host or author.
+    has_coat: bool,
+    pub(in crate::pathtrace) controlled_r1: Option<super::controlled_rough::PreparedR1State>,
 }
 
 impl PreparedScene {
+    /// Internal fact only. Positive material remains Unsupported until full T2b.
+    pub(in crate::pathtrace) fn has_thin_transmission(&self) -> bool {
+        self.thin_state.has_thin()
+    }
+    /// Derived from this prepared owner's checked packed material values.
+    pub(in crate::pathtrace) fn has_clearcoat(&self) -> bool {
+        self.has_coat
+    }
+    pub(in crate::pathtrace) fn has_rough_lambert(&self) -> bool {
+        self.controlled_r1.is_none()
+            && self.materials.iter().any(|m| {
+                m.coat_factors[0] != 0.
+                    && m.coat_factors[1] != 0.
+                    && m.coat_factors[2] == 1.5
+                    && m.factors[0] == 0.
+                    && m.extension_factors[2] == 0.
+            })
+    }
+    pub(in crate::pathtrace) fn has_rough_pbr(&self) -> bool {
+        self.controlled_r1.is_none()
+            && self.materials.iter().any(|m| {
+                m.coat_factors[0] != 0.
+                    && m.coat_factors[1] != 0.
+                    && m.coat_factors[2] == 1.5
+                    && (m.factors[0] != 0. || m.extension_factors[2] != 0.)
+            })
+    }
+    fn bsdf_table_texels(&self) -> usize {
+        BSDF_ENERGY_TEXELS
+            + if self.has_rough_pbr() {
+                CORRELATED_BSDF_ENERGY_TEXELS
+                    + COAT_FRESNEL_ENERGY_TEXELS
+                    + LAYER_DIFFUSE_ENERGY_TEXELS
+            } else {
+                0
+            }
+    }
     pub(super) fn bsdf_table_offset(&self, abi: super::TraceAbi) -> u32 {
         match abi {
-            super::TraceAbi::Compact4 => (self.texels.len() - BSDF_ENERGY_TEXELS) as u32,
+            super::TraceAbi::Compact4 => (self.texels.len() - self.bsdf_table_texels()) as u32,
             super::TraceAbi::Extended8 => 0,
         }
     }
     /// Borrow existing canonical owners; ABI grouping introduces no CPU payload copy.
     pub(super) fn gpu_scene_bytes(&self, abi: super::TraceAbi, index: usize) -> &[u8] {
-        let energy_start = self.texels.len() - BSDF_ENERGY_TEXELS;
+        let energy_start = self.texels.len() - self.bsdf_table_texels();
         match abi {
             super::TraceAbi::Compact4 => match index {
                 0 => bytemuck::cast_slice(&self.triangles),
@@ -170,11 +266,32 @@ impl PreparedScene {
     pub fn retained_cpu_bytes(&self) -> TraceResult<usize> {
         memory::retained_bytes(self)
     }
+    /// Exact digest domain for this owner; neutral inputs retain their existing domain.
+    pub fn input_profile(&self) -> &'static str {
+        if self.controlled_r1.is_some() {
+            "cell-controlled-normalview-r1-author-owner-v1"
+        } else if self.has_rough_pbr() {
+            ROUGH_PBR_PREPARED_INPUT_PROFILE
+        } else if self.has_rough_lambert() {
+            ROUGH_LAMBERT_PREPARED_INPUT_PROFILE
+        } else if self.has_clearcoat() {
+            COAT_PREPARED_INPUT_PROFILE
+        } else if self.has_thin_transmission() {
+            THIN_PREPARED_INPUT_PROFILE
+        } else {
+            PREPARED_INPUT_PROFILE
+        }
+    }
     /// Stream the exact uploaded base buffers and uniforms with stable little-endian
     /// encoding. No heap allocation, names, capacity, pointer identity or diagnostics.
     /// Camera/settings/SPP and later material patches are qualified separately by Host.
     pub fn render_input_digest(&self) -> [u8; 32] {
         input_digest::digest(self, None)
+    }
+    /// Derived owner fact only. A true result requires the opaque Recipe plan;
+    /// it is not a Host supplied renderer qualification or resource permission.
+    pub fn requires_controlled_recipe_plan(&self) -> bool {
+        self.controlled_r1.is_some()
     }
     pub fn name(&self) -> &str {
         &self.name
@@ -238,6 +355,23 @@ const MAX_ANALYTIC_LIGHTS: usize = 256;
 const MAX_STORAGE_BYTES: usize = 128 * 1024 * 1024;
 pub(super) const MAX_CPU_BYTES: usize = 512 * 1024 * 1024;
 
+#[cfg(test)]
+pub(in crate::pathtrace) fn estimate_controlled(
+    qualification: &super::controlled_rough::R1SourceQualification<'_>,
+) -> TraceResult<PreparationEstimate> {
+    estimate_controlled_with_cancel(qualification, &|| false)
+}
+pub(in crate::pathtrace) fn estimate_controlled_with_cancel(
+    qualification: &super::controlled_rough::R1SourceQualification<'_>,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<PreparationEstimate> {
+    memory::estimate_preparation_with_qualification(
+        qualification.scene(),
+        cancelled,
+        Some(qualification),
+    )
+}
+
 pub fn prepare(scene: &TraceScene) -> TraceResult<PreparedScene> {
     prepare_with_cancel(scene, &|| false)
 }
@@ -246,6 +380,16 @@ pub fn prepare_with_cancel(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<PreparedScene> {
+    prepare_with_qualification(scene, cancelled, None)
+}
+pub(in crate::pathtrace) fn prepare_with_qualification(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
+) -> TraceResult<PreparedScene> {
+    if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
+        return Err("Controlled rough preparation belongs to another source".into());
+    }
     use cell_3d::asset::{FilterMode, WrapMode};
     use std::collections::BTreeMap;
     let check = || {
@@ -256,7 +400,8 @@ pub fn prepare_with_cancel(
         }
     };
     check()?;
-    let estimate = estimate_preparation_with_cancel(scene, cancelled)?;
+    let estimate =
+        memory::estimate_preparation_with_qualification(scene, cancelled, qualification)?;
     check()?;
     if scene.meshes.is_empty() || scene.instances.is_empty() || scene.materials.is_empty() {
         return Err("scene requires geometry, instances and materials".into());
@@ -286,6 +431,9 @@ pub fn prepare_with_cancel(
     let mut out = PreparedScene {
         name: scene.name.clone(),
         bvh_statistics: BvhBuildStatistics::default(),
+        thin_state: thin_state::PreparedThinState::empty(),
+        has_coat: false,
+        controlled_r1: qualification.map(|owner| owner.prepared_state()),
         triangles: memory::reserved(estimate.triangles)?,
         nodes: memory::reserved(estimate.bvh_nodes)?,
         instances: memory::reserved(estimate.instances)?,
@@ -347,6 +495,22 @@ pub fn prepare_with_cancel(
         {
             return Err(format!("invalid PBR factors in {}", material.name));
         }
+        let (extension_factors, specular_color) = if qualification.is_some() {
+            super::material_input::extension_records_with_qualification(
+                &material.extensions,
+                qualification,
+            )?
+        } else {
+            super::material_input::extension_records(&material.extensions)?
+        };
+        let (coat_factors, coat_tint) = if qualification.is_some() {
+            super::material_input::coat_records_with_qualification(
+                &material.extensions,
+                qualification,
+            )?
+        } else {
+            super::material_input::coat_records(&material.extensions)?
+        };
         let mut gpu = GpuMaterial {
             base_color: material.base_color,
             emission: v4(material.emissive, 0.),
@@ -360,11 +524,20 @@ pub fn prepare_with_cancel(
                     material.alpha_cutoff.unwrap_or(-1.)
                 },
             ],
-            flags: [material.double_sided as u32, 0, 0, 0],
+            flags: [
+                material.double_sided as u32,
+                u32::from(controlled_thin_material_inputs(material)?.is_some()),
+                0,
+                0,
+            ],
             maps: [GpuTextureBinding::zeroed(); 4],
+            extension_factors,
+            specular_color,
+            specular_maps: [GpuTextureBinding::zeroed(); 2],
+            coat_factors,
+            coat_tint,
         };
-        for (usage, binding) in material.maps.iter().enumerate() {
-            let Some(binding) = binding else { continue };
+        for (usage, binding) in material.texture_bindings() {
             if binding.uv_set >= 4
                 || !binding
                     .transform
@@ -390,7 +563,7 @@ pub fn prepare_with_cancel(
                 value
             };
             let tr = binding.transform;
-            gpu.maps[usage] = GpuTextureBinding {
+            let packed_binding = GpuTextureBinding {
                 image: [
                     layout.offset,
                     layout.width,
@@ -425,6 +598,11 @@ pub fn prepare_with_cancel(
                         },
                 ],
             };
+            if usage < 4 {
+                gpu.maps[usage] = packed_binding;
+            } else {
+                gpu.specular_maps[usage - 4] = packed_binding;
+            }
         }
         out.materials.push(gpu);
     }
@@ -617,17 +795,18 @@ pub fn prepare_with_cancel(
             .get(instance.material)
             .ok_or("instance references missing material")?;
         let g = &scene.meshes[instance.mesh].geometry;
-        for (role, binding) in material.maps.iter().enumerate() {
-            if let Some(binding) = binding {
-                if binding.uv_set as usize >= g.texcoords.len() {
-                    return Err(format!(
-                        "missing UV{} for {}",
-                        binding.uv_set, material.name
-                    ));
-                }
-                if role == 2 && (g.tangents.is_none() || g.normals.is_none()) {
-                    return Err("normal mapping requires authored tangents and normals in this first version".into());
-                }
+        for (role, binding) in material.texture_bindings() {
+            if binding.uv_set as usize >= g.texcoords.len() {
+                return Err(format!(
+                    "missing UV{} for {}",
+                    binding.uv_set, material.name
+                ));
+            }
+            if role == 2 && (g.tangents.is_none() || g.normals.is_none()) {
+                return Err(
+                    "normal mapping requires authored tangents and normals in this first version"
+                        .into(),
+                );
             }
         }
         let (world, gpu) = pack_instance_transform(
@@ -657,6 +836,16 @@ pub fn prepare_with_cancel(
         out.instance_local_bounds
             .push(mesh_ranges[scene.instances[instance.meta[3] as usize].mesh].3);
     }
+    // Sorted instances preserve original membership in meta[3]. Qualify the same
+    // packed geometry and effective transforms before publishing this owner.
+    out.thin_state = thin_state::PreparedThinState::build_checked(
+        scene,
+        &out.triangles,
+        &out.instances,
+        &mesh_ranges,
+        estimate.thin_state,
+        &check,
+    )?;
     for light in &scene.lights {
         check()?;
         out.lights.push(pack_light(light, out.origin)?);
@@ -708,6 +897,17 @@ pub fn prepare_with_cancel(
     check()?;
     out.texels
         .extend_from_slice(&super::bsdf_energy_data::ENERGY_TABLE);
+    // Both ABIs borrow this canonical contiguous owner: historical table first,
+    // correlated PBR-base table second, exact-Fresnel PBR-coat table third, joint diffuse integral fourth.
+    // Non-PBR owners keep only the historical table.
+    if out.has_rough_pbr() {
+        out.texels
+            .extend_from_slice(&super::bsdf_correlated_energy_data::ENERGY_TABLE);
+        out.texels
+            .extend_from_slice(&super::bsdf_coat_fresnel_energy_data::ENERGY_TABLE);
+        out.texels
+            .extend_from_slice(&super::bsdf_layer_diffuse_energy_data::ENERGY_TABLE);
+    }
     // The SAH forecast reserves a worst-case forest. Do not retain that spare
     // capacity in both wire copies. Packed records are still unallocated here:
     // old typed capacity + compact typed length <= two forecast node copies.
@@ -756,6 +956,42 @@ pub fn prepare_with_cancel(
         .push("Primary texture filtering uses pixel ray differentials; secondary/shadow/emitter samples remain LOD0.".into());
     if out.retained_cpu_bytes()? > estimate.retained_bytes {
         return Err("prepared allocation exceeded its declared layout budget".into());
+    }
+    out.has_coat = out
+        .materials
+        .iter()
+        .any(|material| material.coat_factors[0] != 0.);
+    if qualification.is_some() {
+        let expected_positions = [
+            [[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.]],
+            [[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]],
+        ];
+        let packed_ok = out
+            .triangles
+            .iter()
+            .zip(expected_positions)
+            .all(|(triangle, expected)| {
+                triangle
+                    .positions
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, wanted)| actual[..3] == wanted)
+                    && triangle
+                        .normals
+                        .iter()
+                        .all(|normal| normal[..3] == [0., 0., 1.])
+            });
+        let controlled_index = scene.instances[0].material;
+        if out.origin != [0.; 3]
+            || out.materials.len() != scene.materials.len()
+            || out.triangles.len() != 2
+            || out.instances.len() != 1
+            || !packed_ok
+            || out.materials[controlled_index].coat_factors != [1., 1., 1.5, 0.]
+            || out.materials[controlled_index].coat_tint != [0.; 4]
+        {
+            return Err("Controlled rough prepared payload mismatches source qualification".into());
+        }
     }
     Ok(out)
 }

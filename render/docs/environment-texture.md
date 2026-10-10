@@ -83,3 +83,6 @@ max_source_bytes；预滤波阶段再加原固定packed preparation峰值（含�
 准入／取消、同原f32 PreparedEnvironment摘要，以及实际生产sky管线的相同像素和
 更新factor/rotation零环境上传。只验证环境背景消费，不宣称PBR IBL或App／Recipe R3已闭环。
 Trace原[专项测试](../tests/pathtrace_environment_texture.rs)继续核对API/header与全部half数值。
+
+粗糙 PBR 清漆的额外能量/联合归一化表由 prepare 根据实际材质资格单独计入预算；
+环境导入阶段的基础表预留不代替最终场景准备的完整预算校验。

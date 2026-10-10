@@ -853,6 +853,7 @@ mod native {
                 samples: vec![8; 16],
                 shadow_catcher: Some(vec![[1., 0.5, 0.5]; 16]),
                 invalid_samples: 0,
+                diagnostics: Default::default(),
                 debug_mode: 0,
                 background_mode: 4,
             }

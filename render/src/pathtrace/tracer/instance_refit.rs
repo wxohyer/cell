@@ -9,6 +9,19 @@ pub(super) struct InstanceRefitState {
     receipt: Option<Receipt>,
     serial: u64,
 }
+impl InstanceRefitState {
+    pub(super) fn is_static_pristine(&self) -> bool {
+        static_refit_pristine(
+            self.active.is_some(),
+            self.pending.is_some(),
+            self.receipt.is_some(),
+            self.serial,
+        )
+    }
+}
+fn static_refit_pristine(active: bool, pending: bool, receipt: bool, serial: u64) -> bool {
+    !active && !pending && !receipt && serial == 0
+}
 struct Pending {
     candidate: Arc<InstanceRefitCandidate>,
     serial: u64,
@@ -25,6 +38,68 @@ impl Drop for SceneUseGuard {
         self.0.fetch_sub(1, Ordering::Release);
     }
 }
+fn scene_use_completion(guard: SceneUseGuard) -> impl FnOnce() + Send + 'static {
+    move || drop(guard)
+}
+pub(super) fn scene_use_callback_layout()
+-> Result<u64, crate::core::resource_budget::ResourceBudgetError> {
+    super::cpu_metadata::factory_layout(scene_use_completion)
+}
+
+#[cfg(test)]
+mod static_callback_tests {
+    use super::*;
+    #[test]
+    fn readback_completion_does_not_retire_separate_scene_or_submission_owners() {
+        use crate::core::resource_budget::{DeviceBudget, DeviceBudgetLimits, FramePins};
+        for outcome in 0..3 {
+            let budget = DeviceBudget::new(711, DeviceBudgetLimits::default());
+            let receipt = FramePins::new(&budget).unwrap().submit().unwrap();
+            let count = Arc::new(AtomicU64::new(1));
+            let scene_callback = scene_use_completion(SceneUseGuard(count.clone()));
+            let result = Arc::new(Mutex::new(None));
+            let signal = GpuReadbackSignal::new();
+            let map_callback = map_completion(MapGuard {
+                result: result.clone(),
+                signal: signal.clone(),
+                finished: false,
+            });
+            match outcome {
+                0 => map_callback(Ok(())),
+                1 => map_callback(Err(wgpu::BufferAsyncError)),
+                _ => drop(map_callback),
+            }
+            assert!(signal.is_complete());
+            assert!(result.lock().unwrap().is_some());
+            assert_eq!(count.load(Ordering::Acquire), 1);
+            assert_eq!(budget.submitted_frame_count(), 1);
+            scene_callback();
+            assert_eq!(count.load(Ordering::Acquire), 0);
+            assert_eq!(budget.submitted_frame_count(), 1);
+            assert!(receipt.complete());
+            assert_eq!(budget.submitted_frame_count(), 0);
+        }
+    }
+    #[test]
+    fn scene_use_factory_retires_exactly_once_on_completion_or_abandon() {
+        for complete in [false, true] {
+            let count = Arc::new(AtomicU64::new(1));
+            let callback = scene_use_completion(SceneUseGuard(count.clone()));
+            assert_eq!(
+                scene_use_callback_layout().unwrap(),
+                std::mem::size_of_val(&callback) as u64
+            );
+            assert_eq!(Arc::strong_count(&count), 2);
+            if complete {
+                callback();
+            } else {
+                drop(callback);
+            }
+            assert_eq!(count.load(Ordering::Acquire), 0);
+            assert_eq!(Arc::strong_count(&count), 1);
+        }
+    }
+}
 
 impl PathTracer {
     /// Every encoded accumulation use, including an encoder not yet submitted,
@@ -34,7 +109,7 @@ impl PathTracer {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
             .map_err(|_| "Tracing scene-use count exhausted")?;
         let guard = SceneUseGuard(self.scene_uses.clone());
-        encoder.on_submitted_work_done(move || drop(guard));
+        encoder.on_submitted_work_done(scene_use_completion(guard));
         Ok(())
     }
 
@@ -42,6 +117,7 @@ impl PathTracer {
         &mut self,
         candidate: Arc<InstanceRefitCandidate>,
     ) -> Result<bool, String> {
+        self.reject_static_recipe_operation()?;
         if !self.domain.budget().is_valid() {
             return Err("Tracing device was lost; rebuild the refit job".into());
         }
@@ -64,6 +140,7 @@ impl PathTracer {
             .serial
             .checked_add(1)
             .ok_or("Instance refit serial exhausted")?;
+        self.invalidate_verified_sweep();
         self.instance_refit.serial = serial;
         self.instance_refit.pending = Some(Pending {
             candidate,
@@ -124,6 +201,7 @@ impl PathTracer {
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
     ) -> Result<(), String> {
+        self.reject_static_recipe_operation()?;
         self.pin(pins)?;
         if self.advance_upload(encoder, pins, budget)? {
             self.advance_instance_refit(encoder, pins, budget)?;
@@ -251,5 +329,27 @@ impl PathTracer {
             base += size;
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod static_profile_tests {
+    use super::*;
+    #[test]
+    fn pristine_checks_active_pending_receipt_and_history_independently() {
+        assert!(InstanceRefitState::default().is_static_pristine());
+        for bits in 0u8..8 {
+            for serial in [0, 1, u64::MAX] {
+                assert_eq!(
+                    static_refit_pristine(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, serial),
+                    bits == 0 && serial == 0
+                );
+            }
+        }
+        let history = InstanceRefitState {
+            serial: 1,
+            ..Default::default()
+        };
+        assert!(!history.is_static_pristine());
     }
 }

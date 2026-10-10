@@ -138,6 +138,15 @@ fn fixture() -> TraceScene {
     };
     material.maps[0] = Some(binding(0));
     material.maps[2] = Some(binding(1));
+    // Preserve nonneutral appended GPU30 material records and both new texture
+    // purposes through candidate A/B/A, MR patches and fresh-Job comparisons.
+    material.extensions = cell_3d::asset::PbrExtensions {
+        ior: 2.5,
+        specular_weight: 0.6,
+        specular_color: [0.3, 1.2, 2.5],
+        ..Default::default()
+    };
+    material.specular_maps = [Some(binding(0)), Some(binding(0))];
     let mut instances: Vec<_> = [-0.85, 0., 0.85]
         .into_iter()
         .enumerate()

@@ -1,5 +1,183 @@
 use super::*;
 use eui::UiAction;
+#[cfg(feature = "pathtrace")]
+#[test]
+fn recipe_trace_workbench_real_mode_buttons_install_frozen_cpu_data_without_author_edits() {
+    let (_dir, mut controller, asset) =
+        crate::project_controller::tests::render_recipe_author_tests::fixture(
+            "RecipeTraceWorkbench",
+        );
+    let mut request = crate::project_controller::tests::render_recipe_author_tests::request(
+        &controller,
+        asset,
+        0.,
+    );
+    request.definition.settings.stage = cell_3d::render_recipe::RecipeStage::None;
+    request.definition.settings.lighting = cell_3d::render_recipe::RecipeLighting::None;
+    let initial = controller.apply_render_recipe_author(request);
+    crate::project_controller::tests::drain_scene_tasks(&mut controller, initial);
+    crate::project_controller::tests::render_recipe_author_tests::read(&mut controller, asset);
+    let session = controller.application_run_source().unwrap().0;
+    let mut app = CellEditor::new();
+    app.project_controller = controller;
+    app.inspector_owner = InspectorOwner::Editor;
+    app.apply_project_outcome(crate::scene_ui::status("打开光追配方"));
+    frames(&mut app, asset);
+    assert!(
+        app.recipe_inspector
+            .capability_text()
+            .contains("光追模式执行")
+    );
+    // Keep a second Recipe document mounted but hidden while tracing the first.
+    // Document synchronization visits both records, including hidden retirement.
+    let initial = app.project_controller.create_asset(
+        None,
+        crate::project_controller::ProjectAssetTemplate::RenderRecipe,
+    );
+    let outcomes =
+        crate::project_controller::tests::drain_scene_tasks(&mut app.project_controller, initial);
+    for outcome in outcomes {
+        app.apply_project_outcome(outcome);
+    }
+    let other = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _, kind)| *id != asset && *kind == EditorKind::RenderRecipe)
+        .unwrap()
+        .0;
+    let project = app.project_controller.current_project_id().unwrap();
+    for current in [other, asset] {
+        let initial = app.project_controller.open_document(project, current);
+        let outcomes = crate::project_controller::tests::drain_scene_tasks(
+            &mut app.project_controller,
+            initial,
+        );
+        for outcome in outcomes {
+            app.apply_project_outcome(outcome);
+        }
+        frames(&mut app, current);
+    }
+    assert!(
+        app.editor_documents
+            .render_recipe_view_identity(other)
+            .is_some()
+    );
+    let history = session.history_state().unwrap();
+    let cursor = session.author_cursor().unwrap();
+    fn button(node: &eui::SemanticsNode, name: &str) -> Option<eui::WidgetId> {
+        if node.enabled
+            && node.semantics.role == eui::SemanticsRole::Button
+            && node.semantics.label.as_deref() == Some(name)
+        {
+            return Some(node.id);
+        }
+        node.children.iter().find_map(|child| button(child, name))
+    }
+    let trace = button(
+        &app.declarative.runtime().scene().semantics_tree().unwrap(),
+        "光追",
+    )
+    .expect("mounted trace mode button");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: trace,
+            action: eui::SemanticsAction::Activate,
+        });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let size = Vec2::new(1440., 900.);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        if app
+            .project_controller
+            .trace_recipe_preview_data(asset)
+            .is_some()
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Trace CPU input did not install: error={:?}, source={}, active={:?}",
+            app.project_controller.trace_recipe_preview_error(asset),
+            app.project_controller.recipe_preview_diagnostic(),
+            app.project_controller.active_document()
+        );
+        std::thread::yield_now();
+    }
+    let data = app
+        .project_controller
+        .trace_recipe_preview_data(asset)
+        .unwrap();
+    assert_eq!(data.key().version.asset, asset);
+    for _ in 0..8 {
+        let size = Vec2::new(1440., 900.);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        let current = app
+            .project_controller
+            .trace_recipe_preview_data(asset)
+            .expect("hidden Recipe must not clear the active Trace input");
+        assert!(std::sync::Arc::ptr_eq(&data, &current));
+    }
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+    let exposure = app.recipe_inspector.control_id("rr-exposure").unwrap();
+    assert!(app.handle_recipe_author_action(&UiAction::new(exposure, UiActionKind::EditStarted)));
+    assert!(app.handle_recipe_author_action(
+        &UiAction::new(exposure, UiActionKind::EditConfirmed).with_value(UiActionValue::Number(1.))
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let size = Vec2::new(1440., 900.);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        if app
+            .project_controller
+            .trace_recipe_preview_data(asset)
+            .is_some_and(|data| {
+                data.key().kind
+                    == asset_preview::render_recipe_inspector::RecipeCandidateKind::Draft
+                    && data.output().exposure_ev == 1.
+            })
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Trace Draft exposure did not install: source={}, error={:?}, trace={}",
+            app.project_controller.recipe_preview_diagnostic(),
+            app.project_controller.trace_recipe_preview_error(asset),
+            app.project_controller.trace_recipe_preview_diagnostic()
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+    let raster = button(
+        &app.declarative.runtime().scene().semantics_tree().unwrap(),
+        "光栅",
+    )
+    .expect("mounted raster mode button");
+    app.declarative
+        .runtime_mut()
+        .perform_semantics_action(eui::SemanticsActionRequest {
+            target: raster,
+            action: eui::SemanticsAction::Activate,
+        });
+    let size = Vec2::new(1440., 900.);
+    let frame = app.update(&eui::UiInputFrame::default(), size);
+    app.process_frame(frame, size);
+    assert!(
+        app.project_controller
+            .trace_recipe_preview_data(asset)
+            .is_none()
+    );
+    assert_eq!(session.history_state().unwrap(), history);
+    assert_eq!(session.author_cursor().unwrap(), cursor);
+}
 fn frames(app: &mut CellEditor, asset: db::AssetId) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {

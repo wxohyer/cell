@@ -25,7 +25,7 @@ fn words(hash: &mut Sha256, bytes: &[u8]) {
 
 pub(super) fn digest(scene: &PreparedScene, refit: Option<&InstanceRefitCandidate>) -> [u8; 32] {
     let mut hash = Sha256::new();
-    hash.update(PREPARED_INPUT_PROFILE.as_bytes());
+    hash.update(scene.input_profile().as_bytes());
     words(&mut hash, bytemuck::cast_slice(&scene.triangles));
     if let Some(refit) = refit {
         // Match the length prefix and exact word order of a full PreparedScene.

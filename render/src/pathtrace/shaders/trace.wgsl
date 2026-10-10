@@ -1,3 +1,7 @@
+// Mandatory finite scene-derived transport specialization. PipelineCache supplies
+// false/true from actual PreparedThinState; there is no runtime caller flag.
+override CELL_THIN_TRANSPORT:bool;
+override CELL_COAT_TRANSPORT:bool;
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
@@ -38,10 +42,11 @@ fn footprint(t:Triangle,local:Ray,bary:vec2<f32>)->TextureFootprint {
     return TextureFootprint(x.xy-bary,y.xy-bary,true,x.z==0.0 || y.z==0.0);
 }
 struct Hit { distance:f32, bary:vec2<f32>, triangle:u32, instance:u32, light:u32, kind:u32 }
-struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32 }
+struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32, dielectric_f0:vec3<f32>, dielectric_f90:f32 }
 struct Bsdf { value:vec3<f32>, pdf:f32 }
 struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:f32, delta:u32 }
 struct PathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
+struct ThinPathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32>, failure_mask:u32 }
 
 fn hash(v:u32)->u32 { var x=v; x^=x>>16u; x*=0x7feb352du; x^=x>>15u; x*=0x846ca68bu; return x^(x>>16u); }
 // Independent MC regression harnesses use this helper. trace_main uses fixed
@@ -130,13 +135,17 @@ fn texture_sample_detail(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:Text
 fn texture_sample(binding:TextureBinding,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->vec4<f32> {
     return texture_sample_detail(binding,t,bary,f).value;
 }
+fn material_texture_binding(m:Material,map:u32)->TextureBinding {
+    if map<4u {return m.maps[map];}
+    return m.specular_maps[map-4u];
+}
 fn material_texture_sample(m:Material,map:u32,t:Triangle,bary:vec2<f32>,f:TextureFootprint)->TextureSample {
     // Apply the optional policy to every primary Mask binding, independent of the
     // BaseColor LOD, so differently sized/transformed maps cannot toggle each other.
     // Actual camera jitter samples the supplied base material with its declared
     // spatial filters. This cannot restore source shrinkage or fix bilinear edge RGB.
     let force_base=p.sampling.z==1u && f.primary && m.factors.w>=0.0;
-    return texture_sample_query(m.maps[map],t,bary,f,force_base);
+    return texture_sample_query(material_texture_binding(m,map),t,bary,f,force_base);
 }
 fn vertex_color(t:Triangle,bary:vec2<f32>)->vec4<f32> {
     // Preserve the convex attribute range, including constant alpha=1 at cutoff=1.
@@ -189,6 +198,10 @@ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f
     if distance<=0.0 || distance>=maximum {return vec3<f32>(-1.0);}
     return vec3<f32>(distance,u,v);
 }
+// Inclusive world-ray parameter window. Local instance rays stay unnormalized.
+// Exclusion is only one already-observed mesh pair at its exact observed t.
+struct RayInterval { minimum_t:f32, excluded_instance:u32, excluded_triangle:u32, excluded_t:f32 }
+fn ray_interval_none()->RayInterval {return RayInterval(0.0,NONE,NONE,0.0);}
 // Share the exact sidedness and alpha decision for nearest and shadow rays.
 fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,maximum:f32,instance_index:u32)->vec3<f32> {
     let candidate=triangle_hit(ray,triangle_index,maximum,visibility.double_sided);
@@ -210,7 +223,18 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
     }
     return candidate;
 }
+fn accepted_triangle_interval(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,
+    maximum:f32,instance_index:u32,window:RayInterval)->vec3<f32> {
+    let candidate=accepted_triangle(ray,triangle_index,material_index,visibility,maximum,instance_index);
+    if candidate.x>0.0 && (candidate.x<window.minimum_t
+        || (instance_index==window.excluded_instance && triangle_index==window.excluded_triangle
+            && candidate.x==window.excluded_t)) {return vec3<f32>(-1.0);}
+    return candidate;
+}
 fn trace_blas(ray:Ray,instance_index:u32,current:Hit)->Hit {
+    return trace_blas_interval(ray,instance_index,current,ray_interval_none());
+}
+fn trace_blas_interval(ray:Ray,instance_index:u32,current:Hit,window:RayInterval)->Hit {
     let inst=load_instance(instance_index);
     let local=local_ray(ray,inst);
     let near=box_near(local,load_node(inst.header.x),current.distance);
@@ -222,7 +246,7 @@ fn trace_blas(ray:Ray,instance_index:u32,current:Hit)->Hit {
         if entry.near>hit.distance {continue;}let node=load_node(entry.node);
         if node.links.w>0u {
             for(var i=0u;i<node.links.w;i++) {
-                let index=node.links.z+i;let candidate=accepted_triangle(local,index,inst.header.y,visibility,hit.distance,instance_index);
+                let index=node.links.z+i;let candidate=accepted_triangle_interval(local,index,inst.header.y,visibility,hit.distance,instance_index,window);
                 if candidate.x>0.0 {hit=Hit(candidate.x,candidate.yz,index,instance_index,NONE,1u);}
             }
         } else {push_children(local,node,hit.distance,&stack,&count);}
@@ -259,6 +283,9 @@ fn rectangle_hit(ray:Ray,light:Light,maximum:f32)->vec3<f32> {
     return vec3<f32>(-1.0);
 }
 fn trace_scene(ray:Ray,maximum:f32,include_lights:bool)->Hit {
+    return trace_scene_interval(ray,maximum,include_lights,ray_interval_none());
+}
+fn trace_scene_interval(ray:Ray,maximum:f32,include_lights:bool,window:RayInterval)->Hit {
     var hit=miss(maximum);
     if p.misc.w>0u {
         let near=box_near(ray,load_node(p.misc.y),maximum);
@@ -267,7 +294,7 @@ fn trace_scene(ray:Ray,maximum:f32,include_lights:bool)->Hit {
         loop {
             if count==0u {break;}count--;let entry=stack[count];
             if entry.near>hit.distance {continue;}let node=load_node(entry.node);
-            if node.links.w>0u {for(var i=0u;i<node.links.w;i++){hit=trace_blas(ray,node.links.z+i,hit);}}
+            if node.links.w>0u {for(var i=0u;i<node.links.w;i++){hit=trace_blas_interval(ray,node.links.z+i,hit,window);}}
             else {push_children(ray,node,hit.distance,&stack,&count);}
         }
     }
@@ -277,7 +304,7 @@ fn trace_scene(ray:Ray,maximum:f32,include_lights:bool)->Hit {
         for(var i=0u;i<p.state.y;i++) {
             let light=load_light(i);if light.header.x!=3u {continue;}
             let candidate=rectangle_hit(ray,light,hit.distance);
-            if candidate.x>0.0 {hit=Hit(candidate.x,candidate.yz,0u,0u,i,2u);}
+            if candidate.x>0.0 && candidate.x>=window.minimum_t {hit=Hit(candidate.x,candidate.yz,0u,0u,i,2u);}
         }
     }
     return hit;
@@ -328,7 +355,13 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     let emission=m.emission.xyz*material_texture_sample(m,3u,triangle,hit.bary,f).value.xyz;
     var roughness=clamp(m.factors.y*mr.y,0.0,1.0);
     if filter_normal_mean {roughness=unit_mean_roughness(roughness,normal_mean_length);}
-    return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),roughness);
+    let specular_weight=clamp(m.extension_factors.z*material_texture_sample(m,4u,triangle,hit.bary,f).value.w,0.0,1.0);
+    let color_texture=material_texture_sample(m,5u,triangle,hit.bary,f).value.xyz;
+    let ior_f0=select(m.extension_factors.y,1.0,m.extension_factors.w==1.0);
+    // Multiply before clamping. IOR-first also keeps IOR=1 with a very large
+    // accepted color factor finite, even at a saturated texture sample.
+    let dielectric_f0=specular_weight*clamp((ior_f0*m.specular_color.xyz)*color_texture,vec3<f32>(0.0),vec3<f32>(1.0));
+    return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),roughness,dielectric_f0,specular_weight);
 }
 fn basis(n:vec3<f32>)->mat3x3<f32> {
     var helper=vec3<f32>(0.0,0.0,1.0); if abs(n.z)>0.999 {helper=vec3<f32>(0.0,1.0,0.0);}
@@ -456,6 +489,7 @@ fn primary_maximum(direction:vec3<f32>)->f32 {
 }
 fn integrate(initial:Ray,key:SampleKey)->PathSample {
     var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);var previous_pdf=0.0;var previous_delta=false;
+    var previous_environment_nee=true;
     var diffuse_depth=0u;var glossy_depth=0u;
     var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
     for(var depth=0u;depth<p.settings.y;depth++) {
@@ -464,7 +498,7 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
         if hit.kind==0u {
             // Display background only affects camera visibility; all secondary rays retain HDR lighting.
             if depth==0u && p.state.w!=0u {return PathSample(vec4<f32>(0.0),albedo,normal);}
-            var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
+            var weight=1.0;if depth>0u && !previous_delta && previous_environment_nee {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
             var visible_direction=ray.direction;
             if depth==0u {visible_direction=grounded_background_direction(ray.origin,ray.direction,p.grounded_dome,p.grounded_center);}
             radiance+=throughput*environment_radiance(visible_direction)*weight;break;
@@ -486,14 +520,28 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
         if !allow_diffuse && !allow_glossy {break;}
         let bsdf_state=prepare_bsdf(s,wo,allow_diffuse,allow_glossy);
         let group=2u+4u*depth;
-        let direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));
-        if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
-            let b=evaluate_prepared_bsdf(s,bsdf_state,wo,direct.direction,allow_diffuse,allow_glossy);
-            if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
-                let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
-                let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
-                let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
-                if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
+        // A constant environment has no spatial light proposal advantage for a
+        // pure Lambert surface. Use its cosine proposal when a continuation is
+        // available; the endpoint must also know that no light strategy ran.
+        let environment_nee=!(p.env.y==1u && p.env.z==1u && p.misc.z==0u
+            && allow_diffuse && depth+1u<p.settings.y && depth+1u<p.misc.x
+            && all(bsdf_state.f0==vec3<f32>(0.0)) && bsdf_state.f90==0.0
+            && all(bsdf_state.ms==vec3<f32>(0.0))
+            && all(bsdf_state.diffuse>=vec3<f32>(0.0)) && all(bsdf_state.diffuse<=vec3<f32>(1.0))
+            && any(bsdf_state.diffuse>vec3<f32>(0.0))
+            && bsdf_state.coupling.x>0.0 && bsdf_state.coupling.x<=1.0
+            && bsdf_state.coupling.y>0.0 && bsdf_state.coupling.y<=1.0
+            && all(bsdf_state.probability==vec3<f32>(0.0,0.0,1.0)));
+        if environment_nee {
+            let direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));
+            if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
+                let b=evaluate_prepared_bsdf(s,bsdf_state,wo,direct.direction,allow_diffuse,allow_glossy);
+                if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 {
+                    let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
+                    let shadow=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+                    let blocked=shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon));
+                    if !blocked {var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,b.pdf);}radiance+=throughput*b.value*direct.radiance*(dot(s.normal,direct.direction)*weight/direct.pdf);}
+                }
             }
         }
         if depth+1u>=p.settings.y {break;}
@@ -503,6 +551,7 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
         if b.pdf<=0.0 {break;}
         if b.glossy {glossy_depth++;} else {diffuse_depth++;}
         throughput*=b.weight;previous_pdf=b.pdf;previous_delta=b.delta;
+        previous_environment_nee=environment_nee;
         if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {return PathSample(vec4<f32>(-1.0),albedo,normal);}
         if depth+1u>=p.misc.x {let probability=clamp(max(max(throughput.x,throughput.y),throughput.z),0.05,0.95);if sample_1d(key,SAMPLE_BEAUTY,(group+2u)*4u,p.sampling.x)>=probability {break;}throughput/=probability;}
         let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
@@ -510,6 +559,178 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
     }
     return PathSample(vec4<f32>(radiance,1.0),albedo,normal);
 }
+struct ThinRadianceTerm {value:vec3<f32>,failure_mask:u32}
+fn thin_endpoint_physical(throughput:vec3<f32>,emission:vec3<f32>)->ThinRadianceTerm {
+    var out=ThinRadianceTerm(vec3<f32>(0.0),0u);
+    for(var c=0u;c<3u;c++) {
+        if throughput[c]==0.0 || emission[c]==0.0 {continue;}
+        let product=thin_bsdf_checked_product(throughput[c],emission[c]);out.value[c]=product.value;
+        if product.fault_mask!=0u {out.failure_mask|=THIN_PATH_NUMERIC;}
+    }
+    return out;
+}
+fn thin_nee_physical(throughput:vec3<f32>,value:vec3<f32>,emission:vec3<f32>,transmittance:vec3<f32>,cosine:f32,pdf:f32)->ThinRadianceTerm {
+    var out=ThinRadianceTerm(vec3<f32>(0.0),0u);
+    for(var c=0u;c<3u;c++) {
+        if throughput[c]==0.0 || value[c]==0.0 || emission[c]==0.0 || transmittance[c]==0.0 || cosine==0.0 {continue;}
+        let a=thin_bsdf_checked_product(throughput[c],value[c]);
+        let b=thin_bsdf_checked_product(a.value,emission[c]);
+        let d=thin_bsdf_checked_product(b.value,cosine);
+        let attenuated=thin_bsdf_checked_product(d.value,transmittance[c]);
+        let e=thin_bsdf_checked_divide(attenuated.value,pdf);out.value[c]=e.value;
+        if (a.fault_mask|b.fault_mask|d.fault_mask|attenuated.fault_mask|e.fault_mask)!=0u {out.failure_mask|=THIN_PATH_NUMERIC;}
+    }
+    return out;
+}
+fn thin_radiance_add(radiance:vec3<f32>,physical:vec3<f32>,strategy:f32)->ThinRadianceTerm {
+    if !thin_finite(strategy) || strategy<0.0 || strategy>1.0 {
+        return ThinRadianceTerm(radiance,THIN_PATH_NUMERIC);
+    }
+    // Heuristic weight rounding/FTZ may discard its tiny tail. Physical factors
+    // have already passed checked products; never classify that approximation as
+    // proof that the exact weighted energy is zero.
+    let value=radiance+physical*strategy;
+    if !all(value>=vec3<f32>(0.0)) || !all(value<vec3<f32>(1e25)) {
+        return ThinRadianceTerm(value,THIN_PATH_NUMERIC);
+    }
+    return ThinRadianceTerm(value,0u);
+}
+fn thin_failure_sample(albedo:vec4<f32>,normal:vec4<f32>,mask:u32)->ThinPathSample {
+    return ThinPathSample(vec4<f32>(-1.0),albedo,normal,mask);
+}
+fn integrate_mixed_thin(initial:Ray,key:SampleKey)->ThinPathSample {
+    var ray=initial;var maximum=primary_maximum(initial.direction);
+    var window=ray_interval_none();var previous_hit=miss(maximum);var straight=false;
+    var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);
+    var diffuse_depth=0u;var glossy_depth=0u;
+    var anchor=thin_empty_anchor();var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
+    // Positive-scene capability requires D/G/RR >= M; no RR survival factor is
+    // omitted from joint PDFs because RR is inactive within this finite profile.
+    if p.settings.y==0u || p.settings.y>32u || p.settings.z<p.settings.y
+        || p.settings.w<p.settings.y || p.misc.x<p.settings.y {
+        return thin_failure_sample(albedo,normal,THIN_PATH_INPUT);
+    }
+    for(var depth=0u;depth<p.settings.y;depth++) {
+        let hit=trace_scene_interval(ray,maximum,depth>0u,window);
+        if straight && hit.kind!=0u {
+            if hit.distance<previous_hit.distance || (hit.distance==previous_hit.distance && hit.instance==previous_hit.instance && hit.triangle==previous_hit.triangle) {
+                return thin_failure_sample(albedo,normal,THIN_PATH_QUERY);
+            }
+            if hit.distance==previous_hit.distance {
+                return thin_failure_sample(albedo,normal,THIN_PATH_COINCIDENT);
+            }
+        }
+        if hit.kind==0u {
+            if depth==0u && p.state.w!=0u {return ThinPathSample(vec4<f32>(0.0),albedo,normal,0u);}
+            var pl=0.0;if anchor.continuous!=0u {pl=environment_probability()*environment_pdf(ray.direction);}
+            let weight=thin_bsdf_endpoint_weight(anchor,pl,p.settings.y);
+            if weight.failure_mask!=0u {return thin_failure_sample(albedo,normal,weight.failure_mask);}
+            let physical=thin_endpoint_physical(throughput,environment_radiance(ray.direction));
+            if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+            let added=thin_radiance_add(radiance,physical.value,weight.value);
+            if added.failure_mask!=0u {return thin_failure_sample(albedo,normal,added.failure_mask);}
+            radiance=added.value;break;
+        }
+        if hit.kind==2u {
+            let light=load_light(hit.light);
+            if dot(cross(light.p1.xyz,light.p2.xyz),-ray.direction)>0.0 {
+                var pl=0.0;if anchor.continuous!=0u {pl=thin_anchor_emissive_pdf(anchor,hit,ray);}
+                let weight=thin_bsdf_endpoint_weight(anchor,pl,p.settings.y);
+                if weight.failure_mask!=0u {return thin_failure_sample(albedo,normal,weight.failure_mask);}
+                let physical=thin_endpoint_physical(throughput,light.emission.xyz);
+                if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+                let added=thin_radiance_add(radiance,physical.value,weight.value);
+                if added.failure_mask!=0u {return thin_failure_sample(albedo,normal,added.failure_mask);}
+                radiance=added.value;
+            }
+            break;
+        }
+        let s=surface(hit,ray);let wo=-ray.direction;
+        if depth==0u {albedo=vec4<f32>(clamp(s.base,vec3<f32>(0.0),vec3<f32>(1.0)),1.0);normal=vec4<f32>(s.normal,0.0);}
+        if any(s.emission>vec3<f32>(0.0)) {
+            var pl=0.0;if anchor.continuous!=0u {pl=thin_anchor_emissive_pdf(anchor,hit,ray);}
+            let weight=thin_bsdf_endpoint_weight(anchor,pl,p.settings.y);
+            if weight.failure_mask!=0u {return thin_failure_sample(albedo,normal,weight.failure_mask);}
+            let physical=thin_endpoint_physical(throughput,s.emission);
+            if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+            let added=thin_radiance_add(radiance,physical.value,weight.value);
+            if added.failure_mask!=0u {return thin_failure_sample(albedo,normal,added.failure_mask);}
+            radiance=added.value;
+        }
+        let material=load_material(load_instance(hit.instance).header.y);
+        let enabled=thin_active_material(material);
+        let factor=select(0.0,material.extension_factors.x,enabled);
+        let eta=material.specular_color.w;
+        let allow_diffuse=diffuse_depth<p.settings.z;let allow_glossy=glossy_depth<p.settings.w;
+        if !allow_diffuse && !allow_glossy {break;}
+        let bsdf=prepare_thin_bsdf(s,wo,factor,eta,allow_diffuse,allow_glossy);
+        if bsdf.fault_mask!=0u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+        let group=2u+4u*depth;
+        let direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));
+        if !thin_finite(direct.pdf) || thin_bsdf_negative(direct.pdf) {
+            return thin_failure_sample(albedo,normal,THIN_PATH_INPUT);
+        }
+        if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
+            let evaluated=evaluate_prepared_thin_bsdf(s,bsdf,wo,direct.direction);
+            if evaluated.fault_mask!=0u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+            let b=evaluated.bsdf;
+            if b.pdf>0.0 && dot(s.normal,direct.direction)>0.0 && any(b.value>vec3<f32>(0.0)) {
+                let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
+                let shadow_ray=point_ray(s.position+s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+                let shadow=thin_optical_shadow(shadow_ray,max(0.0,direct.distance-2.0*epsilon),depth,p.settings.y);
+                if shadow.failure_mask!=0u {return thin_failure_sample(albedo,normal,shadow.failure_mask);}
+                var connection=thin_empty_anchor();connection.position=s.position;connection.depth=depth;connection.continuous=1u;
+                let pdf=thin_positive_log2(b.pdf);
+                if pdf.valid==0u {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}
+                connection.base_log2_pdf=pdf.value;
+                if all(shadow.transmittance==vec3<f32>(0.0)) { /* finite zero contribution */ }
+                else {
+                    let physical=thin_nee_physical(throughput,b.value,direct.radiance,shadow.transmittance,dot(s.normal,direct.direction),direct.pdf);
+                    if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+                    // Physical Tr was multiplied exactly once inside the checked
+                    // channel product, after testing all zero-support factors.
+                    let weight=thin_mis_weights(connection,direct.pdf,direct.delta,shadow,p.settings.y);
+                    if weight.failure_mask!=0u {return thin_failure_sample(albedo,normal,weight.failure_mask);}
+                    let added=thin_radiance_add(radiance,physical.value,weight.weights.x);
+                    if added.failure_mask!=0u {return thin_failure_sample(albedo,normal,added.failure_mask);}
+                    radiance=added.value;
+                }
+            }
+        }
+        if depth+1u>=p.settings.y {break;}
+        let random=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);
+        let selector=u32(random.x*16777216.0);
+        let sampled=sample_prepared_thin_bsdf(s,bsdf,wo,selector,random.yz);
+        if sampled.fault_mask!=0u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+        let b=sampled.sample;
+        if b.pdf<=0.0 {break;}
+        if b.glossy {glossy_depth++;}else{diffuse_depth++;}
+        for(var c=0u;c<3u;c++) {
+            let product=thin_bsdf_checked_product(throughput[c],b.weight[c]);
+            throughput[c]=product.value;
+            if product.fault_mask!=0u {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}
+        }
+        if !all(throughput<vec3<f32>(1e25)) || !all(throughput>=vec3<f32>(0.0)) {
+            return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);
+        }
+        // Exact zero energy is normal termination, before irrelevant later faults.
+        if all(throughput==vec3<f32>(0.0)) {break;}
+        anchor=thin_anchor_after_sample(anchor,s.position,depth,sampled);
+        if anchor.failure_mask!=0u {return thin_failure_sample(albedo,normal,anchor.failure_mask);}
+        if enabled && sampled.family==3u {
+            // Retain the ray origin, direction, differential footprint and maximum.
+            // Global t keeps the nearest next representable/coincident layer visible.
+            window=RayInterval(hit.distance,hit.instance,hit.triangle,hit.distance);
+            previous_hit=hit;straight=true;
+        }else{
+            let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
+            ray=point_ray(s.position+s.geometric*epsilon,safe_normalize(b.direction),sample_seed(key,SAMPLE_CONTINUATION_ALPHA,depth));
+            maximum=FAR;window=ray_interval_none();straight=false;
+        }
+    }
+    return ThinPathSample(vec4<f32>(radiance,1.0),albedo,normal,0u);
+}
+
 // A directly illuminated unit-albedo Lambert receiver: two radiance-luma
 // estimators Y(E)/PI and coverage; host readback averages over all primary samples.
 // Single light sampling has no BSDF counterpart, so its MIS weight is exactly one.
@@ -545,9 +766,13 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     let xy=vec2<f32>(pixel_xy)+jitter;
     let screen=xy/vec2<f32>(p.image.xy)*2.0-vec2<f32>(1.0);
     // Candidate coverage uses an independent counter domain; it never consumes beauty dimensions.
-    let ray=primary_ray(screen,sample_seed(key,SAMPLE_PRIMARY_ALPHA,0u));let direction=ray.direction;var value:vec4<f32>;
+    let ray=primary_ray(screen,sample_seed(key,SAMPLE_PRIMARY_ALPHA,0u));let direction=ray.direction;var value:vec4<f32>;var failure_mask=0u;
     var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
-    if p.state.z==0u {let sample=integrate(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;}
+    if p.state.z==0u {
+        if CELL_COAT_TRANSPORT {let sample=integrate_coated(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;failure_mask=sample.failure_mask;}
+        else if !CELL_THIN_TRANSPORT {let sample=integrate(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;}
+        else {let sample=integrate_mixed_thin(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;failure_mask=sample.failure_mask;}
+    }
     else {
         let hit=trace_scene(ray,primary_maximum(ray.direction),false);value=vec4<f32>(0.0,0.0,0.0,1.0);
         if hit.kind!=0u {
@@ -557,7 +782,9 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
             } else {value=vec4<f32>(vec3<f32>(1.0-exp(-hit.distance/p.forward.w)),1.0);}
         }
     }
-    if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25))
+    if failure_mask!=0u {
+        pixel.count.w|=failure_mask;pixel.count.z=min(pixel.count.z+1u,255u);
+    }else if all(value>=vec4<f32>(0.0)) && all(value<vec4<f32>(1e25))
         && all(albedo>=vec4<f32>(0.0)) && all(albedo<=vec4<f32>(1.0))
         && all(abs(normal.xyz)<=vec3<f32>(1.000001)) {
         pixel.sum+=value;pixel.albedo+=albedo;pixel.normal+=normal;
@@ -570,6 +797,7 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
         }
     }else{
         pixel.count.z=min(pixel.count.z+1u,255u);
+        if CELL_THIN_TRANSPORT {pixel.count.w|=THIN_PATH_NUMERIC;}
     }
     pixel.count.x++;pixels[index]=pixel;
 }

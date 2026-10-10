@@ -8,7 +8,7 @@ use crate::{
 use cell_3d::{
     asset::DecodedPrimitive,
     render_recipe::{
-        StagePreset, StageRecipe, StudioLight, StudioPreset, StudioRecipe, estimate_stage_geometry,
+        StagePreset, StageRecipe, StudioPreset, StudioRecipe, estimate_stage_geometry,
         generate_stage_geometry,
     },
 };
@@ -532,43 +532,14 @@ fn append_studio(
         return Ok(());
     }
     for light in &recipe.lights {
-        let light = match light {
-            StudioLight::Rectangle {
-                position,
-                target,
-                size,
-                radiance,
-            } => {
-                let p = std::array::from_fn(|i| center[i] + position[i] * scale);
-                let t = std::array::from_fn(|i| center[i] + target[i] * scale);
-                let mut light = rectangle_facing(
-                    p,
-                    t,
-                    size[0] * scale,
-                    radiance.map(|v| v * recipe.intensity),
-                )?;
-                if let TraceLight::Rectangle { corner, u, v, .. } = &mut light {
-                    let old = *v;
-                    *v = v.map(|v| v * (size[1] / size[0]) as f32);
-                    for i in 0..3 {
-                        corner[i] += 0.5 * (old[i] - v[i]);
-                    }
-                    let _ = u;
-                }
-                light
-            }
-            StudioLight::Directional {
-                direction,
-                radiance,
-            } => {
-                let l = direction.iter().map(|v| v * v).sum::<f64>().sqrt();
-                TraceLight::Directional {
-                    direction: direction.map(|v| (v / l) as f32),
-                    radiance: radiance.map(|v| v * recipe.intensity),
-                }
-            }
-        };
-        scene.lights.push(light);
+        scene
+            .lights
+            .push(render::pathtrace::recipe_lighting::studio_light(
+                light,
+                center,
+                scale,
+                recipe.intensity,
+            )?);
     }
     Ok(())
 }
@@ -576,63 +547,7 @@ fn world_bounds(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<([f64; 3], [f64; 3])> {
-    let mut mesh_bounds = cpu_scene::reserve(scene.meshes.len())?;
-    let mut scanned = 0usize;
-    for mesh in &scene.meshes {
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        for p in &mesh.geometry.positions {
-            scanned += 1;
-            if scanned % 4096 == 0 && cancelled() {
-                return Err("stage bounds cancelled".into());
-            }
-            if scanned > 2_000_000 {
-                return Err("stage bounds exceed vertex budget".into());
-            }
-            if p.iter().any(|v| !v.is_finite()) {
-                return Err("non-finite stage source geometry".into());
-            }
-            for i in 0..3 {
-                min[i] = min[i].min(p[i] as f64);
-                max[i] = max[i].max(p[i] as f64);
-            }
-        }
-        if mesh.geometry.positions.is_empty() {
-            return Err("empty stage source mesh".into());
-        }
-        mesh_bounds.push((min, max));
-    }
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    if scene.instances.len() > 65_536 {
-        return Err("stage bounds exceed instance budget".into());
-    }
-    for instance in &scene.instances {
-        if cancelled() {
-            return Err("stage bounds cancelled".into());
-        }
-        let (lo, hi) = mesh_bounds
-            .get(instance.mesh)
-            .ok_or("missing stage source mesh")?;
-        if instance.world.iter().flatten().any(|v| !v.is_finite()) {
-            return Err("non-finite stage transform".into());
-        }
-        for mask in 0..8 {
-            let p: [f64; 3] =
-                std::array::from_fn(|i| if mask & (1 << i) == 0 { lo[i] } else { hi[i] });
-            for i in 0..3 {
-                let v =
-                    instance.world[3][i] + (0..3).map(|c| instance.world[c][i] * p[c]).sum::<f64>();
-                min[i] = min[i].min(v);
-                max[i] = max[i].max(v);
-            }
-        }
-    }
-    if min.iter().chain(max.iter()).any(|v| !v.is_finite()) || (0..3).any(|i| max[i] - min[i] > 1e7)
-    {
-        return Err("stage scene bounds are empty or exceed preview range".into());
-    }
-    Ok((min, max))
+    render::pathtrace::recipe_lighting::model_bounds(scene, cancelled)
 }
 fn append_plane(s: &mut TraceScene, material: usize, center: [f64; 3], size: f64) {
     let positions = vec![
@@ -771,35 +686,7 @@ fn rectangle_facing(
     edge: f64,
     radiance: [f32; 3],
 ) -> TraceResult<TraceLight> {
-    let unit = |v: [f64; 3]| {
-        let length = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        v.map(|x| x / length)
-    };
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let n = unit(std::array::from_fn(|i| target[i] - position[i]));
-    let up = if n[1].abs() > 0.99 {
-        [1., 0., 0.]
-    } else {
-        [0., 1., 0.]
-    };
-    let u = unit(cross(up, n)).map(|v| v * edge);
-    let v = unit(cross(n, u)).map(|v| v * edge);
-    let corner: [f32; 3] = std::array::from_fn(|i| (position[i] - 0.5 * (u[i] + v[i])) as f32);
-    if corner.iter().chain(radiance.iter()).any(|v| !v.is_finite()) {
-        return Err("stage light overflow".into());
-    }
-    Ok(TraceLight::Rectangle {
-        corner,
-        u: u.map(|v| v as f32),
-        v: v.map(|v| v as f32),
-        radiance,
-    })
+    render::pathtrace::recipe_lighting::rectangle_facing(position, target, [edge; 2], radiance)
 }
 
 #[cfg(test)]

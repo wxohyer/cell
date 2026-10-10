@@ -38,18 +38,19 @@ fn wait_preview(app: &mut CellEditor, asset: db::AssetId) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while app
         .project_controller
-        .material_preview_data(asset)
+        .author_material_preview_input(asset)
         .is_none()
     {
         if let Some(outcome) = app.project_controller.poll_async() {
             app.apply_project_outcome(outcome);
         }
+        app.refresh_scene_ui();
         assert!(
             app.project_controller
-                .material_preview_error(asset)
+                .author_material_preview_error(asset)
                 .is_none(),
             "{:?}",
-            app.project_controller.material_preview_error(asset)
+            app.project_controller.author_material_preview_error(asset)
         );
         assert!(
             std::time::Instant::now() < deadline,
@@ -165,7 +166,7 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
     wait_preview(app, asset);
     assert_eq!(
         app.project_controller
-            .material_preview_data(asset)
+            .author_material_preview_input(asset)
             .unwrap()
             .model
             .as_ref()
@@ -201,7 +202,7 @@ fn material_preview_central_tab_shape_and_custom_model_are_view_only() {
     tab_action(app, key, UiActionKind::CloseRequested);
     assert!(
         app.project_controller
-            .material_preview_data(asset)
+            .author_material_preview_input(asset)
             .is_none()
     );
     assert_eq!(app.project_controller.image_authority_for_test(), before);

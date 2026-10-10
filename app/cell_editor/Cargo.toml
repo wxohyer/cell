@@ -25,6 +25,11 @@ name = "cell_editor_bridge"
 path = "src/bin/cell_editor_bridge.rs"
 
 [[bin]]
+name = "cell_render_recipe"
+path = "src/bin/cell_render_recipe.rs"
+required-features = ["pathtrace"]
+
+[[bin]]
 name = "cell_3d_acceptance"
 path = "src/bin/three_d_acceptance.rs"
 required-features = ["three-d-acceptance"]

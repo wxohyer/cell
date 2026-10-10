@@ -463,18 +463,17 @@ fn reference_mass_floor_single_family_and_all_cdf_edges_are_exact() {
 }
 
 #[test]
-fn helper_is_not_in_current_opaque_compilation_or_profile() {
+fn production_integrator_includes_helpers_once_and_keeps_material30() {
     for abi in [
         render::pathtrace::TraceAbi::Compact4,
         render::pathtrace::TraceAbi::Extended8,
     ] {
-        for (_, source) in render::pathtrace::shader_sources_for_abi(abi) {
-            assert!(!source.contains("fn thin_scalar_fresnel"));
-            assert!(!source.contains("fn thin_four_pmf"));
-        }
+        let source = render::pathtrace::shader_sources_for_abi(abi)[0].1;
+        assert_eq!(source.matches("fn thin_scalar_fresnel").count(), 1);
+        assert_eq!(source.matches("fn thin_four_pmf").count(), 1);
     }
-    assert_eq!(render::pathtrace::prepare::MATERIAL_RECORDS, 30);
-    assert_eq!(render::pathtrace::prepare::MATERIAL_BYTES, 480);
+    assert_eq!(render::pathtrace::prepare::MATERIAL_RECORDS, 32);
+    assert_eq!(render::pathtrace::prepare::MATERIAL_BYTES, 512);
     assert!(!render::pathtrace::prepare::PREPARED_INPUT_PROFILE.contains("thin"));
 }
 

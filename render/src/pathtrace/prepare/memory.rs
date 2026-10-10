@@ -25,6 +25,8 @@ pub struct PreparationEstimate {
     /// Includes the earlier bounded counting pass; excludes the borrowed source.
     pub managed_peak_bytes: usize,
     pub preflight_bytes: usize,
+    /// Private inline admission for derived thin metadata, not a renderer capability.
+    pub(super) thin_state: super::thin_state::ThinStateEstimate,
 }
 
 fn add(a: usize, b: usize) -> TraceResult<usize> {
@@ -89,18 +91,30 @@ pub fn estimate_preparation(scene: &TraceScene) -> TraceResult<PreparationEstima
     estimate_preparation_with_cancel(scene, &|| false)
 }
 
-pub fn estimate_preparation_with_cancel(
+fn texture_key_slots(materials: usize) -> TraceResult<usize> {
+    mul(materials, 6)
+}
+
+fn preflight_layout_bytes(meshes: usize, materials: usize) -> TraceResult<usize> {
+    let key_slots = texture_key_slots(materials)?;
+    sum(&[
+        mul(meshes, size_of::<usize>())?,
+        mul(key_slots, size_of::<textures::TextureKey>())?,
+    ])
+}
+
+/// Managed heap layout used by the estimator's counts and texture-key vectors.
+/// The successful path allocates nothing and does not walk geometry or textures.
+/// Hosts must admit these bytes together with their already-live source/configured
+/// input before calling the full estimator. Object/cancel checks keep the same
+/// order as that estimator; this is not full input validation.
+pub fn estimate_preparation_preflight_bytes(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
-) -> TraceResult<PreparationEstimate> {
-    let check = || {
-        if cancelled() {
-            Err("preparation cancelled".to_owned())
-        } else {
-            Ok(())
-        }
-    };
-    check()?;
+) -> TraceResult<usize> {
+    if cancelled() {
+        return Err("preparation cancelled".to_owned());
+    }
     let instances = scene.instances.len();
     let materials = scene.materials.len();
     if scene.meshes.is_empty() || instances == 0 || materials == 0 {
@@ -112,11 +126,34 @@ pub fn estimate_preparation_with_cancel(
     if scene.lights.len() > MAX_ANALYTIC_LIGHTS {
         return Err("analytic light count exceeds 256 (separate from emissive mesh lights)".into());
     }
-    let key_slots = mul(materials, 4)?;
-    let preflight_bytes = sum(&[
-        mul(scene.meshes.len(), size_of::<usize>())?,
-        mul(key_slots, size_of::<textures::TextureKey>())?,
-    ])?;
+    preflight_layout_bytes(scene.meshes.len(), materials)
+}
+
+pub fn estimate_preparation_with_cancel(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<PreparationEstimate> {
+    estimate_preparation_with_qualification(scene, cancelled, None)
+}
+pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
+    scene: &TraceScene,
+    cancelled: &dyn Fn() -> bool,
+    qualification: Option<&crate::pathtrace::controlled_rough::R1SourceQualification<'_>>,
+) -> TraceResult<PreparationEstimate> {
+    if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
+        return Err("Controlled rough estimate belongs to another source".into());
+    }
+    let preflight_bytes = estimate_preparation_preflight_bytes(scene, cancelled)?;
+    let check = || {
+        if cancelled() {
+            Err("preparation cancelled".to_owned())
+        } else {
+            Ok(())
+        }
+    };
+    let instances = scene.instances.len();
+    let materials = scene.materials.len();
+    let key_slots = texture_key_slots(materials)?;
     let mut counts = reserved(scene.meshes.len())?;
     let mut triangles = 0usize;
     let mut nodes = bvh_nodes(instances)?;
@@ -182,18 +219,33 @@ pub fn estimate_preparation_with_cancel(
         return Err("emissive light budget exceeded".into());
     }
     let mut keys = reserved(key_slots)?;
+    let mut has_coat = false;
+    let mut has_thin = false;
     for material in &scene.materials {
         check()?;
-        for (role, binding) in material.maps.iter().enumerate() {
-            if let Some(binding) = binding {
-                let texture = scene
-                    .textures
-                    .get(binding.texture)
-                    .ok_or("missing texture")?;
-                keys.push(textures::key(binding, role, texture));
-            }
+        crate::pathtrace::material_input::extension_range_with_qualification(
+            &material.extensions,
+            qualification,
+        )?;
+        if let Some(owner) = qualification {
+            owner.validate_material(material)?;
+            has_coat = true;
+        } else {
+            has_coat |= crate::pathtrace::material_input::controlled_coat_material(material)?;
+        }
+        has_thin |= material.extensions.transmission.factor != 0.;
+        for (role, binding) in material.texture_bindings() {
+            let texture = scene
+                .textures
+                .get(binding.texture)
+                .ok_or("missing texture")?;
+            keys.push(textures::key(binding, role, texture));
         }
     }
+    if has_coat && has_thin {
+        return Err("Unsupported pathtrace scene combines active thin transmission and clearcoat; author values retained".into());
+    }
+    crate::pathtrace::rough_lambert::validate_candidate_vertex_colors(scene, cancelled)?;
     keys.sort_unstable();
     keys.dedup();
     let variants = keys.len();
@@ -210,7 +262,20 @@ pub fn estimate_preparation_with_cancel(
     }
     let env = &scene.environment;
     let environment_texels = mul(env.width as usize, env.height as usize)?;
-    texels = add(add(texels, environment_texels)?, BSDF_ENERGY_TEXELS)?;
+    let energy_texels = if qualification.is_none()
+        && scene
+            .materials
+            .iter()
+            .any(crate::pathtrace::rough_pbr::material_candidate)
+    {
+        add(
+            add(BSDF_ENERGY_TEXELS, CORRELATED_BSDF_ENERGY_TEXELS)?,
+            COAT_FRESNEL_ENERGY_TEXELS + LAYER_DIFFUSE_ENERGY_TEXELS,
+        )?
+    } else {
+        BSDF_ENERGY_TEXELS
+    };
+    texels = add(add(texels, environment_texels)?, energy_texels)?;
     if environment_texels == 0 || env.pixels.len() != environment_texels || texels > MAX_TEXELS {
         return Err("invalid environment dimensions/intensity or budget".into());
     }
@@ -231,6 +296,9 @@ pub fn estimate_preparation_with_cancel(
         }
         source_diagnostic_bytes = add(source_diagnostic_bytes, mul(diagnostic.len(), 2)?)?;
     }
+    // After the existing material guard: positive production remains Unsupported.
+    // The internal estimate has no heap; payload joins the existing output budget.
+    let thin_state = super::thin_state::PreparedThinState::estimate(scene, &check)?;
     let metadata = sum(&[
         size_of::<PreparedScene>(),
         mul(scene.name.len(), 2)?,
@@ -243,6 +311,7 @@ pub fn estimate_preparation_with_cancel(
         mul(record_bytes, 2)?,
         texel_bytes,
         metadata,
+        thin_state.retained_heap_bytes(),
         mul(instances, size_of::<Bounds>())?,
     ])?;
     if retained_bytes > MAX_CPU_BYTES
@@ -281,12 +350,14 @@ pub fn estimate_preparation_with_cancel(
         scratch_bytes,
         managed_peak_bytes,
         preflight_bytes,
+        thin_state,
     })
 }
 
 pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
     sum(&[
         size_of::<PreparedScene>(),
+        out.thin_state.retained_heap_bytes()?,
         out.name.capacity(),
         mul(out.triangles.capacity(), size_of::<GpuTriangle>())?,
         mul(out.nodes.capacity(), size_of::<GpuBvhNode>())?,
@@ -306,6 +377,109 @@ pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preflight_scene() -> TraceScene {
+        let mesh = TraceMesh {
+            name: "preflight".into(),
+            geometry: cell_3d::asset::DecodedPrimitive {
+                positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                indices: vec![0, 1, 2],
+                normals: None,
+                tangents: None,
+                texcoords: vec![],
+                colors: None,
+                joints: None,
+                weights: None,
+            },
+        };
+        TraceScene {
+            meshes: vec![mesh.clone(), mesh],
+            materials: vec![TraceMaterial::default(); 3],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn preparation_preflight_matches_actual_estimator_vector_capacities() {
+        let mut scene = preflight_scene();
+        // Borrowed source spare capacity is not the estimator's scratch layout.
+        scene.meshes.reserve(23);
+        scene.materials.reserve(29);
+        let bytes = estimate_preparation_preflight_bytes(&scene, &|| false).unwrap();
+        let counts = reserved::<usize>(scene.meshes.len()).unwrap();
+        let keys =
+            reserved::<textures::TextureKey>(texture_key_slots(scene.materials.len()).unwrap())
+                .unwrap();
+        assert_eq!(counts.capacity(), scene.meshes.len());
+        assert_eq!(keys.capacity(), scene.materials.len() * 6);
+        assert_eq!(
+            bytes,
+            counts.capacity() * size_of::<usize>()
+                + keys.capacity() * size_of::<textures::TextureKey>()
+        );
+        assert_eq!(estimate_preparation(&scene).unwrap().preflight_bytes, bytes);
+        scene.meshes[0].geometry.indices[0] = 99;
+        assert_eq!(
+            estimate_preparation_preflight_bytes(&scene, &|| false).unwrap(),
+            bytes,
+            "preflight does not scan or allocate for geometry validation"
+        );
+        assert!(estimate_preparation(&scene).is_err());
+    }
+
+    #[test]
+    fn preparation_preflight_preserves_cancel_empty_and_count_check_order() {
+        let empty = TraceScene::default();
+        assert_eq!(
+            estimate_preparation_preflight_bytes(&empty, &|| true).unwrap_err(),
+            "preparation cancelled"
+        );
+        for missing in 0..3 {
+            let mut scene = preflight_scene();
+            match missing {
+                0 => scene.meshes.clear(),
+                1 => scene.instances.clear(),
+                _ => scene.materials.clear(),
+            }
+            assert_eq!(
+                estimate_preparation_preflight_bytes(&scene, &|| false).unwrap_err(),
+                "scene requires geometry, instances and materials"
+            );
+        }
+        let mut scene = preflight_scene();
+        scene.materials.resize(4097, TraceMaterial::default());
+        scene.lights = vec![
+            TraceLight::Directional {
+                direction: [0., -1., 0.],
+                radiance: [1.; 3],
+            };
+            MAX_ANALYTIC_LIGHTS + 1
+        ];
+        assert_eq!(
+            estimate_preparation_preflight_bytes(&scene, &|| false).unwrap_err(),
+            "scene object budget exceeded"
+        );
+        scene.materials.truncate(3);
+        assert_eq!(
+            estimate_preparation_preflight_bytes(&scene, &|| false).unwrap_err(),
+            "analytic light count exceeds 256 (separate from emissive mesh lights)"
+        );
+    }
+
+    #[test]
+    fn preparation_preflight_checked_layout_rejects_overflow_without_allocating() {
+        // Safe Scene vectors cannot reach these counts after the object caps.
+        // Test the shared arithmetic directly rather than fabricate invalid Vecs.
+        assert!(preflight_layout_bytes(usize::MAX, 1).is_err());
+        assert!(preflight_layout_bytes(1, usize::MAX).is_err());
+        assert_eq!(preflight_layout_bytes(0, 0).unwrap(), 0);
+        assert!(preflight_layout_bytes(16384, 4096).unwrap() <= MAX_CPU_BYTES);
+    }
 
     #[test]
     fn bvh_capacity_bound_is_checked_and_independent_of_split_balance() {

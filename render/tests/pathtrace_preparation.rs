@@ -80,12 +80,16 @@ fn forecast_covers_capacities_and_counts_shared_geometry_and_emissive_instances(
     scene.materials[0].double_sided = true;
     scene.instances.extend(vec![scene.instances[0].clone(); 4]);
     let forecast = prepare::estimate_preparation(&scene).unwrap();
+    assert_eq!(
+        forecast.preflight_bytes,
+        prepare::estimate_preparation_preflight_bytes(&scene, &|| false).unwrap()
+    );
     let result = prepare::prepare(&scene).unwrap();
     assert_eq!(forecast.triangles, 9);
     assert_eq!(forecast.instances, 5);
     assert_eq!(forecast.lights, 45); // Two-sided emission does not duplicate faces.
     assert_eq!(forecast.bvh_nodes, 26); // (2*9-1) + (2*5-1), independent of split balance.
-    assert_eq!(forecast.record_bytes, 26 * 48 + 5 * 160 + 320 + 45 * 80);
+    assert_eq!(forecast.record_bytes, 26 * 48 + 5 * 160 + 512 + 45 * 80);
     assert!(result.retained_cpu_bytes().unwrap() <= forecast.retained_bytes);
     assert_eq!(
         forecast.managed_peak_bytes,

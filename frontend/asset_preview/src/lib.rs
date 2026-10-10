@@ -38,3 +38,7 @@ pub mod thumbnail_interest;
 pub mod thumbnail_jobs;
 pub mod thumbnail_policy;
 pub mod thumbnail_write_queue;
+#[cfg(feature = "pathtrace")]
+pub mod trace_recipe_data;
+#[cfg(feature = "pathtrace")]
+pub mod trace_recipe_preview;

@@ -112,6 +112,11 @@ impl WireHitCache {
                 .filter(|g| g.parent == scope)
                 .map(|g| crate::organization_view::group_rect(g, Vec2::ZERO, scale)),
         );
+        if let Some(group) = scope.and_then(|id| document.presentation.groups.get(&id)) {
+            self.nodes.extend([false, true].into_iter().map(|output| {
+                crate::organization_view::interface_rect(document, group, output, Vec2::ZERO, scale)
+            }));
+        }
         let mut previous: BTreeMap<_, _> = std::mem::take(&mut self.wires)
             .into_iter()
             .map(|wire| {
@@ -163,6 +168,8 @@ impl WireHitCache {
                 continue;
             };
             let route = crate::organization_view::route_for_edge(document, &edge);
+            let route = route
+                .filter(|_| crate::organization_view::edge_inside_scope(document, scope, &edge));
             let route_points = route.map_or(&[][..], |route| route.points.as_slice());
             let named = route.is_some_and(|route| route.name.is_some());
             let mut paths = None;

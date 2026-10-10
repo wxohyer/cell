@@ -82,6 +82,14 @@ Program、Library 以及 UI/Scene/Prefab 内嵌图复用拥有者文档的作者
 改名与重排保留稳定端口和连接，整体支持撤销。
 图折叠、函数抽取、内联和排版通过相同作者命令路径执行，GUI 不拥有独占写入能力。
 
+折叠区块内部显示唯一输入、输出边界节点，输出可为零到多个引脚；执行 Pin 与数据 Pin
+保留原类型。`GraphPresentation.group_pins` 保存主动暴露的 `GroupPin { node, pin }`
+稳定引用，已有跨区块连接自动纳入接口，两者去重。接口不复制逻辑节点或连接，也不参与
+运行编译。`OrganizationOperation::SetGroupPin` 经原 `blueprint.organize` Command
+添加／取消主动暴露；引用必须属于区块且指向现存真实 Pin，整条命令原子校验。
+删除成员／引脚、展开和抽取清理或转移对应引用；整文档复制同步重映射节点、Pin 和区块身份。
+取消主动暴露不会断开已有连接，仍有跨边界连接的引脚继续显示。
+
 ## 验证
 
 ```bash

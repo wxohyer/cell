@@ -34,6 +34,7 @@ pub fn same_geometry(a: &BlueprintEditor, b: &BlueprintEditor) -> bool {
             .zip(&b.nodes)
             .all(|(a, b)| same_node_geometry(a, b))
         && a.connections == b.connections
+        && a.presentation.group_pins == b.presentation.group_pins
         && a.presentation.groups.len() == b.presentation.groups.len()
         && a.presentation.groups.iter().all(|(id, a)| {
             b.presentation.groups.get(id).is_some_and(|b| {
@@ -153,6 +154,173 @@ pub fn organization_active(document: &BlueprintEditor) -> bool {
         || !document.presentation.comments.is_empty()
 }
 
+/// Explicit exposures and actual crossings share the same stable logical Pin identity.
+pub fn group_pins(
+    document: &BlueprintEditor,
+    group: &CollapsedGroup,
+    output: bool,
+) -> Vec<(NodeId, usize)> {
+    let mut pins = Vec::new();
+    if let Some(exposed) = document.presentation.group_pins.get(&group.id) {
+        for pin in exposed {
+            if let Some(node) = document.node(pin.node)
+                && let Some(index) = node.pin_index(pin.pin)
+                && node.pin(index).is_some_and(|p| {
+                    (p.direction == blueprint_editor::PinDirection::Output) == output
+                })
+            {
+                pins.push((pin.node, index));
+            }
+        }
+    }
+    let mut crossing = document
+        .connections
+        .iter()
+        .filter_map(|edge| {
+            let (inside, outside, pin) = if output {
+                (edge.from_node, edge.to_node, edge.from_pin)
+            } else {
+                (edge.to_node, edge.from_node, edge.to_pin)
+            };
+            (group.members.contains(&inside) && !group.members.contains(&outside))
+                .then_some((inside, pin))
+        })
+        .collect::<Vec<_>>();
+    crossing.sort_unstable();
+    crossing.dedup();
+    for pin in crossing {
+        if !pins.contains(&pin) {
+            pins.push(pin);
+        }
+    }
+    pins
+}
+
+pub fn group_socket(
+    document: &BlueprintEditor,
+    group: &CollapsedGroup,
+    output: bool,
+    node: NodeId,
+    pin: usize,
+    position: [f32; 2],
+    size: [f32; 2],
+    origin: Vec2,
+    scale: f32,
+) -> Option<Vec2> {
+    let pins = group_pins(document, group, output);
+    let index = pins.iter().position(|target| *target == (node, pin))?;
+    let min = origin + Vec2::new(position[0], position[1]) * scale;
+    Some(Vec2::new(
+        min.x + if output { size[0] * scale } else { 0. },
+        min.y + size[1] * scale * (index + 1) as f32 / (pins.len() + 1) as f32,
+    ))
+}
+
+/// Two view-only boundary nodes are always present, including a zero-Pin output.
+pub fn interface_rect(
+    document: &BlueprintEditor,
+    group: &CollapsedGroup,
+    output: bool,
+    origin: Vec2,
+    scale: f32,
+) -> Rect {
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for node in document
+        .nodes
+        .iter()
+        .filter(|n| group.members.contains(&n.id))
+    {
+        min.x = min.x.min(node.position.x);
+        min.y = min.y.min(node.position.y);
+        max.x = max.x.max(node.position.x + node.size.x);
+        max.y = max.y.max(node.position.y + node.size.y);
+    }
+    if !min.x.is_finite() {
+        min = Vec2::ZERO;
+        max = Vec2::new(240., 110.);
+    }
+    let p = Vec2::new(if output { max.x + 100. } else { min.x - 340. }, min.y);
+    let size = Vec2::new(
+        240.,
+        (78. + group_pins(document, group, output).len() as f32 * 28.).max(100.),
+    );
+    Rect::from_min_max(origin + p * scale, origin + (p + size) * scale)
+}
+
+pub fn interface_socket(
+    document: &BlueprintEditor,
+    group: &CollapsedGroup,
+    output: bool,
+    node: NodeId,
+    pin: usize,
+    origin: Vec2,
+    scale: f32,
+) -> Option<Vec2> {
+    let pins = group_pins(document, group, output);
+    let index = pins.iter().position(|target| *target == (node, pin))?;
+    let rect = interface_rect(document, group, output, origin, scale);
+    Some(Vec2::new(
+        if output { rect.min.x } else { rect.max.x },
+        rect.min.y + (64. + index as f32 * 28.) * scale,
+    ))
+}
+
+/// Parent-card sockets resolve to real Pins and use the existing Connect Command.
+pub fn projected_pin(
+    document: &BlueprintEditor,
+    scope: Option<PresentationId>,
+    node: NodeId,
+    pin: usize,
+    origin: Vec2,
+    scale: f32,
+) -> Option<Vec2> {
+    if let Some(group) = group_for_node(document, scope, node) {
+        let output =
+            document.node(node)?.pin(pin)?.direction == blueprint_editor::PinDirection::Output;
+        return group_socket(
+            document,
+            group,
+            output,
+            node,
+            pin,
+            group.position,
+            group.size,
+            origin,
+            scale,
+        );
+    }
+    let group = document.presentation.groups.get(&scope?)?;
+    if group.members.contains(&node) {
+        return None;
+    }
+    let edge = document.connections.iter().find(|edge| {
+        (edge.from_node == node && edge.from_pin == pin && group.members.contains(&edge.to_node))
+            || (edge.to_node == node
+                && edge.to_pin == pin
+                && group.members.contains(&edge.from_node))
+    })?;
+    let output = group.members.contains(&edge.from_node);
+    let (inside, index) = if output {
+        (edge.from_node, edge.from_pin)
+    } else {
+        (edge.to_node, edge.to_pin)
+    };
+    interface_socket(document, group, output, inside, index, origin, scale)
+}
+
+pub fn edge_inside_scope(
+    document: &BlueprintEditor,
+    scope: Option<PresentationId>,
+    edge: &BlueprintConnection,
+) -> bool {
+    scope.is_none_or(|id| {
+        document.presentation.groups.get(&id).is_some_and(|group| {
+            group.members.contains(&edge.from_node) && group.members.contains(&edge.to_node)
+        })
+    })
+}
+
 /// Group sockets are stable display projections of real boundary Pins, never new Pins.
 pub fn wire_endpoints(
     document: &BlueprintEditor,
@@ -209,10 +377,36 @@ pub fn wire_endpoints_with_geometry(
     positions: &std::collections::BTreeMap<PresentationId, [f32; 2]>,
     sizes: &std::collections::BTreeMap<PresentationId, [f32; 2]>,
 ) -> Option<(Vec2, Vec2)> {
+    let mut boundary_start = None;
+    let mut boundary_end = None;
     if let Some(scope) = scope {
-        let members = &document.presentation.groups.get(&scope)?.members;
-        if !members.contains(&edge.from_node) || !members.contains(&edge.to_node) {
+        let group = document.presentation.groups.get(&scope)?;
+        let from_inside = group.members.contains(&edge.from_node);
+        let to_inside = group.members.contains(&edge.to_node);
+        if !from_inside && !to_inside {
             return None;
+        }
+        if !from_inside {
+            boundary_start = interface_socket(
+                document,
+                group,
+                false,
+                edge.to_node,
+                edge.to_pin,
+                origin,
+                scale,
+            );
+        }
+        if !to_inside {
+            boundary_end = interface_socket(
+                document,
+                group,
+                true,
+                edge.from_node,
+                edge.from_pin,
+                origin,
+                scale,
+            );
         }
     }
     let from = group_for_node(document, scope, edge.from_node);
@@ -221,41 +415,25 @@ pub fn wire_endpoints_with_geometry(
         return None;
     }
     let socket = |group: &CollapsedGroup, output: bool, node: NodeId, pin: usize| {
-        let position = positions.get(&group.id).copied().unwrap_or(group.position);
-        let size = sizes.get(&group.id).copied().unwrap_or(group.size);
-        let min = origin + Vec2::new(position[0], position[1]) * scale;
-        let rect = Rect::from_min_max(min, min + Vec2::new(size[0], size[1]) * scale);
-        let mut pins: Vec<_> = document
-            .connections
-            .iter()
-            .filter_map(|connection| {
-                let (inside, outside, p) = if output {
-                    (
-                        connection.from_node,
-                        connection.to_node,
-                        connection.from_pin,
-                    )
-                } else {
-                    (connection.to_node, connection.from_node, connection.to_pin)
-                };
-                (group.members.contains(&inside) && !group.members.contains(&outside))
-                    .then_some((inside, p))
-            })
-            .collect();
-        pins.sort_unstable();
-        pins.dedup();
-        let index = pins
-            .iter()
-            .position(|target| *target == (node, pin))
-            .unwrap_or(0);
-        Vec2::new(
-            if output { rect.max.x } else { rect.min.x },
-            rect.min.y + rect.height() * (index + 1) as f32 / (pins.len() + 1) as f32,
+        group_socket(
+            document,
+            group,
+            output,
+            node,
+            pin,
+            positions.get(&group.id).copied().unwrap_or(group.position),
+            sizes.get(&group.id).copied().unwrap_or(group.size),
+            origin,
+            scale,
         )
+        .unwrap_or(if output { start } else { end })
     };
     Some((
-        from.map_or(start, |g| socket(g, true, edge.from_node, edge.from_pin)),
-        to.map_or(end, |g| socket(g, false, edge.to_node, edge.to_pin)),
+        boundary_start.unwrap_or_else(|| {
+            from.map_or(start, |g| socket(g, true, edge.from_node, edge.from_pin))
+        }),
+        boundary_end
+            .unwrap_or_else(|| to.map_or(end, |g| socket(g, false, edge.to_node, edge.to_pin))),
     ))
 }
 

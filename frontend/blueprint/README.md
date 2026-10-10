@@ -70,6 +70,12 @@ Stroke widths and pointer hit tolerances remain screen-space interaction values.
 - “折叠”创建引用真实节点的组，隐藏组内节点并将跨组 wire 投影到边界 sockets，
   不创建运行逻辑包装节点。拖动组产生一条包含真实成员位置的 `MoveMany` intent。
   双击组进入其内部图视图，面包屑显示父链，“返回上层”离开；“展开”移除组容器。
+- 区块内固定显示“输入”和“输出”两个边界节点，即使没有引脚也保留节点。
+  已有跨边界执行／数据连线自动映射；选择内部节点后，右键菜单可添加各真实 Pin
+  到输入／输出接口，或取消主动暴露。输出数量允许为零到多个，不强制执行出口。
+  返回父图后可直接从卡片边界 Pin 接线，复用真实 Pin 身份和普通 Connect Command。
+  区块内的边界节点是只读投影，未连接参数通过菜单绑定到真实内部 Pin，不通过
+  新建运行节点或伪造连线建立第二套图；取消主动暴露不删除已连接的真实边。
 - 双击真实 wire 创建或追加 route point；拖动 point 只更新本地 Draft，释放才发出
   一次 `PutRoute`。命名 route 使用原 `ConnectionData` 和稳定 `PresentationId`，
   以带名称的两端 stub 展示，不生成同名逻辑节点或通过名称重连。

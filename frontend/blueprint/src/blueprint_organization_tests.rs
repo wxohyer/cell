@@ -694,3 +694,233 @@ fn wire_geometry_cache_reuses_scalar_delivery_and_updates_only_incident_curve() 
     assert!(cache.prepare_scope(&Arc::new(scalar), 1., None, None));
     assert_eq!(cache.curves_rebuilt, initial.1 + 1);
 }
+
+fn interface_fixture() -> (BlueprintEditor, PresentationId, NodeId, NodeId) {
+    let mut document = BlueprintEditor::new();
+    let outside = document.add_node(NodeTemplate::Float, Vec2::new(-400., 80.));
+    let inside = document.add_node(NodeTemplate::Add, Vec2::new(40., 80.));
+    document.connect(outside, 0, inside, 0).unwrap();
+    let group = new_presentation_id();
+    blueprint_editor::organization::apply_organization(
+        &mut document,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id: group,
+                title: "interface".into(),
+                members: vec![inside],
+                parent: None,
+                position: [40., 80.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    (document, group, outside, inside)
+}
+
+#[test]
+fn collapsed_interface_has_two_nodes_and_allows_zero_outputs() {
+    let (document, id, _, _) = interface_fixture();
+    let group = &document.presentation.groups[&id];
+    assert_eq!(projection::group_pins(&document, group, false).len(), 1);
+    assert!(projection::group_pins(&document, group, true).is_empty());
+    let input = projection::interface_rect(&document, group, false, Vec2::ZERO, 1.);
+    let output = projection::interface_rect(&document, group, true, Vec2::ZERO, 1.);
+    assert!(input.width() > 0. && output.width() > 0.);
+    assert!(input.max.x < output.min.x);
+}
+
+#[test]
+fn exposed_pins_and_crossings_deduplicate_and_parent_sockets_use_real_identity() {
+    let (mut document, id, _, node) = interface_fixture();
+    let logic = document.to_graph_data().unwrap();
+    for index in [0, 1, 2] {
+        let pin = blueprint_editor::GroupPin {
+            node,
+            pin: document.node(node).unwrap().pin_id(index).unwrap(),
+        };
+        blueprint_editor::organization::apply_organization(
+            &mut document,
+            &OrganizationOperation::SetGroupPin {
+                group: id,
+                pin,
+                exposed: true,
+            },
+        )
+        .unwrap();
+    }
+    let group = &document.presentation.groups[&id];
+    assert_eq!(
+        projection::group_pins(&document, group, false),
+        vec![(node, 0), (node, 1)]
+    );
+    assert_eq!(
+        projection::group_pins(&document, group, true),
+        vec![(node, 2)]
+    );
+    let views = BlueprintViews::new();
+    views.sync(Some(Arc::new(document.clone())), None, "interfaces".into());
+    views.set_edit_context(Some(context()), false, false);
+    let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+    let (origin, scale) = view.transform(&document);
+    for index in [0, 1, 2] {
+        let point = projection::projected_pin(&document, None, node, index, origin, scale).unwrap();
+        assert_eq!(
+            view.hit_pin(&document, point, origin, scale),
+            Some((node, index))
+        );
+    }
+    assert_eq!(document.to_graph_data().unwrap().nodes, logic.nodes);
+    assert_eq!(
+        document.to_graph_data().unwrap().connections,
+        logic.connections
+    );
+}
+
+#[test]
+fn crossing_wire_reaches_input_anchor_and_shape_scales_with_canvas() {
+    let (document, id, outside, inside) = interface_fixture();
+    let group = &document.presentation.groups[&id];
+    let edge = document.connections[0];
+    let endpoints = |scale| {
+        let a = document.node(outside).unwrap();
+        let b = document.node(inside).unwrap();
+        let start =
+            BlueprintPaint::pin_screen_position(a, a.position, 0, Vec2::ZERO, scale).unwrap();
+        let end = BlueprintPaint::pin_screen_position(b, b.position, 0, Vec2::ZERO, scale).unwrap();
+        projection::wire_endpoints(&document, Some(id), &edge, start, end, Vec2::ZERO, scale)
+            .unwrap()
+    };
+    let (start, end) = endpoints(1.);
+    assert_eq!(
+        Some(start),
+        projection::interface_socket(&document, group, false, inside, 0, Vec2::ZERO, 1.)
+    );
+    assert_eq!(
+        Some(start),
+        projection::projected_pin(&document, Some(id), outside, 0, Vec2::ZERO, 1.)
+    );
+    for scale in [0.1, 0.5, 2., 8.] {
+        let (a, b) = endpoints(scale);
+        assert!((a / scale - start).length() < 0.001);
+        assert!((b / scale - end).length() < 0.001);
+    }
+    assert!(!projection::edge_inside_scope(&document, Some(id), &edge));
+}
+
+#[test]
+fn internal_pin_menu_queues_one_exposure_and_rejects_stale_lease() {
+    let (views, mut scene, nodes) = fixture();
+    let mut document = (**views.state.borrow().document.as_ref().unwrap()).clone();
+    let group = new_presentation_id();
+    blueprint_editor::organization::apply_organization(
+        &mut document,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id: group,
+                title: "menu".into(),
+                members: nodes[..2].to_vec(),
+                parent: None,
+                position: [40., 80.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    let context = views.state.borrow().context.unwrap();
+    views.sync_author_snapshot(Arc::new(document), context, None, "menu".into());
+    assert!(views.enter_organization_group(context, group));
+    views.set_selections(&[nodes[1]], Some(nodes[1]));
+    views.invalidate_changed_views(&mut scene);
+    scene.update(Vec2::new(1000., 700.), Default::default());
+    scene.render(Vec2::new(1000., 700.));
+    {
+        let view = scene
+            .root_mut()
+            .as_any_mut()
+            .downcast_mut::<View>()
+            .unwrap();
+        view.publish_geometry();
+        assert!(view.open_organization_menu(Vec2::new(650., 500.)));
+    }
+    let lease = views.state.borrow().organization_menu.clone().unwrap();
+    let (index, (item, _)) = lease
+        .items
+        .iter()
+        .enumerate()
+        .find(|(_, (_, intent))| {
+            matches!(
+                intent,
+                OrganizationIntent::Edit(OrganizationOperation::SetGroupPin { exposed: true, .. })
+            )
+        })
+        .unwrap();
+    let action = UiAction::new(lease.menu, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index,
+            key: Some(UiSelectionKey::StableId(*item)),
+        },
+    );
+    views.handle_action(&action);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1);
+    assert!(matches!(edits[0].kind, BlueprintEditKind::Organize {
+        operation: OrganizationOperation::SetGroupPin { group: id, exposed: true, .. }
+    } if id == group));
+    assert!(views.leave_organization_group(context));
+    views.handle_action(&action);
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn collapsed_interface_projects_multiple_data_and_flow_outputs() {
+    let (mut document, id, _, add) = interface_fixture();
+    let print = document.add_node(NodeTemplate::PrintString, Vec2::new(350., 80.));
+    let text = document.add_node(NodeTemplate::String, Vec2::new(350., 420.));
+    let mut group = document.presentation.groups[&id].clone();
+    group.members.extend([print, text]);
+    blueprint_editor::organization::apply_organization(
+        &mut document,
+        &OrganizationOperation::Collapse { group },
+    )
+    .unwrap();
+    let targets = [(add, 2), (print, 7), (text, 0)];
+    for (node, index) in targets {
+        let pin = blueprint_editor::GroupPin {
+            node,
+            pin: document.node(node).unwrap().pin_id(index).unwrap(),
+        };
+        blueprint_editor::organization::apply_organization(
+            &mut document,
+            &OrganizationOperation::SetGroupPin {
+                group: id,
+                pin,
+                exposed: true,
+            },
+        )
+        .unwrap();
+    }
+    let group = &document.presentation.groups[&id];
+    assert_eq!(projection::group_pins(&document, group, true), targets);
+    let positions: Vec<_> = targets
+        .into_iter()
+        .map(|(node, pin)| {
+            projection::interface_socket(&document, group, true, node, pin, Vec2::ZERO, 1.).unwrap()
+        })
+        .collect();
+    assert!(positions.windows(2).all(|pair| pair[0].y < pair[1].y));
+    assert_eq!(
+        document.node(print).unwrap().pin(7).unwrap().data_type,
+        blueprint_editor::PinType::Flow
+    );
+    assert_eq!(
+        document.node(text).unwrap().pin(0).unwrap().data_type,
+        blueprint_editor::PinType::String
+    );
+    let before = document.to_graph_data().unwrap();
+    assert_eq!(before.nodes.len(), 4);
+    assert_eq!(before.connections.len(), 1);
+}

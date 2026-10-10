@@ -341,3 +341,165 @@ fn comment_member_movement_is_explicit_and_atomic() {
         graph.presentation.nodes[&nodes[1]]
     );
 }
+
+#[test]
+fn group_pin_exposure_is_atomic_and_does_not_change_logic() {
+    let mut editor = crate::BlueprintEditor::new();
+    let node = editor.add_node(NodeTemplate::PrintString, math::Vec2::ZERO);
+    let group = new_presentation_id();
+    apply_organization(
+        &mut editor,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id: group,
+                title: "ports".into(),
+                members: vec![node],
+                parent: None,
+                position: [0., 0.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    let before = editor.to_graph_data().unwrap();
+    for index in [0, 1, 7] {
+        let pin = blueprint_definition::GroupPin {
+            node,
+            pin: editor.node(node).unwrap().pin_id(index).unwrap(),
+        };
+        let operation = OrganizationOperation::SetGroupPin {
+            group,
+            pin,
+            exposed: true,
+        };
+        apply_organization(&mut editor, &operation).unwrap();
+        apply_organization(&mut editor, &operation).unwrap();
+    }
+    let after = editor.to_graph_data().unwrap();
+    assert_eq!(after.nodes, before.nodes);
+    assert_eq!(after.connections, before.connections);
+    assert_eq!(after.presentation.nodes, before.presentation.nodes);
+    assert_eq!(after.presentation.group_pins[&group].len(), 3);
+    assert_eq!(
+        serde_json::from_slice::<GraphData>(&serde_json::to_vec(&after).unwrap()).unwrap(),
+        after
+    );
+    let invalid = OrganizationOperation::SetGroupPin {
+        group,
+        pin: blueprint_definition::GroupPin {
+            node,
+            pin: cell_id::SystemIdGenerator.generate(),
+        },
+        exposed: true,
+    };
+    assert!(apply_organization(&mut editor, &invalid).is_err());
+    assert_eq!(editor.to_graph_data().unwrap(), after);
+}
+
+#[test]
+fn group_pin_exposure_rejects_foreign_members_and_is_bounded() {
+    let (mut graph, nodes, group) = fixture();
+    graph.presentation = reduce_organization(
+        &graph,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id: group,
+                title: "ports".into(),
+                members: vec![nodes[0]],
+                parent: None,
+                position: [0., 0.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    let foreign = blueprint_definition::GroupPin {
+        node: nodes[1],
+        pin: graph.nodes[1].pins[0],
+    };
+    assert!(
+        reduce_organization(
+            &graph,
+            &OrganizationOperation::SetGroupPin {
+                group,
+                pin: foreign,
+                exposed: true,
+            }
+        )
+        .is_err()
+    );
+    let valid = blueprint_definition::GroupPin {
+        node: nodes[0],
+        pin: graph.nodes[0].pins[0],
+    };
+    graph.presentation = reduce_organization(
+        &graph,
+        &OrganizationOperation::SetGroupPin {
+            group,
+            pin: valid,
+            exposed: true,
+        },
+    )
+    .unwrap();
+    assert!(!graph.presentation.validate_group_pins(&graph, 0));
+    assert!(graph.presentation.validate_group_pins(&graph, 1));
+    graph
+        .presentation
+        .group_pins
+        .get_mut(&group)
+        .unwrap()
+        .push(valid);
+    assert!(!graph.presentation.validate_group_pins(&graph, 2));
+}
+
+#[test]
+fn group_pin_removal_expand_and_retention_clear_only_references() {
+    let (mut graph, nodes, group) = fixture();
+    graph.presentation = reduce_organization(
+        &graph,
+        &OrganizationOperation::Collapse {
+            group: CollapsedGroup {
+                id: group,
+                title: "ports".into(),
+                members: nodes.clone(),
+                parent: None,
+                position: [0., 0.],
+                size: [240., 110.],
+            },
+        },
+    )
+    .unwrap();
+    let pin = blueprint_definition::GroupPin {
+        node: nodes[0],
+        pin: graph.nodes[0].pins[0],
+    };
+    graph.presentation = reduce_organization(
+        &graph,
+        &OrganizationOperation::SetGroupPin {
+            group,
+            pin,
+            exposed: true,
+        },
+    )
+    .unwrap();
+    let removed = reduce_organization(
+        &graph,
+        &OrganizationOperation::SetGroupPin {
+            group,
+            pin,
+            exposed: false,
+        },
+    )
+    .unwrap();
+    assert!(!removed.group_pins.contains_key(&group));
+    let expanded =
+        reduce_organization(&graph, &OrganizationOperation::Expand { id: group }).unwrap();
+    assert!(!expanded.group_pins.contains_key(&group));
+    assert!(!expanded.groups.contains_key(&group));
+    graph.nodes.remove(0);
+    graph
+        .presentation
+        .retain_graph(&graph.nodes, &graph.connections);
+    assert!(!graph.presentation.group_pins.contains_key(&group));
+    assert!(graph.presentation.validate_group_pins(&graph, 16384));
+}

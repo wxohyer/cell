@@ -1024,6 +1024,47 @@ impl View {
             items.push((id, intent));
         };
         let writable = !state.read_only;
+        if let Some(id) = state.group_scope
+            && let Some(group) = document.presentation.groups.get(&id)
+        {
+            for node in document.nodes.iter().filter(|node| {
+                group.members.contains(&node.id) && state.selected_nodes.contains(&node.id)
+            }) {
+                for index in 0..node.pin_count() {
+                    let (Some(pin), Some(identity)) = (node.pin(index), node.pin_id(index)) else {
+                        continue;
+                    };
+                    let reference = blueprint_editor::GroupPin {
+                        node: node.id,
+                        pin: identity,
+                    };
+                    let exposed = document
+                        .presentation
+                        .group_pins
+                        .get(&id)
+                        .is_some_and(|pins| pins.contains(&reference));
+                    let side = if pin.direction == PinDirection::Output {
+                        "输出"
+                    } else {
+                        "输入"
+                    };
+                    let action = if exposed {
+                        "取消主动暴露"
+                    } else {
+                        "添加"
+                    };
+                    add(
+                        &format!("{action}{side}引脚：{} / {}", node.title, pin.label),
+                        writable,
+                        OrganizationIntent::Edit(OrganizationOperation::SetGroupPin {
+                            group: id,
+                            pin: reference,
+                            exposed: !exposed,
+                        }),
+                    );
+                }
+            }
+        }
         for (label, nodes) in [
             ("预览整理选区", state.selected_nodes.clone()),
             ("预览整理整个图", vec![]),
@@ -1200,6 +1241,27 @@ impl View {
         }
         let (origin, scale) = self.transform(document);
         let scope = self.state.borrow().group_scope;
+        // Sockets are real-Pin aliases; let the ordinary wire intent handle them.
+        if self
+            .hit_pin(document, pointer.position, origin, scale)
+            .is_some()
+        {
+            return false;
+        }
+        if let Some(group) = scope.and_then(|id| document.presentation.groups.get(&id))
+            && [false, true].into_iter().any(|output| {
+                contains(
+                    projection::interface_rect(document, group, output, origin, scale),
+                    pointer.position,
+                )
+            })
+        {
+            // Boundary cards have no logical NodeId and cannot be deleted or moved
+            // by ordinary node gestures. Their parameters bind through the menu.
+            ctx.request_focus();
+            ctx.stop_propagation();
+            return true;
+        }
         let group = document
             .presentation
             .groups
@@ -1450,59 +1512,134 @@ impl View {
                 11. * scale,
             );
             renderer.pop_clip();
-            for edge in &document.connections {
-                if group.members.contains(&edge.from_node) == group.members.contains(&edge.to_node)
-                {
-                    continue;
-                }
-                let Some(from) = document.node(edge.from_node) else {
-                    continue;
-                };
-                let Some(to) = document.node(edge.to_node) else {
-                    continue;
-                };
-                let start = self.pin_position(from, edge.from_pin, origin, scale);
-                let end = self.pin_position(to, edge.to_pin, origin, scale);
-                if let Some((a, b)) = projection::wire_endpoints_with_geometry(
-                    document,
-                    state.group_scope,
-                    edge,
-                    start,
-                    end,
-                    origin,
-                    scale,
-                    &positions,
-                    &sizes,
-                ) {
-                    let output = group.members.contains(&edge.from_node);
-                    let point = if output { a } else { b };
-                    let node = if output { from } else { to };
-                    let pin = if output { edge.from_pin } else { edge.to_pin };
+            for output in [false, true] {
+                for (id, index) in projection::group_pins(document, group, output) {
+                    let Some(node) = document.node(id) else {
+                        continue;
+                    };
+                    let Some(pin) = node.pin(index) else {
+                        continue;
+                    };
+                    let Some(point) = projection::group_socket(
+                        document,
+                        group,
+                        output,
+                        id,
+                        index,
+                        position,
+                        sizes.get(&group.id).copied().unwrap_or(group.size),
+                        origin,
+                        scale,
+                    ) else {
+                        continue;
+                    };
                     renderer.draw_circle(
                         point,
                         (4. * scale).max(2.),
-                        Some(crate::blueprint_paint::pin_color(edge.data_type)),
+                        Some(crate::blueprint_paint::pin_color(pin.data_type)),
                         None,
                     );
-                    if let Some(pin) = node.pin(pin) {
-                        let p = if output {
-                            point - Vec2::new(110., 15.) * scale
-                        } else {
-                            point + Vec2::new(8., -15.) * scale
+                    let p = if output {
+                        point - Vec2::new(110., 15.) * scale
+                    } else {
+                        point + Vec2::new(8., -15.) * scale
+                    };
+                    renderer.push_clip(rect);
+                    text(
+                        renderer,
+                        p,
+                        &format!("{} / {}", node.title, pin.label),
+                        10. * scale,
+                    );
+                    renderer.pop_clip();
+                }
+            }
+        }
+        if let Some(id) = state.group_scope {
+            if let Some(group) = document.presentation.groups.get(&id) {
+                for output in [false, true] {
+                    let rect = projection::interface_rect(document, group, output, origin, scale);
+                    let pins = projection::group_pins(document, group, output);
+                    renderer.draw_rounded_rect(
+                        rect,
+                        7. * scale,
+                        Some(Color32::from_rgb(37, 52, 64)),
+                        Some(stroke(Color32::from_rgb(102, 164, 184), 1.5)),
+                    );
+                    renderer.push_clip(rect);
+                    text(
+                        renderer,
+                        rect.min + Vec2::new(12., 12.) * scale,
+                        if output { "输出" } else { "输入" },
+                        14. * scale,
+                    );
+                    text(
+                        renderer,
+                        rect.min + Vec2::new(12., 36.) * scale,
+                        &format!("{} 个引脚", pins.len()),
+                        11. * scale,
+                    );
+                    renderer.pop_clip();
+                    for (node_id, index) in pins {
+                        let Some(node) = document.node(node_id) else {
+                            continue;
                         };
+                        let Some(pin) = node.pin(index) else {
+                            continue;
+                        };
+                        let Some(point) = projection::interface_socket(
+                            document, group, output, node_id, index, origin, scale,
+                        ) else {
+                            continue;
+                        };
+                        let crosses = document.connections.iter().any(|edge| {
+                            if output {
+                                edge.from_node == node_id
+                                    && edge.from_pin == index
+                                    && !group.members.contains(&edge.to_node)
+                            } else {
+                                edge.to_node == node_id
+                                    && edge.to_pin == index
+                                    && !group.members.contains(&edge.from_node)
+                            }
+                        });
+                        // Unconnected exposures get a view-only binding stub.
+                        // Connected crossings are already drawn from their real edge.
+                        if !crosses {
+                            let inner = self.pin_position(node, index, origin, scale);
+                            let (from, to) = if output {
+                                (inner, point)
+                            } else {
+                                (point, inner)
+                            };
+                            BlueprintPaint::draw_routed_wire(
+                                renderer,
+                                from,
+                                to,
+                                pin.data_type,
+                                None,
+                                origin,
+                                scale,
+                                false,
+                            );
+                        }
+                        renderer.draw_circle(
+                            point,
+                            (4. * scale).max(2.),
+                            Some(crate::blueprint_paint::pin_color(pin.data_type)),
+                            None,
+                        );
                         renderer.push_clip(rect);
                         text(
                             renderer,
-                            p,
+                            Vec2::new(rect.min.x + 12. * scale, point.y - 7. * scale),
                             &format!("{} / {}", node.title, pin.label),
-                            10. * scale,
+                            11. * scale,
                         );
                         renderer.pop_clip();
                     }
                 }
             }
-        }
-        if let Some(id) = state.group_scope {
             let mut titles = vec![];
             let mut cursor = Some(id);
             while let Some(id) = cursor {

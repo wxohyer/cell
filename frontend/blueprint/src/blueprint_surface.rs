@@ -3020,6 +3020,19 @@ impl View {
     }
 
     fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
+        let state = self.state.borrow();
+        if let Some(document) = state.document.as_ref()
+            && let Some(point) = crate::organization_view::projected_pin(
+                document,
+                state.group_scope,
+                node.id,
+                pin,
+                origin,
+                scale,
+            )
+        {
+            return point;
+        }
         BlueprintPaint::pin_screen_position(node, self.node_position(node), pin, origin, scale)
             .unwrap_or(origin)
     }
@@ -3232,17 +3245,17 @@ impl View {
             return None;
         }
         document.nodes.iter().rev().find_map(|node| {
-            if !crate::organization_view::node_visible(
-                document,
-                self.state.borrow().group_scope,
-                node.id,
-            ) {
-                return None;
-            }
             (0..node.pin_count())
                 .find(|pin| {
-                    (self.pin_position(node, *pin, origin, scale) - point).length_squared()
-                        <= 12_f32.powi(2)
+                    let scope = self.state.borrow().group_scope;
+                    let visible = crate::organization_view::node_visible(document, scope, node.id)
+                        || crate::organization_view::projected_pin(
+                            document, scope, node.id, *pin, origin, scale,
+                        )
+                        .is_some();
+                    visible
+                        && (self.pin_position(node, *pin, origin, scale) - point).length_squared()
+                            <= 12_f32.powi(2)
                 })
                 .map(|pin| (node.id, pin))
         })
@@ -3295,16 +3308,18 @@ impl View {
         document
             .nodes
             .iter()
-            .filter(|node| {
-                crate::organization_view::node_visible(
-                    document,
-                    self.state.borrow().group_scope,
-                    node.id,
-                )
-            })
             .flat_map(|node| {
                 (0..node.pin_count()).filter_map(move |pin| {
                     if node.id == source_node {
+                        return None;
+                    }
+                    let scope = self.state.borrow().group_scope;
+                    if !crate::organization_view::node_visible(document, scope, node.id)
+                        && crate::organization_view::projected_pin(
+                            document, scope, node.id, pin, origin, scale,
+                        )
+                        .is_none()
+                    {
                         return None;
                     }
                     let target = node.pin(pin)?;
@@ -3534,6 +3549,13 @@ impl View {
                         == Some(&route.connection)
                 })
                 .or_else(|| crate::organization_view::route_for_edge(document, &connection));
+            let route = route.filter(|_| {
+                crate::organization_view::edge_inside_scope(
+                    document,
+                    self.state.borrow().group_scope,
+                    &connection,
+                )
+            });
             if route.is_some() || self.wire_visible(start, end) {
                 BlueprintPaint::draw_routed_wire(
                     renderer,
@@ -3834,6 +3856,21 @@ impl View {
             if !min.x.is_finite() {
                 min = Vec2::ZERO;
                 max = Vec2::new(240., 110.);
+            }
+            if let Some(group) = self
+                .state
+                .borrow()
+                .group_scope
+                .and_then(|id| d.presentation.groups.get(&id))
+            {
+                for output in [false, true] {
+                    let rect =
+                        crate::organization_view::interface_rect(d, group, output, Vec2::ZERO, 1.);
+                    min.x = min.x.min(rect.min.x);
+                    min.y = min.y.min(rect.min.y);
+                    max.x = max.x.max(rect.max.x);
+                    max.y = max.y.max(rect.max.y);
+                }
             }
             // Leave enough graph-space room to start a marquee above the first
             // node, without entering a real toolbar child at either tested zoom.

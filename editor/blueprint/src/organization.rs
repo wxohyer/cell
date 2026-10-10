@@ -68,6 +68,11 @@ pub enum OrganizationOperation {
     Expand {
         id: PresentationId,
     },
+    SetGroupPin {
+        group: PresentationId,
+        pin: crate::GroupPin,
+        exposed: bool,
+    },
     PutRoute {
         route: WireRoute,
     },
@@ -140,6 +145,10 @@ fn members_valid(members: &[NodeId], nodes: &BTreeSet<NodeId>, nonempty: bool) -
 
 /// Also useful at the owner codec/Command boundary. No editor or runtime state is read.
 pub fn validate_organization(graph: &GraphData, presentation: &GraphPresentation) -> Result<()> {
+    require(
+        presentation.validate_group_pins(graph, 16384),
+        "invalid collapsed interface Pin reference or budget",
+    )?;
     require(
         graph.nodes.len() <= MAX_ITEMS && graph.connections.len() <= 16384,
         "graph budget exceeded",
@@ -492,12 +501,31 @@ pub fn reduce_organization(
                 .groups
                 .remove(id)
                 .ok_or(OrganizationError("collapsed group missing"))?;
+            next.group_pins.remove(id);
             for child in next
                 .groups
                 .values_mut()
                 .filter(|child| child.parent == Some(*id))
             {
                 child.parent = removed.parent;
+            }
+        }
+        OrganizationOperation::SetGroupPin {
+            group,
+            pin,
+            exposed,
+        } => {
+            require(next.groups.contains_key(group), "collapsed group missing")?;
+            if *exposed {
+                let pins = next.group_pins.entry(*group).or_default();
+                if !pins.contains(pin) {
+                    pins.push(*pin);
+                }
+            } else if let Some(pins) = next.group_pins.get_mut(group) {
+                pins.retain(|value| value != pin);
+                if pins.is_empty() {
+                    next.group_pins.remove(group);
+                }
             }
         }
         OrganizationOperation::PutRoute { route } => {

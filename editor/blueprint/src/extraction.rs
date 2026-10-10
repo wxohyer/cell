@@ -1019,6 +1019,9 @@ pub fn extract_selection(
                 g.parent = None;
             }
             extracted.presentation.groups.insert(*id, g);
+            if let Some(pins) = data.presentation.group_pins.get(id) {
+                extracted.presentation.group_pins.insert(*id, pins.clone());
+            }
             source.presentation.groups.remove(id);
         } else if Some(*id) == wrapper {
             source.presentation.groups.remove(id);

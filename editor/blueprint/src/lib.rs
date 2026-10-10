@@ -54,7 +54,8 @@ pub use blueprint_definition::{
     PinDataType,
 };
 pub use blueprint_definition::{
-    CollapsedGroup, CommentBox, GraphPresentation, NodePresentation, PresentationId, WireRoute,
+    CollapsedGroup, CommentBox, GraphPresentation, GroupPin, NodePresentation, PresentationId,
+    WireRoute,
 };
 pub use blueprint_definition::{FunctionPurity, InterfaceVisibility};
 

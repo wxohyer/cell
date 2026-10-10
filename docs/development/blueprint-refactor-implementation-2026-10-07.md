@@ -718,3 +718,57 @@ QA 窗口操作期间出现外部编辑，主图连线和测试文本被修改�
 原生包、阶段日志、`new-function-before-reopen.bp`、函数体截图及冷重开输出截图。
 最终窗口停在函数体、签名面板与运行输出同时可见的状态。没有改动用户的 QA3 项目。
 更新应用签名引起的 macOS 外置卷授权阻挡曾出现，用户授权后完成了最终冷重开验收；没有修改系统安全策略。
+
+### 折叠区块输入／输出接口验收（2026-10-10）
+
+本阶段为折叠区块增加两个固定的边界显示节点，不新增运行模板、函数或第二套连接。
+输入／输出均映射真实 NodeId、PinId；执行与数据 Pin 保留原类型，输出允许零到多个。
+已有跨边界连接自动纳入接口，主动暴露通过原 `blueprint.organize` 的 `SetGroupPin`
+命令执行，成员、Pin 身份和预算原子校验。取消主动暴露不删除已有逻辑连接。
+
+- `GraphPresentation.group_pins` 持久保存稳定引用；展开、删除成员／Pin、抽取和整文档
+  身份重映射分别清理或转移引用，不将边界显示节点写入执行图。
+- 内部选择真实节点后，右键菜单可添加／取消输入与输出 Pin；父图卡片接口命中和接线
+  复用普通 Connect Command。未连接参数通过菜单绑定内部真实 Pin，不支持独立于真实
+  Pin 的任意参数声明，也不通过内部边界卡片的新建运行节点改写图。
+- 绘制、父图 Pin 命中、内部跨边界 wire 与自动适应视图共享投影；跨边界路径不沿用
+  父图路由点。接口几何变化使线缓存失效，标量属性更新仍复用原缓存规则。
+
+自动化与构建证据位于 `/Volumes/App/codex/cell-blueprint-refactor/collapse-interface-20261010/logs`：
+
+| 门禁 | 本次结果 | 日志 |
+| --- | --- | --- |
+| 三个受影响包全部目标，启用 `blueprint_editor/memory-first-authoring` | 471 通过，0 失败，4 忽略 | `affected-all-targets-fixed.log` |
+| 混合三个数据／执行输出专项 | 1 通过；只增加测试，不再修改执行代码 | `multiple-outputs-fixed.log` |
+| App 组拖动、Busy、删除与撤销回归 | 1 通过，893 筛除 | `app-host-group.log` |
+| Blueprint Editor／frontend wasm 全部目标检查 | 通过；非浏览器运行验收 | `wasm-check.log` |
+| 原生验收包构建 | 通过 | `native-package.log` |
+
+初次编译缺少 `GroupPin` 的 editor 导出、共享测试模块类型路径与多输出测试的类型限定，
+均已修正并保留原失败日志；最初 frontend 筛选匹配零用例，不计为通过证据。
+环境检查确认正式 EUI 字体实体化；无关 Arena／export LFS 资源缺失未在本阶段修改。
+本阶段没有重跑完整 App／workspace 测试，也没有进行浏览器、Windows 或 Linux 运行验收。
+
+原生验收沿用独立 `NativeAuthoring-20261008` QA 项目，新建 `Content/New Blueprint 4.bp`，
+未操作 QA3。实际 GUI 完成以下行为：
+
+- 从正式节点库创建节点、连接执行线并折叠 Print String；内部显示一个执行输入与零输出。
+- 主动暴露 In String 数据输入和 then 执行输出；内部显示两个输入与一个输出。
+- 一次撤销只移除最新暴露的输出，输入及原连接不变；重做恢复输出。
+- 从父图字符串常量连接卡片输入，再将卡片执行输出连接到下游 Print String。
+  原图最终只有四个真实节点、三条真实连接，接口保存两个真实 Pin 引用。
+- 实际运行和冷重开后运行均按顺序记录 `Collapsed Interface OK`、`After Group`，
+  区块内部 Print String 的默认文本仍为 Hello Cell，证明数据由父图真实连线传入。
+- 第一次冷重开字节不同来自用户调整排版，用户已明确确认沿用，不覆盖这些编辑。
+  以该排版建立新基线再次正常退出、冷启动、打开资源，文件字节逐一相同。
+  前后 SHA-256 均为 `4fa87061eb3347ed8689fc7428e2b176f7539ceca12f7783409cc30359861ca2`。
+
+截图与字节快照同在本阶段生成物目录：`interface-after-redo.png`、
+`parent-execution-log.png`、`cold-reopen-interface-and-log.png`、
+`user-layout-before-reopen.bp`、`user-layout-after-reopen.bp`。
+验收包继续使用 `function-interface-20261010/native/Cell Editor.app`，是提交前同一执行代码
+构建的包；后续仅补测试与本文记录，不将包的旧基线／dirty 元数据冒充提交后的干净构建。
+
+已观察到父图卡片标题／Pin 标签拥挤、执行 Pin 标签为空，以及 Print String 底部 Key
+与内联文本重叠；这些视觉项未在本阶段扩大修复，不将功能与持久化通过表述为全视觉收口。
+本阶段保留用户当前排版，原生窗口停止运行并打开该 QA 蓝图，供用户继续检查。

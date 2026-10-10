@@ -282,6 +282,17 @@ impl BehaviorIdentityMap {
                 .into_values()
                 .map(|g| (g.id, g))
                 .collect();
+            presentation.group_pins = presentation
+                .group_pins
+                .into_iter()
+                .map(|(id, mut pins)| {
+                    for pin in &mut pins {
+                        pin.node = mapped(&self.nodes, pin.node)?;
+                        pin.pin = mapped(&self.pins, pin.pin)?;
+                    }
+                    Ok((presentation_ids[&id], pins))
+                })
+                .collect::<Result<_, DefinitionError>>()?;
             for route in presentation.routes.values_mut() {
                 route.id = presentation_ids[&route.id];
                 route.connection.from_node = mapped(&self.nodes, route.connection.from_node)?;

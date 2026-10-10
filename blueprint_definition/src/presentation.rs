@@ -56,6 +56,13 @@ pub struct CollapsedGroup {
     pub position: [f32; 2],
     pub size: [f32; 2],
 }
+/// A collapsed interface exposes an existing logical Pin, not a second connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupPin {
+    pub node: NodeId,
+    pub pin: crate::BlueprintPinId,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireRoute {
@@ -74,15 +81,44 @@ pub struct GraphPresentation {
     #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
     pub groups: BTreeMap<PresentationId, CollapsedGroup>,
     #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
+    pub group_pins: BTreeMap<PresentationId, Vec<GroupPin>>,
+    #[serde(default, deserialize_with = "crate::data::deserialize_unique_map")]
     pub routes: BTreeMap<PresentationId, WireRoute>,
 }
 impl GraphPresentation {
+    /// Explicitly exposed Pins must retain complete membership and Pin identity.
+    pub fn validate_group_pins(&self, graph: &GraphData, budget: usize) -> bool {
+        let mut total = 0usize;
+        for (id, pins) in &self.group_pins {
+            total = total.saturating_add(pins.len());
+            let Some(group) = self.groups.get(id) else {
+                return false;
+            };
+            let mut seen = BTreeSet::new();
+            if total > budget
+                || pins.iter().any(|pin| {
+                    !seen.insert(*pin)
+                        || !group.members.contains(&pin.node)
+                        || !graph
+                            .nodes
+                            .iter()
+                            .any(|node| node.id == pin.node && node.pin_index(pin.pin).is_some())
+                })
+            {
+                return false;
+            }
+        }
+        true
+    }
     pub fn validate(
         &self,
         graph: &GraphData,
         limits: DefinitionLimits,
     ) -> Result<(), DefinitionError> {
         let invalid = || DefinitionError::InvalidDeclaration("invalid graph presentation".into());
+        if !self.validate_group_pins(graph, limits.connections) {
+            return Err(invalid());
+        }
         if self.nodes.len() > limits.nodes
             || self.comments.len() > limits.nodes
             || self.groups.len() > limits.nodes
@@ -210,6 +246,18 @@ impl GraphPresentation {
             if g.parent.is_some_and(|id| !groups.contains(&id)) {
                 g.parent = None;
             }
+        });
+        self.group_pins.retain(|id, pins| {
+            let Some(group) = self.groups.get(id) else {
+                return false;
+            };
+            pins.retain(|pin| {
+                group.members.contains(&pin.node)
+                    && nodes
+                        .iter()
+                        .any(|node| node.id == pin.node && node.pin_index(pin.pin).is_some())
+            });
+            !pins.is_empty()
         });
         self.routes
             .retain(|_, r| connections.contains(&r.connection));

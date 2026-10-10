@@ -825,7 +825,7 @@ fn runtime_node_id(id: NodeId) -> String {
 
 pub(crate) fn runtime_kind_for_node(node: &BlueprintNode) -> Result<RuntimeNodeKind, CompileError> {
     let runtime_kind = match node.template {
-        NodeTemplate::BeginPlay => RuntimeNodeKind::BeginPlay,
+        NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry => RuntimeNodeKind::BeginPlay,
         NodeTemplate::Branch => RuntimeNodeKind::Branch,
         NodeTemplate::Delay => RuntimeNodeKind::Delay,
         NodeTemplate::Float => match node.property {

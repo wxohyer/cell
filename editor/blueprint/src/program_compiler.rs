@@ -10,6 +10,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod trial;
+pub use trial::trial_definition;
 #[derive(Clone, Copy, Debug)]
 pub enum CompileModuleKind {
     Blueprint { main_graph: GraphId },
@@ -42,6 +44,32 @@ impl std::fmt::Display for ProgramCompileError {
     }
 }
 impl std::error::Error for ProgramCompileError {}
+impl ProgramCompileError {
+    /// User-facing names resolved from the same frozen definition as compilation.
+    pub fn describe(&self, definition: &BlueprintDefinition) -> String {
+        let Some(graph) = self
+            .graph
+            .and_then(|id| definition.graphs.iter().find(|g| g.id == id))
+        else {
+            return self.message.clone();
+        };
+        let callable = definition
+            .interfaces
+            .iter()
+            .find(|export| export.graph == Some(graph.id));
+        let scope = callable.map_or_else(
+            || format!("图“{}”", graph.name),
+            |export| format!("函数“{}”", export.name),
+        );
+        match self
+            .node
+            .and_then(|id| graph.data.nodes.iter().find(|node| node.id == id))
+        {
+            Some(node) => format!("{scope} → 节点“{}”：{}", node.title, self.message),
+            None => format!("{scope}：{}", self.message),
+        }
+    }
+}
 fn error(message: impl Into<String>) -> ProgramCompileError {
     ProgramCompileError {
         graph: None,
@@ -225,6 +253,7 @@ fn lower(
 ) -> Result<NodeKind, ProgramCompileError> {
     let (inputs, outputs) = port_maps(node, resolver)?;
     Ok(match (&node.template, &node.property) {
+        (NodeTemplate::FunctionEntry, NodeProperty::Export(Some(_))) => NodeKind::BeginPlay,
         (template, NodeProperty::Collection(p)) => {
             let author_ty = p.ty.ok_or_else(|| error("collection type unselected"))?;
             let ValueType::Typed(ty) = resolver(author_ty)? else {
@@ -920,8 +949,10 @@ fn compile_program_checked(
             );
             for i in 0..node.pin_count() {
                 // Event data ports belong to the synthesized invocation Input below.
-                if node.template == NodeTemplate::BeginPlay
-                    && node.pin(i).is_some_and(|pin| pin.port.is_some())
+                if matches!(
+                    node.template,
+                    NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
+                ) && node.pin(i).is_some_and(|pin| pin.port.is_some())
                 {
                     continue;
                 }
@@ -947,7 +978,10 @@ fn compile_program_checked(
                     }
                 }
             }
-            if node.template == NodeTemplate::BeginPlay {
+            if matches!(
+                node.template,
+                NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
+            ) {
                 for index in 0..node.pin_count() {
                     let pin = node.pin(index).unwrap();
                     let Some(port) = pin.port else {
@@ -1078,7 +1112,10 @@ fn compile_program_checked(
                     )
                     .map_err(error)?;
             } else {
-                let (from_id, from_port) = if from.template == NodeTemplate::BeginPlay {
+                let (from_id, from_port) = if matches!(
+                    from.template,
+                    NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
+                ) {
                     let port = from
                         .pin(fi)
                         .and_then(|pin| pin.port)
@@ -1107,15 +1144,20 @@ fn compile_program_checked(
             .filter(|n| n.enabled && n.template.requires_definition_context())
         {
             let compiled = &runtime.nodes[&runtime_id(node.id)];
-            if compiled
+            if let Some(key) = compiled
                 .input_types
                 .keys()
-                .any(|key| !compiled.inputs.contains_key(key))
+                .find(|key| !compiled.inputs.contains_key(*key))
             {
+                let label = (0..node.pin_count())
+                    .find(|index| runtime_port(node, *index).as_str() == key.as_str())
+                    .and_then(|index| node.pin(index))
+                    .map(|pin| pin.label.to_string())
+                    .unwrap_or_else(|| key.clone());
                 return Err(ProgramCompileError {
                     graph: Some(graph.id),
                     node: Some(node.id),
-                    message: "required typed data input is unconnected".into(),
+                    message: format!("必需的数据输入引脚“{label}”未连接"),
                 });
             }
         }
@@ -1223,7 +1265,12 @@ fn compile_program_checked(
             let entries: Vec<_> = graph
                 .nodes
                 .iter()
-                .filter(|n| n.template == NodeTemplate::BeginPlay && n.enabled)
+                .filter(|n| {
+                    matches!(
+                        n.template,
+                        NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
+                    ) && n.enabled
+                })
                 .collect();
             if entries.len() != 1 {
                 return Err(error("interface requires exactly one execution entry"));

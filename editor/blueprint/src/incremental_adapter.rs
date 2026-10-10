@@ -1140,6 +1140,22 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        // Function signatures also own entry/return/call-site pins. They are a
+        // multi-node command, not an isolated declaration-field delta.
+        if request.operation.as_str() == "behavior.interface_set"
+            && self.interfaces.iter().any(|interface| {
+                interface.kind == InterfaceKind::Function
+                    && interface.graph.is_some()
+                    && behavior::member_ref(
+                        asset.into_raw(),
+                        self.base.document.definition().id,
+                        "interfaces",
+                        interface.id,
+                    ) == request.target
+            })
+        {
+            return Ok(None);
+        }
         if request.expected_revision != Some(revision) {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,

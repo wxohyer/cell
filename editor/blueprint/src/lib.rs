@@ -21,6 +21,7 @@ pub use program_adapter::incremental::{
 pub mod author_signature;
 pub mod behavior;
 mod fragment;
+pub mod function_layout;
 pub mod graph_address;
 pub mod inspector_schema;
 pub mod program_compiler;

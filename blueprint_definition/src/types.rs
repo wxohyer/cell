@@ -207,6 +207,7 @@ impl NodeCategory {
 #[serde(rename_all = "snake_case")]
 pub enum NodeTemplate {
     BeginPlay,
+    FunctionEntry,
     Branch,
     Boolean,
     Integer,
@@ -281,8 +282,9 @@ impl NodeTemplate {
         Self::Append,
     ];
 
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::BeginPlay,
+        Self::FunctionEntry,
         Self::Branch,
         Self::Boolean,
         Self::Integer,
@@ -342,6 +344,7 @@ impl NodeTemplate {
         matches!(
             self,
             Self::BeginPlay
+                | Self::FunctionEntry
                 | Self::GetVariable
                 | Self::ArrayMake
                 | Self::ArrayGet
@@ -375,6 +378,7 @@ impl NodeTemplate {
     pub const fn title(self) -> &'static str {
         match self {
             Self::BeginPlay => "Event BeginPlay",
+            Self::FunctionEntry => "函数入口",
             Self::Branch => "分支",
             Self::Boolean => "布尔常量",
             Self::Integer => "整数常量",
@@ -432,6 +436,7 @@ impl NodeTemplate {
     pub const fn description(self) -> &'static str {
         match self {
             Self::BeginPlay => "蓝图开始运行时触发",
+            Self::FunctionEntry => "函数调用入口；输出当前调用的输入参数",
             Self::Branch => "根据布尔值选择执行路径",
             Self::Boolean => "提供 true 或 false",
             Self::Integer => "提供一个 64 位整数",
@@ -494,6 +499,7 @@ impl NodeTemplate {
             | Self::WaitEvent
             | Self::SubscribePublicSignal => NodeCategory::Events,
             Self::ForEach
+            | Self::FunctionEntry
             | Self::Branch
             | Self::SetVariable
             | Self::SetLocal
@@ -567,7 +573,7 @@ impl NodeTemplate {
 
     pub fn pins(self) -> &'static [PinDefinition] {
         match self {
-            Self::BeginPlay => &BEGIN_PLAY_PINS,
+            Self::BeginPlay | Self::FunctionEntry => &BEGIN_PLAY_PINS,
             Self::Branch => &BRANCH_PINS,
             Self::Boolean => &BOOLEAN_PINS,
             Self::Integer => &INTEGER_PINS,
@@ -915,9 +921,10 @@ impl NodeProperty {
             NodeTemplate::EventParameter => Self::Parameter(None),
             NodeTemplate::GetBinding => Self::Binding(None),
             NodeTemplate::EmitEvent | NodeTemplate::WaitEvent => Self::Event(None),
-            NodeTemplate::CallFunction | NodeTemplate::CallTask | NodeTemplate::Return => {
-                Self::Export(None)
-            }
+            NodeTemplate::FunctionEntry
+            | NodeTemplate::CallFunction
+            | NodeTemplate::CallTask
+            | NodeTemplate::Return => Self::Export(None),
             NodeTemplate::PublicCall
             | NodeTemplate::GetPublicProperty
             | NodeTemplate::SetPublicProperty

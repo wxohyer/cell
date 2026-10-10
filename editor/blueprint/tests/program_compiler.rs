@@ -1465,8 +1465,32 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
         data: GraphData::default(),
     });
     for template in T::ALL {
+        if template == T::FunctionEntry {
+            continue;
+        }
         add(&mut ids, &mut def, g, template);
     }
+    let callable = ids.generate();
+    let export = ids.generate();
+    def.graphs.push(GraphDefinition {
+        id: callable,
+        name: "Declared function".into(),
+        locals: vec![],
+        data: GraphData::default(),
+    });
+    def.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: "Declared function".into(),
+        kind: InterfaceKind::Function,
+        purity: FunctionPurity::Pure,
+        visibility: InterfaceVisibility::Private,
+        inputs: vec![],
+        outputs: vec![],
+        graph: Some(callable),
+        variable: None,
+        event: None,
+    });
+    blueprint_editor::function_layout::normalize_function(&mut def, export, &[]).unwrap();
     let program = BlueprintProgramDocument {
         format_generation: "cell-baseline-1".into(),
         schema_id: "cell.blueprint_program".into(),
@@ -1484,7 +1508,18 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
     let nodes = json["attachment"]["source"]["definition"]["graphs"][0]["data"]["nodes"]
         .as_array()
         .unwrap();
-    assert_eq!(nodes.len(), T::ALL.len());
+    assert_eq!(nodes.len(), T::ALL.len() - 1);
+    assert!(
+        program
+            .attachment
+            .inline_definition()
+            .unwrap()
+            .graph(callable)
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|node| node.template == T::FunctionEntry)
+    );
     for node in nodes.iter().take(T::BASIC_ALL.len()) {
         assert!(node.get("dynamic_pins").is_none());
     }

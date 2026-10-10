@@ -95,6 +95,22 @@ pub fn node_signature(
         }
         return Ok(pins);
     }
+    if node.template == NodeTemplate::FunctionEntry {
+        let NodeProperty::Export(Some(id)) = node.property else {
+            return Err(missing());
+        };
+        let export = definition
+            .interfaces
+            .iter()
+            .find(|export| export.id == id)
+            .ok_or_else(missing)?;
+        if export.kind != InterfaceKind::Function || export.graph != Some(graph) {
+            return Err(missing());
+        }
+        let mut result = vec![then("then")];
+        result.extend(ports(&export.inputs, PinDirection::Output));
+        return Ok(result);
+    }
     let mut result = Vec::new();
     match &node.property {
         NodeProperty::Collection(p) => {

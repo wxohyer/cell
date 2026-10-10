@@ -841,7 +841,9 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         }
         NodeTemplate::EventParameter | NodeTemplate::EmitEvent => Color32::from_rgb(142, 40, 49),
         NodeTemplate::WaitEvent => Color32::from_rgb(118, 82, 37),
-        NodeTemplate::Yield | NodeTemplate::Return => Color32::from_rgb(52, 71, 94),
+        NodeTemplate::FunctionEntry | NodeTemplate::Yield | NodeTemplate::Return => {
+            Color32::from_rgb(52, 71, 94)
+        }
         NodeTemplate::Convert
         | NodeTemplate::Compare
         | NodeTemplate::Subtract

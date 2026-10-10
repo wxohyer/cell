@@ -836,7 +836,20 @@ pub fn extract_selection(
     let mut returned = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Return);
     returned.property = NodeProperty::Export(Some(export));
     configure(&candidate, extracted_graph, &mut returned, &host)?;
-    let begin = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
+    let mut begin = NodeData::new(
+        SystemIdGenerator.generate(),
+        if mode == ExtractionMode::Task {
+            NodeTemplate::BeginPlay
+        } else {
+            NodeTemplate::FunctionEntry
+        },
+    );
+    if mode != ExtractionMode::Task {
+        begin.property = NodeProperty::Export(Some(export));
+        begin.title = format!("函数入口：{name}");
+        configure(&candidate, extracted_graph, &mut begin, &host)?;
+        returned.title = format!("函数返回：{name}");
+    }
     let mut extracted = GraphData::default();
     let mut node_refs = BTreeMap::new();
     let mut pin_refs = BTreeMap::new();
@@ -876,6 +889,20 @@ pub fn extract_selection(
     let mut input_map = BTreeMap::new();
     let mut planned_inputs = Vec::new();
     for (i, (source, port)) in input_sources.iter().zip(&inputs).enumerate() {
+        if mode != ExtractionMode::Task {
+            let internal = (begin.id, named_pin(&begin, &port.id.to_string()));
+            let caller_pin = named_pin(&caller, &port.id.to_string());
+            input_map.insert(*source, (internal, caller_pin));
+            planned_inputs.push(ExtractionPort {
+                source_node: source.0,
+                source_pin: source.1,
+                port: port.id,
+                caller_pin,
+                internal_node: internal.0,
+                internal_pin: internal.1,
+            });
+            continue;
+        }
         let mut parameter =
             NodeData::new(SystemIdGenerator.generate(), NodeTemplate::EventParameter);
         parameter.property = NodeProperty::Parameter(Some(port.id));

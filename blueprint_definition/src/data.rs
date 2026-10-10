@@ -412,6 +412,50 @@ impl BlueprintDefinition {
                     }
                 }
             }
+            if graph
+                .data
+                .nodes
+                .iter()
+                .any(|node| node.template == NodeTemplate::FunctionEntry)
+            {
+                let export = self
+                    .interfaces
+                    .iter()
+                    .find(|export| {
+                        export.kind == InterfaceKind::Function && export.graph == Some(graph.id)
+                    })
+                    .ok_or_else(|| {
+                        DefinitionError::InvalidDeclaration(
+                            "function entry requires its owning function".into(),
+                        )
+                    })?;
+                let entries = graph
+                    .data
+                    .nodes
+                    .iter()
+                    .filter(|node| node.template == NodeTemplate::FunctionEntry)
+                    .count();
+                let returns = graph
+                    .data
+                    .nodes
+                    .iter()
+                    .filter(|node| node.template == NodeTemplate::Return)
+                    .count();
+                if entries != 1
+                    || returns != 1
+                    || graph.data.nodes.iter().any(|node| {
+                        node.template == NodeTemplate::BeginPlay
+                            || (matches!(
+                                node.template,
+                                NodeTemplate::FunctionEntry | NodeTemplate::Return
+                            ) && (!node.enabled
+                                || node.property != NodeProperty::Export(Some(export.id))))
+                            || node.template == NodeTemplate::EventParameter
+                    })
+                {
+                    return Err(DefinitionError::InvalidDeclaration("function graph requires exactly one enabled entry and return; parameters belong to its entry".into()));
+                }
+            }
         }
         Ok(())
     }

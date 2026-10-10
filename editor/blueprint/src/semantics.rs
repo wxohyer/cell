@@ -208,6 +208,7 @@ fn node_definition(template: NodeTemplate) -> BlueprintNodeDefinition {
             NodeIntent::Trigger,
             &["开始", "程序启动"],
         ),
+        NodeTemplate::FunctionEntry => ("blueprint.function.entry", NodeIntent::Trigger, &[]),
         NodeTemplate::Branch => (
             "blueprint.flow.branch",
             NodeIntent::Decide,

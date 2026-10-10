@@ -669,7 +669,11 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             let mut node = semantic_node(
                 member_ref(document, definition.id, "interfaces", export.id),
                 export.name.clone(),
-                &["behavior.interface_set", "behavior.interface_delete"],
+                &[
+                    "behavior.interface_set",
+                    "behavior.interface_delete",
+                    "behavior.function_normalize",
+                ],
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(export)?));
@@ -1173,6 +1177,7 @@ fn build_behavior_operation_schema_base() -> ProjectDomainSchema {
             interface_parameters(false),
         ),
         ("behavior.interface_delete", "blueprint.interface", vec![]),
+        ("behavior.function_normalize", "blueprint.interface", vec![]),
         (
             "behavior.binding_create",
             "blueprint.definition",
@@ -2745,6 +2750,13 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 to_node: ret_id,
                 to_pin: to,
             });
+            if kind == InterfaceKind::Function {
+                crate::function_layout::normalize_function(
+                    &mut behavior.definition,
+                    export,
+                    &host.host_operation_specs(),
+                )?;
+            }
         }
         "behavior.import_create" => {
             let reference = reference_argument(request, "behavior.binding")?
@@ -3146,10 +3158,27 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .retain(|value| value.id != export.id);
             let export_id = export.id;
             behavior.definition.interfaces.push(export);
+            if behavior.definition.interfaces.iter().any(|item| {
+                item.id == export_id && item.kind == InterfaceKind::Function && item.graph.is_some()
+            }) {
+                crate::function_layout::normalize_function(
+                    &mut behavior.definition,
+                    export_id,
+                    &host.host_operation_specs(),
+                )?;
+            }
             let users:Vec<_>=behavior.definition.graphs.iter().flat_map(|g|g.data.nodes.iter().filter(|n|matches!(n.property,NodeProperty::Export(Some(id)) if id==export_id)||matches!(n.property,NodeProperty::Parameter(Some(id)) if behavior.definition.interfaces.iter().find(|e|e.id==export_id).is_some_and(|e|e.inputs.iter().any(|p|p.id==id)))).map(move |n|(g.id,n.id,n.property.clone()))).collect();
             crate::author_signature::configure_nodes(
                 &mut behavior.definition,
                 &users,
+                &host.host_operation_specs(),
+            )?;
+        }
+        "behavior.function_normalize" => {
+            let id = member_id::<ExportId>(&request.target, document, definition_id, "interfaces")?;
+            crate::function_layout::normalize_function(
+                &mut behavior.definition,
+                id,
                 &host.host_operation_specs(),
             )?;
         }

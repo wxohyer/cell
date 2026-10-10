@@ -483,13 +483,28 @@ pub(super) fn compile_attachment<R, L>(
     attachment: &BehaviorAttachment<R, L>,
     family: LibraryHostKind,
     module: CompileModuleKind,
+    trial: Option<(blueprint_editor::GraphId, Option<blueprint_editor::NodeId>)>,
     specs: &[HostOperationSpec],
     table: &TypeTable,
     cache: &mut BTreeMap<CodeKey, Arc<CompiledProgram>>,
     resource: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
     local: impl Fn(&L) -> Result<(ObjectKind, cell_id::CellId), String>,
 ) -> Result<(Arc<CompiledProgram>, InstanceBindingPlan), String> {
-    let record = resolve_attachment(input, asset, attachment, family, resource)?;
+    let mut record = resolve_attachment(input, asset, attachment, family, resource)?;
+    if let Some((graph, selected)) = trial {
+        record.definition = blueprint_editor::program_compiler::trial_definition(
+            &record.definition,
+            graph,
+            selected,
+        )
+        .map_err(|error| {
+            format!(
+                "{}：{}",
+                asset.path.as_str(),
+                error.describe(&record.definition)
+            )
+        })?;
+    }
     let binding_owner = BindingOwner {
         project: input.project.into_raw(),
         asset: asset.key.asset.into_raw(),
@@ -611,7 +626,7 @@ pub(super) fn compile_attachment<R, L>(
     };
     let codekey = CodeKey {
         source: record.source,
-        module: format!("{module:?}"),
+        module: format!("{module:?}:{trial:?}"),
         imports: db::BlobId::for_bytes(format!("{imports:?}").as_bytes()),
     };
     let program = if let Some(program) = cache.get(&codekey) {
@@ -635,7 +650,13 @@ pub(super) fn compile_attachment<R, L>(
                 },
                 table,
             )
-            .map_err(|e| e.to_string())?,
+            .map_err(|error| {
+                format!(
+                    "{}：{}",
+                    asset.path.as_str(),
+                    error.describe(&record.definition)
+                )
+            })?,
         );
         cache.insert(codekey, compiled.clone());
         compiled

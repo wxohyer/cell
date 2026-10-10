@@ -161,7 +161,7 @@ pub fn prepare_run(
     input: Arc<FrozenRunInput>,
     specs: &[HostOperationSpec],
 ) -> Result<PreparedRunInput, String> {
-    prepare_run_internal(input, specs, false)
+    prepare_run_internal(input, specs, false, None)
 }
 pub fn prepare_graph_trial(
     input: Arc<FrozenRunInput>,
@@ -187,7 +187,7 @@ pub fn prepare_graph_trial_from_entry(
     {
         return Err("图试跑来源版本已变化".into());
     }
-    let mut prepared = prepare_run_internal(input, specs, true)?;
+    let mut prepared = prepare_run_internal(input, specs, true, Some((context, selected)))?;
     let program = prepared
         .programs
         .get(&prepared.frozen.root)
@@ -246,6 +246,10 @@ fn prepare_run_internal(
     input: Arc<FrozenRunInput>,
     specs: &[HostOperationSpec],
     allow_prefab: bool,
+    trial: Option<(
+        crate::blueprint_actions::BlueprintEditContext,
+        Option<blueprint_editor::NodeId>,
+    )>,
 ) -> Result<PreparedRunInput, String> {
     let root = input.assets.get(&input.root).ok_or("冻结入口缺失")?;
     let entry = match root.kind {
@@ -274,6 +278,13 @@ fn prepare_run_internal(
                     CompileModuleKind::Blueprint {
                         main_graph: document.main_graph,
                     },
+                    trial
+                        .filter(|_| *key == input.root)
+                        .map(|(context, selected)| {
+                            let blueprint_editor::GraphTarget::Definition { graph, .. } =
+                                context.graph;
+                            (graph, selected)
+                        }),
                     specs,
                     &frozen_types,
                     &mut code_cache,
@@ -295,6 +306,13 @@ fn prepare_run_internal(
                         attachment,
                         blueprint_editor::LibraryHostKind::Ui,
                         CompileModuleKind::Ui,
+                        trial
+                            .filter(|_| *key == input.root)
+                            .map(|(context, selected)| {
+                                let blueprint_editor::GraphTarget::Definition { graph, .. } =
+                                    context.graph;
+                                (graph, selected)
+                            }),
                         specs,
                         &frozen_types,
                         &mut code_cache,
@@ -335,6 +353,13 @@ fn prepare_run_internal(
                         } else {
                             CompileModuleKind::Scene
                         },
+                        trial
+                            .filter(|_| *key == input.root)
+                            .map(|(context, selected)| {
+                                let blueprint_editor::GraphTarget::Definition { graph, .. } =
+                                    context.graph;
+                                (graph, selected)
+                            }),
                         specs,
                         &frozen_types,
                         &mut code_cache,
@@ -395,7 +420,7 @@ fn prepare_run_internal(
         .map(|(key, _)| frozen_reference(&input, key.asset, key.pinned))
         .collect::<Result<Vec<_>, _>>()?;
     let compiler_fingerprint=db::BlobId::for_bytes(&serde_json::to_vec(&serde_json::json!({
-        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v3","host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
+        "input":input.fingerprint,"project_revision":input.project_revision.value(),"compiler":"cell-program-v4","trial":format!("{trial:?}"),"host_specs":format!("{specs:?}"),"resources":format!("{resources:?}"),
     })).map_err(|e|e.to_string())?);
     Ok(PreparedRunInput {
         frozen: input,

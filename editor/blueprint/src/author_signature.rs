@@ -6,7 +6,7 @@ use cell_semantics::{SemanticIdentity, SemanticValue};
 fn failure(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
-fn configure_node_in_candidate(
+pub(crate) fn configure_node_in_candidate(
     definition: &mut BlueprintDefinition,
     graph: GraphId,
     node: NodeId,
@@ -47,6 +47,17 @@ fn configure_node_in_candidate(
         ids.push(
             old_indices
                 .get(&(pin.direction, pin.id.clone(), pin.port))
+                .filter(|id| {
+                    !matches!(
+                        next.template,
+                        NodeTemplate::FunctionEntry
+                            | NodeTemplate::Return
+                            | NodeTemplate::CallFunction
+                    ) || original
+                        .pin_index(**id)
+                        .and_then(|index| original.pin(index))
+                        .is_some_and(|old| old.data_type == pin.data_type)
+                })
                 .copied()
                 .unwrap_or_else(|| SystemIdGenerator.generate()),
         );
@@ -56,9 +67,14 @@ fn configure_node_in_candidate(
         (edge.from_node == node && !ids.contains(&edge.from_pin))
             || (edge.to_node == node && !ids.contains(&edge.to_pin))
     }) {
-        return Err(failure(
-            "NeedsRebind: remove affected connections before changing the declaration signature",
-        ));
+        if !matches!(
+            next.template,
+            NodeTemplate::FunctionEntry | NodeTemplate::Return | NodeTemplate::CallFunction
+        ) {
+            return Err(failure(
+                "NeedsRebind: remove affected connections before changing the declaration signature",
+            ));
+        }
     }
     next.dynamic_pins = expected;
     next.pins = ids;
@@ -81,6 +97,13 @@ fn configure_node_in_candidate(
         .find(|g| g.id == graph)
         .unwrap()
         .data;
+    data.connections.retain(|edge| {
+        (edge.from_node != node || next.pins.contains(&edge.from_pin))
+            && (edge.to_node != node || next.pins.contains(&edge.to_pin))
+    });
+    data.presentation
+        .routes
+        .retain(|_, route| data.connections.contains(&route.connection));
     let appearance = data
         .presentation
         .nodes

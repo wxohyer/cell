@@ -453,6 +453,21 @@ pub fn apply_semantic_request_for_graph(
             "Blueprint operation does not match its target kind",
         ));
     }
+    if request.operation.as_str() == "blueprint.property_set"
+        && target_node(request)
+            .ok()
+            .and_then(|id| editor.node(id))
+            .is_some_and(|node| {
+                matches!(
+                    node.template,
+                    NodeTemplate::FunctionEntry | NodeTemplate::Return
+                )
+            })
+    {
+        return Err(invalid_request(
+            "函数入口和返回节点的属性由函数声明管理；可以移动节点，但不能禁用或独立改写签名",
+        ));
+    }
     let mut count = 0;
     for value in request.arguments.values() {
         arguments(value, document, graph, 0, &mut count)?;
@@ -484,6 +499,22 @@ fn apply_scoped_reducer(
                 .find_kind(&kind)
                 .ok_or_else(|| invalid_request(format!("unknown Blueprint node kind {kind}")))?
                 .template;
+            if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
+                || (template == NodeTemplate::BeginPlay
+                    && editor
+                        .nodes
+                        .iter()
+                        .any(|node| node.template == NodeTemplate::FunctionEntry))
+                || (template == NodeTemplate::EventParameter
+                    && editor
+                        .nodes
+                        .iter()
+                        .any(|node| node.template == NodeTemplate::FunctionEntry))
+            {
+                return Err(invalid_request(
+                    "函数入口和返回节点由函数声明管理；请从入口引脚读取参数",
+                ));
+            }
             let x = request
                 .arguments
                 .get(&semantic_name("blueprint.position_x"));
@@ -563,6 +594,18 @@ fn apply_scoped_reducer(
         }
         "blueprint.nodes_delete" => {
             let nodes = argument_nodes(editor, request)?;
+            if nodes.iter().any(|id| {
+                editor.node(*id).is_some_and(|node| {
+                    matches!(
+                        node.template,
+                        NodeTemplate::FunctionEntry | NodeTemplate::Return
+                    )
+                })
+            }) {
+                return Err(invalid_request(
+                    "函数入口和返回节点不能删除；请通过函数面板删除整个函数",
+                ));
+            }
             let selected = nodes.into_iter().collect::<std::collections::BTreeSet<_>>();
             editor.nodes.retain(|node| !selected.contains(&node.id));
             editor.connections.retain(|edge| {
@@ -691,6 +734,16 @@ fn apply_scoped_reducer(
         }
         "blueprint.node_delete" => {
             let node = target_node(request)?;
+            if editor.node(node).is_some_and(|node| {
+                matches!(
+                    node.template,
+                    NodeTemplate::FunctionEntry | NodeTemplate::Return
+                )
+            }) {
+                return Err(invalid_request(
+                    "函数入口和返回节点不能删除；请通过函数面板删除整个函数",
+                ));
+            }
             editor
                 .remove_node(node)
                 .ok_or_else(|| invalid_request(format!("node {node} does not exist")))?;

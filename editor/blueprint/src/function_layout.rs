@@ -1,172 +1,136 @@
-//! Atomic author migration to the unique function entry/return interface.
+//! New function bodies and signature rebinding. No legacy conversion path.
 use crate::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectCommandError, ProjectErrorCode};
-use std::collections::{BTreeMap, BTreeSet};
 
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
 
-pub fn normalize_function(
-    definition: &mut BlueprintDefinition,
+fn declaration(
+    definition: &BlueprintDefinition,
     export: ExportId,
-    specs: &[blueprint::HostOperationSpec],
-) -> Result<(), ProjectCommandError> {
-    let mut candidate = definition.clone();
-    let declaration = candidate
+) -> Result<InterfaceDeclaration, ProjectCommandError> {
+    let declaration = definition
         .interfaces
         .iter()
         .find(|item| item.id == export)
         .cloned()
         .ok_or_else(|| invalid("函数声明不存在"))?;
-    if declaration.kind != InterfaceKind::Function {
-        return Err(invalid("只能升级函数子图"));
+    if declaration.kind != InterfaceKind::Function || declaration.graph.is_none() {
+        return Err(invalid("必须选择具有独立子图的函数声明"));
     }
-    let graph = declaration
-        .graph
-        .ok_or_else(|| invalid("函数尚未绑定子图"))?;
-    let data = &mut candidate
-        .graphs
-        .iter_mut()
-        .find(|item| item.id == graph)
-        .ok_or_else(|| invalid("函数子图不存在"))?
-        .data;
-    let entry_ids: Vec<_> = data
-        .nodes
-        .iter()
-        .filter(|node| {
-            matches!(
-                node.template,
-                NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
-            )
-        })
-        .map(|node| node.id)
-        .collect();
-    let return_ids: Vec<_> = data
-        .nodes
-        .iter()
-        .filter(|node| node.template == NodeTemplate::Return)
-        .map(|node| node.id)
-        .collect();
-    if entry_ids.len() > 1 || return_ids.len() > 1 {
+    Ok(declaration)
+}
+
+pub fn initialize_function(
+    definition: &mut BlueprintDefinition,
+    export: ExportId,
+) -> Result<(), ProjectCommandError> {
+    let mut candidate = definition.clone();
+    let declaration = declaration(&candidate, export)?;
+    let graph = declaration.graph.unwrap();
+    if candidate
+        .graph(graph)
+        .is_none_or(|data| !data.nodes.is_empty())
+    {
         return Err(invalid(
-            "函数子图存在多个入口或返回节点，请先明确合并其控制流；原图保持不变",
+            "新函数接口只能在空子图中创建，不转换或覆盖已有蓝图",
         ));
     }
-    let entry = entry_ids.first().copied().unwrap_or_else(|| {
-        let node = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::FunctionEntry);
-        let id = node.id;
-        data.push_node(node, [0., 0.]);
-        id
-    });
-    let returned = return_ids.first().copied().unwrap_or_else(|| {
-        let node = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Return);
-        let id = node.id;
-        data.push_node(node, [400., 0.]);
-        id
-    });
-    for (id, template, title) in [
-        (
-            entry,
-            NodeTemplate::FunctionEntry,
-            format!("函数入口：{}", declaration.name),
-        ),
-        (
-            returned,
-            NodeTemplate::Return,
-            format!("函数返回：{}", declaration.name),
-        ),
+    let mut nodes = Vec::new();
+    for (template, label, position) in [
+        (NodeTemplate::FunctionEntry, "函数入口", [0., 0.]),
+        (NodeTemplate::Return, "函数返回", [400., 0.]),
     ] {
-        let node = data.nodes.iter_mut().find(|node| node.id == id).unwrap();
-        node.template = template;
-        node.enabled = true;
-        node.title = title;
+        let mut node = NodeData::new(SystemIdGenerator.generate(), template);
+        node.property = NodeProperty::Export(Some(export));
+        node.title = format!("{label}：{}", declaration.name);
+        node.dynamic_pins = blueprint_definition::node_signature(&candidate, graph, &node, &[])
+            .map_err(|error| invalid(error.to_string()))?;
+        node.pins = node
+            .dynamic_pins
+            .iter()
+            .map(|_| SystemIdGenerator.generate())
+            .collect();
+        let mut appearance = NodePresentation::for_node(&node, position);
+        appearance.size[1] = appearance.size[1].max(70. + node.pin_count() as f32 * 28.);
+        nodes.push((node, appearance));
     }
-    for id in [entry, returned] {
-        crate::author_signature::configure_node_in_candidate(
-            &mut candidate,
-            graph,
-            id,
-            NodeProperty::Export(Some(export)),
-            specs,
-        )?;
-    }
+    let edge = ConnectionData {
+        from_node: nodes[0].0.id,
+        from_pin: nodes[0].0.pins[0],
+        to_node: nodes[1].0.id,
+        to_pin: nodes[1].0.pins[0],
+    };
     let data = &mut candidate
         .graphs
         .iter_mut()
         .find(|item| item.id == graph)
         .unwrap()
         .data;
-    let entry_node = data.nodes.iter().find(|node| node.id == entry).unwrap();
-    let parameters: BTreeMap<_, _> = data
+    for (node, appearance) in nodes {
+        data.presentation.nodes.insert(node.id, appearance);
+        data.nodes.push(node);
+    }
+    data.connections.push(edge);
+    candidate
+        .validate(Default::default())
+        .map_err(|error| invalid(error.to_string()))?;
+    *definition = candidate;
+    Ok(())
+}
+
+pub fn rebind_function(
+    definition: &mut BlueprintDefinition,
+    export: ExportId,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    let mut candidate = definition.clone();
+    let declaration = declaration(&candidate, export)?;
+    let graph = declaration.graph.unwrap();
+    let data = candidate
+        .graph(graph)
+        .ok_or_else(|| invalid("函数子图不存在"))?;
+    let entries: Vec<_> = data
         .nodes
         .iter()
-        .filter(|node| node.template == NodeTemplate::EventParameter)
-        .map(|node| {
-            let destination = match node.property {
-                NodeProperty::Parameter(Some(port)) => (0..entry_node.pin_count())
-                    .find(|index| {
-                        entry_node
-                            .pin(*index)
-                            .is_some_and(|pin| pin.port == Some(port))
-                    })
-                    .map(|index| (entry, entry_node.pins[index])),
-                _ => None,
-            };
-            (node.id, destination)
-        })
+        .filter(|node| node.template == NodeTemplate::FunctionEntry)
+        .map(|node| node.id)
         .collect();
-    let remap = |edge: &mut ConnectionData| -> bool {
-        if let Some(target) = parameters.get(&edge.from_node) {
-            let Some((node, pin)) = target else {
-                return false;
-            };
-            edge.from_node = *node;
-            edge.from_pin = *pin;
-        }
-        !parameters.contains_key(&edge.to_node)
-    };
-    data.connections.retain_mut(remap);
-    data.presentation.routes.retain(|_, route| {
-        remap(&mut route.connection) && data.connections.contains(&route.connection)
-    });
-    data.nodes.retain(|node| !parameters.contains_key(&node.id));
-    data.presentation
+    let returns: Vec<_> = data
         .nodes
-        .retain(|id, _| !parameters.contains_key(id));
-    let members = |members: &mut Vec<NodeId>| {
-        let mut seen = BTreeSet::new();
-        for member in members.iter_mut() {
-            if parameters.contains_key(member) {
-                *member = entry;
-            }
-        }
-        members.retain(|id| seen.insert(*id));
-    };
-    for comment in data.presentation.comments.values_mut() {
-        members(&mut comment.members);
+        .iter()
+        .filter(|node| node.template == NodeTemplate::Return)
+        .map(|node| node.id)
+        .collect();
+    if entries.len() != 1
+        || returns.len() != 1
+        || data.nodes.iter().any(|node| {
+            matches!(
+                node.template,
+                NodeTemplate::BeginPlay | NodeTemplate::EventParameter
+            )
+        })
+    {
+        return Err(invalid(
+            "函数子图必须使用唯一的函数入口和返回节点；旧蓝图不受支持，请重新创建",
+        ));
     }
-    for group in data.presentation.groups.values_mut() {
-        members(&mut group.members);
+    for (id, label) in [(entries[0], "函数入口"), (returns[0], "函数返回")] {
+        candidate
+            .graphs
+            .iter_mut()
+            .find(|item| item.id == graph)
+            .unwrap()
+            .data
+            .nodes
+            .iter_mut()
+            .find(|node| node.id == id)
+            .unwrap()
+            .title = format!("{label}：{}", declaration.name);
     }
-    if return_ids.is_empty() && !data.connections.iter().any(|edge| edge.from_node == entry) {
-        let start = data.nodes.iter().find(|node| node.id == entry).unwrap();
-        let end = data.nodes.iter().find(|node| node.id == returned).unwrap();
-        let from_pin = (0..start.pin_count())
-            .find(|index| start.pin(*index).unwrap().data_type == PinType::Flow)
-            .unwrap();
-        let to_pin = (0..end.pin_count())
-            .find(|index| end.pin(*index).unwrap().data_type == PinType::Flow)
-            .unwrap();
-        data.connections.push(ConnectionData {
-            from_node: entry,
-            from_pin: start.pins[from_pin],
-            to_node: returned,
-            to_pin: end.pins[to_pin],
-        });
-    }
-    let callers: Vec<_> = candidate
+    let users: Vec<_> = candidate
         .graphs
         .iter()
         .flat_map(|graph| {
@@ -174,14 +138,11 @@ pub fn normalize_function(
                 .data
                 .nodes
                 .iter()
-                .filter(move |node| {
-                    node.template == NodeTemplate::CallFunction
-                        && node.property == NodeProperty::Export(Some(export))
-                })
+                .filter(move |node| node.property == NodeProperty::Export(Some(export)))
                 .map(move |node| (graph.id, node.id))
         })
         .collect();
-    for (graph, node) in callers {
+    for (graph, node) in users {
         crate::author_signature::configure_node_in_candidate(
             &mut candidate,
             graph,

@@ -327,20 +327,6 @@ impl BlueprintAuthorForm {
         };
         let operation = request.operation.as_str();
         let matched = match operation {
-            "behavior.function_normalize" => definition.interfaces.iter().any(|item| {
-                member("interfaces", &item.id) == request.target
-                    && submitted.definition.interfaces.iter().any(|old| old == item)
-                    && item.kind == InterfaceKind::Function
-                    && item.graph.and_then(|graph| definition.graph(graph)).is_some_and(|graph| {
-                        graph.nodes.iter().filter(|node| node.template == NodeTemplate::FunctionEntry).count() == 1
-                            && graph.nodes.iter().filter(|node| node.template == NodeTemplate::Return).count() == 1
-                            && graph.nodes.iter().all(|node| {
-                                !matches!(node.template, NodeTemplate::BeginPlay | NodeTemplate::EventParameter)
-                                    && (!matches!(node.template, NodeTemplate::FunctionEntry | NodeTemplate::Return)
-                                        || node.property == NodeProperty::Export(Some(item.id)))
-                            })
-                    })
-            }),
             "behavior.function_create" | "behavior.task_create" | "behavior.interface_set" => {
                 definition.interfaces.iter().any(|item| {
                     let existing = submitted.definition.interfaces.iter().find(|old| old.id == item.id);
@@ -1232,28 +1218,6 @@ impl BlueprintAuthorForm {
     }
     pub fn sync(&self, ui: &mut DeclarativeUi, enabled: bool, status: &str) {
         let scene = ui.runtime_mut().scene_mut();
-        if let Some(id) = self.template.id("member-normalize") {
-            let legacy = self.selected_member_graph().is_some_and(|target| {
-                let GraphTarget::Definition { graph, .. } = target;
-                self.definition.graph(graph).is_some_and(|data| {
-                    !data
-                        .nodes
-                        .iter()
-                        .any(|node| node.template == NodeTemplate::FunctionEntry)
-                })
-            });
-            scene.with_widget_mut_preserving_structure(id, |widget| {
-                let button = widget.as_any_mut().downcast_mut::<Button>().unwrap();
-                button.set_enabled(
-                    enabled
-                        && self.category == MemberCategory::Function
-                        && legacy
-                        && !self.dirty
-                        && self.submitted.is_none(),
-                );
-                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
-            });
-        }
         if let Some(id) = self.template.id("member-open-graph") {
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 let button = widget
@@ -1545,19 +1509,6 @@ impl BlueprintAuthorForm {
                 && self.template.id("member-cancel") == Some(action.source)
     }
     pub fn action(&mut self, action: &UiAction) -> Result<Option<MemberFormEvent>, String> {
-        if self.template.id("member-normalize") == Some(action.source)
-            && action.kind == UiActionKind::Activated
-        {
-            if self.category != MemberCategory::Function || self.dirty || self.submitted.is_some() {
-                return Err("请先确认或取消函数声明草稿，再升级接口节点".into());
-            }
-            let target = self.draft.target.clone().ok_or("请选择已有函数")?;
-            return Ok(Some(MemberFormEvent::Submit(AuthorMemberRequest {
-                target,
-                operation: name("behavior.function_normalize"),
-                arguments: BTreeMap::new(),
-            })));
-        }
         if self.template.id("member-open-graph") == Some(action.source)
             && action.kind == UiActionKind::Activated
         {
@@ -1788,7 +1739,7 @@ impl BlueprintAuthorForm {
                 }
                 rows.push(RowDraft {
                     name: format!("value{}", rows.len() + 1),
-                    ty: PinType::Integer,
+                    ty: self.draft.ty,
                     reference: None,
                 });
                 self.dirty = true;

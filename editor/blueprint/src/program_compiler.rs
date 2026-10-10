@@ -1266,14 +1266,22 @@ fn compile_program_checked(
                 .nodes
                 .iter()
                 .filter(|n| {
-                    matches!(
-                        n.template,
-                        NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
-                    ) && n.enabled
+                    n.enabled
+                        && n.template
+                            == (if export.kind == InterfaceKind::Function {
+                                NodeTemplate::FunctionEntry
+                            } else {
+                                NodeTemplate::BeginPlay
+                            })
                 })
                 .collect();
             if entries.len() != 1 {
-                return Err(error("interface requires exactly one execution entry"));
+                return Err(ProgramCompileError {
+                    graph: Some(gid),
+                    node: None,
+                    message: "函数子图必须包含唯一的函数入口；旧事件入口不受支持，请重新创建函数"
+                        .into(),
+                });
             }
             let key = if export.kind == InterfaceKind::Task {
                 EntryKey::Task(export.id)

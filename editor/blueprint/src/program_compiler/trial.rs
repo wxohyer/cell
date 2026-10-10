@@ -126,10 +126,12 @@ pub fn trial_definition(
                     .ok_or_else(|| error("调用的函数体不存在"))?;
                 let mut entry_nodes = data.nodes.iter().filter(|node| {
                     node.enabled
-                        && matches!(
-                            node.template,
-                            NodeTemplate::BeginPlay | NodeTemplate::FunctionEntry
-                        )
+                        && node.template
+                            == (if export.kind == InterfaceKind::Function {
+                                NodeTemplate::FunctionEntry
+                            } else {
+                                NodeTemplate::BeginPlay
+                            })
                 });
                 let entry_node = entry_nodes
                     .next()
@@ -173,3 +175,6 @@ pub fn trial_definition(
     });
     Ok(trial)
 }
+
+#[cfg(test)]
+mod tests;

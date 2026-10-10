@@ -4150,7 +4150,12 @@ impl Widget for View {
                         if let Some(effect) = release {
                             let (from, to) = effect.wire_ends();
                             BlueprintPaint::draw_wire_at_scale(
-                                r, from, to, effect.data_type, 1., scale,
+                                r,
+                                from,
+                                to,
+                                effect.data_type,
+                                1.,
+                                scale,
                             );
                         }
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());

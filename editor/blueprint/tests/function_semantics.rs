@@ -47,6 +47,7 @@ impl Fixture {
             variable: None,
             event: None,
         });
+        blueprint_editor::function_layout::initialize_function(&mut definition, export).unwrap();
         Self {
             ids,
             definition,
@@ -57,6 +58,35 @@ impl Fixture {
         }
     }
     fn add(&mut self, template: NodeTemplate, property: NodeProperty) -> NodeId {
+        if let Some(export) = self
+            .definition
+            .interfaces
+            .iter()
+            .find(|export| {
+                export.kind == InterfaceKind::Function && export.graph == Some(self.graph)
+            })
+            .map(|export| export.id)
+        {
+            if self.definition.graph(self.graph).unwrap().nodes.is_empty() {
+                blueprint_editor::function_layout::initialize_function(
+                    &mut self.definition,
+                    export,
+                )
+                .unwrap();
+            }
+            if matches!(template, NodeTemplate::FunctionEntry | NodeTemplate::Return) {
+                let actual = template;
+                return self
+                    .definition
+                    .graph(self.graph)
+                    .unwrap()
+                    .nodes
+                    .iter()
+                    .find(|node| node.template == actual)
+                    .unwrap()
+                    .id;
+            }
+        }
         let mut node = NodeData::new(self.ids.generate(), template);
         let id = node.id;
         if !template.has_dynamic_signature() {
@@ -102,17 +132,23 @@ impl Fixture {
             to_node: to,
             to_pin: pin(to, input),
         };
-        self.definition
+        let data = &mut self
+            .definition
             .graphs
             .iter_mut()
             .find(|g| g.id == self.graph)
             .unwrap()
-            .data
-            .connections
-            .push(edge);
+            .data;
+        data.connections.retain(|prior| {
+            !(prior.from_node == edge.from_node && prior.from_pin == edge.from_pin)
+        });
+        data.connections.push(edge);
     }
     fn returning(&mut self) {
-        let start = self.add(NodeTemplate::BeginPlay, NodeProperty::None);
+        let start = self.add(
+            NodeTemplate::FunctionEntry,
+            NodeProperty::Export(Some(self.export)),
+        );
         let branch = self.add(NodeTemplate::Branch, NodeProperty::Boolean(true));
         let value = self.add(NodeTemplate::Integer, NodeProperty::Integer(23));
         let ret = self.add(
@@ -299,15 +335,13 @@ fn compiler_rejects_transitively_impure_calls_and_stale_call_pin_inventory() {
     declaration.graph = Some(graph);
     declaration.outputs.clear();
     fixture.definition.interfaces.push(declaration);
-    let entry = NodeData::new(fixture.ids.generate(), NodeTemplate::BeginPlay);
-    let mut data = GraphData::default();
-    data.push_node(entry, [0., 0.]);
     fixture.definition.graphs.push(GraphDefinition {
         id: graph,
         name: "Inner".into(),
         locals: vec![],
-        data,
+        data: GraphData::default(),
     });
+    blueprint_editor::function_layout::initialize_function(&mut fixture.definition, inner).unwrap();
     let bad = fixture.add(
         NodeTemplate::CallFunction,
         NodeProperty::Export(Some(inner)),
@@ -364,7 +398,10 @@ fn pure_call_lowering_and_demand_execution_work_through_the_real_compiler() {
     fixture.graph = graph;
     fixture.export = export;
     fixture.output = output;
-    let start = fixture.add(NodeTemplate::BeginPlay, NodeProperty::None);
+    let start = fixture.add(
+        NodeTemplate::FunctionEntry,
+        NodeProperty::Export(Some(export)),
+    );
     let call = fixture.add(
         NodeTemplate::CallFunction,
         NodeProperty::Export(Some(callee)),

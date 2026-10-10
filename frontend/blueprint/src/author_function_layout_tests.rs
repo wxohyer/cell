@@ -1,20 +1,19 @@
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-
-fn fixture() -> (BlueprintAuthorForm, ExportId) {
+fn fixture() -> BlueprintAuthorForm {
     let mut ids = SequenceIdGenerator::new(87_000_000);
     let mut definition = BlueprintDefinition::new(ids.generate());
     let graph = ids.generate();
     let export = ids.generate();
     definition.graphs.push(GraphDefinition {
         id: graph,
-        name: "Legacy".into(),
+        name: "NewFunction".into(),
         locals: vec![],
         data: GraphData::default(),
     });
     definition.interfaces.push(InterfaceDeclaration {
         id: export,
-        name: "Legacy".into(),
+        name: "NewFunction".into(),
         kind: InterfaceKind::Function,
         purity: FunctionPurity::Pure,
         visibility: InterfaceVisibility::Private,
@@ -24,6 +23,7 @@ fn fixture() -> (BlueprintAuthorForm, ExportId) {
         variable: None,
         event: None,
     });
+    blueprint_editor::function_layout::initialize_function(&mut definition, export).unwrap();
     let context = DeclarationContext {
         project: ids.generate(),
         asset: ids.generate(),
@@ -32,52 +32,34 @@ fn fixture() -> (BlueprintAuthorForm, ExportId) {
         project_revision: cell_project::ProjectRevision::new(0),
         document_revision: 0,
     };
-    let (_, form) = BlueprintAuthorForm::new_functions(context, definition, &Theme::default());
-    (form, export)
+    BlueprintAuthorForm::new_functions(context, definition, &Theme::default()).1
 }
-
 #[test]
-fn migration_button_uses_the_existing_member_command_and_exact_target() {
-    let (mut form, export) = fixture();
+fn new_parameter_inherits_the_selected_type() {
+    let mut form = fixture();
+    form.draft.ty = PinType::Text;
     let action = UiAction::new(
-        form.template.id("member-normalize").unwrap(),
+        form.template.id("member-add-input").unwrap(),
         UiActionKind::Activated,
     );
-    let Some(MemberFormEvent::Submit(request)) = form.action(&action).unwrap() else {
-        panic!("migration must submit a command");
-    };
-    assert_eq!(request.operation.as_str(), "behavior.function_normalize");
-    assert_eq!(
-        request.target,
-        blueprint_editor::behavior::member_ref(
-            form.context.asset.into_raw(),
-            form.context.definition,
-            "interfaces",
-            export
-        )
-    );
-    assert!(request.arguments.is_empty());
-    let before = form.context;
-    form.mark_submitted(&request);
-    let mut after = before;
-    after.document_revision += 1;
-    assert!(!form.accept_submission(before, after, form.definition.clone()));
-    let mut migrated = form.definition.as_ref().clone();
-    blueprint_editor::function_layout::normalize_function(&mut migrated, export, &[]).unwrap();
-    assert!(form.accept_submission(before, after, Arc::new(migrated)));
-    assert!(form.submitted.is_none());
-}
-
-#[test]
-fn migration_does_not_overwrite_a_declaration_draft() {
-    let (mut form, _) = fixture();
-    form.dirty = true;
-    form.draft.name = "Unsaved".into();
+    assert!(matches!(
+        form.action(&action).unwrap(),
+        Some(MemberFormEvent::Rebuild)
+    ));
+    assert_eq!(form.draft.inputs[0].ty, PinType::Text);
+    form.draft.ty = PinType::Number;
     let action = UiAction::new(
-        form.template.id("member-normalize").unwrap(),
+        form.template.id("member-add-output").unwrap(),
         UiActionKind::Activated,
     );
-    assert!(form.action(&action).is_err());
-    assert_eq!(form.draft.name, "Unsaved");
-    assert!(form.submitted.is_none());
+    assert!(matches!(
+        form.action(&action).unwrap(),
+        Some(MemberFormEvent::Rebuild)
+    ));
+    assert_eq!(form.draft.outputs[0].ty, PinType::Number);
+}
+#[test]
+fn function_form_has_no_legacy_upgrade_entry() {
+    let form = fixture();
+    assert!(form.template.id("member-normalize").is_none());
 }

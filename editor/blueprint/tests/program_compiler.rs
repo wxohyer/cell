@@ -1195,7 +1195,6 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
             name: g.to_string(),
             data: GraphData::default(),
         });
-        add(&mut ids, &mut def, g, T::BeginPlay);
     }
     let ea = ids.generate();
     let eb = ids.generate();
@@ -1212,6 +1211,9 @@ fn functions_reject_transitive_waits_and_recursive_calls() {
             variable: None,
             event: None,
         });
+    }
+    for export in [ea, eb] {
+        blueprint_editor::function_layout::initialize_function(&mut def, export).unwrap();
     }
     let call = add(&mut ids, &mut def, a, T::CallFunction);
     author_signature::configure_node(&mut def, a, call, NodeProperty::Export(Some(eb)), &[])
@@ -1339,27 +1341,40 @@ fn function_returns_all_named_outputs_and_maps_parameter_and_defaults_to_author_
         variable: None,
         event: None,
     });
-    let entry = add(&mut ids, &mut def, g, T::BeginPlay);
-    let parameter = add(&mut ids, &mut def, g, T::EventParameter);
-    let ret = add(&mut ids, &mut def, g, T::Return);
+    blueprint_editor::function_layout::initialize_function(&mut def, export).unwrap();
+    let entry = def
+        .graph(g)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == T::FunctionEntry)
+        .unwrap()
+        .id;
+    let ret = def
+        .graph(g)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == T::Return)
+        .unwrap()
+        .id;
     let text = add(&mut ids, &mut def, g, T::String);
-    author_signature::configure_node(
-        &mut def,
-        g,
-        parameter,
-        NodeProperty::Parameter(Some(input)),
-        &[],
-    )
-    .unwrap();
     author_signature::configure_node(&mut def, g, ret, NodeProperty::Export(Some(export)), &[])
         .unwrap();
-    wire(&mut def, g, entry, "then", ret, "exec");
-    wire(&mut def, g, parameter, "out", ret, &output_a.to_string());
+    wire(
+        &mut def,
+        g,
+        entry,
+        &input.to_string(),
+        ret,
+        &output_a.to_string(),
+    );
     wire(&mut def, g, text, "value", ret, &output_b.to_string());
     let program = Arc::new(compile(&def, owner, CompileModuleKind::Ui).unwrap());
-    let source = &program.sources.pins[&(g, format!("editor_{parameter}"), "out".into())];
+    let source = &program.sources.pins[&(g, format!("editor_{entry}_event_{input}"), "out".into())];
+    assert_eq!(source.node, Some(entry));
     assert_eq!(source.port, Some(input));
-    assert_eq!(source.pin, Some(pin(&def, g, parameter, "out")));
+    assert_eq!(source.pin, Some(pin(&def, g, entry, &input.to_string())));
     let mut invocation = ProgramInvocation::new(
         program,
         EntryKey::Function(export),
@@ -1490,7 +1505,7 @@ fn current_program_roundtrips_all_templates_and_static_pin_inventory() {
         variable: None,
         event: None,
     });
-    blueprint_editor::function_layout::normalize_function(&mut def, export, &[]).unwrap();
+    blueprint_editor::function_layout::initialize_function(&mut def, export).unwrap();
     let program = BlueprintProgramDocument {
         format_generation: "cell-baseline-1".into(),
         schema_id: "cell.blueprint_program".into(),
@@ -1565,10 +1580,17 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
         variable: None,
         event: None,
     });
-    let entry = add(&mut ids, &mut def, g, T::BeginPlay);
+    blueprint_editor::function_layout::initialize_function(&mut def, export).unwrap();
     let get = add(&mut ids, &mut def, g, T::GetBinding);
     let query = add(&mut ids, &mut def, g, T::HostQuery);
-    let ret = add(&mut ids, &mut def, g, T::Return);
+    let ret = def
+        .graph(g)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|node| node.template == T::Return)
+        .unwrap()
+        .id;
     let specs = builtin_operation_specs();
     author_signature::configure_node(
         &mut def,
@@ -1591,7 +1613,6 @@ fn actual_host_three_outputs_reuse_one_query_and_bindings_keep_owner_identity() 
     .unwrap();
     author_signature::configure_node(&mut def, g, ret, NodeProperty::Export(Some(export)), &specs)
         .unwrap();
-    wire(&mut def, g, entry, "then", ret, "exec");
     wire(&mut def, g, get, "out", query, "target");
     for (id, name) in out_ids.iter().zip(names) {
         wire(&mut def, g, query, name, ret, &id.to_string());

@@ -54,9 +54,8 @@ Stroke widths and pointer hit tolerances remain screen-space interaction values.
 
 函数子图以唯一的“函数入口”和“函数返回”显示接口；输入参数是入口输出，返回值是返回节点输入。
 两个节点由右侧函数声明管理，不出现在普通新增节点库中，节点 Inspector 的签名字段只读。
-选中旧函数后，“升级函数接口节点”通过 `behavior.function_normalize` 提交一次可撤销作者事务，
-转换旧入口并把独立参数节点的连接迁移到入口；读取文件、选择函数或打开函数体不自动写入。
-有声明草稿时须先确认或取消，再升级。函数图的新建、抽取和声明确认直接使用新结构。
+函数图的新建、抽取和声明确认直接使用新结构，不提供旧函数升级按钮或转换通道。
+已有旧蓝图可废弃，但不会自动删除；事件入口不作为函数入口编译。
 
 组织控件由 [`ui/organization.eui.xml`](ui/organization.eui.xml) 挂在 retained canvas，
 右键点击画布打开组织菜单；右键拖动仍是视图平移。工具栏与菜单复用正式 `cell/editor/*`

@@ -669,11 +669,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             let mut node = semantic_node(
                 member_ref(document, definition.id, "interfaces", export.id),
                 export.name.clone(),
-                &[
-                    "behavior.interface_set",
-                    "behavior.interface_delete",
-                    "behavior.function_normalize",
-                ],
+                &["behavior.interface_set", "behavior.interface_delete"],
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(export)?));
@@ -1177,7 +1173,6 @@ fn build_behavior_operation_schema_base() -> ProjectDomainSchema {
             interface_parameters(false),
         ),
         ("behavior.interface_delete", "blueprint.interface", vec![]),
-        ("behavior.function_normalize", "blueprint.interface", vec![]),
         (
             "behavior.binding_create",
             "blueprint.definition",
@@ -2702,60 +2697,63 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 variable: None,
                 event: None,
             });
-            let entry = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
-            let ret = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Return);
-            let entry_id = entry.id;
-            let ret_id = ret.id;
-            behavior.definition.graphs.push(GraphDefinition {
-                locals: Vec::new(),
-                id: graph,
-                name,
-                data: GraphData {
-                    presentation: GraphPresentation {
-                        nodes: [
-                            (entry_id, NodePresentation::for_node(&entry, [0., 0.])),
-                            (ret_id, NodePresentation::for_node(&ret, [400., 0.])),
-                        ]
-                        .into(),
-                        ..Default::default()
-                    },
-                    nodes: vec![entry, ret],
-                    connections: vec![],
-                },
-            });
-            crate::author_signature::configure_node(
-                &mut behavior.definition,
-                graph,
-                ret_id,
-                NodeProperty::Export(Some(export)),
-                &host.host_operation_specs(),
-            )?;
-            let data = &mut behavior
-                .definition
-                .graphs
-                .iter_mut()
-                .find(|g| g.id == graph)
-                .unwrap()
-                .data;
-            let from = data.nodes.iter().find(|n| n.id == entry_id).unwrap().pins[0];
-            let target = data.nodes.iter().find(|n| n.id == ret_id).unwrap();
-            let to = target.pins[target
-                .dynamic_pins
-                .iter()
-                .position(|p| p.id == "exec")
-                .unwrap()];
-            data.connections.push(ConnectionData {
-                from_node: entry_id,
-                from_pin: from,
-                to_node: ret_id,
-                to_pin: to,
-            });
             if kind == InterfaceKind::Function {
-                crate::function_layout::normalize_function(
+                behavior.definition.graphs.push(GraphDefinition {
+                    locals: vec![],
+                    id: graph,
+                    name,
+                    data: GraphData::default(),
+                });
+                crate::function_layout::initialize_function(&mut behavior.definition, export)?;
+            } else {
+                let entry = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
+                let ret = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Return);
+                let entry_id = entry.id;
+                let ret_id = ret.id;
+                behavior.definition.graphs.push(GraphDefinition {
+                    locals: Vec::new(),
+                    id: graph,
+                    name,
+                    data: GraphData {
+                        presentation: GraphPresentation {
+                            nodes: [
+                                (entry_id, NodePresentation::for_node(&entry, [0., 0.])),
+                                (ret_id, NodePresentation::for_node(&ret, [400., 0.])),
+                            ]
+                            .into(),
+                            ..Default::default()
+                        },
+                        nodes: vec![entry, ret],
+                        connections: vec![],
+                    },
+                });
+                crate::author_signature::configure_node(
                     &mut behavior.definition,
-                    export,
+                    graph,
+                    ret_id,
+                    NodeProperty::Export(Some(export)),
                     &host.host_operation_specs(),
                 )?;
+                let data = &mut behavior
+                    .definition
+                    .graphs
+                    .iter_mut()
+                    .find(|g| g.id == graph)
+                    .unwrap()
+                    .data;
+                let from = data.nodes.iter().find(|n| n.id == entry_id).unwrap().pins[0];
+                let target = data.nodes.iter().find(|n| n.id == ret_id).unwrap();
+                let to = target.pins[target
+                    .dynamic_pins
+                    .iter()
+                    .position(|p| p.id == "exec")
+                    .unwrap()];
+                data.connections.push(ConnectionData {
+                    from_node: entry_id,
+                    from_pin: from,
+                    to_node: ret_id,
+                    to_pin: to,
+                });
             }
         }
         "behavior.import_create" => {
@@ -3161,7 +3159,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if behavior.definition.interfaces.iter().any(|item| {
                 item.id == export_id && item.kind == InterfaceKind::Function && item.graph.is_some()
             }) {
-                crate::function_layout::normalize_function(
+                crate::function_layout::rebind_function(
                     &mut behavior.definition,
                     export_id,
                     &host.host_operation_specs(),
@@ -3171,14 +3169,6 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             crate::author_signature::configure_nodes(
                 &mut behavior.definition,
                 &users,
-                &host.host_operation_specs(),
-            )?;
-        }
-        "behavior.function_normalize" => {
-            let id = member_id::<ExportId>(&request.target, document, definition_id, "interfaces")?;
-            crate::function_layout::normalize_function(
-                &mut behavior.definition,
-                id,
                 &host.host_operation_specs(),
             )?;
         }

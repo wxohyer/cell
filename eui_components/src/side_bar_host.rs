@@ -269,6 +269,11 @@ impl SideBarViewStack {
 
     fn view_header_at(&self, position: Vec2) -> Option<(usize, &SideBarView)> {
         (self.views.len() > 1).then_some(())?;
+        // The extended resize hot zone can overlap a neighboring title row.
+        // Hover, collapse clicks and Workbench title drags must agree on its owner.
+        if self.dragging_splitter.is_some() || self.splitter_at(position).is_some() {
+            return None;
+        }
         self.layouts
             .iter()
             .enumerate()
@@ -620,21 +625,29 @@ impl Widget for SideBarViewStack {
                     self.header_background
                 };
             renderer.draw_rect(layout.header, Some(header_fill), None);
-            let chevron_origin = layout.header.min + Vec2::new(9.0, 9.0);
+            let half_span = eui::CollapseStyle::DISCLOSURE_SIZE * 0.5;
+            let center = Vec2::new(
+                layout.header.min.x + 9.0 + half_span,
+                (layout.header.min.y + layout.header.max.y) * 0.5,
+            );
+            // Center the ink centroid in both states, matching Collapse's glyph.
             let chevron = if view.expanded {
                 [
-                    chevron_origin,
-                    chevron_origin + Vec2::new(4.0, 4.0),
-                    chevron_origin + Vec2::new(8.0, 0.0),
+                    center + Vec2::new(-half_span, -half_span / 3.0),
+                    center + Vec2::new(0.0, half_span * 2.0 / 3.0),
+                    center + Vec2::new(half_span, -half_span / 3.0),
                 ]
             } else {
                 [
-                    chevron_origin,
-                    chevron_origin + Vec2::new(4.0, 4.0),
-                    chevron_origin + Vec2::new(0.0, 8.0),
+                    center + Vec2::new(-half_span / 3.0, -half_span),
+                    center + Vec2::new(half_span * 2.0 / 3.0, 0.0),
+                    center + Vec2::new(-half_span / 3.0, half_span),
                 ]
             };
-            renderer.draw_polyline(&chevron, StrokeStyle::new(self.title, 1.25), false);
+            renderer.draw_polyline_aa(
+                &chevron,
+                StrokeStyle::new(self.title, eui::CollapseStyle::DISCLOSURE_STROKE_WIDTH),
+            );
             renderer.draw_text(
                 layout.header.min + Vec2::new(24.0, 8.0),
                 &view.title,

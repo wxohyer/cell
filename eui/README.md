@@ -34,6 +34,8 @@
   页签溢出时可在栏内用触控板横向手势或普通滚轮左右滚动；滚动位置跨重绘保留，选择隐藏页签时自动移入可见区。
 - `Collapse` 支持精确 Slot 拉伸排列；折叠保留内容身份。自定义锚定弹窗可通过
   `overlay_escapes_parent_clip` 使用完整场景边界定位，仍保留所属控件的滚动坐标转换。
+  默认折叠箭头统一为 8 个逻辑像素、1.25 线宽，展开／收起及旋转动画的质心保持在
+  标题栏垂直中心；箭头点击热区保持原有最小尺寸，不随视觉缩小。
 - 由统一 `WidgetFactoryRegistry` 驱动内置与自定义控件的声明式 EUI XML/CSS 构建，并通过
   `WidgetDescriptor` 查询属性、样式、支持的绑定、Action 和 child policy；自定义容器通过
   `WidgetBuildContext` 构建子树，双向绑定通过随注册项保存的 `WidgetBindingAdapter` 扩展；

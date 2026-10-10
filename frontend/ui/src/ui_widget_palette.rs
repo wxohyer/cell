@@ -55,7 +55,6 @@ impl UiWidgetPalette {
         let mut style = CollapseStyle::default();
         style.min_width = self.bounds.width().max(120.);
         style.header_height = 32.;
-        style.arrow_size = 14.;
         style.header_padding = Vec2::new(8., 4.);
         style.body_padding = Vec2::new(12., 0.);
         style.font_size = 11.;

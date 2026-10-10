@@ -1574,6 +1574,37 @@ impl Widget for Workbench {
         }
         if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary
+            && ctx.phase() == UiEventPhase::Target
+            && (self.dragging_splitter.is_some()
+                || (pointer.kind == PointerEventKind::Down
+                    && self
+                        .splitters
+                        .iter()
+                        .any(|splitter| rect_contains(splitter.hit, pointer.position))))
+        {
+            // A resize owns the entire gesture, even after leaving its hot zone.
+            // Retire a stale title candidate before it can steal the next Move.
+            self.side_bar_drag_candidate = None;
+            self.side_bar_drag = None;
+            self.side_bar_drop_target = None;
+            match pointer.kind {
+                PointerEventKind::Down => {
+                    self.cancel_side_bar_view_interactions();
+                    ctx.capture_pointer();
+                }
+                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
+                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
+            }
+            if let Some(interaction) =
+                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+            {
+                ctx.apply_widget_update(self.update_splitters(interaction));
+            }
+            ctx.stop_propagation();
+            return;
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.button == PointerButton::Primary
             && pointer.kind == PointerEventKind::Down
             && ctx.phase() == UiEventPhase::Capture
             && self.side_bar_drag_candidate.is_none()

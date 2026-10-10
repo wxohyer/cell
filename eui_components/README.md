@@ -309,6 +309,12 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 外层 sash 使用未经过最小尺寸夹紧的原始拖动值判断收起：继续向区域内部拖过
 `splitter-collapse-threshold` 后，Primary、Secondary 或 Panel 会像 VS Code 一样自动隐藏；
 对应的 Activity 与布局显隐状态同时更新，重新打开时保留上次正常尺寸。
+分隔条热区优先于相邻标题的折叠点击与面板拖放。外层 sash 和侧栏内部视图分隔条均从
+标题命中中排除；外层尺寸拖动期间保持指针捕获并独占事件，移出热区也不会切换为
+标题拖动或停靠。开始尺寸调整时退休旧标题候选，正常标题区域的拖放能力保持不变。
+Primary、Secondary 和 Panel 的内部面板标题使用同一折叠箭头规格：8 个逻辑像素、
+1.25 线宽，与 EUI Collapse 默认值一致。展开／收起箭头均以质心对齐实际标题栏的
+垂直中心，不使用固定顶部偏移；视觉尺寸不改变原标题命中区域。
 Primary Side Bar 隐藏后，Activity Bar 与 Editor 的边界仍保留一个不占布局宽度的 sash 热区；
 悬停显示 resize 光标，向外拖动可逐步恢复 Side Bar。释放位置仍低于收起阈值时重新吸附隐藏，
 越过阈值但小于正常最小宽度时吸附到 `primary-min-size`。

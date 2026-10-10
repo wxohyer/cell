@@ -52,6 +52,14 @@ impl Workbench {
         target: WidgetId,
         position: Vec2,
     ) -> Option<(SideBarSlot, String, String, String, Option<ActivityIcon>)> {
+        if self.dragging_splitter.is_some()
+            || self
+                .splitters
+                .iter()
+                .any(|splitter| rect_contains(splitter.hit, position))
+        {
+            return None;
+        }
         [
             SideBarSlot::Primary,
             SideBarSlot::Secondary,

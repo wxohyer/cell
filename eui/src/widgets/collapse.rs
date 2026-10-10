@@ -300,6 +300,10 @@ pub struct CollapseStyle {
 }
 
 impl CollapseStyle {
+    /// Shared compact disclosure glyph; its pointer hit area remains independent.
+    pub const DISCLOSURE_SIZE: f32 = 8.0;
+    pub const DISCLOSURE_STROKE_WIDTH: f32 = 1.25;
+
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -309,8 +313,8 @@ impl CollapseStyle {
             body_padding: Vec2::new(16.0, 16.0),
             font_size: 14.0,
             extra_font_size: 12.0,
-            arrow_size: 14.0,
-            arrow_stroke_width: 1.5,
+            arrow_size: Self::DISCLOSURE_SIZE,
+            arrow_stroke_width: Self::DISCLOSURE_STROKE_WIDTH,
             arrow_gap: 8.0,
             icon_size: 16.0,
             icon_gap: 8.0,

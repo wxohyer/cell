@@ -667,7 +667,7 @@ impl RunSession {
             }
             CompiledPublicImplementation::Entry { entry } => {
                 let program = self.instance(lease.target)?.program.clone();
-                let vm = if export.signature.kind == InterfaceKind::Task {
+                let mut vm = if export.signature.kind == InterfaceKind::Task {
                     ProgramInvocation::new(
                         program,
                         entry,
@@ -685,6 +685,11 @@ impl RunSession {
                     )
                 }
                 .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
+                if export.signature.kind == InterfaceKind::Task {
+                    self.configure_task_debug(lease.target, &mut vm)?;
+                } else {
+                    self.configure_task_capture(&mut vm)?;
+                }
                 if self
                     .live_bytes()
                     .saturating_add(self.inflight_bytes(&scope))

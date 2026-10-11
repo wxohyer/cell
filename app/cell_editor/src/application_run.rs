@@ -240,6 +240,12 @@ impl ApplicationRun {
         session
             .set_debug_source_policies(policies)
             .map_err(|error| error.to_string())?;
+        session
+            .set_debug_capture_policy(
+                blueprint::DebugCapturePolicy::editor(),
+                cell_runtime::DebugHistoryLimits::default(),
+            )
+            .map_err(|error| error.to_string())?;
         let application = session
             .create_owner(OwnerKind::Application, None)
             .map_err(|e| e.to_string())?;

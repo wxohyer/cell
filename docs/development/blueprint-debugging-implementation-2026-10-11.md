@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | P1 | 作者位置、版本身份、节点访问与单步、原子校验及预算 | 已提交 `b4a67612` |
 | P2 | 离线配置、用户状态持久化、范围与冻结运行绑定 | 已提交 `f93445e6` |
-| P3 | F9、节点菜单、标记、命中高亮、列表与折叠图导航 | 实现、相关回归与 Native 界面验收通过，独立提交 |
-| P4 | 调用栈、变量、Pin 监视、轨迹与故障现场 | 待实施 |
+| P3 | F9、节点菜单、标记、命中高亮、列表与折叠图导航 | 已提交 `145f8d3d` |
+| P4 | 调用栈、变量、Pin 监视、轨迹与故障现场 | 实现、相关回归与 Native 界面验收通过，独立提交 |
 | P5 | 跨实例同步调用恢复、异步来源与 Host 边界 | 待实施 |
 | P6 | 执行模块收敛、热点索引化与完整应用验证 | 待实施 |
 
@@ -107,6 +107,79 @@ QA 项目为 `p3-app-breakpoint-BjSU6N/canvas-breakpoints.cell`，用户状态�
 `user-state`，应用位于 `native-p3/Cell Editor.app`；均相对下述生成物根目录。
 界面截图在验收对话中展示，结构化结果保存在 `native-p3-acceptance.json`。
 本次 Native 视觉案例为 Inline 蓝图；Shared 的代码／端点分离仍以 P2 无窗口整合测试为证据。
+
+## P4
+
+P4 于 2026-10-12 完成 Native 验收。接口、身份、预算与隐私边界见
+[调用现场与只读调试检查](../architecture/blueprint-debug-inspection.md)。
+
+- 调用栈来自真实 VM 帧，可选择入口参数、局部变量、返回值与临时值；实例变量独立展示，类型及结构字段来自冻结定义与 TypeTable。
+- Pin 目录只列正式作者数据 Pin。监视绑定完整调用、代码版本、帧和 Pin 来源；读取不求值、不执行 Host、不推进 VM、队列、时钟或作者历史。缓存空值、未求值、不可用与达到预算分别展示。
+- 轨迹记录真实节点、effect、进入／返回及等待安装阶段，保留序号、访问 ordinal、帧、源码与步数。环形缓冲有数量／字节预算、累计与淘汰数；开启／关闭策略原子预检，后续任务继承。
+- 终态历史在取消／清理 VM 前捕获，保留故障帧、当前来源节点 Pin、故障时实例变量与轨迹。任务移除后仍可读，不用最新实例值冒充故障值；历史具有独立 scope/generation 租约，并在 Stop 或 Run 退休后清除。
+- Core 默认不采集。Editor 显式启用 128 条／32 KiB 轨迹，故障最多 16 帧／64 值／16 KiB，Run 历史最多 32 条／2 MiB。所有预留与复制纳入预算，超限显式截断或拒绝。
+- GUI 的文本、对象及资源内容默认隐藏，故障检查摘要使用已知类别；Agent 私有读取沿用 Host opt-in、项目授权、完整身份与响应预算，不进入公共 Observe。
+- 新增八个正式 Agent 工具：`run.debug.pins/watch/trace/capture/history/history_fault/history_trace/history_variables`，不新增第二执行服务或 CLI 写入路径。
+- 源码定位使用本次 Run 的确切冻结字节。实时帧、轨迹与历史分别校验身份；历史定位不依赖已移除的活跃任务。
+
+### Native 发现与修复
+
+实际应用发现函数调用的临时值显示内部 Port ID，已在展示层改用冻结定义的正式端口
+名称，并增加 Outer 临时参数名称和值的回归。运行时值、Pin 身份和作品正文不变。
+
+P4 控件增多后，默认底部辅助区的固定高度挤掉了调用栈与值区。调试页现默认位于右侧
+高侧栏，仍使用原 `debugger` 页身份并保持可移动，不重置用户停靠偏好；PROJECT 与输出
+继续位于底部。21 项布局／工作台回归及 7 项既有调试器回归通过。
+
+### 当前格式 Native 验收
+
+新建、正式导入并保存两个当前格式项目。成功图为 `main → Outer → Inner`，Outer 的
+真实循环三次访问 Branch，将局部计数从 40 增至 42；Inner 计算 `(42 + 2) / 2 = 22`，
+Outer 再加 8 返回 30。故障图仅将分母改为 0，不更换执行器或伪造 CompiledProgram。
+
+- 实际界面显示三层帧、Inner 参数 `42 / 2`、局部值 42、操作数 `44 / 2`，以及 Outer 参数 `40 / 2`、局部计数 42、临时端口 `numerator = 42 / denominator = 2`；文本隐藏。
+- 添加 Divide 输出监视时显示未求值，轨迹仍为 53 条；真实单步后同帧监视显示已缓存 22。两个函数返回后仅剩 main，旧 Inner 监视显示帧已返回，不重新绑定。
+- 循环轨迹保留不同访问 ordinal，选择记录可定位冻结的 Outer 分支。实际完成后 Screen／Console 输出 30，作者图仍为五节点五连线、Clean，无新增 Undo。
+- 真实除零后活动调用目录为空，控制按钮禁用；故障记录自动选中，保留 Inner／Outer／main 三帧、参数 `42 / 0`、局部值 42 与 `44 / 0` 操作数，以及 53 条轨迹。
+- 任务移除后仍可选 Caller 帧并定位只读冻结源码，离开现场再选历史得到相同快照；在历史中添加 Divide 输入 Pin 监视仍读到缓存 44，不重算。最终日志仅有除零诊断，没有打印 30。
+- 成功与故障项目验收前后作者文件 SHA-256、HEAD 的 generation、commit、catalog 与 session hash 全部一致，保持发布代际 2。正式保存／关闭／重开以及只读定位的无窗口回归也比较完整作者字节、Revision、dirty 与历史。
+
+生成物根目录仍为 `/Volumes/App/codex/cell-blueprint-debugging-20261011`：成功项目
+`p4/success-dCqltq/p4-success.cell`，故障项目 `p4/fault-vK3yaa/p4-fault.cell`；
+最终侧栏应用分别为 `native-p4-success-sidebar/Cell Editor.app` 与
+`native-p4-fault-sidebar/Cell Editor.app`。成功侧栏仅带入同项目正式保存的个人断点文件，
+未复制旧停靠偏好。作者前后证据及结构化结果位于 `p4/`，界面截图在验收对话中展示。
+
+### 被隔离的早期样例变化
+
+早期 `success-Nq7PKs` 样例发生真实作者变化：运行之前调用节点的数据 Pin 重生、三条
+数据边删除，随后两条输入边重新连接并保存，造成最终打印默认文本。该样例不作为
+P4 通过证据，原文件、出版档案与限定该应用／时间段的输入记录保留在
+`p4/unexpected-change-evidence/`。
+
+记录存在声明选择、拖拽、Dirty 与保存，但不记录输入发起者。用户明确未编辑；
+不能把控制工具报告的应用变化归因于用户，也不能据此认定正常载入或 Runtime 检查
+自动写作品。源码审计确认程序化 Select 更新不提交作者事件，同值声明选择是 no-op；
+保存重开及只读定位两项独立回归均未复现。输入来源仍未确认，不作确定归因；
+之后使用隔离新项目、不同应用名及应用内调试入口，并核对完整作者前后状态。
+
+### P4 回归与限制
+
+| 验证 | 结果与证据 |
+| --- | --- |
+| `blueprint` / `cell_runtime` lib | 各 98 项通过；`logs/p4-core-runtime.log` |
+| Blueprint frontend lib | 234 项通过，1 项既有 GPU 测试忽略；`logs/p4-frontend.log` |
+| App P4 检查 | 新增检查目标分别通过，包含过期／跨作用域拒绝、只读、脱敏与故障任务移除；`logs/p4-app-inspection-final.log`、`p4-app-fault-final.log`、`p4-author-port-captions.log`；首次全组中的故障 Pin 预期已按当前来源节点契约修正并单独重跑通过 |
+| 保存重开／只读定位 | 2 项通过；`logs/p4-native-independent-regressions-run2.log` |
+| 自动化协议／授权回归 | 99 项通过；`logs/p4-automation-regressions.log` |
+| 应用运行回归 | 10 项通过；`logs/p4-application-run.log` |
+| 布局／既有调试页 | 21 项及 7 项通过；`logs/p4-default-debugger-dock.log`、`p4-default-dock-breakpoint-regressions.log` |
+| Native 全目标／wasm lib | 最终源码检查通过；`logs/p4-final-native-check.log`、`p4-final-wasm-check.log` |
+| Native 签名及实际界面 | 两个隔离侧栏应用签名检查通过，成功／故障界面路径通过；`logs/p4-native-sidebar-package.log`、`p4-native-fault-sidebar-package.log` |
+
+Web 仍只有编译证据，未完成浏览器实际存储与交互验收。八个 Agent 新工具有严格协议、
+授权与正式服务回归，但未单列逐工具 Native 传输端到端验收。未声称完整 workspace、
+GPU 像素或跨实例／Shared Native 调试通过；P5 与 P6 保持独立阶段。
 
 ## 验证证据
 

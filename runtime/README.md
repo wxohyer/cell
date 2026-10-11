@@ -156,6 +156,45 @@ Continue 才恢复普通调度。另一个任务占用同 Owner 同步段时不�
 帧租约不得跨 Invocation；代际／query epoch／Owner 改变后旧租约拒绝。
 这些私有接口供已授权调试适配器使用，不能拼入公开 observe；适配器必须对受保护文本脱敏。
 
+`debug_pin_sites` 返回冻结程序实际映射的作者 Pin；`debug_watch` 校验完整帧租约与
+`SourceLocation`，只读取 VM 已有值，区分 Cached、NotEvaluated、Unavailable 与 Truncated。
+`debug_variable_sites` 提供私有变量身份与类型目录，不执行程序。参数绑定可以映射真实作者 Pin，
+不能制造另一套执行位置或为查询求值。
+
+Runtime 的 `DebugCapturePolicy` 缺省完全关闭，不预留历史或捕获预算。应用可在创建 Owner 前
+调用 `set_debug_capture_policy(DebugCapturePolicy::editor(), DebugHistoryLimits::default())`。
+Editor 策略保留每 VM 至多 128 条／32 KiB 轨迹，故障至多 16 帧、64 值／16 KiB；
+`DebugHistoryLimits` 缺省为 32 条／2 MiB。安装策略先预检全部 VM 的已计费捕获增长、
+会话 live-bytes、调试代际与查询 epoch，再统一更新。VM 捕获预留与 Runtime 终态历史
+预留分别计费；历史预留始终计入 `debug_bytes`，故障时不临时申请新的执行预算。
+正式 start、startup、事件处理器与公开 Task 均继承策略；同步公开 Function／Command
+也继承有界捕获，但不获得交互暂停。同步 Owner 生命周期清理不启用捕获，仍只输出
+有界 Runtime 诊断；关闭即退休历史，不提供关闭后的生命周期现场。
+
+`debug_trace` 只读真实 VM 轨迹；`clear_debug_trace` 不推进程序、不重置累计序号，
+增加 query epoch 使旧任务／帧租约失效，重新取 `debug_selection` 后继续查询。
+待安装效果存在时拒绝清除，避免使已经接受的安装许可失效。关闭 trace 的策略可以保留
+`capture_faults: true`；历史中已经捕获的终态轨迹保持不可变。
+
+Scheduler 移除 Completed／Faulted VM 前，把启用的轨迹与故障现场复制到有界私有历史；
+会话分配超限、选定 VM 终态、Host 安装失败与安装 panic 均在 cancel 清帧前捕获。
+Runtime 历史不是第二执行器，读取不调用 Host、不重放效果。当前记录先在预留容量内
+取得空间，再按 FIFO 淘汰旧记录；正文、容器、名称、值和摘要均纳入保留计量。
+`debug_history(limit)` 返回实际保留的完整目录，显式 limit 不足时返回 Budget。
+`DebugHistoryLease { scope, generation }` 是独立不可变现场身份，不能跨 Run、Owner、
+Instance 或淘汰后的记录复用；实例 Faulted 后仍可读取，关闭 Owner 或 stop 清除并退休。
+会话进入 Faulted 也不使仍存活的完整 Owner／Instance 身份失效，历史接口继续只读；
+启动、调度、暂停／继续和实时调试控制仍拒绝 Faulted Run。当前会话 Faulted 路径是
+Owner 退休期间 query epoch 耗尽：目标子树按原关闭协议退休，其他 Owner 的现场仍可查。
+`debug_history_trace` 与 `debug_history_fault` 按请求条数／字节复制现有历史，不重新求值。
+完整冻结代码来源与实例 endpoint 来源分别保留，不以作者 DefinitionId 混淆版本。
+
+故障时同时冻结实例变量，最多 64 条／16 KiB，并与 Core 故障帧和 Pin 共用策略的
+值条数及字节上限；变量最多占可用值数的一半，为实际 VM 现场保留容量。
+`debug_history_variables` 仅对这份不可变副本分页，返回实际页 bytes、next_offset、原始
+total 和 truncated；不会读取后续 live variables。摘要和故障变量同属私有调试数据，
+适配器必须授权与脱敏，不能接入公共 observe。请求预算和已捕获容量不足均显式截断或报错。
+
 所选 effect 执行时，`HostDispatcher::debug_step_enter/leave` 只临时放行完整选定 scope；
 不得切换整个 Run 到 Running。实际 Host plan 经 `debug_install_identity` 返回完整
 scope／EffectCallId／可选 ticket，Kernel 产生不可构造、不可克隆的 `DebugInstallPermit`。
@@ -202,3 +241,12 @@ VM 的策略索引增长计入 Run live-bytes 门禁。
 策略执行；断点重绑定不改变正在执行请求的粒度，也不制造实例覆盖。
 `arm_debug_startup` 武装启动 VM 的 Node 暂停并保留来源断点。应用接口和验收边界见
 [个人断点契约](../docs/architecture/blueprint-personal-breakpoints.md)。
+
+## P4 验收更新（2026-10-12）
+
+当前验收状态见[分阶段实施记录](../docs/development/blueprint-debugging-implementation-2026-10-11.md)，
+此前 P4 Native 待补的说明以本节为准。Core 与 Runtime 各 98 项 lib 测试通过；
+真实 App／ProjectSession 的保存重开与只读定位回归通过。Native 成功案例确认监视
+不求值、单步后缓存 22、最终输出 30；除零案例确认任务移除后三层帧、故障时变量／
+Pin 和有界轨迹仍可读取，原任务不可继续，Stop 清除检查现场。
+Web 只有 wasm 编译证据；跨实例同步恢复、异步来源及 Host 边界增强仍属于 P5。

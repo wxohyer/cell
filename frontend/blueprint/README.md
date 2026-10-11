@@ -146,6 +146,59 @@ GUI 排队 `BlueprintEditKind::Organize { operation }`，正式请求为图作�
 `confirm_organization_properties()`、`cancel_organization_properties()`。
 控件由 canvas 创建、维护 source lease 并路由动作，无需 Host 另建作者属性模型。
 
+## P4 调试现场展示
+
+[`debugger_inspection`](src/debugger_inspection.rs) 提供纯展示 API，
+同时从 `debugger` 重导出 `DebugInspectionModel` 和 `DebugValueRow`。
+Host 构造 `DebuggerModel.inspection`；模型派生 `Default / Clone / Debug / PartialEq / Eq`。
+旧 `DebuggerModel.stack / variables` 字段保留供现有 Host 构造，面板不再读取它们。
+
+`DebugValueRow { group, name, type_name, value, state }` 的字段全部是 `String`。
+`DebugInspectionModel` 字段如下：
+
+| 字段 | 类型 |
+| --- | --- |
+| `frames`, `pin_choices`, `watches`, `trace`, `history` | `Vec<String>` |
+| `selected_frame`, `selected_pin`, `selected_watch`, `selected_trace`, `selected_history` | `Option<usize>` |
+| `frame_values`, `instance_values` | `Vec<DebugValueRow>` |
+| `watch_detail`, `trace_detail`, `fault`, `status` | `String` |
+| `trace_enabled`, `can_inspect`, `can_watch`, `can_record`, `truncated` | `bool` |
+
+新增 `DebuggerIntent`：`SelectFrame(usize)`、`SelectWatchPin(usize)`、`AddWatch`、
+`SelectWatch(usize)`、`RemoveWatch`、`ToggleTrace`、`ClearTrace`、`SelectTrace(usize)`、
+`SelectHistory(usize)`、`InspectLive`、`RevealSource`。原控制与个人断点意图保持原入口。
+
+[`ui/debugger.eui.xml`](ui/debugger.eui.xml) 将启动、目标选择、暂停、继续和单步置于固定顶部，
+个人断点区移至可滚动内容底部；按钮行按 280 像素窄面板组织。
+调用栈、Pin 候选、监视列表、轨迹和保留现场使用 retained `Select`，详情使用固定高度
+滚动视口内的只读 `Label`。帧值和实例值使用原生 `TreeView`；组下按变量名列出值行，
+类型显示为 secondary，状态显示为 badge，并提供独立的“类型／值／状态”子行。
+刷新保留相同展示 key 的展开与选择，不把 Tree 的选择或激活转为修改意图。
+帧值按 `parameters / locals / returns / temporaries` 分组，
+按此顺序显示中文组名；其他 `group` 保留 Host 标题，实例值独立展示。
+每个值区最多显示 16 行，名称、类型、值和状态分别有字符上限；详情最多 720 字符与 12 行。
+Host 查询截断或前端展示截断均有提示。选择器标题最多 64 字符，选项仍保留原投影索引。
+完整 typed ID 和 fingerprint 不应作为展示名称传入；名字、类型、标量和脱敏由 Host 映射。
+此面板不求值、不解析私有 Value，不持有 VM、作品正文、用户配置或第二套执行历史。
+
+Host 在调用、暂停、来源或保留现场租约退休时重建 `DebuggerView`，再挂载和同步；
+模板实例为全部新增控件分配新 Widget source，旧来源事件不进入新视图。
+同一有效租约内刷新使用 `sync` 保留控件，Host 仍须依据投影索引重新验证完整帧、Pin、
+监视、轨迹或历史身份。空或非法 selection 不产出意图，越界模型选中值显示为空；
+添加和移除监视要求对应有效选中值，能力布尔值仅控制展示，不能替代 Host 授权。
+记录开关显示 Host 的实际 `trace_enabled`，不会在前端乐观翻转；清空和移除只发送意图。
+轨迹和保留现场在 Completed / Faulted 后仍由 `can_inspect` 与 Host 字符串投影展示；
+记录开关只要求 `can_record`，不额外要求暂停或存活调用帧，Watch 修改只要求
+`can_watch` 和有效选择。故障历史选择仅发送 `SelectHistory`，不恢复或控制已退休任务。
+运行启动前的默认 capture policy 由 Host/runtime 安装，不属于前端模型或持久配置。
+调用帧选择器旁的“定位所选现场源码”（`debug-reveal-source`）发送 `RevealSource`，
+仅以 `can_inspect` 门控。Host 根据所选调用帧、轨迹或故障现场验证实际 site 并打开
+确切冻结源码；前端不创建暂停租约，模型无需新增字段。
+
+新增包内回归覆盖事件路由、全部新增旧 source 拒绝、空选择、只读值区与展示预算。
+本次前端交付未执行构建、测试、Native/Web 或当前格式项目验收，也未提交；
+App/runtime/core 接入、身份与租约校验、记录预算、保留现场及实际应用验收由组合根负责。
+
 ## Event testing
 
 Secondary click on an event node opens “触发此事件一次”. The menu retains the full
@@ -287,3 +340,13 @@ Inspector 提供名称、参数及端口顺序、函数 pure 和 public/private 
 App 从当前 UI Hierarchy 提交控件引用意图；引用节点菜单按精确作者/画布租约提供获取值与文本。
 Frontend 只输出请求，不维护作品正文或运行 Widget。控件名和未绑定提示来自宿主只读投影，
 重命名不改变 Binding / Widget 身份。旧 UI 宿主表单已退场，Scene / Prefab 表单保留。
+
+## P4 验收更新（2026-10-12）
+
+当前 P4 Native 验收状态以本节与
+[实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)为准，
+替代此前验收待补的阶段说明。已通过真实三层帧选择、分组值与默认脱敏、Pin 未求值／
+缓存／帧返回不可用、循环轨迹、冻结源码定位和故障历史再选择。App 调试页默认位于
+右侧高侧栏，避免运行中的固定底部高度挤掉现场区域；用户已有停靠偏好仍保留。
+两份当前格式新 QA 的作者字节及发布 HEAD 验收前后不变。Web 仅编译通过，
+既有 GPU 测试仍忽略，未声称浏览器或 GPU 像素验收通过。

@@ -444,6 +444,10 @@ impl Automation {
                         .session
                         .as_ref()
                         .ok_or_else(|| BridgeError::new("instance_changed", "project closed"))?;
+                    require_runtime_delivery_project(
+                        completion.project,
+                        session.manifest().project_id,
+                    )?;
                     if session
                         .current_explorer_snapshot()
                         .map_err(BridgeError::from)?
@@ -1243,7 +1247,7 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
                     .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
             )
             .chain(
-                super::runtime_schema::inputs()
+                super::schema::runtime_inputs()
                     .into_iter()
                     .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
             )
@@ -1283,6 +1287,18 @@ fn terminal(reply: Reply) -> OperationState {
         Ok(result) => OperationState::Completed { result },
         Err(error) => OperationState::Failed { error },
     }
+}
+fn require_runtime_delivery_project(
+    expected: db::ProjectId,
+    current: db::ProjectId,
+) -> Result<(), BridgeError> {
+    if expected != current {
+        return Err(BridgeError::new(
+            "instance_changed",
+            "runtime authorization belongs to a retired project",
+        ));
+    }
+    Ok(())
 }
 fn command_operation(command: &cell_project::ProjectCommand) -> &'static str {
     use cell_project::ProjectCommand::*;
@@ -3341,3 +3357,37 @@ mod hosted_behavior_protocol_tests;
 #[cfg(test)]
 #[path = "tests/m7_protocol_tests.rs"]
 mod m7_protocol_tests;
+
+#[cfg(test)]
+mod p4_context_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    #[test]
+    fn equal_generation_cannot_substitute_another_current_project() {
+        let expected = SystemIdGenerator.generate();
+        assert!(require_runtime_delivery_project(expected, expected).is_ok());
+        assert_eq!(
+            require_runtime_delivery_project(expected, SystemIdGenerator.generate())
+                .unwrap_err()
+                .code,
+            "instance_changed"
+        );
+    }
+    #[test]
+    fn p4_capabilities_report_the_actual_private_operation_grant() {
+        let ctx = HostContext {
+            session: None,
+            session_generation: 0,
+            state: json!({}),
+            busy: false,
+            runtime_access: None,
+            authorize: &|operation, _| operation == "run.observe",
+        };
+        let capabilities = host_capabilities(&ctx);
+        for (name, ..) in super::super::schema::debug_inspection_inputs() {
+            assert_eq!(capabilities["operation_grants"][name], false);
+        }
+        assert_eq!(capabilities["operation_grants"]["run.observe"], true);
+        assert_eq!(capabilities["write_enabled"], false);
+    }
+}

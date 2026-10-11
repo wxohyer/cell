@@ -45,6 +45,7 @@ pub(super) struct DebugHostProof {
 
 #[derive(Default)]
 pub(super) struct DebuggerUi {
+    pub(super) inspection: super::debug_inspection::InspectionUi,
     pub(super) proof: Option<DebugHostProof>,
     pub(super) lease: Option<cell_runtime::DebugTaskLease>,
     view: Option<DebuggerView>,
@@ -63,7 +64,7 @@ pub(super) struct DebuggerUi {
 }
 
 use blueprint_editor_frontend::debugger::{
-    BreakpointListModel, DebuggerIntent, DebuggerModel, DebuggerView, redacted_value,
+    BreakpointListModel, DebuggerIntent, DebuggerModel, DebuggerView,
 };
 
 fn selected_debug_status(state: &cell_runtime::DebugTargetState) -> &'static str {
@@ -105,7 +106,7 @@ impl DebuggerUi {
         self.view.as_mut().map(DebuggerView::output_mut)
     }
     pub(super) fn needs_frame(&self) -> bool {
-        self.advancing || self.pending_install.is_some()
+        self.advancing || self.pending_install.is_some() || self.inspection.needs_frame()
     }
 }
 impl CellEditor {
@@ -521,7 +522,7 @@ impl CellEditor {
         self.debugger_ui.start_session = self.project_controller.application_session_generation();
         Ok(())
     }
-    fn sync_runtime_debugger(&mut self) {
+    pub(super) fn sync_runtime_debugger(&mut self) {
         // Retire widget IDs only for a changed list lease/page, not every frame.
         if self.refresh_breakpoint_page() && self.debugger_ui.view.is_some() {
             if let Err(error) = self.mount_runtime_debugger() {
@@ -529,86 +530,18 @@ impl CellEditor {
             }
         }
         self.poll_runtime_breakpoint_binding();
-        let mut stack = String::from("调用栈（参数 / 局部变量 / 返回 / 临时值）\n");
-        let mut variables = String::from("实例变量\n");
+        let inspection = self.debug_inspection_model();
+        if self.debugger_ui.inspection.retire_widgets {
+            self.debugger_ui.inspection.retire_widgets = false;
+            if let Err(error) = self.mount_runtime_debugger() {
+                self.debugger_ui.status = error;
+            }
+        }
         let inspect_current = self.authorize_debug_access(DebugAccess::Inspect).ok()
             == self.debugger_ui.proof
             && self.debugger_ui.proof.is_some();
-        if let Some(lease) = self.debugger_ui.lease.as_ref().filter(|_| inspect_current) {
-            let shared = self.application_run_ui.shared.borrow();
-            if let Some(live) = shared.as_ref() {
-                match live.run.session().debug_frames(
-                    lease,
-                    ::blueprint::DebugSnapshotLimits {
-                        frames: 32,
-                        values: 128,
-                        bytes: 32 * 1024,
-                    },
-                ) {
-                    Ok(snapshot) => {
-                        for frame in snapshot.frames {
-                            stack.push_str(&format!(
-                                "帧 {} · 图 {} · 入口 {:?}\n",
-                                frame.frame, frame.graph, frame.entry
-                            ));
-                            for (label, rows) in [
-                                ("参数", frame.arguments),
-                                ("返回", frame.outputs),
-                                ("临时值", frame.temporaries),
-                            ] {
-                                for row in rows {
-                                    stack.push_str(&format!(
-                                        "  {label} {} = {}\n",
-                                        row.name.chars().take(128).collect::<String>(),
-                                        redacted_value(row.value.as_ref())
-                                    ));
-                                }
-                            }
-                            for row in frame.locals {
-                                stack.push_str(&format!(
-                                    "  局部变量 {} = {}\n",
-                                    row.name.chars().take(128).collect::<String>(),
-                                    redacted_value(row.value.as_ref())
-                                ));
-                            }
-                        }
-                        if snapshot.truncated {
-                            stack.push_str("… 达到显示预算\n");
-                        }
-                    }
-                    Err(error) => stack.push_str(&error.to_string()),
-                }
-                match live.run.session().debug_variables(lease, 0, 128, 32 * 1024) {
-                    Ok(page) => {
-                        for row in page.values {
-                            variables.push_str(&format!(
-                                "{} = {}\n",
-                                row.id,
-                                redacted_value(row.value.as_ref())
-                            ));
-                        }
-                        if page.next_offset.is_some() {
-                            variables.push_str("… 达到显示预算\n");
-                        }
-                    }
-                    Err(error) => variables.push_str(&error.to_string()),
-                }
-            }
-        }
-        if let Some(target) = self
-            .debugger_ui
-            .selected
-            .and_then(|i| self.debugger_ui.targets.get(i))
-            .filter(|_| inspect_current)
-        {
-            stack.insert_str(
-                0,
-                &format!(
-                    "代码来源：{:?}\n宿主端点：{:?}\n",
-                    target.code_source, target.endpoint_source
-                ),
-            );
-        }
+        let stack = String::new();
+        let variables = String::new();
         let model = DebuggerModel {
             run: self.debugger_ui.proof.map_or_else(
                 || "运行已退休".into(),
@@ -630,6 +563,7 @@ impl CellEditor {
             status: self.debugger_ui.status.clone(),
             stack,
             variables,
+            inspection,
             can_control: self.debugger_ui.pending_install.is_none()
                 && self.authorize_debug_access(DebugAccess::Control).is_ok(),
             can_continue: self.debugger_ui.lease.is_some(),
@@ -668,6 +602,11 @@ impl CellEditor {
         true
     }
     fn execute_debugger_intent(&mut self, intent: DebuggerIntent) -> Result<(), String> {
+        if let Some(result) = self.execute_debug_inspection_intent(intent) {
+            result?;
+            self.sync_runtime_debugger();
+            return Ok(());
+        }
         if matches!(
             intent,
             DebuggerIntent::SelectBreakpoint(_)
@@ -794,6 +733,9 @@ impl CellEditor {
         Ok(())
     }
     pub(super) fn poll_runtime_debugger(&mut self) -> bool {
+        if self.poll_debug_inspection_fault() {
+            return true;
+        }
         // Observe ordinary-run hits before the no-view fast path. This never drives the VM.
         let selection = self
             .application_run_ui
@@ -967,7 +909,7 @@ impl CellEditor {
         self.debugger_ui.needs_frame()
     }
 
-    fn show_runtime_debugger_panel(&mut self) {
+    pub(super) fn show_runtime_debugger_panel(&mut self) {
         if let Some((region, host, container)) = self.tool_view_owner("debugger") {
             self.declarative
                 .runtime_mut()

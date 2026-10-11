@@ -459,6 +459,7 @@ impl RunSession {
             })?;
         let source = record.vm.source_location();
         let mut task = self.scheduler.tasks.remove(&scope.task).unwrap();
+        self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
         let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
         error.scope = Some(scope);
         error.source = source;
@@ -628,6 +629,7 @@ impl RunSession {
                     } else {
                         if let Some(payload) = &work.resume {
                             if let Err(error) = self.validate_resume_references(payload) {
+                                self.retain_debug_task_failure(work.task, &error.message);
                                 self.diagnose(error);
                                 self.cancel_runtime_task(work.task, host);
                                 report.faults += 1;
@@ -640,10 +642,12 @@ impl RunSession {
                         if let Some(payload) = work.resume {
                             if let Err(message) = task.vm.resume(payload) {
                                 let mut error =
-                                    RuntimeError::new(RuntimeErrorKind::Protocol, message);
+                                    RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
                                 error.scope = Some(task.scope);
+                                error.source = task.vm.source_location();
+                                self.retain_debug_task_failure(work.task, &message);
                                 self.diagnose(error);
-                                self.scheduler.tasks.remove(&work.task);
+                                self.cancel_runtime_task(work.task, host);
                                 report.faults += 1;
                                 if self
                                     .scheduler
@@ -708,6 +712,11 @@ impl RunSession {
             if after_bytes > self.limits.live_bytes
                 || tick_allocated > self.limits.allocation_bytes_per_tick
             {
+                self.retain_debug_terminal(
+                    &task,
+                    DebugTargetState::Faulted,
+                    Some("session live allocation or per-tick allocation limit exceeded"),
+                );
                 let mut bridge = RuntimeHost {
                     session: self,
                     dispatcher: host,
@@ -739,6 +748,11 @@ impl RunSession {
                     };
                     let registration = self.register_suspension(task_id, &task, reason);
                     if let Err(error) = registration {
+                        self.retain_debug_terminal(
+                            &task,
+                            DebugTargetState::Faulted,
+                            Some(&error.message),
+                        );
                         self.diagnose(error);
                         let mut bridge = RuntimeHost {
                             session: self,
@@ -754,6 +768,7 @@ impl RunSession {
                     }
                 }
                 InvocationState::Completed(values) => {
+                    self.retain_debug_terminal(&task, DebugTargetState::Completed, None);
                     self.scheduler.active.remove(&owner);
                     if self.finish_public_vm(task_id, Ok(values.clone())) {
                         report.completed += 1;
@@ -797,12 +812,20 @@ impl RunSession {
                     self.finish_public_vm(task_id, Err("public callee cancelled".into()));
                 }
                 InvocationState::Faulted(message) => {
+                    self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(&message));
                     self.scheduler.active.remove(&owner);
                     self.finish_public_vm(task_id, Err(message.clone()));
                     let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
                     error.scope = Some(task.scope);
                     error.source = task.vm.source_location();
                     self.diagnose(error);
+                    {
+                        let mut bridge = RuntimeHost {
+                            session: self,
+                            dispatcher: host,
+                        };
+                        task.vm.cancel(&mut bridge);
+                    }
                     self.record_instance_fault(task.scope.instance, false, host);
                     report.faults += 1;
                 }
@@ -1030,6 +1053,7 @@ impl RunSession {
         ids: &BTreeSet<OwnerId>,
         host: &mut dyn HostDispatcher,
     ) {
+        self.retire_debug_history_owners(ids);
         self.debug
             .policies
             .retain(|instance, _| !ids.contains(&instance.owner.owner));
@@ -1121,6 +1145,7 @@ impl RunSession {
         self.events.events.clear();
         self.events.bytes = 0;
         self.clear_debug_selection();
+        self.clear_debug_history();
         self.state = RunState::Stopped;
     }
 }

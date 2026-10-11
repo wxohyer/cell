@@ -44,6 +44,31 @@ cargo test -p blueprint
 
 ## 多入口程序与可恢复执行
 
+### 调用帧、Pin 检查与有界诊断
+
+`debug_snapshot` 和 `debug_watch` 校验暂停 generation、实际 FrameId 和完整作者
+SourceLocation。`CompiledProgram::debug_pin_sites` 只列出确实映射到运行时数据 Pin 的
+作者 Pin；入口参数绑定可读取当前帧的真实参数，生成默认值不冒充作者执行位置。
+Pin 查询只观察已有求值输入、当前缓存阶段、已执行副作用结果与入口输入/输出，
+不会求值上游或调用 Host。`Cached` 的 `Some(Value::None)` 表示真实空值；
+`NotEvaluated`、`Unavailable` 与 `Truncated` 分别表示尚无求值、上下文不能提供值与预算省略。
+栈快照包含参数、帧私有 locals/epoch、输出和已有临时值，父帧来源保留实际待返回调用位置。
+
+`DebugCapturePolicy::default()` 完全关闭 trace 与故障捕获。`editor()` 启用最多 128 条、
+32 KiB trace 和最多 16 帧、64 值、16 KiB 故障快照；`debug_capture_policy_growth`
+供 Runtime 预检新增 reservation，`set_debug_capture_policy` 在启用前计入 Invocation
+累计预算，各类容量按高水位预留，重复切换不重复收费。Trace 观察真实可见检查点，
+无需断点策略；同一帧/访问/阶段去重，生成绑定不作为可见执行节点。`debug_trace`
+按行数与字节返回最近记录，保留累计 sequence/total/dropped；`clear_debug_trace`
+不执行 VM，不重置累计序号。容量或查询省略由 `truncated` 标识。
+
+`debug_failure_snapshot(message, limits)` 在预留容量内只读导出真实调用帧、故障位置
+Pin 和受限消息，支持 Faulted 或 Runtime 清理前仍处于暂停/等待的失败上下文。
+执行预算耗尽不会阻止已预留的诊断；查询不会新增 VM 步数或预算扣款。
+Runtime 必须在取消/清理调用帧之前捕获，并负责保留终止后的不可变历史；Core 不另建
+执行器、故障正文存储或 UI/Editor/Project 依赖。快照和 trace 的值/消息属于实际调试
+数据，上层仍须按会话权限显示，不能作为默认日志正文。
+
 `program.rs` 是编译器、Runtime 与应用 Resolver 共用的窄协议：
 `CompiledProgram` 保存 SourceOwner、Graph/Node/Pin/Port 来源、Handler/Function/Task 入口、
 稳定 PortId 参数、变量初值、绑定声明、Host 规格、事件签名及公开事件集合。

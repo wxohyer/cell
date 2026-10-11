@@ -1,5 +1,6 @@
 //! Resumable frames and heap evaluation stack over the existing node semantics.
 mod collections;
+mod inspection;
 use crate::execution::{RunBudget, value_bytes};
 use crate::program::*;
 use crate::{ExecutionContext, Executor, Graph, Node, NodeId, NodeKind, Value, ValueType};
@@ -22,6 +23,7 @@ struct Evaluation {
     loop_remaining: Option<i64>,
     loop_last: Value,
     ordinal: u64,
+    trace_phases: u8,
 }
 impl Evaluation {
     fn new(node: Node, pin: String, flow: bool, ordinal: u64) -> Self {
@@ -44,6 +46,7 @@ impl Evaluation {
             loop_remaining: None,
             loop_last: Value::None,
             ordinal,
+            trace_phases: 0,
         }
     }
 }
@@ -79,6 +82,7 @@ struct Frame {
     iteration_return: bool,
     locals: BTreeMap<blueprint_definition::LocalVariableId, Value>,
     local_epoch: u64,
+    trace_visit: Option<(u64, u8)>,
 }
 impl Frame {
     fn new(
@@ -157,6 +161,7 @@ impl Frame {
             iteration_return: false,
             locals,
             local_epoch: 0,
+            trace_visit: None,
         })
     }
 }
@@ -203,6 +208,7 @@ pub struct ProgramInvocation {
     synchronous: bool,
     emitted_messages: usize,
     debug: Option<crate::debug::InvocationDebug>,
+    capture: inspection::DebugCapture,
 }
 impl ProgramInvocation {
     pub fn new(
@@ -282,6 +288,7 @@ impl ProgramInvocation {
             synchronous: false,
             emitted_messages: 0,
             debug: None,
+            capture: Default::default(),
         })
     }
     /// Lifecycle segments forbid explicit yielding, waits and task calls. The
@@ -489,6 +496,18 @@ impl ProgramInvocation {
         Ok(())
     }
     fn capture_debug_wait(&mut self, host: &dyn Host, call: &EffectCallId) -> Result<(), String> {
+        if self.trace_enabled() {
+            if let Some(frame) = self.frames.last() {
+                let cursor = self.make_debug_cursor(
+                    frame.id,
+                    frame.graph_id,
+                    &call.node,
+                    call.ordinal,
+                    crate::DebugPhase::AfterEffect,
+                );
+                self.record_debug_trace(&cursor);
+            }
+        }
         if self.debug.as_ref().is_none_or(|debug| {
             !matches!(
                 debug.request,
@@ -548,7 +567,9 @@ impl ProgramInvocation {
         }
     }
     fn debug_before(&mut self) -> Result<bool, String> {
-        if self.debug.is_none() || self.synchronous {
+        if (self.debug.is_none() && !self.trace_enabled())
+            || (self.synchronous && !self.trace_enabled())
+        {
             return Ok(false);
         }
         let Some(frame) = self.frames.last() else {
@@ -606,6 +627,7 @@ impl ProgramInvocation {
         if kind != crate::DebugSourceKind::Authored {
             return Ok(false);
         }
+        self.record_debug_trace(&cursor);
         let depth = self.frames.len();
         let Some(debug) = &mut self.debug else {
             return Ok(false);
@@ -734,181 +756,7 @@ impl ProgramInvocation {
         expected_pause: u64,
         limits: crate::DebugSnapshotLimits,
     ) -> Result<crate::InvocationDebugSnapshot, String> {
-        if self.is_terminal() {
-            return Err("debug invocation retired".into());
-        }
-        let pause = self
-            .debug_pause()
-            .filter(|pause| pause.generation == expected_pause)
-            .ok_or("debug pause generation changed")?
-            .clone();
-        if limits.frames == 0
-            || limits.frames > 64
-            || limits.values == 0
-            || limits.values > 4096
-            || limits.bytes == 0
-            || limits.bytes > 1024 * 1024
-        {
-            return Err("debug snapshot limits invalid".into());
-        }
-        let base =
-            std::mem::size_of::<crate::InvocationDebugSnapshot>() + pause.cursor.runtime_node.len();
-        if limits.bytes < base {
-            return Err("debug snapshot header exceeds byte budget".into());
-        }
-        let mut bytes = base;
-        let mut count = 0usize;
-        let mut truncated = false;
-        let mut frames = Vec::new();
-        for frame in self.frames.iter().rev().take(limits.frames) {
-            if bytes.saturating_add(std::mem::size_of::<crate::DebugFrameSnapshot>()) > limits.bytes
-            {
-                truncated = true;
-                break;
-            }
-            bytes += std::mem::size_of::<crate::DebugFrameSnapshot>();
-            let mut frame_truncated = false;
-            let mut row = |name: String,
-                           port: Option<PortId>,
-                           ty: ValueType,
-                           value: Option<&Value>|
-             -> Option<crate::DebugValueSnapshot> {
-                let base = name
-                    .len()
-                    .saturating_add(std::mem::size_of::<crate::DebugValueSnapshot>());
-                if count >= limits.values || bytes.saturating_add(base) > limits.bytes {
-                    frame_truncated = true;
-                    return None;
-                }
-                count += 1;
-                bytes += base;
-                let size = value.map_or(0, value_bytes);
-                let omit = bytes.saturating_add(size) > limits.bytes;
-                if omit {
-                    frame_truncated = true;
-                } else {
-                    bytes += size;
-                }
-                Some(crate::DebugValueSnapshot {
-                    name,
-                    port,
-                    ty,
-                    value: (!omit).then(|| value.cloned()).flatten(),
-                    truncated: omit,
-                })
-            };
-            let arguments = frame
-                .entry
-                .inputs
-                .iter()
-                .filter_map(|port| {
-                    row(
-                        port.name.clone(),
-                        Some(port.id),
-                        port.ty,
-                        frame.context.inputs.get(&port.id.to_string()),
-                    )
-                })
-                .collect();
-            let locals = self
-                .program
-                .locals
-                .get(&frame.graph_id)
-                .into_iter()
-                .flat_map(|locals| locals.values())
-                .filter_map(|local| {
-                    row(
-                        local.name.clone(),
-                        None,
-                        local.data_type,
-                        frame.locals.get(&local.id),
-                    )
-                    .map(|value| crate::DebugLocalSnapshot {
-                        id: local.id,
-                        name: value.name,
-                        ty: value.ty,
-                        value: value.value,
-                        truncated: value.truncated,
-                    })
-                })
-                .collect();
-            let outputs = frame
-                .entry
-                .outputs
-                .iter()
-                .filter_map(|port| {
-                    row(
-                        port.name.clone(),
-                        Some(port.id),
-                        port.ty,
-                        frame
-                            .context
-                            .outputs
-                            .get(&port.id.to_string())
-                            .or_else(|| frame.context.outputs.get(&port.name)),
-                    )
-                })
-                .collect();
-            let mut temporaries = Vec::new();
-            if let Some(eval) = frame.eval.last() {
-                let mut inputs = eval.inputs.iter().collect::<Vec<_>>();
-                inputs.sort_by_key(|(key, _)| *key);
-                for (name, value) in inputs {
-                    if let Some(value) = row(name.clone(), None, value.value_type(), Some(value)) {
-                        temporaries.push(value);
-                    } else {
-                        break;
-                    }
-                }
-            }
-            if frame.id == pause.cursor.frame {
-                if let Some(effect) = frame.effects.get(&pause.cursor.runtime_node) {
-                    let mut outputs = effect.values.iter().collect::<Vec<_>>();
-                    outputs.sort_by_key(|(name, _)| *name);
-                    for (name, value) in outputs {
-                        if let Some(value) = row(
-                            format!("output.{name}"),
-                            None,
-                            value.value_type(),
-                            Some(value),
-                        ) {
-                            temporaries.push(value);
-                        } else {
-                            break;
-                        }
-                    }
-                }
-            }
-            frames.push(crate::DebugFrameSnapshot {
-                frame: frame.id,
-                graph: frame.graph_id,
-                entry: frame.entry_key,
-                source: frame.next.as_ref().and_then(|node| {
-                    self.program
-                        .sources
-                        .nodes
-                        .get(&(frame.graph_id, node.clone()))
-                        .cloned()
-                }),
-                arguments,
-                locals,
-                local_epoch: frame.local_epoch,
-                outputs,
-                temporaries,
-                truncated: frame_truncated,
-            });
-            truncated |= frame_truncated;
-        }
-        truncated |= self.frames.len() > limits.frames;
-        Ok(crate::InvocationDebugSnapshot {
-            scope: self.scope,
-            pause,
-            definition_source: self.program.definition_source,
-            frames,
-            steps_used: self.steps_used(),
-            charged_bytes: self.retained_bytes(),
-            truncated,
-        })
+        self.inspection_snapshot(expected_pause, limits)
     }
     pub fn scope(&self) -> InvocationScope {
         self.scope
@@ -1122,12 +970,11 @@ impl ProgramInvocation {
                 if let Some(root) = frame.eval.first().cloned().or(restart) {
                     frame.eval.clear();
                     frame.result = None;
-                    frame.eval.push(Evaluation::new(
-                        root.node,
-                        root.pin,
-                        root.flow,
-                        root.ordinal,
-                    ));
+                    let trace_phases = root.trace_phases;
+                    let mut evaluation =
+                        Evaluation::new(root.node, root.pin, root.flow, root.ordinal);
+                    evaluation.trace_phases = trace_phases;
+                    frame.eval.push(evaluation);
                 }
             }
             self.host_epoch = Some(epoch);
@@ -1211,9 +1058,13 @@ impl ProgramInvocation {
                     .first()
                     .cloned()
                     .unwrap_or_else(|| "out".into());
-                frame
-                    .eval
-                    .push(Evaluation::new(node, pin, true, frame.ordinal));
+                let mut evaluation = Evaluation::new(node, pin, true, frame.ordinal);
+                if let Some((ordinal, phases)) = &frame.trace_visit {
+                    if *ordinal == evaluation.ordinal {
+                        evaluation.trace_phases = *phases;
+                    }
+                }
+                frame.eval.push(evaluation);
                 return Ok(());
             }
             return self.complete_frame();
@@ -1346,14 +1197,26 @@ impl ProgramInvocation {
                 }
             }
         }
-        let evaluation = frame.eval.pop().unwrap();
-        self.execute_evaluation(evaluation, host)
+        // Keep the owned evaluation until execution accepts its continuation. On
+        // failure its real inputs remain inspectable without a diagnostic clone.
+        let index = self.frames.len() - 1;
+        let mut evaluation = self.frames[index].eval.pop();
+        match self.execute_evaluation(&mut evaluation, host) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if let Some(evaluation) = evaluation {
+                    self.frames[index].eval.push(evaluation);
+                }
+                Err(error)
+            }
+        }
     }
     fn execute_evaluation(
         &mut self,
-        evaluation: Evaluation,
+        pending: &mut Option<Evaluation>,
         host: &mut dyn Host,
     ) -> Result<(), String> {
+        let evaluation = pending.as_ref().ok_or("evaluation is missing")?;
         let index = self.frames.len() - 1;
         let node = &evaluation.node;
         let pure_context = self.frames.iter().any(|frame| matches!(frame.entry_key,
@@ -1434,7 +1297,7 @@ impl ProgramInvocation {
                     array: array.clone(),
                     body: *body,
                     index: 0,
-                    evaluation,
+                    evaluation: pending.take().unwrap(),
                 });
                 return Ok(());
             }
@@ -1760,8 +1623,20 @@ impl ProgramInvocation {
                     Some(node.id.clone()),
                     local_declarations,
                 )?;
-                child.return_evaluation = Some(evaluation);
+                let trace = self.trace_enabled().then(|| {
+                    self.make_debug_cursor(
+                        self.frames[index].id,
+                        self.frames[index].graph_id,
+                        &node.id,
+                        evaluation.ordinal,
+                        crate::DebugPhase::CallEnter,
+                    )
+                });
+                child.return_evaluation = pending.take();
                 self.frames.push(child);
+                if let Some(cursor) = trace {
+                    self.record_debug_trace(&cursor);
+                }
                 return Ok(());
             }
             NodeKind::SubGraph {
@@ -1815,8 +1690,20 @@ impl ProgramInvocation {
                     Some(node.id.clone()),
                     local_declarations,
                 )?;
-                child.return_evaluation = Some(evaluation);
+                let trace = self.trace_enabled().then(|| {
+                    self.make_debug_cursor(
+                        self.frames[index].id,
+                        self.frames[index].graph_id,
+                        &node.id,
+                        evaluation.ordinal,
+                        crate::DebugPhase::CallEnter,
+                    )
+                });
+                child.return_evaluation = pending.take();
                 self.frames.push(child);
+                if let Some(cursor) = trace {
+                    self.record_debug_trace(&cursor);
+                }
                 return Ok(());
             }
             NodeKind::Return { outputs } => {
@@ -1949,7 +1836,7 @@ impl ProgramInvocation {
         } else {
             None
         };
-        self.finish_evaluation(evaluation, values, next)?;
+        self.finish_evaluation(pending.take().unwrap(), values, next)?;
         if let Some((frame, graph, node, ordinal)) = debug_after {
             let install = if self.debug.is_some() {
                 host.debug_install_identity(&self.scope, &call)?
@@ -2016,12 +1903,7 @@ impl ProgramInvocation {
         Ok(())
     }
     fn complete_frame(&mut self) -> Result<(), String> {
-        let frame = self.frames.pop().ok_or("completed frame is missing")?;
-        if let Some(debug) = &mut self.debug {
-            debug
-                .breakpoint_visits
-                .retain(|(id, _, _), _| *id != frame.id);
-        }
+        let frame = self.frames.last().ok_or("completed frame is missing")?;
         let mut output = NamedValues::new();
         let mut values = HostValues::new();
         for port in &frame.entry.outputs {
@@ -2040,6 +1922,12 @@ impl ProgramInvocation {
             output.insert(port.id, value.clone());
             values.insert(port.id.to_string(), value.clone());
             values.insert(port.name.clone(), value);
+        }
+        let frame = self.frames.pop().unwrap();
+        if let Some(debug) = &mut self.debug {
+            debug
+                .breakpoint_visits
+                .retain(|(id, _, _), _| *id != frame.id);
         }
         if frame.iteration_return {
             let parent = self.frames.last_mut().ok_or("ForEach parent missing")?;
@@ -2242,6 +2130,10 @@ fn validate_parameters(
 #[cfg(test)]
 #[path = "invocation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "invocation/inspection_tests.rs"]
+mod inspection_tests;
 
 fn public_target(values: &HashMap<String, Value>) -> Result<RuntimeHandle, String> {
     match values.get("target") {

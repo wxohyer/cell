@@ -118,15 +118,15 @@
               <!-- editor-inspector-templates -->
             </TabView>
           </SideBarPage>
+          <SideBarPage key="debugger" title="调试" movable="true" icon-ref="cell/actions/play">
+            <OverlayPanel id="runtime-debugger-panel"/>
+          </SideBarPage>
         </SideBarHost>
       </SecondarySideBar>
       <PanelRegion>
         <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
           <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/resources/project-identity-thumbnail">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
-          </SideBarPage>
-          <SideBarPage key="debugger" title="调试" movable="true" icon-ref="cell/actions/play">
-            <OverlayPanel id="runtime-debugger-panel"/>
           </SideBarPage>
           <SideBarPage key="run-output" title="输出" movable="true" icon-ref="cell/widgets/label">
             <OverlayPanel id="run-output-panel"/>

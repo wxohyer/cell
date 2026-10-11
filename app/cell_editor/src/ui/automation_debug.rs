@@ -16,6 +16,7 @@ impl CellEditor {
         intent: DebugIntent,
     ) -> Reply {
         intent.validate()?;
+        let output_bytes = intent.output_bytes();
         // Private reads deliberately require the independent explicit write capability too.
         if !self.project_controller.has_project_write_access()
             || !std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value == "1")
@@ -31,6 +32,13 @@ impl CellEditor {
                 | DebugIntent::Targets { .. }
                 | DebugIntent::Frames { .. }
                 | DebugIntent::Variables { .. }
+                | DebugIntent::Pins { .. }
+                | DebugIntent::Watch { .. }
+                | DebugIntent::Trace { .. }
+                | DebugIntent::History { .. }
+                | DebugIntent::HistoryFault { .. }
+                | DebugIntent::HistoryTrace { .. }
+                | DebugIntent::HistoryVariables { .. }
         ) {
             DebugAccess::Inspect
         } else {
@@ -144,6 +152,175 @@ impl CellEditor {
                     json!({"instance":instance,"lease":lease.map(DebugLease::from),"policy_updated":true,"author_history_changed":false}),
                 )
             }
+            DebugIntent::Pins {
+                instance,
+                limit,
+                bytes,
+            } => {
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let sites = live
+                    .run
+                    .session()
+                    .debug_pin_sites(instance.into())
+                    .map_err(rejected)?;
+                if sites.len() > limit {
+                    return Err(BridgeError::new(
+                        "budget_exceeded",
+                        "full pin catalog requires a larger explicit limit",
+                    ));
+                }
+                let mut remaining = bytes;
+                let mut pins = Vec::with_capacity(sites.len());
+                for site in sites {
+                    if site.runtime_node.len().saturating_add(site.pin.len()) > remaining {
+                        return Err(BridgeError::new(
+                            "budget_exceeded",
+                            "full pin catalog exceeds encoded byte budget",
+                        ));
+                    }
+                    let row = debug_output::inspection::pin_site(site);
+                    let encoded = crate::automation::protocol::encode_bounded(&row, remaining)?;
+                    remaining = remaining.saturating_sub(encoded.len());
+                    pins.push(row);
+                }
+                Ok(json!({"instance":instance,"pins":pins,"author_history_changed":false}))
+            }
+            DebugIntent::Watch {
+                lease,
+                pin_source,
+                limits,
+            } => {
+                let kernel: cell_runtime::DebugFrameLease = lease.clone().into();
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let pin = live
+                    .run
+                    .session()
+                    .debug_watch(&kernel, &pin_source.into(), limits.into())
+                    .map_err(rejected)?;
+                Ok(
+                    json!({"lease":lease,"pin":debug_output::inspection::pin(pin),"author_history_changed":false}),
+                )
+            }
+            DebugIntent::Trace {
+                lease,
+                limit,
+                bytes,
+            } => {
+                let kernel: cell_runtime::DebugTaskLease = lease.clone().into();
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let mut result = debug_output::inspection::trace(
+                    live.run
+                        .session()
+                        .debug_trace(&kernel, limit, bytes)
+                        .map_err(rejected)?,
+                );
+                result["lease"] = json!(lease);
+                Ok(result)
+            }
+            DebugIntent::Capture {
+                trace_events,
+                trace_bytes,
+                fault_limits,
+                capture_faults,
+                history_limits,
+                ..
+            } => {
+                let mut shared = self.application_run_ui.shared.borrow_mut();
+                let live = shared
+                    .as_mut()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let session = live.run.session_mut();
+                session
+                    .set_debug_capture_policy(
+                        ::blueprint::DebugCapturePolicy {
+                            trace_events,
+                            trace_bytes,
+                            fault_limits: fault_limits.into(),
+                            capture_faults,
+                        },
+                        history_limits.into(),
+                    )
+                    .map_err(rejected)?;
+                Ok(
+                    json!({"run":proof.run,"accepted":true,"policy":debug_output::inspection::capture_policy(session.debug_capture_policy()),"history_limits":history_limits,"lease":session.debug_selection().map(DebugLease::from),"author_history_changed":false}),
+                )
+            }
+            DebugIntent::History { limit, .. } => {
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let entries = live.run.session().debug_history(limit).map_err(rejected)?;
+                Ok(
+                    json!({"run":proof.run,"count":entries.len(),"entries":entries.into_iter().map(debug_output::inspection::history).collect::<Vec<_>>(),"author_history_changed":false}),
+                )
+            }
+            DebugIntent::HistoryFault { lease, limits } => {
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let mut result = debug_output::inspection::fault(
+                    live.run
+                        .session()
+                        .debug_history_fault(&lease.into(), limits.into())
+                        .map_err(rejected)?,
+                );
+                result["lease"] = json!(lease);
+                result["variables_tool"] = json!("run.debug.history_variables");
+                Ok(result)
+            }
+            DebugIntent::HistoryTrace {
+                lease,
+                limit,
+                bytes,
+            } => {
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let mut result = debug_output::inspection::trace(
+                    live.run
+                        .session()
+                        .debug_history_trace(&lease.into(), limit, bytes)
+                        .map_err(rejected)?,
+                );
+                result["lease"] = json!(lease);
+                Ok(result)
+            }
+            DebugIntent::HistoryVariables {
+                lease,
+                offset,
+                limit,
+                bytes,
+            } => {
+                let shared = self.application_run_ui.shared.borrow();
+                let live = shared
+                    .as_ref()
+                    .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
+                let page = live
+                    .run
+                    .session()
+                    .debug_history_variables(&lease.into(), offset, limit, bytes)
+                    .map_err(rejected)?;
+                Ok(debug_output::inspection::captured_variables(
+                    page.lease,
+                    page.values,
+                    page.next_offset,
+                    page.bytes,
+                    page.truncated,
+                    page.total,
+                ))
+            }
             DebugIntent::Continue { lease } => {
                 self.automation_debug_control(proof, lease, ::blueprint::DebugCommand::Continue)
             }
@@ -160,9 +337,10 @@ impl CellEditor {
                 self.automation_debug_control(proof, lease, ::blueprint::DebugCommand::Cancel)
             }
         })();
-        result.map(|mut value| {
+        result.and_then(|mut value| {
             value["private_debug_context"]=json!({"run":proof.run,"session_generation":proof.session_generation,"host_generation":proof.host_generation});
-            value
+            crate::automation::protocol::encode_bounded(&value, output_bytes)?;
+            Ok(value)
         })
     }
     fn automation_debug_control(

@@ -75,7 +75,7 @@ fn validate_pause_identity(
 
 /// Select the code body by its full frozen resource key, never the endpoint or
 /// an author read. Author versions include the exact unsaved byte fingerprint.
-fn frozen_pause_definition(
+pub(super) fn frozen_pause_definition(
     input: &crate::run_compile::PreparedRunInput,
     source: ::blueprint::DefinitionSourceKey,
     location: &::blueprint::SourceLocation,

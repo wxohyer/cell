@@ -372,10 +372,12 @@ pub fn capabilities() -> Value {
         for (name, ..) in super::breakpoint_protocol::inputs() {
             features.push(serde_json::json!(name));
         }
-        for (name, ..) in super::debug_schema::inputs() {
+        for (name, ..) in super::schema::debug_inputs() {
             features.push(serde_json::json!(name));
         }
     }
+    value["limits"]["debug_inspection"] =
+        super::schema::debug_inspection_bundle()["limits"].clone();
     value
 }
 
@@ -510,5 +512,36 @@ mod preview_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod p4_version_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    #[test]
+    fn private_history_does_not_bypass_envelope_generation_or_version() {
+        let mut envelope = Envelope {
+            format_generation: db::CELL_FORMAT_GENERATION.into(),
+            schema_id: REQUEST_SCHEMA_ID.into(),
+            version: PROTOCOL_VERSION,
+            request_id: uuid::Uuid::new_v4().to_string(),
+            instance: "startup".into(),
+            grant: Some("host-negotiated".into()),
+            request: Request::Runtime {
+                intent: super::super::RuntimeIntent::Debug {
+                    control: super::super::DebugIntent::History {
+                        run: SystemIdGenerator.generate(),
+                        limit: 32,
+                    },
+                },
+            },
+        };
+        envelope.validate().unwrap();
+        envelope.version += 1;
+        assert!(envelope.validate().is_err());
+        envelope.version = PROTOCOL_VERSION;
+        envelope.format_generation = "foreign-generation".into();
+        assert!(envelope.validate().is_err());
     }
 }

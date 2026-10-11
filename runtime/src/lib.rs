@@ -1,9 +1,14 @@
 //! Application runtime state. This crate has no Project writer, UI tree or renderer.
 mod debug;
+mod debug_inspection;
 mod debug_source_policy;
 pub use debug::{
     DebugAdvanceReport, DebugFrameLease, DebugInstallPermit, DebugPermitId, DebugTarget,
     DebugTargetState, DebugTaskLease, DebugVariablePage, DebugVariableRow,
+};
+pub use debug_inspection::{
+    DebugHistoryEntry, DebugHistoryLease, DebugHistoryLimits, DebugHistoryVariablePage,
+    DebugVariableSite,
 };
 mod clock;
 mod limits;
@@ -42,3 +47,6 @@ pub use scheduler::TaskCompletion;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod debug_inspection_tests;

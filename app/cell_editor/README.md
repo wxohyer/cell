@@ -821,3 +821,14 @@ Demo 用法、实际验收与尚未验证项见[音频第一、第二阶段验�
 
 Scene 读取区分同发布版本的新作者回执与旧 Head；同路径 Session 复用不得改变请求访问模式。
 具体来源守卫、失败保留与验证范围见 [Scene 读取租约](docs/scene-read-leases.md)。
+
+## 蓝图调用现场检查
+
+运行调试页默认位于可移动的右侧栏，接入真实调用栈、分组变量、只读 Pin 监视、
+有界执行轨迹与故障历史。当前格式新项目的成功输出、故障任务移除后检查与
+作者状态不变已通过 Native 验收；Web 目前只有编译证据。
+GUI 与 Agent 共享 Runtime 查询服务，源码定位使用当前 Run 的确切冻结定义。
+身份、预算、默认脱敏和生命周期见
+[蓝图调用现场与只读调试检查](../../docs/architecture/blueprint-debug-inspection.md)。
+分阶段回归与 Native/Web 验收边界见
+[调试实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。

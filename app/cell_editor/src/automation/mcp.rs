@@ -198,7 +198,7 @@ pub fn tools() -> Value {
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
-    for (name, description, input, readonly) in super::runtime_schema::inputs() {
+    for (name, description, input, readonly) in super::schema::runtime_inputs() {
         let mut entry = tool(name, description, json!({}), &[], readonly);
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
@@ -306,10 +306,7 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         );
     }
     if name.starts_with("run.") {
-        return request(
-            &instance,
-            super::runtime_protocol::tool_request(name, args)?,
-        );
+        return request(&instance, super::debug_protocol::tool_request(name, args)?);
     }
     let method = match name {
         "editor.state" => "state",

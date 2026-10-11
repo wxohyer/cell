@@ -137,11 +137,200 @@ impl CompiledProgram {
         self.bind_debug_policy(policy).map(|_| ())
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DebugSnapshotLimits {
     pub frames: usize,
     pub values: usize,
     pub bytes: usize,
+}
+
+/// Optional diagnostic storage. Enabling this never enables pause or evaluation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DebugCapturePolicy {
+    pub trace_events: usize,
+    pub trace_bytes: usize,
+    pub fault_limits: DebugSnapshotLimits,
+    pub capture_faults: bool,
+}
+impl Default for DebugCapturePolicy {
+    fn default() -> Self {
+        Self {
+            trace_events: 0,
+            trace_bytes: 0,
+            fault_limits: DebugSnapshotLimits {
+                frames: 0,
+                values: 0,
+                bytes: 0,
+            },
+            capture_faults: false,
+        }
+    }
+}
+impl DebugCapturePolicy {
+    pub fn editor() -> Self {
+        Self {
+            trace_events: 128,
+            trace_bytes: 32 * 1024,
+            fault_limits: DebugSnapshotLimits {
+                frames: 16,
+                values: 64,
+                bytes: 16 * 1024,
+            },
+            capture_faults: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugPinSite {
+    pub source: SourceLocation,
+    pub runtime_node: NodeId,
+    pub pin: String,
+    pub input: bool,
+    pub ty: ValueType,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DebugPinState {
+    Cached,
+    NotEvaluated,
+    Unavailable,
+    Truncated,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct DebugPinSnapshot {
+    pub source: SourceLocation,
+    pub frame: FrameId,
+    pub ty: ValueType,
+    pub value: Option<Value>,
+    pub state: DebugPinState,
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugTraceRecord {
+    pub sequence: u64,
+    pub steps_used: u64,
+    pub cursor: DebugCursor,
+}
+#[derive(Clone, Debug)]
+pub struct DebugTraceSnapshot {
+    pub scope: InvocationScope,
+    pub definition_source: Option<DefinitionSourceKey>,
+    pub events: Vec<DebugTraceRecord>,
+    pub total: u64,
+    pub dropped: u64,
+    pub truncated: bool,
+    pub enabled: bool,
+}
+#[derive(Clone, Debug)]
+pub struct DebugFaultSnapshot {
+    pub scope: InvocationScope,
+    pub definition_source: Option<DefinitionSourceKey>,
+    pub source: Option<SourceLocation>,
+    pub frames: Vec<DebugFrameSnapshot>,
+    pub pins: Vec<DebugPinSnapshot>,
+    pub message: String,
+    pub steps_used: u64,
+    pub charged_bytes: usize,
+    pub truncated: bool,
+}
+
+impl CompiledProgram {
+    /// Only real mapped data pins; synthesized defaults and flow pins are excluded.
+    pub fn debug_pin_sites(&self) -> Vec<DebugPinSite> {
+        let mut sites = self
+            .sources
+            .pins
+            .iter()
+            .filter_map(|(key, source)| {
+                self.debug_pin_mapping(key, source)
+                    .map(|(input, ty)| DebugPinSite {
+                        source: source.clone(),
+                        runtime_node: key.1.clone(),
+                        pin: key.2.clone(),
+                        input,
+                        ty,
+                    })
+            })
+            .collect::<Vec<_>>();
+        sites.sort_by(|a, b| {
+            (
+                a.source.graph,
+                a.source.node,
+                a.source.pin,
+                a.source.port,
+                &a.runtime_node,
+                &a.pin,
+                a.input,
+            )
+                .cmp(&(
+                    b.source.graph,
+                    b.source.node,
+                    b.source.pin,
+                    b.source.port,
+                    &b.runtime_node,
+                    &b.pin,
+                    b.input,
+                ))
+        });
+        sites.dedup_by(|a, b| a.source == b.source);
+        sites
+    }
+
+    pub(crate) fn debug_pin_mapping(
+        &self,
+        key: &(blueprint_definition::GraphId, NodeId, String),
+        source: &SourceLocation,
+    ) -> Option<(bool, ValueType)> {
+        if source.owner != self.owner
+            || source.graph != key.0
+            || source.node.is_none()
+            || source.pin.is_none()
+            || key.1.len() > 1024
+            || key.2.len() > 1024
+        {
+            return None;
+        }
+        let node = self.graphs.get(&key.0)?.nodes.get(&key.1)?;
+        let node_source = self.sources.nodes.get(&(key.0, key.1.clone()))?;
+        if node_source.owner != source.owner
+            || node_source.graph != source.graph
+            || node_source.node != source.node
+        {
+            return None;
+        }
+        match self
+            .sources
+            .debug_sources
+            .get(&(key.0, key.1.clone()))
+            .copied()
+            .unwrap_or(DebugSourceKind::Authored)
+        {
+            DebugSourceKind::GeneratedDefault | DebugSourceKind::ImportedProjection => return None,
+            DebugSourceKind::ParameterBinding => {
+                let NodeKind::Input { name, ty } = &node.kind else {
+                    return None;
+                };
+                if key.2 != "out"
+                    || node_source != source
+                    || !self.entries.values().any(|entry| {
+                        entry.graph == key.0
+                            && entry.inputs.iter().any(|port| {
+                                source.port == Some(port.id)
+                                    && *name == port.id.to_string()
+                                    && *ty == port.ty
+                            })
+                    })
+                {
+                    return None;
+                }
+            }
+            DebugSourceKind::Authored => {}
+        }
+        if let Some(ty) = node.input_types.get(&key.2) {
+            Some((true, *ty))
+        } else {
+            node.output_types.get(&key.2).map(|ty| (false, *ty))
+        }
+    }
 }
 impl Default for DebugSnapshotLimits {
     fn default() -> Self {

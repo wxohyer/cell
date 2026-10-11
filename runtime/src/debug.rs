@@ -75,6 +75,7 @@ pub(crate) struct InstallRecord {
 }
 #[derive(Default)]
 pub(crate) struct RuntimeDebug {
+    pub inspection: crate::debug_inspection::RuntimeInspection,
     pub generation: u64,
     pub host_generation: u64,
     pub selected: Option<DebugSelection>,
@@ -114,6 +115,7 @@ impl RunSession {
             vm.set_debug_policy(policy.clone())
                 .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
         }
+        self.configure_task_capture(vm)?;
         Ok(())
     }
     pub(crate) fn debug_bytes(&self) -> usize {
@@ -124,6 +126,7 @@ impl RunSession {
             + usize::from(self.debug.installing.is_some())
             + usize::from(self.debug.stepping.is_some()))
             * std::mem::size_of::<InstallRecord>()
+            + self.debug.inspection.reserved_bytes
     }
     pub fn debug_targets(&self, limit: usize) -> RuntimeResult<Vec<DebugTarget>> {
         if limit == 0 || limit > self.limits.tasks {
@@ -498,6 +501,7 @@ impl RunSession {
         });
         if let Some(Some(payload)) = &resume {
             if let Err(error) = self.validate_resume_references(payload) {
+                self.retain_debug_task_failure(id, &error.message);
                 self.finish_public_vm(id, Err(error.to_string()));
                 self.cancel_runtime_task(id, host);
                 self.diagnose(error.clone());
@@ -514,6 +518,7 @@ impl RunSession {
                 error.source = task.vm.source_location();
                 self.diagnose(error.clone());
                 self.scheduler.tasks.insert(id, task);
+                self.retain_debug_task_failure(id, &message);
                 self.finish_public_vm(id, Err(message));
                 self.cancel_runtime_task(id, host);
                 return Err(error);
@@ -600,6 +605,11 @@ impl RunSession {
         let mut result = match stepped {
             Ok(result) => result,
             Err(_) => {
+                self.retain_debug_terminal(
+                    &task,
+                    DebugTargetState::Faulted,
+                    Some("selected debug Host effect panicked; inspect pending work before continuing"),
+                );
                 let mut bridge = crate::bridge::RuntimeHost {
                     session: self,
                     dispatcher: host,
@@ -614,6 +624,11 @@ impl RunSession {
         if after > self.limits.live_bytes
             || after.saturating_sub(before) > self.limits.allocation_bytes_per_tick
         {
+            self.retain_debug_terminal(
+                &task,
+                DebugTargetState::Faulted,
+                Some("debug slice allocation exceeded run budget"),
+            );
             let mut bridge = crate::bridge::RuntimeHost {
                 session: self,
                 dispatcher: host,
@@ -638,6 +653,11 @@ impl RunSession {
                 self.debug.selected.as_mut().unwrap().core_pause =
                     task.vm.debug_pause().map(|pause| pause.generation);
                 if let Err(error) = self.register_suspension(id, &task, reason.clone()) {
+                    self.retain_debug_terminal(
+                        &task,
+                        DebugTargetState::Faulted,
+                        Some(&error.message),
+                    );
                     self.scheduler.tasks.insert(id, task);
                     self.cancel_runtime_task(id, host);
                     return Err(error);
@@ -646,6 +666,7 @@ impl RunSession {
                 DebugTargetState::Waiting
             }
             InvocationState::Completed(values) => {
+                self.retain_debug_terminal(&task, DebugTargetState::Completed, None);
                 self.scheduler.active.remove(&owner);
                 if !self.finish_public_vm(id, Ok(values.clone())) {
                     if self.scheduler.completed.len() == self.limits.diagnostics {
@@ -691,12 +712,20 @@ impl RunSession {
                 });
             }
             InvocationState::Faulted(message) => {
+                self.retain_debug_terminal(&task, DebugTargetState::Faulted, Some(message));
                 self.scheduler.active.remove(&owner);
                 self.finish_public_vm(id, Err(message.clone()));
                 let mut error = RuntimeError::new(RuntimeErrorKind::Host, message.clone());
                 error.scope = Some(task.scope);
                 error.source = task.vm.source_location();
                 self.diagnose(error);
+                {
+                    let mut bridge = crate::bridge::RuntimeHost {
+                        session: self,
+                        dispatcher: host,
+                    };
+                    task.vm.cancel(&mut bridge);
+                }
                 self.clear_debug_selection();
                 return Ok(DebugAdvanceReport {
                     lease: None,

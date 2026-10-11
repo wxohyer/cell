@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 mod cpu_metadata;
 
-const TRACE_PIPELINE_KEY_COUNT: usize = 8;
+const TRACE_PIPELINE_KEY_COUNT: usize = 10;
 const DISPLAY_PIPELINE_KEY_COUNT: usize = 1;
 
 pub(super) struct TracePipeline {
@@ -53,7 +53,7 @@ fn info() -> ResourceInfo {
 }
 impl PipelineCache {
     // Retain the budget only, never DeviceResources or another service owner.
-    // These nine compile-time keys bound cached resources without a second LRU.
+    // These eleven compile-time keys bound cached resources without a second LRU.
     pub fn new(budget: DeviceBudget) -> Self {
         Self {
             trace: SharedGpuPool::new(budget.clone()),
@@ -67,6 +67,8 @@ impl PipelineCache {
                 key(5, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Coat
                 key(7, super::CONTROLLED_R1_COMPACT_SOURCE),
                 key(8, super::CONTROLLED_R1_EXTENDED_SOURCE),
+                key(9, super::INTEGRATOR_SOURCE),
+                key(10, super::EXTENDED_INTEGRATOR_SOURCE),
             ],
             display_key: key(6, super::RESOLVE_SOURCE),
         }
@@ -85,6 +87,12 @@ impl PipelineCache {
         specialization: TraceTransportSpecialization,
     ) -> Result<SharedGpuAcquire<TracePipeline>, ResourceBudgetError> {
         let index = specialization.key_index(abi);
+        log::debug!(
+            "Trace pipeline requested: abi={abi:?}, key={index}, transport={specialization:?}, entry={}, constants={:?}, source_bytes={}",
+            specialization.entry(),
+            specialization.constants(),
+            specialization.source(abi).len()
+        );
         self.trace
             .acquire_with_cpu_metadata(consumer, self.trace_keys[index], info(), || {
                 let bindings = TraceLayoutBindings::new(abi);

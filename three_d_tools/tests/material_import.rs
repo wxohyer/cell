@@ -545,8 +545,9 @@ fn required_pbr_extensions_map_exact_values_roles_uv_sampler_pixels_and_source_i
     };
     assert!(
         matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100],
-            transmission: Default::default(),
-         clearcoat: Default::default(), })
+                    transmission: Default::default(),
+                 clearcoat: Default::default(),              volume: Default::default(),
+        })
     );
     assert_eq!(material.textures.len(), 7);
     let weight = &material.textures[5];
@@ -933,6 +934,7 @@ fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping
             specular_color: [f64::MAX, 0., 2.],
             transmission: Default::default(),
             clearcoat: Default::default(),
+            volume: Default::default(),
         },
         PbrExtensions {
             ior: f64::from_bits(1.5f64.to_bits() + 1),
@@ -940,6 +942,7 @@ fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping
             specular_color: [0., 0., 0.],
             transmission: Default::default(),
             clearcoat: Default::default(),
+            volume: Default::default(),
         },
     ] {
         let (mut raw, mut resolver) = fixture();

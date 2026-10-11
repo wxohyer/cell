@@ -7,6 +7,7 @@ mod camera;
 mod controlled_rough;
 mod rough_lambert;
 mod rough_pbr;
+mod solid;
 pub use camera::{CameraClipAdjustment, CameraSnapshot};
 #[cfg(all(feature = "pathtrace-denoise-oidn", not(target_arch = "wasm32")))]
 pub mod denoise_oidn;
@@ -47,7 +48,10 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/clearcoat_rough_pair.wgsl"),
     include_str!("shaders/clearcoat_lambert_rough.wgsl"),
     include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl")
 );
 
@@ -66,7 +70,10 @@ pub(super) const EXTENDED_INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/clearcoat_rough_pair.wgsl"),
     include_str!("shaders/clearcoat_lambert_rough.wgsl"),
     include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl")
 );
 
@@ -85,7 +92,10 @@ pub(super) const CONTROLLED_R1_COMPACT_SOURCE: &str = concat!(
     include_str!("shaders/clearcoat_rough_pair.wgsl"),
     include_str!("shaders/clearcoat_lambert_rough.wgsl"),
     include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl"),
     include_str!("shaders/clearcoat_controlled_r1.wgsl")
 );
@@ -104,7 +114,10 @@ pub(super) const CONTROLLED_R1_EXTENDED_SOURCE: &str = concat!(
     include_str!("shaders/clearcoat_rough_pair.wgsl"),
     include_str!("shaders/clearcoat_lambert_rough.wgsl"),
     include_str!("shaders/clearcoat_pbr_rough.wgsl"),
+    include_str!("shaders/solid_precision.wgsl"),
+    include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl"),
     include_str!("shaders/clearcoat_controlled_r1.wgsl")
 );

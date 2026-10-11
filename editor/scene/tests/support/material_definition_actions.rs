@@ -69,6 +69,7 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
                 ior: 0.,
                 tint: [0.25, 0.5, 0.75],
             },
+            volume: Default::default(),
         };
         edit.alpha = AlphaMode::Mask {
             cutoff: 0.123456789,
@@ -254,6 +255,111 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
             )
             .await
             .is_err()
+        );
+    });
+}
+
+#[test]
+fn solid_volume_one_transaction_cancel_legacy_history_save_and_reopen() {
+    pollster::block_on(async {
+        let qa = std::path::Path::new(
+            "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01/author-audit/project-tests",
+        );
+        std::fs::create_dir_all(qa).unwrap();
+        let temporary = tempfile::Builder::new()
+            .prefix("solid-volume-")
+            .tempdir_in(qa)
+            .unwrap();
+        let root = temporary.path().join("SolidVolume.cell");
+        let (session, asset) = material_project(&root).await;
+        let baseline = author(&session, asset).await;
+        let history = session.history_state();
+        let mut edit = candidate(&baseline);
+        edit.extensions.transmission = PbrTransmission {
+            profile: PbrTransmissionProfile::Solid,
+            factor: 1.,
+        };
+        edit.extensions.ior = 1.5;
+        edit.extensions.volume = PbrVolume {
+            attenuation_color: [0.125, 0.5, 0.75],
+            attenuation_distance: 0.123456789012345,
+        };
+        let cancelled = prepare(&session, asset, &edit).await.unwrap();
+        drop(cancelled);
+        assert_eq!(author(&session, asset).await, baseline);
+        assert_eq!(session.history_state(), history);
+        let plan = prepare(&session, asset, &edit).await.unwrap();
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let applied = author(&session, asset).await;
+        assert_eq!(candidate(&applied), edit);
+        assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+        for (command, expected) in [
+            (ProjectCommand::Undo, &baseline.document),
+            (ProjectCommand::Redo, &applied.document),
+        ] {
+            assert_eq!(
+                session
+                    .execute_command(command, "Solid material history")
+                    .unwrap()
+                    .status,
+                ProjectCommandStatus::Applied
+            );
+            assert_eq!(&author(&session, asset).await.document, expected);
+        }
+        let mut legacy_value = edit.extensions;
+        legacy_value.ior = 2.;
+        let legacy = ThreeDResourceAdapter::prepare_material_action(
+            &session,
+            session.manifest().project_id,
+            asset,
+            session.revision(),
+            extension_value_request(asset, applied.document.revision, legacy_value),
+            "Change IOR only".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            session.apply_prepared(legacy).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let updated = author(&session, asset).await;
+        assert_eq!(
+            candidate(&updated).extensions.volume,
+            edit.extensions.volume
+        );
+        assert_eq!(
+            candidate(&updated).extensions.transmission,
+            edit.extensions.transmission
+        );
+        assert_eq!(candidate(&updated).extensions.ior, 2.);
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: "Save solid material".into()
+                    },
+                    "Save solid material"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let saved = author(&session, asset).await.document.bytes;
+        drop(session);
+        let readonly = open(&root, ProjectAccessMode::ReadOnly).await;
+        let reopened = author(&readonly, asset).await;
+        assert_eq!(reopened.document.bytes, saved);
+        let reopened = candidate(&reopened);
+        assert_eq!(reopened.extensions.volume, edit.extensions.volume);
+        assert_eq!(
+            reopened.extensions.transmission.profile,
+            PbrTransmissionProfile::Solid
         );
     });
 }

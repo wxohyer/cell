@@ -233,7 +233,9 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
         } else {
             has_coat |= crate::pathtrace::material_input::controlled_coat_material(material)?;
         }
-        has_thin |= material.extensions.transmission.factor != 0.;
+        crate::pathtrace::solid::material_cap(material)?;
+        has_thin |= material.extensions.transmission.factor != 0.
+            && !crate::pathtrace::solid::active(&material.extensions);
         for (role, binding) in material.texture_bindings() {
             let texture = scene
                 .textures
@@ -331,7 +333,18 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     let phase = mul(max_raw, size_of::<(Bounds, u32)>())?
         .max(mul(instances, size_of::<(Bounds, GpuInstance)>())?)
         .max(mul(environment_texels, size_of::<f64>())?);
-    let scratch_bytes = add(common, phase)?;
+    // Bounded transient convex-shell weld/edge/plane records, up to eight bodies.
+    // Allocator bookkeeping remains excluded as in the enclosing contract.
+    let solid_scratch = if scene
+        .materials
+        .iter()
+        .any(|m| crate::pathtrace::solid::active(&m.extensions))
+    {
+        64 * 1024 * 1024
+    } else {
+        0
+    };
+    let scratch_bytes = add(add(common, phase)?, solid_scratch)?;
     let managed_peak_bytes = add(retained_bytes, scratch_bytes)?.max(preflight_bytes);
     check()?;
     Ok(PreparationEstimate {

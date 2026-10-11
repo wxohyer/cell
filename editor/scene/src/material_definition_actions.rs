@@ -330,6 +330,7 @@ pub(super) fn parse(
             "specular_color",
             "transmission",
             "clearcoat",
+            "volume",
         ],
     )?;
     let extensions = PbrExtensions {
@@ -340,6 +341,7 @@ pub(super) fn parse(
             let value = textures::object(&ext[&name("transmission")], &["profile", "factor"])?;
             let profile = match textures::text(&value[&name("profile")], 32)? {
                 "thin_sheet" => PbrTransmissionProfile::ThinSheet,
+                "solid" => PbrTransmissionProfile::Solid,
                 _ => return Err(invalid("unknown material transmission profile")),
             };
             PbrTransmission {
@@ -357,6 +359,16 @@ pub(super) fn parse(
                 roughness: number(&value[&name("roughness")])?,
                 ior: number(&value[&name("ior")])?,
                 tint: vector(&value[&name("tint")])?,
+            }
+        },
+        volume: {
+            let value = textures::object(
+                &ext[&name("volume")],
+                &["attenuation_color", "attenuation_distance"],
+            )?;
+            cell_3d::asset::PbrVolume {
+                attenuation_color: vector(&value[&name("attenuation_color")])?,
+                attenuation_distance: number(&value[&name("attenuation_distance")])?,
             }
         },
     };

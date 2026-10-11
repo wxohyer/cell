@@ -49,10 +49,20 @@ pub const ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE: &str =
     "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-bounded-normal-r1-extended8-v2";
 pub const ROUGH_PBR_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-compact4-v5";
 pub const ROUGH_PBR_EXTENDED_RENDERER_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-reciprocal-joint-diffuse-correlated-base-exact-coat-pbr-extended8-v5";
+pub const SOLID_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-compact4-v1";
+pub const SOLID_EXTENDED_RENDERER_PROFILE: &str =
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-extended8-v1";
 pub fn renderer_profile(
     abi: TraceAbi,
     transport: render::pathtrace::tracer::TraceTransportSpecialization,
 ) -> &'static str {
+    if transport.is_solid() {
+        return match abi {
+            TraceAbi::Compact4 => SOLID_RENDERER_PROFILE,
+            TraceAbi::Extended8 => SOLID_EXTENDED_RENDERER_PROFILE,
+        };
+    }
     if transport.is_rough_pbr() {
         return match abi {
             TraceAbi::Compact4 => ROUGH_PBR_RENDERER_PROFILE,
@@ -489,12 +499,14 @@ impl RenderJobSnapshot {
             | THIN_RENDERER_PROFILE
             | COAT_RENDERER_PROFILE
             | ROUGH_LAMBERT_RENDERER_PROFILE
-            | ROUGH_PBR_RENDERER_PROFILE => Ok(TraceAbi::Compact4),
+            | ROUGH_PBR_RENDERER_PROFILE
+            | SOLID_RENDERER_PROFILE => Ok(TraceAbi::Compact4),
             EXTENDED_RENDERER_PROFILE
             | THIN_EXTENDED_RENDERER_PROFILE
             | COAT_EXTENDED_RENDERER_PROFILE
             | ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE
-            | ROUGH_PBR_EXTENDED_RENDERER_PROFILE => Ok(TraceAbi::Extended8),
+            | ROUGH_PBR_EXTENDED_RENDERER_PROFILE
+            | SOLID_EXTENDED_RENDERER_PROFILE => Ok(TraceAbi::Extended8),
             _ => Err("render snapshot requires a different renderer/shader/input profile".into()),
         }
     }
@@ -513,6 +525,13 @@ impl RenderJobSnapshot {
         self.parameters.validate().map_err(str::to_owned)?;
         validate_sources(&self.model, &self.environment, &self.camera_selection)?;
         let abi = self.buffer_abi()?;
+        let solid_variant = matches!(
+            self.renderer_profile.as_str(),
+            SOLID_RENDERER_PROFILE | SOLID_EXTENDED_RENDERER_PROFILE
+        );
+        if solid_variant != (self.prepared_profile == prepare::SOLID_PREPARED_INPUT_PROFILE) {
+            return Err("snapshot solid specialization differs from its input profile".into());
+        }
         let thin_variant = matches!(
             self.renderer_profile.as_str(),
             THIN_RENDERER_PROFILE | THIN_EXTENDED_RENDERER_PROFILE
@@ -544,6 +563,7 @@ impl RenderJobSnapshot {
         }
         let (trace, resolve) = shader_digests(abi);
         if ![
+            prepare::SOLID_PREPARED_INPUT_PROFILE,
             prepare::PREPARED_INPUT_PROFILE,
             prepare::THIN_PREPARED_INPUT_PROFILE,
             prepare::COAT_PREPARED_INPUT_PROFILE,

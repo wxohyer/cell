@@ -66,6 +66,9 @@ impl RecipeRenderPlan {
         let camera = super::recipe_input::camera_at(parameters, source_origin, prepared.origin())?;
         let settings =
             super::recipe_input::trace_settings_at(parameters, source_origin, prepared.origin())?;
+        super::tracer::validate_scene_settings(&prepared, settings)?;
+        prepared.validate_solid_camera(camera)?;
+        super::camera::frame(camera, size.0, size.1)?;
         Ok(Self {
             prepared: Arc::new(prepared),
             camera,
@@ -90,6 +93,21 @@ impl RecipeRenderPlan {
         })
     }
     fn validate_ordinary_settings(scene: &TraceScene, settings: TraceSettings) -> TraceResult<()> {
+        if scene
+            .materials
+            .iter()
+            .any(|m| super::solid::active(&m.extensions))
+        {
+            super::tracer::validate_settings(settings)?;
+            if settings.debug_mode != 0
+                || settings.shadow_catcher.is_some()
+                || settings.grounded_background.is_some()
+                || settings.diffuse_bounces < settings.max_bounces
+                || settings.glossy_bounces < settings.max_bounces
+            {
+                return Err("Solid glass requires Beauty with full D/G depth and no catcher/grounded background".into());
+            }
+        }
         if scene
             .materials
             .iter()
@@ -140,6 +158,7 @@ impl RecipeRenderPlan {
         }
         super::tracer::validate_scene_settings(&self.prepared, settings)?;
         super::camera::frame(camera, size.0, size.1)?;
+        self.prepared.validate_solid_camera(camera)?;
         if spp == 0 || spp > 65536 {
             return Err("Recipe plan target samples out of range".into());
         }

@@ -498,12 +498,8 @@ impl GpuState {
         };
         let mut view = StaticSceneView::try_new(
             &renderer,
-            StaticViewLimits {
-                max_instance_bytes: 1024 * 1024,
-                max_depth_bytes: READBACK_BYTES,
-                max_hdr_bytes: READBACK_BYTES * 2,
-                max_dimension: THUMBNAIL_EDGE,
-            },
+            StaticViewLimits::for_preview(THUMBNAIL_EDGE, 1024 * 1024)
+                .map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
         view.set_shading(ShadingSettings {

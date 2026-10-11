@@ -79,7 +79,8 @@ receipt/cancellation and actual Host rendering/GUI acceptance still required.
 
 ## Complete Material author form
 
-`MaterialDefinitionInspector` edits base PBR, IOR/specular, Alpha, double-sided and seven
+`MaterialDefinitionInspector` edits base PBR, IOR/specular, clearcoat, thin/solid transmission,
+volume absorption, Alpha, double-sided and seven
 texture roles in one bounded Definition Draft. The Host selects this form or the existing
 base Inspector as its one mounted row owner. An authorized cached baseline binds cursor,
 read fingerprint, saved/dirty state and view lease; pixels are optional for author editing.

@@ -71,22 +71,25 @@ Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaq
 所有 cutoff 在 [0,1]，double-sided 明确记录。具体 shader 与 GPU 验证由 render 拥有。
 
 PBR 的可选 `extensions` 严格对象包含 `ior`、`specular_weight`、`specular_color`、
-可选 `transmission` 与可选 `clearcoat`。缺失扩展或字段分别取默认值；IOR/specular 的中性值
+可选 `transmission`、`clearcoat` 与 `volume`。缺失扩展或字段分别取默认值；IOR/specular 的中性值
 是 `1.5 / 1 / [1,1,1]`，薄片为 `thin_sheet factor=0`，清漆默认值见下表。显式 null、错型、
 未知字段和重复键拒绝。全部字段精确等于中性值时省略整个对象；即使其它字段非中性，
-中性 `transmission` / `clearcoat` 仍各自省略，因此增加默认清漆块不改变既有 canonical bytes。
+中性 `transmission` / `clearcoat` / `volume` 仍各自省略，默认块不改变既有 canonical bytes。
 IOR 必须有限且为 0 或 >=1；weight 在 [0,1]；color 为有限非负 RGB，允许大于 1。
 
-`PbrTransmission` 是 Copy 的作者参数块：`profile` 唯一当前值为 `thin_sheet`，`factor`
+`PbrTransmission` 是 Copy 的作者参数块：`profile` 为 `thin_sheet` 或 `solid`，`factor`
 是默认 0、有限 [0,1] 的 f64。缺块或块内缺字段取默认，未知 profile、显式 null、错型或未知
-key 拒绝。非中性块保存明确 profile/factor；它定义 opaque 与双界面薄片 BSDF 的混合权重，
-不表示 alpha coverage、glTF transmission base 层或有限体积介质。没有新增纹理用途、厚度或
-吸收占位字段。参数可以与合法作者 IOR=0、roughness、metallic、Alpha/双面并存；这些组合的
+key 拒绝。非中性块保存明确 profile/factor；薄片为零厚度双界面，实体使用真实闭合几何。
+透射不表示 alpha coverage 或 glTF transmission base 层，不添加人为厚度或纹理用途。
+`PbrVolume` 保存 `attenuation_color`（默认白色，有限 RGB [0,1]）与
+`attenuation_distance`（默认1，有限且严格大于0，场景世界单位）；表示该距离处的透过率。
+factor=0 时仍保存非默认 profile/volume，休眠参数不要求活动透射能力。
+参数可以与合法作者 IOR=0、roughness、metallic、Alpha/双面并存；这些组合的
 渲染能力由消费者明确验证，不能通过作者校验修改或丢弃它们。
 
-当前正 `factor` 仅具备作者保存/Command 能力，渲染入口必须明确 Unsupported，不能静默用
-opaque 画面宣称薄片完成。`factor=0` 维持原 opaque 能力，现 IOR/specular 的 Trace 与 Raster
-支持范围分别由 render 验证。基础六字段、旧三字段扩展操作与绑定操作保留完整 transmission。
+Trace 提供受控薄片与[实体玻璃](../../render/docs/solid-glass.md)，Raster 提供
+[实时透射近似](../../render/docs/raster-transmission.md)。具体范围由消费者验证，超出范围
+明确 Unsupported。基础六字段、旧三字段扩展操作与绑定操作保留完整 transmission/volume。
 完整定义、Snapshot/Diff、预算与保存重开见
 [材质薄片作者合同](../../editor/scene/docs/material-transmission-authoring.md)。
 glTF 来源仍见[静态导入档案](../../three_d_tools/docs/static-gltf.md#ior--specular-作者映射)；
@@ -106,7 +109,8 @@ KHR transmission/volume 未自动映射为 thin_sheet，required 拒、optional 
 缺失块或块内缺字段采用默认；对象之外的形状、显式 null、未知键、重复键与错型拒绝。
 只有整个块精确等于默认值才省略；`weight=0` 且其余参数非默认时仍完整序列化，关闭再打开
 不会丢失已设置参数。存储中性与是否启用分开：仅休眠清漆不要求新增渲染能力，正权重必须
-由消费者显式支持，当前首片明确 Unsupported。合法作者 IOR=0 也不是未来 renderer 能力证明。
+由消费者显式支持。Trace 清漆与 Raster direct/IBL 分别按其渲染能力验证；
+合法作者 IOR=0 不是所有渲染器支持的证明。
 
 完整 Definition 与 Snapshot/Diff 包含清漆的全部参数；旧三键 IOR/specular 操作保留清漆和
 薄片块。glTF `KHR_materials_clearcoat` 本片仍未映射：required 拒绝、optional 保留来源并报告

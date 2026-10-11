@@ -96,6 +96,7 @@ pub(crate) fn pbr_extensions(raw: &Value) -> ImportResult<PbrExtensions> {
         // KHR transmission/volume do not have the thin_sheet semantics.
         transmission: PbrTransmission::NEUTRAL,
         clearcoat: PbrClearcoat::NEUTRAL,
+        volume: Default::default(),
     };
     result.validate()?;
     Ok(result)

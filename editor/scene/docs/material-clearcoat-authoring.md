@@ -1,6 +1,6 @@
 # 材质清漆标量作者合同
 
-## 首片范围
+## 作者范围
 
 `cell_3d::asset::PbrExtensions::clearcoat` 保存 `PbrClearcoat`：weight、roughness、ior 与
 线性 RGB tint 共六个 f64。默认值为 `0 / 0 / 1.5 / [1,1,1]`；字段范围、严格 wire 规则和
@@ -10,20 +10,22 @@
 权重 0 关闭清漆并保留其它已设置值；只有所有参数精确等于默认值时才省略块。作者校验
 接纳的 IOR=0 是既有无限 IOR 约定，未来消费者可以明确拒绝其不支持的组合，不能重写作者值。
 
-本首片提供参数编辑、Command、历史与保存能力。正权重在当前渲染入口明确 Unsupported，
-不声称清漆 BSDF、能量补偿、eval/sample/pdf、独立 normal 或 maps 已实现。表单显示当前
-预览限制；没有追加运行 Session 或渲染缓存作为作品正文。
+本合同规定参数编辑、Command、历史与保存能力。软件光追按已实现的清漆 profile 验证
+BSDF 及组合范围，光栅预览包含标量清漆 direct 高光与 IBL。具体范围见
+[路径追踪](../../../render/docs/path-tracing.md)和
+[静态预览](../../../render/docs/static-scene-preview.md)；没有独立清漆 normal 或 maps。
+运行 Session 和渲染缓存不拥有作品正文。
 
 ## 完整定义、旧操作与预算
 
 `MaterialDefinitionEdit::semantic_request` 继续构造 `material.definition_set`；extensions
-要求恰好五个命名空间键：`material.ior/specular_weight/specular_color/transmission/clearcoat`。
+要求完整的六个命名空间键：`material.ior/specular_weight/specular_color/transmission/clearcoat/volume`。
 其中 clearcoat 必须是恰好 `material.weight/roughness/ior/tint` 四键的对象；tint 是三个数值的
 List。沿用严格 f64 数字转换，非有限值或不能精确转 f64 的 Integer 拒绝。完整 Command
 不使用作者 wire 的缺字段默认，防止不完整候选丢失已确认值。
 
 旧 `material.pbr_extensions_set` 仍只接收原三个键，reducer 保留当前 transmission 与
-clearcoat；基础六字段和单纹理绑定操作也保留它们。完整 Snapshot 与正反 Diff 通过同一
+clearcoat/volume；基础六字段和单纹理绑定操作也保留它们。完整 Snapshot 与正反 Diff 通过同一
 `extension_value` 投影全部参数，不能用它替代旧三键请求 builder。关闭状态下的参数变化
 仍是作者修改，必须产生实际 Diff；所有字段相同才是 no-op。
 
@@ -57,6 +59,6 @@ renderer 时先校验作者，再校验消费者能力；不使用忽略参数�
 - `editor/scene/tests/support/material_definition_actions.rs`：清漆与七项真实绑定一起保留。
 - `frontend/asset_preview/src/material_definition_form.rs`：六控件唯一、f64 Draft 与 Inspector Cancel。
 - `three_d_tools/tests/material_import.rs`：可选来源 loss、required 拒绝与输出中性清漆。
-- `render/src/three_d/scene.rs`：休眠参数可保留，正权重预览明确拒绝。
+- `render/src/three_d/scene.rs`：休眠参数保留，活动标量清漆派生至实时 direct/IBL；实际像素回归在 `render/tests/material_preview_gpu.rs`。
 
 执行记录以当次日志和源码身份为准；CPU 作者回归与渲染数学、GPU 画面、Native/Web 手工验收分别报告。

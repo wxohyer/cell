@@ -48,14 +48,14 @@ pub(super) fn texture_key(texture: &TextureAsset) -> Result<PhysicalKey, StaticR
 }
 pub(super) fn material_key(
     uniform: &[u8],
-    textures: [PhysicalKey; 5],
-    samplers: [PhysicalKey; 5],
+    textures: [PhysicalKey; 7],
+    samplers: [PhysicalKey; 7],
     demand: cell_3d::display::ResourceDemand,
     blend: bool,
     double_sided: bool,
 ) -> PhysicalKey {
     let mut hasher = Sha256::new();
-    hasher.update(b"cell.material.bind.v2");
+    hasher.update(b"cell.material.bind.v3");
     hasher.update(uniform);
     for key in textures.into_iter().chain(samplers) {
         hasher.update(key.digest);
@@ -72,7 +72,7 @@ pub(super) fn material_key(
     ]);
     PhysicalKey {
         digest: hasher.finalize().into(),
-        representation: representation(b"cell.material.bind.v2"),
+        representation: representation(b"cell.material.bind.v3"),
     }
 }
 
@@ -92,8 +92,8 @@ mod material_key_tests {
         };
         let base = material_key(
             &[0; 16],
-            [texture; 5],
-            [sampler; 5],
+            [texture; 7],
+            [sampler; 7],
             cell_3d::display::ResourceDemand::FULL,
             false,
             false,
@@ -102,8 +102,8 @@ mod material_key_tests {
             base,
             material_key(
                 &[0; 16],
-                [texture; 5],
-                [sampler; 5],
+                [texture; 7],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 false,
                 false,
@@ -113,33 +113,33 @@ mod material_key_tests {
             base,
             material_key(
                 &[1; 16],
-                [texture; 5],
-                [sampler; 5],
+                [texture; 7],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 false,
                 false,
             )
         );
-        let mut other_textures = [texture; 5];
+        let mut other_textures = [texture; 7];
         other_textures[2].digest[0] ^= 1;
         assert_ne!(
             base,
             material_key(
                 &[0; 16],
                 other_textures,
-                [sampler; 5],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 false,
                 false,
             )
         );
-        let mut other_samplers = [sampler; 5];
+        let mut other_samplers = [sampler; 7];
         other_samplers[4].digest[0] ^= 1;
         assert_ne!(
             base,
             material_key(
                 &[0; 16],
-                [texture; 5],
+                [texture; 7],
                 other_samplers,
                 cell_3d::display::ResourceDemand::FULL,
                 false,
@@ -150,8 +150,8 @@ mod material_key_tests {
             base,
             material_key(
                 &[0; 16],
-                [texture; 5],
-                [sampler; 5],
+                [texture; 7],
+                [sampler; 7],
                 cell_3d::display::ResourceDemand::FULL,
                 true,
                 false,

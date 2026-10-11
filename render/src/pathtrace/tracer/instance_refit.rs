@@ -181,6 +181,12 @@ impl PathTracer {
     /// Existing static recipes contain no instance-pose override. Qualification
     /// is cheap and deliberately avoids scanning source bytes on the UI thread.
     pub fn qualify_static_recipe_base(&self, base: &Arc<PreparedScene>) -> Result<(), String> {
+        if self.scene.has_solid() {
+            return Err(
+                "Solid glass refit requires fresh geometry/containment qualification".into(),
+            );
+        }
+
         if !Arc::ptr_eq(&self.scene, base) {
             return Err("Recipe base belongs to another prepared scene owner".into());
         }

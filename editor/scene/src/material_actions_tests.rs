@@ -667,6 +667,7 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
             ..Default::default()
         },
         clearcoat: Default::default(),
+        volume: Default::default(),
     };
     let extension = *extensions;
     let bytes = before.encode().unwrap();
@@ -905,6 +906,7 @@ fn extension_operation_preserves_base_fields_references_and_complete_reversible_
         specular_color: [3., 0.2, f64::MAX],
         transmission: Default::default(),
         clearcoat: Default::default(),
+        volume: Default::default(),
     };
     let request = extension_request(a, value);
     let applied = apply(a, &bytes, 4, &request).unwrap();
@@ -964,6 +966,7 @@ fn extension_operation_requires_exact_fields_legal_numbers_and_valid_owner() {
             specular_color: [2., 3., 4.],
             transmission: Default::default(),
             clearcoat: Default::default(),
+            volume: Default::default(),
         },
     );
     for value in [
@@ -1135,4 +1138,126 @@ fn clearcoat_definition_requires_complete_block_and_reuses_existing_budget() {
     };
     coat.insert(name("ior"), SemanticValue::Integer(9_007_199_254_740_993));
     assert!(definition::parse(material, &bad).is_err());
+}
+
+#[test]
+fn solid_definition_profile_volume_diff_and_legacy_extension_preservation() {
+    let a = asset();
+    let before = material();
+    let bytes = before.encode().unwrap();
+    let AssetData::Material(original) = &before.data else {
+        panic!()
+    };
+    let mut edit = MaterialDefinitionEdit::from_material(original).unwrap();
+    edit.extensions.transmission = PbrTransmission {
+        profile: PbrTransmissionProfile::Solid,
+        factor: 1.,
+    };
+    edit.extensions.volume = PbrVolume {
+        attenuation_color: [0.125, 0.5, 0.75],
+        attenuation_distance: 0.123456789012345,
+    };
+    let request = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(837523).generate())
+        .unwrap();
+    assert_eq!(definition::parse(original, &request).unwrap(), edit);
+    let applied = reduce(a, &bytes, 4, &request, None, None).unwrap();
+    assert_eq!(applied.diff.changes.len(), 1);
+    let snapshot_after = snapshot(a, &applied.bytes, 5).unwrap();
+    let complete =
+        diff_complete_snapshots(&snapshot(a, &bytes, 4).unwrap(), &snapshot_after).unwrap();
+    assert_eq!(complete.changes, applied.diff.changes);
+    let legacy = extension_request(
+        a,
+        PbrExtensions {
+            ior: 2.,
+            ..Default::default()
+        },
+    );
+    let preserved = apply(a, &applied.bytes, 4, &legacy).unwrap();
+    let AssetData::Material(after) = AssetDocument::decode(&preserved.bytes).unwrap().data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = after.model else {
+        panic!()
+    };
+    assert_eq!(extensions.transmission, edit.extensions.transmission);
+    assert_eq!(extensions.volume, edit.extensions.volume);
+    assert_eq!(extensions.ior, 2.);
+    let SemanticValue::Object(fields) = extension_value(&extensions) else {
+        panic!()
+    };
+    let SemanticValue::Object(transmission) = &fields[&name("transmission")] else {
+        panic!()
+    };
+    assert_eq!(
+        transmission[&name("profile")],
+        SemanticValue::Text("solid".into())
+    );
+}
+
+#[test]
+fn solid_definition_strict_volume_shape_and_range_fail_before_sources() {
+    let a = asset();
+    let doc = material();
+    let AssetData::Material(material) = &doc.data else {
+        panic!()
+    };
+    let mut edit = MaterialDefinitionEdit::from_material(material).unwrap();
+    edit.extensions.transmission.profile = PbrTransmissionProfile::Solid;
+    let request = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(837524).generate())
+        .unwrap();
+    for case in 0..8 {
+        let mut bad = request.clone();
+        let SemanticValue::Object(def) =
+            bad.arguments.get_mut(&name(definition::ARGUMENT)).unwrap()
+        else {
+            panic!()
+        };
+        let SemanticValue::Object(ext) = def.get_mut(&name("extensions")).unwrap() else {
+            panic!()
+        };
+        if case == 0 {
+            ext.remove(&name("volume"));
+        } else if case == 1 {
+            let SemanticValue::Object(transmission) = ext.get_mut(&name("transmission")).unwrap()
+            else {
+                panic!()
+            };
+            transmission.insert(name("profile"), SemanticValue::Text("thick".into()));
+        } else {
+            let SemanticValue::Object(volume) = ext.get_mut(&name("volume")).unwrap() else {
+                panic!()
+            };
+            match case {
+                2 => {
+                    volume.remove(&name("attenuation_color"));
+                }
+                3 => {
+                    volume.insert(name("extra"), SemanticValue::Null);
+                }
+                4 => {
+                    volume.insert(name("attenuation_distance"), SemanticValue::Number(0.));
+                }
+                5 => {
+                    volume.insert(name("attenuation_distance"), SemanticValue::Number(-1.));
+                }
+                6 => {
+                    volume.insert(
+                        name("attenuation_color"),
+                        SemanticValue::List(vec![SemanticValue::Number(1.01); 3]),
+                    );
+                }
+                7 => {
+                    volume.insert(
+                        name("attenuation_distance"),
+                        SemanticValue::Integer(9_007_199_254_740_993),
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert!(definition::parse(material, &bad).is_err(), "case {case}");
+    }
 }

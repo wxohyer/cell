@@ -99,6 +99,18 @@ pub fn validate_scene_settings(
     settings: TraceSettings,
 ) -> Result<(), String> {
     validate_settings(settings)?;
+    if scene.has_solid()
+        && (settings.debug_mode != 0
+            || settings.shadow_catcher.is_some()
+            || settings.grounded_background.is_some()
+            || settings.diffuse_bounces < settings.max_bounces
+            || settings.glossy_bounces < settings.max_bounces)
+    {
+        return Err(
+            "Solid glass requires Beauty with full D/G depth and no catcher/grounded background"
+                .into(),
+        );
+    }
     if scene.has_thin_transmission() {
         validate_thin_settings(settings)?;
     }
@@ -886,6 +898,7 @@ pub struct TraceTransportSpecialization {
     controlled_r1: bool,
     rough_lambert: bool,
     rough_pbr: bool,
+    solid: bool,
 }
 impl TraceTransportSpecialization {
     pub fn for_prepared(scene: &PreparedScene) -> Self {
@@ -895,7 +908,11 @@ impl TraceTransportSpecialization {
             controlled_r1: scene.controlled_r1.is_some(),
             rough_lambert: scene.has_rough_lambert(),
             rough_pbr: scene.has_rough_pbr(),
+            solid: scene.has_solid(),
         }
+    }
+    pub fn is_solid(self) -> bool {
+        self.solid
     }
     pub fn is_thin(self) -> bool {
         self.thin
@@ -910,6 +927,9 @@ impl TraceTransportSpecialization {
         self.rough_pbr
     }
     pub(in crate::pathtrace) fn key_index(self, abi: TraceAbi) -> usize {
+        if self.solid {
+            return if abi == TraceAbi::Compact4 { 8 } else { 9 };
+        }
         if self.controlled_r1 {
             return match abi {
                 TraceAbi::Compact4 => 6,
@@ -944,7 +964,14 @@ impl TraceTransportSpecialization {
             [("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 0.0)];
         const THIN: [(&str, f64); 2] = [("CELL_THIN_TRANSPORT", 1.0), ("CELL_COAT_TRANSPORT", 0.0)];
         const COAT: [(&str, f64); 2] = [("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 1.0)];
-        if self.controlled_r1 {
+        const SOLID: [(&str, f64); 3] = [
+            ("CELL_THIN_TRANSPORT", 0.0),
+            ("CELL_COAT_TRANSPORT", 0.0),
+            ("CELL_SOLID_TRANSPORT", 1.0),
+        ];
+        if self.solid {
+            &SOLID
+        } else if self.controlled_r1 {
             &OPAQUE
         } else if self.coat {
             &COAT
@@ -1155,7 +1182,7 @@ impl PathTracer {
         validate_scene_settings(&self.scene, settings)
     }
     pub(in crate::pathtrace) fn requires_verified_sweeps(&self) -> bool {
-        self.scene.has_thin_transmission() || self.scene.has_clearcoat()
+        self.scene.has_thin_transmission() || self.scene.has_clearcoat() || self.scene.has_solid()
     }
     pub(in crate::pathtrace) fn invalidate_verified_sweep(&mut self) {
         self.publication_validation.invalidate();
@@ -1328,6 +1355,7 @@ impl PathTracer {
             }
         }
         validate_scene_settings(&self.scene, config.settings)?;
+        self.scene.validate_solid_camera(config.camera)?;
         self.validate_effective_environment(config.settings)
     }
     pub(super) fn matches_static_recipe_profile(&self, profile: &Arc<StaticRecipeProfile>) -> bool {
@@ -1657,7 +1685,7 @@ impl PathTracer {
         self.reject_static_recipe_operation()?;
         if self.requires_verified_sweeps() {
             return Err(
-                "Thin transmission denoised publication lacks a verified source snapshot".into(),
+                "Verified glass/coat denoised publication lacks a qualified source snapshot".into(),
             );
         }
         if self.instance_refit_pending() {
@@ -1753,7 +1781,7 @@ impl PathTracer {
         self.reject_static_recipe_operation()?;
         if self.requires_verified_sweeps() {
             return Err(
-                "Thin transmission denoised publication lacks a verified source snapshot".into(),
+                "Verified glass/coat denoised publication lacks a qualified source snapshot".into(),
             );
         }
         if !self.poll_denoise_copy() || self.pending_publication.is_some() {
@@ -1946,6 +1974,9 @@ impl PathTracer {
     /// Coalesces scratch preview MR edits. The host resets sampling once for its accepted draft.
     /// Normal scale, alpha cutoff, emission, geometry, BVH and immutable resources stay intact.
     pub fn queue_material_factors(&mut self, updates: &[(usize, f32, f32)]) -> Result<(), String> {
+        if self.scene.has_solid() {
+            return Err("Solid glass material changes require a fresh qualified scene".into());
+        }
         self.reject_static_recipe_operation()?;
         if self.requires_verified_sweeps() {
             return Err(
@@ -2228,6 +2259,7 @@ impl PathTracer {
             return Err("Trace tile exceeds dispatch limit".into());
         }
         validate_settings(settings)?;
+        self.scene.validate_solid_camera(camera)?;
         let camera_frame = super::camera::frame(camera, self.width, self.height)?;
         if self.configuration != Some((camera, settings)) {
             if self.configuration.is_some() {

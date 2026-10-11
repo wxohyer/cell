@@ -7,7 +7,7 @@ Host 保留原 ProjectSession、作者读取、Command、异步回执与恢复�
 
 ## 完整字段与一次确认
 
-表单编辑基础 PBR 六字段、IOR / Specular 三字段、光学薄片的透射混合量、Alpha（opaque / mask / blend）、
+表单编辑基础 PBR 六字段、IOR / Specular 三字段、薄片／实体透射模型、透射混合量、体积透过色与衰减距离、Alpha（opaque / mask / blend）、
 mask cutoff、双面，以及七用途完整纹理绑定。每个角色固定合法色彩空间和通道，
 可选当前授权浮动或精确 pin 来源、UV0–3、UV 偏移／缩放／旋转、U/V 寻址、min/mag/mip。
 不存在任意 LocalId、任意 JSON 或 Texture 像素写入入口。
@@ -20,24 +20,30 @@ mask cutoff、双面，以及七用途完整纹理绑定。每个角色固定合
 
 原 `MaterialInspector`、`MaterialApplyRequest` 与基础操作仍保留，原调用者不必构造完整定义。
 
-## 光学薄片作者参数
+## 透射与体积吸收作者参数
 
-`ma-author-transmission-factor` 编辑 `PbrExtensions.transmission.factor`，使用 f64、
-范围0–1、步长0.01。profile 保留原 `PbrTransmissionProfile::ThinSheet`；不提供玻璃预设，
-不联动 roughness、metallic、IOR/specular、双面、Alpha、基础颜色 alpha 或纹理绑定。
-薄片透射混合与 Alpha 覆盖透明度是不同参数。0 表示关闭；neutral 块的省略由 Domain
-序列化负责，前端继续传递完整 typed Definition，不改写作者 JSON。
+`ma-author-transmission-profile` Select 编辑 `ThinSheet` / `Solid`，分别为薄片和实体玻璃。
+`ma-author-transmission-factor` 使用 f64、范围0–1、步长0.01；0 表示关闭。基础 PBR
+roughness 是实体玻璃粗糙度；切换模型不联动 IOR、metallic、roughness、specular、双面、
+Alpha、基础颜色或纹理，也不把任意材质自动改为受支持的玻璃。
 
-当前阶段仅支持这些作者参数的编辑和保存意图，预览尚不支持大于0的薄片透射，
-表单在字段旁明确说明这一能力边界。Renderer 的 Unsupported 由视口报告；
-普通反射或 Alpha Blend 画面不代表薄片透射已实现。
+`ma-author-volume-r/g/b` 保存 linear RGB 透过率 [0,1]；颜色描述经过
+`ma-author-volume-distance` 所指定世界距离后的剩余透过率。白色表示无吸收，距离必须
+大于0。实体厚度来自几何；薄片不使用体积吸收。factor=0 仍保留 profile 和吸收参数。
+这些字段使用既有数值 segment 和完整 Draft；Apply 构造一次 `material.definition_set`，
+Cancel 仅取消未提交草稿。Domain 负责中性块省略，前端不直接改写作者 JSON。
 
-该字段复用原数值 segment、完整 Draft、取消与一次 `material.definition_set` Apply。
-修改只写 factor，原 profile 与其余字段保留；已有正 factor 的材质编辑其他字段也保留新块。
-通用 InputNumber 对有限越界输入按 min/max 夹取；这不是 Domain 放宽合法范围。
-直接 typed 输入和正式命令仍拒绝负数、大于1以及非有限值，失败保留上次合法 Draft。
-新字段自然进入 `same_nonbase` 的完整 extensions 比较；旧 scalar 预览不混用这类 Draft，
-完整 Definition candidate 则带上原 baseline、source key、options generation 和完整透射块。
+RGB 和因子的 InputNumber 对有限越界输入按 min/max 夹取；距离没有零值哨兵或零值夹取。
+正式 typed/Command 仍拒绝非法参数，失败保留此前合法 Draft。profile Select 的 slot 布局
+由外层 HBox 管理，Select 维持现有 intrinsic 尺寸。字段进入 `same_nonbase` 的完整
+extensions 比较；旧 scalar 预览不混用这些 Draft，完整候选保留原 baseline、source key、
+options generation 和全部作者字段。
+
+静态 Raster 预览提供屏幕折射、粗糙模糊及逐对象背面厚度近似；其范围见
+[光栅玻璃预览](../../../render/docs/raster-transmission.md)。正式 Recipe 软件光追的
+[实体玻璃 profile](../../../render/docs/solid-glass.md)另外校验材质、几何、相机和数值能力。
+可以保存作者参数与对应图像能够运行是两项不同资格；Renderer 的具体 Unsupported
+由视口报告。普通 Alpha Blend 画面不表示实体折射已执行。
 
 ## 基线、权限与预览
 
@@ -78,6 +84,8 @@ CPU 回归覆盖无 pixels proof 的完整表单、七用途一次请求、合�
 完整 key/whole owner、cursor／lease／options 退休、Unknown 禁重试以及原基础 API。
 薄片字段追加真实挂载控件的100次语义更新、完整 Cancel/Apply、GUI clamp 与 typed 拒绝分离、
 readonly/stale、原七角色 pin/LocalId/UV/sampler 保留及 neutral omission 回归。
+实体 profile/volume 追加挂载距离控件100次更新、Cancel/Apply、非法距离和未知 profile
+不替换合法 Draft，以及命令传递完整六扩展块的回归。
 前端只断言作者状态未修改且更新期间没有发出 Apply；未据此前端检查宣称 Host History 已验证。
 Command 的真实 Project／权限／保存重开回归由 scene_editor 的 material_actions 提供。
 编译与 CPU 回归不代表 CellEditor 实际控件操作、GPU 画面或 Web 浏览器验收；Host 接线后的

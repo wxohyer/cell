@@ -12,8 +12,9 @@ render = { path = "../render", features = ["pathtrace"] }
 等价提升；默认四个 storage binding，可显式请求同算法八槽布局。当前 BSDF 为 GGX、互易多散射补偿与能量耦合漫反射，
 包含独立镜面 delta 和既有 NEE/MIS。guides来自实际primary样本，
 纹理接入完整来源mip及primary footprint；secondary／shadow／emitter仍LOD0。
-受控光滑薄片透射已接入同一核心，具体能力及验证边界见下节。粗糙玻璃、封闭介质、
-生产烘焙与浏览器实际运行仍未完成。
+受控光滑薄片透射已接入同一核心，具体能力及验证边界见下节。厚玻璃／粗糙玻璃
+现有独立的[有限 Solid 能力](solid-glass.md)，实际验证状态以本轮原件与实施记录为准。
+生产烘焙、浏览器实际运行及完整高级材质范围仍未由这些能力完成。
 
 普通不透明积分器在一个有限条件下省略环境 NEE：实际环境为1×1、没有解析或网格灯光、
 当前BSDF只有Diffuse提案且F0/F90/MS均为零、漫反射与耦合系数有限合法、剩余深度允许

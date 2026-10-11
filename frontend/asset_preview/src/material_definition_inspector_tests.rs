@@ -610,7 +610,7 @@ fn contains_thin_sheet_notice(widget: &dyn eui::Widget) -> bool {
     if widget
         .as_any()
         .downcast_ref::<eui::Label>()
-        .is_some_and(|label| label.text().contains("当前预览尚不支持正值透射"))
+        .is_some_and(|label| label.text().contains("光栅提供实时折射预览"))
     {
         assert!(
             widget.preferred_size().x <= 200.,
@@ -879,4 +879,148 @@ fn transmission_positive_author_survives_other_edits_and_zero_uses_domain_neutra
             .is_none()
     );
     assert_eq!(f.author, before);
+}
+
+#[test]
+fn solid_profile_and_volume_drafts_cancel_and_emit_one_complete_command() {
+    let mut f = transmission_fixture(0.);
+    let before = f.author.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    let profile_id = f.view.control_id("ma-author-transmission-profile").unwrap();
+    f.select("ma-author-transmission-profile", "solid");
+    for index in 1..=100 {
+        let distance = index as f64 / 101.;
+        let decisions = transmission_semantics(
+            &mut f,
+            "ma-author-volume-distance",
+            eui::SemanticsAction::SetValue(distance.to_string()),
+        );
+        assert!(!decisions.is_empty());
+        assert!(decisions.iter().all(|d| *d == Decision::Updated));
+        let draft = f.view.definition_preview_candidate().unwrap();
+        assert_eq!(
+            draft.definition.extensions.transmission.profile,
+            PbrTransmissionProfile::Solid
+        );
+        assert_eq!(
+            draft.definition.extensions.volume.attenuation_distance,
+            distance
+        );
+        assert_eq!(draft.kind, MaterialPreviewSourceKind::Draft);
+        assert!(f.view.submitted.is_none());
+        assert_eq!(f.author, before);
+        assert!(Arc::ptr_eq(
+            &f.author.document.bytes,
+            &before.document.bytes
+        ));
+        assert_eq!(
+            f.view.control_id("ma-author-transmission-profile"),
+            Some(profile_id)
+        );
+    }
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    f.select("ma-author-transmission-profile", "solid");
+    for (key, value) in [
+        ("ma-author-volume-r", 0.125),
+        ("ma-author-volume-g", 0.5),
+        ("ma-author-volume-b", 0.75),
+        ("ma-author-volume-distance", 0.123456789012345),
+    ] {
+        f.change(key, value);
+    }
+    transmission_value(&mut f, 1.);
+    let request = transmission_apply(&mut f);
+    assert_eq!(
+        request.definition.extensions.transmission.profile,
+        PbrTransmissionProfile::Solid
+    );
+    assert_eq!(
+        request.definition.extensions.volume,
+        PbrVolume {
+            attenuation_color: [0.125, 0.5, 0.75],
+            attenuation_distance: 0.123456789012345
+        }
+    );
+    assert_eq!(request.definition.textures, accepted.textures);
+    let semantic = request
+        .semantic_request(SequenceIdGenerator::new(789457).generate())
+        .unwrap();
+    let SemanticValue::Object(def) = &semantic.arguments[&"material.definition".parse().unwrap()]
+    else {
+        panic!()
+    };
+    let SemanticValue::Object(ext) = &def[&"material.extensions".parse().unwrap()] else {
+        panic!()
+    };
+    assert_eq!(ext.len(), 6);
+    let SemanticValue::Object(transmission) = &ext[&"material.transmission".parse().unwrap()]
+    else {
+        panic!()
+    };
+    assert_eq!(
+        transmission[&"material.profile".parse().unwrap()],
+        SemanticValue::Text("solid".into())
+    );
+    assert_eq!(
+        f.author, before,
+        "only a request is emitted; Project owns author writes"
+    );
+}
+
+#[test]
+fn solid_volume_invalid_distance_and_unknown_profile_leave_valid_draft_unchanged() {
+    let mut f = Fixture::new();
+    f.select("ma-author-transmission-profile", "solid");
+    f.change("ma-author-volume-distance", 0.5);
+    let valid = f.view.definition_preview_candidate().unwrap().definition;
+    for distance in [0., -1., f64::NAN, f64::INFINITY] {
+        f.action(
+            "ma-author-volume-distance",
+            UiActionKind::EditStarted,
+            UiActionValue::None,
+        );
+        assert_eq!(
+            f.action(
+                "ma-author-volume-distance",
+                UiActionKind::EditConfirmed,
+                UiActionValue::Number(distance)
+            ),
+            Some(Decision::Rejected)
+        );
+        assert_eq!(
+            f.view.definition_preview_candidate().unwrap().definition,
+            valid
+        );
+    }
+    assert_eq!(
+        f.action(
+            "ma-author-volume-distance",
+            UiActionKind::EditCancelled,
+            UiActionValue::None
+        ),
+        Some(Decision::Updated)
+    );
+    assert_eq!(
+        f.action(
+            "ma-author-transmission-profile",
+            UiActionKind::SelectionChanged,
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(eui::UiSelectionKey::Text("unknown".into()))
+            }
+        ),
+        Some(Decision::Rejected)
+    );
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        valid
+    );
+    assert!(f.view.submitted.is_none());
 }

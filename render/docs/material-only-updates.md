@@ -25,7 +25,7 @@ Asset；新正文通过调用方 `SceneRenderSource::material` 读取。draw 保
 ## 绑定策略
 
 - `Retain`：显式继承已提交封闭纹理。完整有序绑定元数据（ID、usage、AssetRef 的 pin 表达、
-  色彩空间、通道、UV、transform、sampler）、解析后的五槽版本和 demand 均须相等。
+  色彩空间、通道、UV、transform、sampler）、解析后的七槽版本和 demand 均须相等。
   只重新读取/校验新材质和解析引用，不读取 Model、纹理 descriptor、decoded mips 或 payload，
   不做 model/primitive/pixel fingerprint。scalar、alpha、double-sided 可变化。
 - `Resolve`：引用、采样器或坐标改变时使用此策略。UV 资格来自完整提交时收集的每槽最低 UV
@@ -33,8 +33,9 @@ Asset；新正文通过调用方 `SceneRenderSource::material` 读取。draw 保
   指纹相符的 sealed `VerifiedTextureMips`，不做同步 decode fallback。未改变的版本复用已提交
   闭包元数据；若调用方不能保证该闭包当前仍合法，应走完整来源更新。
 
-既有 IOR/specular 等未被本静态档案支持的参数仍返回 Unsupported。本改动不改变 shader、
-材质算法、纹理精度或渲染能力范围。
+IOR/specular、标量清漆及两种specular贴图沿同一 `CpuMaterial` 和绑定准备路径处理，
+局部更新不另建材质算法。透射的具体执行能力由当前视图档案决定，作品参数和来源不在
+这里被改写。纹理精度与完整来源校验继续遵守原合同。
 
 ## 统一提交与预算
 
@@ -59,6 +60,11 @@ geometry consumer leases 保留在 renderer；纹理与采样器 leases 归各�
 `StaticPreparationStats` 保留原七项，并增加 full draw 检查、材质局部调用/槽数量、纹理
 metadata validation/fingerprint 和实际 small material key 输入字节计数。它们是累积准备工作，
 包含失败候选已完成的检查；不是 GPU 时间、texel fetch 或 RSS。
+
+当前材料key的输入域为 `cell.material.bind.v3`，固定字节数1356：21字节域标识、
+432字节GPU uniform、七个texture key和七个sampler key各64字节，以及七个需求/显示标志。
+前版为908字节，增加448字节，其中uniform增加192字节、四个新增key增加256字节。
+这个精确计数进入现有准备预算和统计，不使用“小于1KiB”替代实际布局。
 
 原 `StaticSceneView` 每次绘制仍按 draw 选 alpha/double-sided pipeline、构建实例与排序透明
 对象；本 API 不承诺整帧零 draw 遍历。资源准备/提交阶段不做几何扫描。

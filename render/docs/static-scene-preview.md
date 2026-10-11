@@ -25,12 +25,17 @@ f64 rebase origin 和相对 f32 eye/target，不在窗口 resize 时重新适应
 保留既有无光照行为。Scene 使用投影提供的方向/点光，MaterialPreview 使用固定双灯，
 适合资源缩略图；不修改作者灯光或创建作者场景。
 
-PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与 emissive。五个角色
-（基础色、MR、Normal、AO、Emissive）分别保存 UV0–3 选择、offset + rotation × (scale × UV)、
+PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与 emissive。七个角色
+（基础色、MR、Normal、AO、Emissive、SpecularWeight、SpecularColor）分别保存 UV0–3 选择、offset + rotation × (scale × UV)、
 采样器与 mip 配置；无 mip 采样器将 LOD 限制为 0。所有声明的 UV 集在准备时核对，
 不因未选择灯光视图或缓存命中而忽略缺失 UV。基础色与 emissive 按 sRGB 解码，
-MR/normal/AO 按线性数据采样。同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
+MR/normal/AO 按线性数据采样；SpecularWeight 取线性 alpha，SpecularColor 取 sRGB RGB。
+同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
 normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整环境项，无图为1。
+
+IOR/specular 与标量清漆参与 direct 和 IBL；活动 ThinSheet/Solid 使用冻结不透明颜色、
+粗糙 mip 与逐对象背面深度实现[实时透射近似](raster-transmission.md)。BaseColor 保持
+颜色检查用途。实体嵌套、玻璃互相透射、透明阴影及焦散不在该实时近似的保证范围内。
 
 Unlit 保留自身颜色。MatCap 按视空间法线生成 top-left UV，再应用绑定变换，只采样一次捕获贴图；
 不读取网格 UV、不重复叠加场景灯光。无 UV 几何与相机绕转由非均匀贴图像素回归覆盖。

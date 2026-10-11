@@ -152,6 +152,9 @@ pub(super) fn extension_range_with_qualification(
         return owner.validate_extensions(value);
     }
     value.validate().map_err(|e| e.to_string())?;
+    if super::solid::active(value) {
+        return super::solid::extension_cap(value);
+    }
     let active_coat = coat_cap(&value.clearcoat)?;
     let t = value.transmission.factor;
     if active_coat && t != 0. {
@@ -274,6 +277,36 @@ pub fn map_material(
         ));
     };
     extension_range(&extensions)?;
+    if super::solid::active(&extensions) {
+        if base_color != [1.; 4] || metallic != 0. || emissive != [0.; 3] || normal_scale != 1. {
+            return Err(unsupported(
+                "solid glass requires authored white base, zero metallic/emission and unit normal scale; author values retained",
+            ));
+        }
+        let candidate = TraceMaterial {
+            base_color: narrow_array(base_color, "base color")?,
+            metallic: narrow(metallic, "metallic")?,
+            roughness: narrow(roughness, "roughness")?,
+            emissive: narrow_array(emissive, "emissive")?,
+            normal_scale: narrow(normal_scale, "normal scale")?,
+            extensions,
+            double_sided: material.double_sided,
+            alpha_blend: matches!(material.alpha, AlphaMode::Blend),
+            alpha_cutoff: if matches!(material.alpha, AlphaMode::Mask { .. }) {
+                Some(0.5)
+            } else {
+                None
+            },
+            ..Default::default()
+        };
+        if !material.textures.is_empty() {
+            return Err(unsupported(
+                "solid glass has no texture maps in this profile",
+            ));
+        }
+        super::solid::material_cap(&candidate)?;
+    }
+
     // Reject positive authored emission in f64 before narrowing, including
     // values which could otherwise round to zero, and before resource reads.
     if coat_cap(&extensions.clearcoat)?
@@ -284,6 +317,7 @@ pub fn map_material(
         ));
     }
     if extensions.transmission.factor != 0.
+        && !super::solid::active(&extensions)
         && (metallic != 0.
             || roughness != 0.
             || emissive != [0.; 3]
@@ -331,7 +365,7 @@ pub fn map_material(
     };
     // Check static material capability before any authorized resource resolver.
     // Presence-only bindings carry no second identity or texture contents.
-    if extensions.transmission.factor != 0. {
+    if extensions.transmission.factor != 0. && !super::solid::active(&extensions) {
         let mut presence = TraceMaterial {
             name: String::new(),
             base_color: result.base_color,

@@ -13,7 +13,7 @@
 
 ## 作者能力
 
-- 完整 Material Definition 支持薄片透射混合参数；基础、高光三字段与纹理操作保留该块。
+- 完整 Material Definition 支持薄片/实体透射与体积吸收参数；基础、高光三字段与纹理操作保留完整参数块，见[作者合同](docs/material-transmission-authoring.md)。
   参数保存、严格类型与事务边界见[薄片作者合同](docs/material-transmission-authoring.md)。
   清漆标量同样通过完整定义保存，权重 0 保留其它参数；正权重渲染仍明确拒绝，
   见[清漆作者合同](docs/material-clearcoat-authoring.md)。

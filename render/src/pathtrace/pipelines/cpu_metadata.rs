@@ -26,7 +26,7 @@ pub(crate) struct StaticPipelineCpuMetadata {
     pub missing_lifetimes: PipelineMetadataMissingLifetimes,
 }
 impl PipelineCache {
-    /// Six compiled trace keys and one display key bound the registered cache,
+    /// Ten compiled trace keys and one display key bound the registered cache,
     /// not historical external Arc/Weak owners. No creation, callback or query.
     /// A later job plan must still supply lifetime bounds and other owners.
     pub(crate) fn static_cpu_metadata() -> Result<StaticPipelineCpuMetadata, ResourceBudgetError> {
@@ -150,7 +150,7 @@ mod tests {
         let cache = PipelineCache::new(DeviceBudget::new(127, DeviceBudgetLimits::default()));
         assert_eq!(cache.trace_keys.len(), TRACE_PIPELINE_KEY_COUNT);
         assert_eq!(DISPLAY_PIPELINE_KEY_COUNT, 1);
-        assert_eq!(TRACE_PIPELINE_KEY_COUNT, 8);
+        assert_eq!(TRACE_PIPELINE_KEY_COUNT, 10);
         for left in 0..TRACE_PIPELINE_KEY_COUNT {
             for right in left + 1..TRACE_PIPELINE_KEY_COUNT {
                 assert_ne!(cache.trace_keys[left], cache.trace_keys[right]);

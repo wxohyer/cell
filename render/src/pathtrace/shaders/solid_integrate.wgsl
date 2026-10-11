@@ -1,0 +1,221 @@
+var<private> solid_origin_inside:bool;
+// Conservative traversal boxes may visit extra nodes, but primitive tests
+// still enforce exact shared-edge signs and t. This does not inflate surfaces.
+fn solid_box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
+ let size=node.maximum.xyz-node.minimum.xyz;
+ let magnitude=max(abs(node.minimum.xyz),abs(node.maximum.xyz));
+ let scale=max(max(max(size.x,size.y),size.z),max(max(magnitude.x,magnitude.y),magnitude.z));
+ let padding=max(scale*0.00000095367431640625,1e-20);
+ let lower=node.minimum.xyz-vec3<f32>(padding);let upper=node.maximum.xyz+vec3<f32>(padding);
+ var near=0.0;var far=maximum;
+ for(var axis=0u;axis<3u;axis++) {
+  let d=ray.direction[axis];let o=ray.origin[axis];
+  if d==0.0 {if o<lower[axis] || o>upper[axis] {return -1.0;}}
+  else {let a=(lower[axis]-o)/d;let b=(upper[axis]-o)/d;near=max(near,min(a,b));far=min(far,max(a,b));if near>far {return -1.0;}}
+ }
+ if far<near {return -1.0;}return near;
+}
+// Shared-edge coherent sheared intersection for qualified closed glass scenes.
+// Every shared projected vertex has the same arithmetic, and opposite edge
+// orders use separately observed f32 products. No epsilon admits outside hits.
+fn solid_qsign(x:vec2<f32>)->i32 {
+ if x.x>0.0 || (x.x==0.0 && x.y>0.0) {return 1;}
+ if x.x<0.0 || (x.x==0.0 && x.y<0.0) {return -1;}return 0;
+}
+fn solid_edge(a:array<vec2<f32>,2>,b:array<vec2<f32>,2>)->vec2<f32> {
+ return solid_qsub(solid_qmul(a[0],b[1]),solid_qmul(a[1],b[0]));
+}
+struct SolidPlaneDistance { numerator:vec2<f32>, denominator:vec2<f32> }
+fn solid_plane_distance(ray:Ray,tri:Triangle)->SolidPlaneDistance {
+ // Plane distance preserves an exact boundary origin; weighted vertex
+ // distances can leave a tiny positive residual after cancellation at t=0.
+ var v1:array<vec2<f32>,3>;var v2:array<vec2<f32>,3>;
+ for(var axis=0u;axis<3u;axis++) {
+  v1[axis]=solid_qsub(solid_q(tri.positions[1][axis]),solid_q(tri.positions[0][axis]));
+  v2[axis]=solid_qsub(solid_q(tri.positions[2][axis]),solid_q(tri.positions[0][axis]));
+ }
+ var plane:array<vec2<f32>,3>;
+ plane[0]=solid_qsub(solid_qmul(v1[1],v2[2]),solid_qmul(v1[2],v2[1]));
+ plane[1]=solid_qsub(solid_qmul(v1[2],v2[0]),solid_qmul(v1[0],v2[2]));
+ plane[2]=solid_qsub(solid_qmul(v1[0],v2[1]),solid_qmul(v1[1],v2[0]));
+ var numerator=solid_q(0.0);var denominator=solid_q(0.0);
+ for(var axis=0u;axis<3u;axis++) {
+  numerator=solid_qadd(numerator,solid_qmul(plane[axis],solid_qsub(solid_q(tri.positions[0][axis]),solid_q(ray.origin[axis]))));
+  denominator=solid_qadd(denominator,solid_qmul(plane[axis],solid_q(ray.direction[axis])));
+ }
+ return SolidPlaneDistance(numerator,denominator);
+}
+fn solid_triangle_hit(ray:Ray,index:u32,maximum:f32,double_sided:u32,allow_zero:bool)->vec3<f32> {
+ let tri=triangles[index];let normal=cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz);
+ if double_sided==0u && dot(normal,ray.direction)>=0.0 {return vec3<f32>(-1.0);}
+ let ad=abs(ray.direction);var kz=0u;if ad.y>ad.x {kz=1u;}if ad.z>ad[kz] {kz=2u;}
+ if ray.direction[kz]==0.0 {return vec3<f32>(-1.0);}
+ var kx=(kz+1u)%3u;var ky=(kx+1u)%3u;
+ if ray.direction[kz]<0.0 {let old=kx;kx=ky;ky=old;}
+ let dk=solid_q(ray.direction[kz]);let dx=solid_q(ray.direction[kx]);let dy=solid_q(ray.direction[ky]);
+ var projected:array<array<vec2<f32>,2>,3>;
+ for(var i=0u;i<3u;i++) {
+  let x=solid_qsub(solid_q(tri.positions[i][kx]),solid_q(ray.origin[kx]));
+  let y=solid_qsub(solid_q(tri.positions[i][ky]),solid_q(ray.origin[ky]));
+  let z=solid_qsub(solid_q(tri.positions[i][kz]),solid_q(ray.origin[kz]));
+  // Homogeneous shear avoids a rounded direction ratio moving an exact edge.
+  projected[i]=array<vec2<f32>,2>(solid_qsub(solid_qmul(x,dk),solid_qmul(z,dx)),solid_qsub(solid_qmul(y,dk),solid_qmul(z,dy)));
+
+ }
+ let e0=solid_edge(projected[1],projected[2]);let e1=solid_edge(projected[2],projected[0]);let e2=solid_edge(projected[0],projected[1]);
+ let s0=solid_qsign(e0);let s1=solid_qsign(e1);let s2=solid_qsign(e2);
+ if min(s0,min(s1,s2))<0 && max(s0,max(s1,s2))>0 {return vec3<f32>(-1.0);}
+ // A single exact shared-edge hit whose adjacent outward faces have opposite
+ // crossing signs is a zero-thickness tangential contact. It changes no medium.
+ // This uses prepared adjacency, no distance epsilon or stack-error fallback.
+ let zero_count=u32(s0==0)+u32(s1==0)+u32(s2==0);
+ if zero_count==1u && !allow_zero {
+  let edge=select(select(2u,1u,s1==0),0u,s0==0);
+  let tags=vec3<f32>(tri.positions[1].w,tri.positions[2].w,tri.normals[1].w);
+  if tags[edge]>0.0 {
+   let adjacent=triangles[u32(tags[edge])-1u];
+   let adjacent_normal=cross(adjacent.positions[1].xyz-adjacent.positions[0].xyz,adjacent.positions[2].xyz-adjacent.positions[0].xyz);
+   let side=solid_qsign(solid_plane_distance(ray,tri).denominator);let other=solid_qsign(solid_plane_distance(ray,adjacent).denominator);
+   if (side<0 && other>=0) || (side>0 && other<=0) {return vec3<f32>(-1.0);}
+  }
+ }
+ let det=solid_qadd(solid_qadd(e0,e1),e2);if solid_qsign(det)==0 {return vec3<f32>(-1.0);}
+ let plane_distance=solid_plane_distance(ray,tri);
+ if solid_qsign(plane_distance.denominator)==0 {return vec3<f32>(-1.0);}
+ let t=solid_qdiv(plane_distance.numerator,plane_distance.denominator);
+ if solid_qsign(t)<0 || (!allow_zero && solid_qsign(t)==0) || solid_qsign(solid_qsub(t,solid_q(maximum)))>=0 {return vec3<f32>(-1.0);}
+ return vec3<f32>(t.x,solid_qdiv(e1,det).x,solid_qdiv(e2,det).x);
+}
+// Frozen closed dielectric path. Only successful transmission changes medium.
+// Ordinary visibility blocks glass; no straight-shadow or caustic approximation.
+fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
+ var window=ray_interval_none();var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);
+ var previous_pdf=0.0;var previous_delta=false;var diffuse_depth=0u;var glossy_depth=0u;
+ var medium_count=0u;var owners:array<u32,8>;var indices:array<f32,8>;var sigma:array<vec3<f32>,8>;
+ var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
+ for(var depth=0u;depth<p.settings.y;depth++) {
+  var maximum=FAR;if depth==0u {maximum=primary_maximum(ray.direction);}
+  solid_origin_inside=false;
+  for(var j=0u;j<medium_count;j++) {if owners[j]==window.excluded_instance {solid_origin_inside=true;}}
+  let hit=trace_scene_interval(ray,maximum,depth>0u,window);
+  if medium_count>0u {
+   if hit.kind==0u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+   throughput*=exp(-sigma[medium_count-1u]*hit.distance);
+   if all(throughput==vec3<f32>(0.0)) {break;}
+  }
+  if hit.kind==0u {
+   if depth==0u && p.state.w!=0u {return ThinPathSample(vec4<f32>(0.0),albedo,normal,0u);}
+   var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,environment_probability()*environment_pdf(ray.direction));}
+   let physical=thin_endpoint_physical(throughput,environment_radiance(ray.direction));
+   if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+   let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;break;
+  }
+  if hit.kind==2u {
+   let light=load_light(hit.light);
+   if dot(cross(light.p1.xyz,light.p2.xyz),-ray.direction)>0.0 {
+    var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}
+    let physical=thin_endpoint_physical(throughput,light.emission.xyz);if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+    let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
+   }break;
+  }
+  var s=surface(hit,ray);let wo=-ray.direction;
+  if depth==0u {albedo=vec4<f32>(s.base,1.0);normal=vec4<f32>(s.normal,0.0);}
+  if any(s.emission>vec3<f32>(0.0)) {
+   var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}
+   let physical=thin_endpoint_physical(throughput,s.emission);if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+   let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
+  }
+  let allow_d=diffuse_depth<p.settings.z;let allow_g=glossy_depth<p.settings.w;if !allow_d && !allow_g {break;}
+  let instance=load_instance(hit.instance);let material=load_material(instance.header.y);let glass=material.flags.z==1u;
+  if glass {
+   let face=triangles[hit.triangle];let u=clamp(hit.bary.x,0.0,1.0);let v=clamp(hit.bary.y,0.0,1.0-u);
+   // Affine reconstruction preserves constant face coordinates. The bounds
+   // only correct rounded barycentrics of an already accepted intersection.
+   let local_point=face.positions[0].xyz+u*(face.positions[1].xyz-face.positions[0].xyz)+v*(face.positions[2].xyz-face.positions[0].xyz);
+   s.position=point(instance.world,clamp(local_point,min(face.positions[0].xyz,min(face.positions[1].xyz,face.positions[2].xyz)),max(face.positions[0].xyz,max(face.positions[1].xyz,face.positions[2].xyz))));
+  }
+  var eta=1.0;var entering=false;var target_index=1.0;var target_sigma=vec3<f32>(0.0);
+  var current_index=1.0;var current_sigma=vec3<f32>(0.0);
+  if medium_count>0u {current_index=indices[medium_count-1u];current_sigma=sigma[medium_count-1u];}
+  if glass {
+   if !allow_g {break;}
+   let tri=triangles[hit.triangle];let outward=safe_normalize(vector(instance.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
+   entering=solid_qsign(solid_plane_distance(local_ray(ray,instance),tri).denominator)<0;
+   if entering {
+    target_index=material.specular_color.w;target_sigma=material.coat_tint.xyz;
+    for(var j=0u;j<medium_count;j++) {if owners[j]==hit.instance {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}}
+   } else {
+    if medium_count==0u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+    if owners[medium_count-1u]!=hit.instance {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+    if medium_count>1u {target_index=indices[medium_count-2u];target_sigma=sigma[medium_count-2u];}
+   }
+   eta=target_index/current_index;
+  }
+  let frame=basis(s.normal);let local_wo=transpose(frame)*wo;let alpha=s.roughness*s.roughness;
+  var opaque:BsdfState;if !glass {opaque=prepare_bsdf(s,wo,allow_d,allow_g);}
+  let group=2u+4u*depth;
+  let direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));
+  if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
+   var value=vec3<f32>(0.0);var pdf=0.0;var cosine=dot(s.normal,direct.direction);var shadow_sigma=current_sigma;
+   if glass {
+    let evaluated=solid_eval(alpha,eta,local_wo,transpose(frame)*direct.direction);value=vec3<f32>(evaluated.value);pdf=evaluated.pdf;
+    if cosine<0.0 {shadow_sigma=target_sigma;}
+    cosine=abs(cosine);
+   } else {let evaluated=evaluate_prepared_bsdf(s,opaque,wo,direct.direction,allow_d,allow_g);value=evaluated.value;pdf=evaluated.pdf;}
+   if pdf>0.0 && cosine>0.0 {
+    let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
+    let side=select(-1.0,1.0,dot(s.geometric,direct.direction)>0.0);
+    let shadow=point_ray(s.position+side*s.geometric*epsilon,direct.direction,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+    if !shadow_scene(shadow,max(0.0,direct.distance-2.0*epsilon)) {
+     var weight=1.0;if direct.delta==0u && depth+1u<p.settings.y {weight=power_heuristic(direct.pdf,pdf);}
+     let attenuation=exp(-shadow_sigma*direct.distance);
+     let physical=thin_nee_physical(throughput,value,direct.radiance,attenuation,cosine,direct.pdf);
+     if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+     let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
+    }
+   }
+  }
+  if depth+1u>=p.settings.y {break;}
+  let randoms=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);var sampled:BsdfSample;var transmitted=false;
+  if glass {
+   let candidate=solid_sample(alpha,eta,local_wo,u32(randoms.x*16777216.0),randoms.yz);
+   if candidate.fault!=0u {return thin_failure_sample(albedo,normal,candidate.fault);}
+   let wi=safe_normalize(frame*candidate.direction);
+   if (candidate.transmitted && dot(wi,s.geometric)>=0.0) || (!candidate.transmitted && dot(wi,s.geometric)<=0.0) {break;}
+   sampled=BsdfSample(wi,vec3<f32>(candidate.weight),candidate.pdf,candidate.delta,true);transmitted=candidate.transmitted;
+  } else {sampled=sample_prepared_bsdf(s,opaque,wo,allow_d,allow_g,randoms.x,randoms.yz);}
+  if sampled.pdf<=0.0 {break;}
+  if sampled.glossy {glossy_depth++;} else {diffuse_depth++;}
+  for(var c=0u;c<3u;c++) {
+   let product=thin_bsdf_checked_product(throughput[c],sampled.weight[c]);if product.fault_mask!=0u {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}throughput[c]=product.value;
+  }
+  if glass && transmitted {
+   if entering {
+    if medium_count==8u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
+    owners[medium_count]=hit.instance;indices[medium_count]=target_index;sigma[medium_count]=target_sigma;medium_count++;
+   } else {medium_count--;}
+  }
+  previous_pdf=sampled.pdf;previous_delta=sampled.delta;
+  if !all(throughput<vec3<f32>(1e25)) || any(throughput<vec3<f32>(0.0)) {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}
+  if all(throughput==vec3<f32>(0.0)) {break;}
+  if depth+1u>=p.misc.x {
+   var eta_scale=1.0;if medium_count>0u {eta_scale=indices[medium_count-1u]*indices[medium_count-1u];}
+   let probability=clamp(max(max(throughput.x,throughput.y),throughput.z)*eta_scale,0.05,0.95);
+   if sample_1d(key,SAMPLE_BEAUTY,4u*(group+2u),p.sampling.x)>=probability {break;}
+   throughput/=probability;
+  }
+  let epsilon=max(p.environment.w,max(max(abs(s.position.x),abs(s.position.y)),abs(s.position.z))*2e-6);
+  let side=select(-1.0,1.0,dot(sampled.direction,s.geometric)>0.0);
+  if glass {
+   // Preserve the geometric optical segment at sharp adjacent faces. A normal
+   // offset can jump past a second boundary near an edge. A straight departing
+   // ray cannot reintersect its previous planar primitive, so exclude that
+   // primitive rather than skipping a positive world-distance interval.
+   ray=point_ray(s.position,sampled.direction,sample_seed(key,SAMPLE_CONTINUATION_ALPHA,depth));
+   window=RayInterval(0.0,hit.instance,hit.triangle,0.0);
+  } else {
+   ray=point_ray(s.position+side*s.geometric*epsilon,sampled.direction,sample_seed(key,SAMPLE_CONTINUATION_ALPHA,depth));window=ray_interval_none();
+  }
+ }
+ return ThinPathSample(vec4<f32>(radiance,1.0),albedo,normal,0u);
+}

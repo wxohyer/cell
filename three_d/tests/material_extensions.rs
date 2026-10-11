@@ -378,6 +378,7 @@ fn base_edit_preserves_extensions_and_neutrality_uses_exact_equality() {
         specular_color: [2., 3., 4.],
         transmission: Default::default(),
         clearcoat: Default::default(),
+        volume: Default::default(),
     };
     let before = m.clone();
     let mut base = m.model.base_parameters().unwrap();
@@ -566,4 +567,120 @@ fn clearcoat_strict_object_defaults_fields_and_ranges() {
     }
     assert!(serde_json::from_str::<PbrExtensions>(r#"{"clearcoat":null}"#).is_err());
     assert!(serde_json::from_str::<PbrExtensions>(r#"{"clearcoat":{},"clearcoat":{}}"#).is_err());
+}
+
+#[test]
+fn dormant_solid_and_volume_preserve_author_bytes_without_rendering_requirement() {
+    for profile in [
+        PbrTransmissionProfile::ThinSheet,
+        PbrTransmissionProfile::Solid,
+    ] {
+        for factor in [0., -0.] {
+            let mut mat = material(false);
+            let extension = extensions(&mut mat);
+            extension.transmission = PbrTransmission { profile, factor };
+            extension.volume = PbrVolume {
+                attenuation_color: [0.125, 0.5, 0.75],
+                attenuation_distance: 0.123456789012345,
+            };
+            extension.clearcoat = PbrClearcoat {
+                weight: 0.,
+                roughness: 0.4,
+                ior: 2.,
+                tint: [0.2, 0.4, 0.6],
+            };
+            mat.validate().unwrap();
+            let before = mat.clone();
+            let encoded = AssetDocument::new(AssetData::Material(mat.clone()))
+                .encode()
+                .unwrap();
+            assert!(
+                !mat.requires_pbr_extensions(),
+                "{profile:?} factor {factor}"
+            );
+            assert_eq!(
+                mat, before,
+                "render capability query never rewrites dormant author fields"
+            );
+            assert_eq!(
+                AssetDocument::new(AssetData::Material(mat.clone()))
+                    .encode()
+                    .unwrap(),
+                encoded
+            );
+            let AssetData::Material(restored) = AssetDocument::decode(&encoded).unwrap().data
+            else {
+                panic!()
+            };
+            assert_eq!(restored, before);
+            if profile == PbrTransmissionProfile::Solid {
+                assert_eq!(
+                    extensions(&mut restored.clone())
+                        .transmission
+                        .factor
+                        .to_bits(),
+                    factor.to_bits()
+                );
+            }
+            let wire = String::from_utf8_lossy(&encoded);
+            assert!(wire.contains("volume"));
+            if profile == PbrTransmissionProfile::Solid {
+                assert!(wire.contains("solid"));
+            }
+        }
+    }
+}
+
+#[test]
+fn dormant_optics_do_not_hide_active_base_extensions_or_coat() {
+    let dormant = PbrExtensions {
+        transmission: PbrTransmission {
+            profile: PbrTransmissionProfile::Solid,
+            factor: 0.,
+        },
+        volume: PbrVolume {
+            attenuation_color: [0.25, 0.5, 0.75],
+            attenuation_distance: 3.,
+        },
+        ..Default::default()
+    };
+    assert!(!dormant.is_neutral());
+    assert!(!dormant.requires_rendering_extensions());
+    for active in [
+        PbrExtensions { ior: 2., ..dormant },
+        PbrExtensions {
+            specular_weight: 0.,
+            ..dormant
+        },
+        PbrExtensions {
+            specular_color: [0.5; 3],
+            ..dormant
+        },
+        PbrExtensions {
+            clearcoat: PbrClearcoat {
+                weight: 0.25,
+                ..Default::default()
+            },
+            ..dormant
+        },
+        PbrExtensions {
+            transmission: PbrTransmission {
+                profile: PbrTransmissionProfile::Solid,
+                factor: 1.,
+            },
+            ..dormant
+        },
+        PbrExtensions {
+            transmission: PbrTransmission {
+                profile: PbrTransmissionProfile::ThinSheet,
+                factor: 0.5,
+            },
+            ..dormant
+        },
+    ] {
+        active.validate().unwrap();
+        let before = active;
+        assert!(active.requires_rendering_extensions());
+        assert_eq!(active, before);
+    }
 }

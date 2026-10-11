@@ -6,10 +6,24 @@ pub fn static_preview_shader_source(shadowed: bool) -> String {
         "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}"
     };
     format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         include_str!("view_types.wgsl"),
         include_str!("static_preview.wgsl"),
-        shadow
+        shadow,
+        "fn raster_transmission(input:VertexOutput,n:vec3<f32>,v:vec3<f32>,base:vec3<f32>,roughness:f32)->vec3<f32>{return vec3<f32>(0.0);}",
+    )
+}
+
+/// Scene snapshot transmission uses the same material/vertex/BSDF source.
+/// Group3 contains transmission resources, so directional-shadow sampling is a
+/// declared missing approximation here rather than colliding with that group.
+pub fn static_preview_transmission_shader_source() -> String {
+    format!(
+        "{}\n{}\n{}\n{}",
+        include_str!("view_types.wgsl"),
+        include_str!("static_preview.wgsl"),
+        "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}",
+        include_str!("transmission.wgsl")
     )
 }
 

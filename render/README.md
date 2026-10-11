@@ -12,8 +12,10 @@
 - [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
 - [已提交材质局部更新](docs/material-only-updates.md)：不透明资源身份、封闭纹理继承与原子替换，保留已提交几何。
 - [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
-- `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，
+- `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和七种贴图用途，
   可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。
+- [实时透射预览](docs/raster-transmission.md)：薄片/实体折射、屏幕颜色粗糙过滤与厚度吸收近似。
+- [厚玻璃与粗糙玻璃](docs/solid-glass.md)：正式路径追踪的闭合几何、介质边界与有限能力。
 - `effects`：冻结课件粒子与 UV 代理表面、线性 HDR/只读深度绘制；见[特效绘制合同](docs/courseware-effects.md)。
 - `pathtrace`：默认关闭的[软件路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成；算法与接入范围见模块说明。
 - [固定配方的 Trace 参数转换](docs/recipe-trace-input.md)：共用相机与追踪字段映射，在 f64 中合并来源和准备原点。

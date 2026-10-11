@@ -216,9 +216,9 @@ fn binding(
         TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
         TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
         TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
-        TextureUsage::MatCap | TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
-            unreachable!("neutral rendering profile fixture")
-        }
+        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
+        TextureUsage::SpecularColor => (ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::MatCap => unreachable!("MatCap uses a separate fixture"),
     };
     TextureBinding {
         id: local(&format!("map-{usage:?}")),
@@ -2100,6 +2100,322 @@ fn shared_display_profile_maps_raster_emission_and_preserves_alpha_without_repre
                 );
             }
         }
+        validation(scope).await;
+    });
+}
+
+async fn raster_scalar_ior_specular_and_clearcoat_direct_and_ibl() {
+    use cell_3d::light::PunctualLight;
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::Scene,
+        exposure: 1.,
+        tone_mapping: false,
+    });
+    // The existing triangle has N=V=+Z. Identity transforms the directional
+    // light's local -Z into -Z, so L=+Z and H=N. A black nonmetal base removes
+    // diffuse/ambient masking: at r=.4 and F0=.04 the direct linear signal is
+    // .25 * .04 /(4*pi*.4^4) ~= .0311, versus exactly zero at spec weight0.
+    view.set_preview_lights(Some(
+        PreparedPreviewLights::prepare(&[PreviewLight::Punctual {
+            light: PunctualLight::Directional {
+                color_linear: [1.; 3],
+                illuminance_lux: 0.25,
+            },
+            world: Affine3d::IDENTITY,
+        }])
+        .unwrap(),
+    ));
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let mut material = pbr();
+    if let MaterialModel::Pbr {
+        base_color,
+        metallic,
+        roughness,
+        ..
+    } = &mut material.model
+    {
+        *base_color = [0., 0., 0., 1.];
+        *metallic = 0.;
+        *roughness = 0.4;
+    }
+    fixture.material(material.clone());
+    let neutral = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert!(
+        pixel(&neutral, 32, 32)[0] > 20,
+        "aligned black dielectric must show specular, not empty geometry"
+    );
+    let mut changed = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut changed.model {
+        extensions.specular_weight = 0.;
+    }
+    fixture.material(changed.clone());
+    let no_spec = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &neutral,
+        &no_spec,
+        "raster specular weight on isolated black dielectric",
+    );
+    let mut higher_ior = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut higher_ior.model {
+        extensions.ior = 2.;
+    }
+    fixture.material(higher_ior);
+    let ior = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&neutral, &ior, "isolated base IOR");
+    let mut colored = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut colored.model {
+        extensions.specular_color = [4., 0.25, 0.1];
+    }
+    fixture.material(colored);
+    let color = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&neutral, &color, "isolated colored specular F0");
+
+    // Independent coating probes start with black diffuse and base specular0;
+    // the visible lobe is exclusively the coat, so base/tint cannot hide weight,
+    // roughness or IOR. Each comparison changes one coating field only.
+    let mut coat = changed;
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat = PbrClearcoat {
+            weight: 1.,
+            roughness: 0.4,
+            ior: 1.5,
+            tint: [1.; 3],
+        };
+    }
+    fixture.material(coat.clone());
+    let coating = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&no_spec, &coating, "isolated coat weight");
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.roughness = 0.8;
+    }
+    fixture.material(coat.clone());
+    let rough = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&coating, &rough, "isolated coat roughness");
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.roughness = 0.;
+    }
+    fixture.material(coat.clone());
+    let smooth = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &coating,
+        &smooth,
+        "smooth finite-alpha coat versus rough coat",
+    );
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.roughness = 0.4;
+        extensions.clearcoat.ior = 1.;
+    }
+    fixture.material(coat.clone());
+    let matched = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &no_spec,
+        &matched,
+        "matched coat IOR eliminates its reflection",
+        0,
+    );
+    different_pixels(&coating, &matched, "isolated coat IOR");
+
+    // Tint affects the covered substrate, not the white coating reflection.
+    // Matched IOR isolates the per-pass tint^2 factor on a white Lambert base.
+    if let MaterialModel::Pbr { base_color, .. } = &mut coat.model {
+        *base_color = [1.; 4];
+    }
+    fixture.material(coat.clone());
+    let untinted = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    if let MaterialModel::Pbr { extensions, .. } = &mut coat.model {
+        extensions.clearcoat.tint = [0.6, 0.8, 1.];
+    }
+    fixture.material(coat);
+    let tinted = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&untinted, &tinted, "isolated covered diffuse coat tint");
+    assert_eq!(
+        pixel(&untinted, 32, 32)[2],
+        pixel(&tinted, 32, 32)[2],
+        "unchanged blue tint1 channel"
+    );
+
+    let mut disabled = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut disabled.model {
+        extensions.clearcoat = PbrClearcoat {
+            weight: 0.,
+            roughness: 0.8,
+            ior: 2.,
+            tint: [0.6, 0.8, 1.],
+        };
+    }
+    fixture.material(disabled);
+    let disabled = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &neutral,
+        &disabled,
+        "disabled coat retains original base pixels",
+        0,
+    );
+
+    // No direct light remains. Black base/specular0 is exactly black; an IOR2
+    // rough coating is visible against the existing studio's nonzero radiance.
+    view.set_preview_lights(Some(PreparedPreviewLights::prepare(&[]).unwrap()));
+    renderer
+        .set_studio_environment(
+            &mut view,
+            Some(StudioEnvironment {
+                intensity: 1.,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let mut black = material;
+    if let MaterialModel::Pbr { extensions, .. } = &mut black.model {
+        extensions.specular_weight = 0.;
+    }
+    fixture.material(black.clone());
+    let black_ibl = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    if let MaterialModel::Pbr { extensions, .. } = &mut black.model {
+        extensions.clearcoat = PbrClearcoat {
+            weight: 1.,
+            roughness: 0.3,
+            ior: 2.,
+            tint: [1.; 3],
+        };
+    }
+    fixture.material(black);
+    let coated_ibl = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &black_ibl,
+        &coated_ibl,
+        "isolated coat shared IBL without direct lights",
+    );
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires actual GPU; scalar raster extension acceptance"]
+fn raster_scalar_ior_specular_and_clearcoat_direct_and_ibl_native() {
+    pollster::block_on(raster_scalar_ior_specular_and_clearcoat_direct_and_ibl());
+}
+
+async fn raster_specular_maps_use_alpha_linear_and_rgb_srgb_and_preserve_geometry() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let mut material = pbr();
+    if let MaterialModel::Pbr { metallic, .. } = &mut material.model {
+        *metallic = 0.;
+    }
+    let mut no_spec = material.clone();
+    if let MaterialModel::Pbr { extensions, .. } = &mut no_spec.model {
+        extensions.specular_weight = 0.;
+    }
+    fixture.material(no_spec);
+    let zero = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    let weight = fixture.solid([255, 255, 255, 0]);
+    let mut mapped = material.clone();
+    mapped.textures.push(binding(
+        TextureUsage::SpecularWeight,
+        weight,
+        3,
+        identity_uv(),
+    ));
+    fixture.material(mapped);
+    let alpha_zero = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(&zero, &alpha_zero, "specular weight uses alpha, not RGB", 0);
+    let texel = [128u8, 192, 64, 0];
+    let color = fixture.solid(texel);
+    let mut mapped = material.clone();
+    mapped.textures.push(binding(
+        TextureUsage::SpecularColor,
+        color,
+        2,
+        identity_uv(),
+    ));
+    fixture.material(mapped);
+    let colored = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    if let MaterialModel::Pbr { extensions, .. } = &mut material.model {
+        extensions.specular_color = [srgb(texel[0]), srgb(texel[1]), srgb(texel[2])];
+    }
+    fixture.material(material);
+    let scalar = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &scalar,
+        &colored,
+        "specular color samples sRGB RGB independently of alpha",
+        2,
+    );
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires actual GPU; two additional specular map acceptance"]
+fn raster_specular_maps_use_alpha_linear_and_rgb_srgb_and_preserve_geometry_native() {
+    pollster::block_on(raster_specular_maps_use_alpha_linear_and_rgb_srgb_and_preserve_geometry());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires actual GPU; matched dielectric IOR grazing reflection regression"]
+fn raster_matched_ior_has_no_grazing_ibl_reflection_native() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        view.set_shading(ShadingSettings {
+            mode: ShadingMode::Scene,
+            exposure: 1.,
+            tone_mapping: false,
+        });
+        view.set_preview_lights(Some(PreparedPreviewLights::prepare(&[]).unwrap()));
+        renderer
+            .set_studio_environment(
+                &mut view,
+                Some(StudioEnvironment {
+                    intensity: 1.,
+                    background: false,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let output = target(&ctx);
+        let mut fixture = Fixture::new();
+        // Orthographic V=+Z, NdotV=.2. The old F90=1 split-sum term produces a
+        // visible grazing lobe despite F0=0; IOR1 must remove that interface.
+        fixture.normal([0.96f32.sqrt(), 0., 0.2]);
+        let mut material = pbr();
+        if let MaterialModel::Pbr {
+            base_color,
+            metallic,
+            roughness,
+            extensions,
+            ..
+        } = &mut material.model
+        {
+            *base_color = [0., 0., 0., 1.];
+            *metallic = 0.;
+            *roughness = 0.3;
+            extensions.ior = 1.;
+        }
+        fixture.material(material);
+        let image = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        assert!(
+            image
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[..3] == [0, 0, 0]),
+            "matched IOR with black nonmetal substrate and no emission must have no IBL reflection; center {:?}",
+            pixel(&image, 32, 32)
+        );
         validation(scope).await;
     });
 }

@@ -4330,3 +4330,6 @@ async fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_dep
 fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth_native() {
     pollster::block_on(generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth());
 }
+
+#[path = "static_scene_gpu/transmission.rs"]
+mod transmission;

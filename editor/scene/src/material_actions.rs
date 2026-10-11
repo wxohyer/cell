@@ -316,6 +316,7 @@ fn extensions(request: &SemanticActionRequest) -> Result<PbrExtensions, ProjectC
         specular_color: vector(&values[&name("specular_color")])?,
         transmission: Default::default(),
         clearcoat: Default::default(),
+        volume: Default::default(),
     };
     result.validate().map_err(super::asset_error)?;
     Ok(result)
@@ -334,7 +335,16 @@ fn extension_value(value: &PbrExtensions) -> SemanticValue {
         (
             name("transmission"),
             SemanticValue::Object(std::collections::BTreeMap::from([
-                (name("profile"), SemanticValue::Text("thin_sheet".into())),
+                (
+                    name("profile"),
+                    SemanticValue::Text(
+                        match value.transmission.profile {
+                            cell_3d::asset::PbrTransmissionProfile::ThinSheet => "thin_sheet",
+                            cell_3d::asset::PbrTransmissionProfile::Solid => "solid",
+                        }
+                        .into(),
+                    ),
+                ),
                 (
                     name("factor"),
                     SemanticValue::Number(value.transmission.factor),
@@ -356,6 +366,25 @@ fn extension_value(value: &PbrExtensions) -> SemanticValue {
                 (
                     name("tint"),
                     SemanticValue::List(value.clearcoat.tint.map(SemanticValue::Number).to_vec()),
+                ),
+            ])),
+        ),
+        (
+            name("volume"),
+            SemanticValue::Object(std::collections::BTreeMap::from([
+                (
+                    name("attenuation_color"),
+                    SemanticValue::List(
+                        value
+                            .volume
+                            .attenuation_color
+                            .map(SemanticValue::Number)
+                            .to_vec(),
+                    ),
+                ),
+                (
+                    name("attenuation_distance"),
+                    SemanticValue::Number(value.volume.attenuation_distance),
                 ),
             ])),
         ),
@@ -670,6 +699,7 @@ fn reduce(
             let candidate = PbrExtensions {
                 transmission: extensions.transmission,
                 clearcoat: extensions.clearcoat,
+                volume: extensions.volume,
                 ..value
             };
             let changed = *extensions != candidate;

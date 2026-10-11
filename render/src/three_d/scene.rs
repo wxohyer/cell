@@ -171,8 +171,31 @@ struct MaterialUniform {
     factors: [f32; 4],
     emission: [f32; 4],
     map_flags: [u32; 4],
-    // Base color/MatCap, metallic-roughness, normal, occlusion, emissive.
-    coordinates: [TextureCoordinates; 5],
+    // Base/MatCap, MR, normal, AO, emission, specular weight and color.
+    coordinates: [TextureCoordinates; 7],
+    extension_factors: [f32; 4],
+    specular_f0: [f32; 4],
+    specular_map_flags: [u32; 4],
+    coat_factors: [f32; 4],
+    coat_tint: [f32; 4],
+    transmission: [f32; 4],
+    volume: [f32; 4],
+    volume_log: [f32; 4],
+}
+const _: () = {
+    assert!(std::mem::size_of::<MaterialUniform>() == 432);
+    assert!(std::mem::offset_of!(MaterialUniform, coordinates) == 80);
+    assert!(std::mem::offset_of!(MaterialUniform, extension_factors) == 304);
+    assert!(std::mem::offset_of!(MaterialUniform, transmission) == 384);
+    assert!(std::mem::offset_of!(MaterialUniform, volume) == 400);
+};
+fn dielectric_f0(ior: f64) -> f64 {
+    if ior == 0. {
+        1.
+    } else {
+        let ratio = (ior - 1.) / (ior + 1.);
+        ratio * ratio
+    }
 }
 pub(super) struct GeometryBuffer {
     buffer: wgpu::Buffer,
@@ -214,6 +237,8 @@ pub(super) struct MaterialGpu {
 pub(super) struct Material {
     pub gpu: Arc<SharedGpuResource<MaterialGpu>>,
     pub blend: bool,
+    pub transmission: bool,
+    pub solid_transmission: bool,
     pub double_sided: bool,
     allocation: ResourceLease,
     dependencies: Vec<ResourceLease>,
@@ -1128,6 +1153,8 @@ impl StaticSceneRenderer {
                 cpu.maps[1],
                 cpu.maps[2],
                 cpu.maps[3],
+                cpu.maps[4],
+                cpu.maps[5],
             ];
             let specs = [
                 cpu.sampler,
@@ -1135,6 +1162,8 @@ impl StaticSceneRenderer {
                 cpu.map_samplers[1],
                 cpu.map_samplers[2],
                 cpu.map_samplers[3],
+                cpu.map_samplers[4],
+                cpu.map_samplers[5],
             ];
             let textures = versions.map(|version| {
                 version.map_or_else(
@@ -1468,6 +1497,8 @@ impl StaticSceneRenderer {
                 Arc::new(Material {
                     gpu,
                     blend: cpu.blend,
+                    transmission: cpu.transmission,
+                    solid_transmission: cpu.solid_transmission,
                     double_sided: cpu.double_sided,
                     allocation,
                     dependencies: std::iter::once((cpu.sampler, cpu.texture))
@@ -1601,11 +1632,13 @@ struct CpuMaterial {
     uniform: MaterialUniform,
     sampler: Option<Sampler>,
     texture: Option<ResourceVersion>,
-    maps: [Option<ResourceVersion>; 4],
-    map_samplers: [Option<Sampler>; 4],
+    maps: [Option<ResourceVersion>; 6],
+    map_samplers: [Option<Sampler>; 6],
     blend: bool,
+    transmission: bool,
+    solid_transmission: bool,
     double_sided: bool,
-    uv_sets: [Option<usize>; 5],
+    uv_sets: [Option<usize>; 7],
     diagnostic: Option<PreviewDiagnostic>,
 }
 impl CpuMaterial {
@@ -1622,39 +1655,31 @@ impl CpuMaterial {
                 factors: [1.; 4],
                 emission: [0., 0., 0., 1.],
                 map_flags: [0; 4],
-                coordinates: [TextureCoordinates::default(); 5],
+                coordinates: [TextureCoordinates::default(); 7],
+                extension_factors: [0.04, 1., 0., 1.5],
+                specular_f0: [0.04, 0.04, 0.04, 0.],
+                specular_map_flags: [0; 4],
+                coat_factors: [0., 0., 0.04, 1.],
+                coat_tint: [1., 1., 1., 0.],
+                transmission: [0., 0., 1., 0.],
+                volume: [1., 1., 1., 0.],
+                volume_log: [0.; 4],
             },
             sampler: None,
             texture: None,
-            maps: [None; 4],
-            map_samplers: [None; 4],
+            maps: [None; 6],
+            map_samplers: [None; 6],
             blend: false,
+            transmission: false,
+            solid_transmission: false,
             double_sided: false,
-            uv_sets: [None; 5],
+            uv_sets: [None; 7],
             diagnostic: None,
         };
         let Some(document) = document else {
             return Ok(result);
         };
         document.validate()?;
-        if matches!(&document.model, MaterialModel::Pbr { extensions, .. } if extensions.clearcoat.is_enabled())
-        {
-            return Err(StaticRenderError::Unsupported(
-                "clearcoat is authored but not supported by this preview",
-            ));
-        }
-        if matches!(&document.model, MaterialModel::Pbr { extensions, .. }
-            if !extensions.transmission.is_neutral())
-        {
-            return Err(StaticRenderError::Unsupported(
-                "thin-sheet transmission is authored but not supported by this preview",
-            ));
-        }
-        if document.requires_pbr_extensions() {
-            return Err(StaticRenderError::Unsupported(
-                "PBR IOR/specular extensions require a supported rendering profile",
-            ));
-        }
         let matcap = matches!(document.model, MaterialModel::MatCap { .. });
         let color = match document.model {
             MaterialModel::Pbr {
@@ -1664,8 +1689,103 @@ impl CpuMaterial {
                 emissive,
                 normal_scale,
                 occlusion_strength,
-                ..
+                extensions,
             } => {
+                let raw_ior = extensions.ior;
+                let ior_zero = raw_ior == 0. || raw_ior > f64::from(f32::MAX);
+                let ior_f0 = dielectric_f0(raw_ior);
+                let has_color_map = result.demand.pbr_maps
+                    && document
+                        .textures
+                        .iter()
+                        .any(|b| b.usage == TextureUsage::SpecularColor);
+                let f0_color = extensions.specular_color.map(|c| {
+                    let product = ior_f0 * c;
+                    if has_color_map {
+                        product as f32
+                    } else {
+                        product.min(1.) as f32
+                    }
+                });
+                result.uniform.extension_factors = [
+                    ior_f0 as f32,
+                    extensions.specular_weight as f32,
+                    if ior_zero { 1. } else { 0. },
+                    if ior_zero { 0. } else { raw_ior as f32 },
+                ];
+                result.uniform.specular_f0 = [f0_color[0], f0_color[1], f0_color[2], 0.];
+                result.uniform.coat_factors = [
+                    extensions.clearcoat.weight as f32,
+                    extensions.clearcoat.roughness as f32,
+                    dielectric_f0(extensions.clearcoat.ior) as f32,
+                    if extensions.clearcoat.ior == 1. {
+                        0.
+                    } else {
+                        1.
+                    },
+                ];
+                result.uniform.coat_tint = [
+                    extensions.clearcoat.tint[0] as f32,
+                    extensions.clearcoat.tint[1] as f32,
+                    extensions.clearcoat.tint[2] as f32,
+                    0.,
+                ];
+                result.uniform.transmission = [
+                    extensions.transmission.factor as f32,
+                    if extensions.transmission.profile
+                        == cell_3d::asset::PbrTransmissionProfile::Solid
+                    {
+                        1.
+                    } else {
+                        0.
+                    },
+                    1.,
+                    0.,
+                ];
+                result.uniform.volume = [
+                    extensions.volume.attenuation_color[0] as f32,
+                    extensions.volume.attenuation_color[1] as f32,
+                    extensions.volume.attenuation_color[2] as f32,
+                    0.,
+                ];
+                result.transmission = extensions.transmission.factor != 0.;
+                result.solid_transmission = result.transmission
+                    && extensions.transmission.profile
+                        == cell_3d::asset::PbrTransmissionProfile::Solid;
+                let distance = extensions.volume.attenuation_distance as f32;
+                let mode = if !distance.is_finite() {
+                    2.
+                } else if !distance.is_normal() {
+                    1.
+                } else {
+                    0.
+                };
+                result.uniform.transmission[2] = if mode == 0. { distance } else { 1. };
+                result.uniform.transmission[3] = mode;
+                let mut zero_mask = 0u32;
+                for (index, color) in extensions.volume.attenuation_color.into_iter().enumerate() {
+                    if color == 0. {
+                        zero_mask |= 1 << index;
+                    } else {
+                        result.uniform.volume_log[index] = color.ln() as f32;
+                    }
+                }
+                result.uniform.volume_log[3] = zero_mask as f32;
+                // Preserve the original neutral base model, including its colored
+                // metallic diffuse coupling, until an extension changes that model.
+                result.uniform.specular_f0[3] = if extensions.ior == 1.5
+                    && extensions.specular_weight == 1.
+                    && extensions.specular_color == [1.; 3]
+                    && !document.textures.iter().any(|b| {
+                        matches!(
+                            b.usage,
+                            TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+                        )
+                    }) {
+                    1.
+                } else {
+                    0.
+                };
                 result.uniform.factors = [
                     metallic as f32,
                     roughness as f32,
@@ -1727,6 +1847,8 @@ impl CpuMaterial {
             TextureUsage::Normal,
             TextureUsage::Occlusion,
             TextureUsage::Emissive,
+            TextureUsage::SpecularWeight,
+            TextureUsage::SpecularColor,
         ]
         .into_iter()
         .enumerate()
@@ -1738,7 +1860,11 @@ impl CpuMaterial {
             {
                 result.maps[index] = Some(resolve(source, &binding.texture)?);
                 result.map_samplers[index] = Some(binding.sampler);
-                result.uniform.map_flags[index] = 1;
+                if index < 4 {
+                    result.uniform.map_flags[index] = 1;
+                } else {
+                    result.uniform.specular_map_flags[index - 4] = 1;
+                }
                 result.uv_sets[index + 1] = Some(binding.uv_set as usize);
                 result.uniform.coordinates[index + 1] = TextureCoordinates::from_binding(binding)?;
             }
@@ -1758,8 +1884,9 @@ impl CpuMaterial {
             result.texture = None;
         }
         if !demand.pbr_maps {
-            result.maps = [None; 4];
+            result.maps = [None; 6];
             result.uniform.map_flags = [0; 4];
+            result.uniform.specular_map_flags = [0; 4];
         }
         if !result
             .uniform
@@ -1768,6 +1895,13 @@ impl CpuMaterial {
             .chain(result.uniform.params.iter())
             .chain(result.uniform.factors.iter())
             .chain(result.uniform.emission.iter())
+            .chain(result.uniform.extension_factors.iter())
+            .chain(result.uniform.specular_f0.iter())
+            .chain(result.uniform.coat_factors.iter())
+            .chain(result.uniform.coat_tint.iter())
+            .chain(result.uniform.transmission.iter())
+            .chain(result.uniform.volume.iter())
+            .chain(result.uniform.volume_log.iter())
             .all(|v| v.is_finite())
         {
             return Err(StaticRenderError::NonFinite);
@@ -1780,7 +1914,7 @@ impl CpuMaterial {
         layout: &wgpu::BindGroupLayout,
         samplers: &BTreeMap<PhysicalKey, Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
         texture: &Texture,
-        maps: [&Texture; 4],
+        maps: [&Texture; 6],
         retained: MaterialRetention,
     ) -> Result<MaterialGpu, StaticRenderError> {
         let MaterialRetention {
@@ -1789,7 +1923,7 @@ impl CpuMaterial {
             samplers: retained_samplers,
         } = retained;
         let sampler = &samplers[&sampler_signature(self.sampler, texture.mips).0];
-        let map_samplers: [_; 4] = std::array::from_fn(|index| {
+        let map_samplers: [_; 6] = std::array::from_fn(|index| {
             &samplers[&sampler_signature(self.map_samplers[index], maps[index].mips).0]
         });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1844,6 +1978,22 @@ impl CpuMaterial {
                 wgpu::BindGroupEntry {
                     binding: 10,
                     resource: wgpu::BindingResource::Sampler(&map_samplers[3].0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 11,
+                    resource: wgpu::BindingResource::TextureView(&maps[4].linear_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[4].0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 13,
+                    resource: wgpu::BindingResource::TextureView(&maps[5].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[5].0),
                 },
             ],
         });
@@ -2142,6 +2292,38 @@ pub(super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
             },
             wgpu::BindGroupLayoutEntry {
                 binding: 10,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 11,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 12,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 13,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 14,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 count: None,
@@ -2461,7 +2643,7 @@ mod pbr_extension_tests {
     struct Empty;
     impl SceneRenderSource for Empty {
         fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
-            panic!("extension rejection must precede texture resolution")
+            None
         }
         fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
             None
@@ -2477,7 +2659,7 @@ mod pbr_extension_tests {
         }
     }
     #[test]
-    fn nonneutral_pbr_and_map_only_are_explicitly_unsupported_before_resource_reads() {
+    fn scalar_pbr_extensions_map_but_textures_require_authorized_sources() {
         use cell_id::{IdGeneratorExt, SequenceIdGenerator};
         let mut ids = SequenceIdGenerator::new(992131);
         let version = ResourceVersion {
@@ -2518,7 +2700,7 @@ mod pbr_extension_tests {
             *extensions = value;
             assert!(matches!(
                 CpuMaterial::new(Some(version), Some(&material), &Empty),
-                Err(StaticRenderError::Unsupported(_))
+                Ok(_)
             ));
         }
         let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
@@ -2532,7 +2714,7 @@ mod pbr_extension_tests {
         extensions.transmission.factor = 0.5;
         assert!(matches!(
             CpuMaterial::new(Some(version), Some(&material), &Empty),
-            Err(StaticRenderError::Unsupported(reason)) if reason.contains("thin-sheet transmission")
+            Ok(_)
         ));
         let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
             panic!()
@@ -2548,7 +2730,7 @@ mod pbr_extension_tests {
         extensions.clearcoat.weight = 0.5;
         assert!(matches!(
             CpuMaterial::new(Some(version), Some(&material), &Empty),
-            Err(StaticRenderError::Unsupported(reason)) if reason.contains("clearcoat")
+            Ok(_)
         ));
         let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
             panic!()
@@ -2591,8 +2773,60 @@ mod pbr_extension_tests {
             }];
             assert!(matches!(
                 CpuMaterial::new(Some(version), Some(&material), &Empty),
-                Err(StaticRenderError::Unsupported(_))
+                Err(StaticRenderError::Missing(_))
             ));
         }
+    }
+    #[test]
+    fn raster_extension_uniform_offsets_defaults_and_finite_volume_limits() {
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.3,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: Default::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: true,
+            textures: vec![],
+        };
+        let mut ids = cell_id::SystemIdGenerator;
+        use cell_id::IdGeneratorExt;
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let neutral = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(neutral.uniform.specular_f0, [0.04, 0.04, 0.04, 1.]);
+        for (distance, mode) in [(1., 0.), (f64::MIN_POSITIVE, 1.), (f64::MAX, 2.)] {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                panic!()
+            };
+            extensions.volume = cell_3d::asset::PbrVolume {
+                attenuation_color: [0., f64::MIN_POSITIVE, 1.],
+                attenuation_distance: distance,
+            };
+            let before = material.clone();
+            let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+            assert_eq!(mapped.uniform.transmission[3], mode);
+            assert_eq!(mapped.uniform.volume_log[3], 1.);
+            assert!(
+                mapped.uniform.volume_log[1].is_finite() && mapped.uniform.volume_log[1] < -700.
+            );
+            assert_eq!(mapped.uniform.volume_log[2], 0.);
+            assert_eq!(material, before);
+        }
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.ior = f64::MAX;
+        extensions.specular_color = [f64::MAX; 3];
+        let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(mapped.uniform.extension_factors[2], 1.);
+        assert_eq!(mapped.uniform.extension_factors[3], 0.);
+        assert_eq!(mapped.uniform.specular_f0[..3], [1.; 3]);
     }
 }

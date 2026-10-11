@@ -52,7 +52,8 @@ fn positive(scene: &TraceScene, material: usize) -> TraceResult<bool> {
         .materials
         .get(material)
         .ok_or("thin state missing material")?;
-    Ok(material.extensions.transmission.factor != 0.)
+    Ok(material.extensions.transmission.factor != 0.
+        && !crate::pathtrace::solid::active(&material.extensions))
 }
 impl PreparedThinState {
     pub(super) const fn empty() -> Self {

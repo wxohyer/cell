@@ -266,12 +266,8 @@ impl ModelPreview {
             };
             let view = StaticSceneView::try_new(
                 &renderer,
-                StaticViewLimits {
-                    max_instance_bytes: 4 * 1024 * 1024,
-                    max_depth_bytes: u64::from(MAX_EDGE).pow(2) * 4,
-                    max_hdr_bytes: u64::from(MAX_EDGE).pow(2) * 8,
-                    max_dimension: MAX_EDGE,
-                },
+                StaticViewLimits::for_preview(MAX_EDGE, 4 * 1024 * 1024)
+                    .map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {

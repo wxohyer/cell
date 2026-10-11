@@ -4,6 +4,8 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
+pub const SOLID_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-v1";
 pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3";
 pub const THIN_PREPARED_INPUT_PROFILE: &str =
     "cell-pathtrace-material32-smooth-thin-flat-axis-finite-depth-u24-input-v1";
@@ -35,6 +37,8 @@ pub use refit::{
     InstanceRefitCandidate, InstanceRefitCandidateEstimate, InstanceRefitEstimate,
     InstanceRefitStatistics,
 };
+mod solid_planes;
+mod solid_state;
 #[cfg(test)]
 mod source_identity_tests;
 mod textures;
@@ -191,11 +195,21 @@ pub struct PreparedScene {
     thin_state: thin_state::PreparedThinState,
     /// Immutable derived transport fact; never supplied by a Host or author.
     has_coat: bool,
+    solid_state: solid_state::PreparedSolidState,
     pub(in crate::pathtrace) controlled_r1: Option<super::controlled_rough::PreparedR1State>,
 }
 
 impl PreparedScene {
     /// Internal fact only. Positive material remains Unsupported until full T2b.
+    pub(in crate::pathtrace) fn has_solid(&self) -> bool {
+        self.solid_state.has_solid()
+    }
+    pub(in crate::pathtrace) fn validate_solid_camera(
+        &self,
+        camera: TraceCamera,
+    ) -> TraceResult<()> {
+        self.solid_state.validate_camera(camera, self.origin)
+    }
     pub(in crate::pathtrace) fn has_thin_transmission(&self) -> bool {
         self.thin_state.has_thin()
     }
@@ -268,7 +282,9 @@ impl PreparedScene {
     }
     /// Exact digest domain for this owner; neutral inputs retain their existing domain.
     pub fn input_profile(&self) -> &'static str {
-        if self.controlled_r1.is_some() {
+        if self.has_solid() {
+            SOLID_PREPARED_INPUT_PROFILE
+        } else if self.controlled_r1.is_some() {
             "cell-controlled-normalview-r1-author-owner-v1"
         } else if self.has_rough_pbr() {
             ROUGH_PBR_PREPARED_INPUT_PROFILE
@@ -433,6 +449,7 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         bvh_statistics: BvhBuildStatistics::default(),
         thin_state: thin_state::PreparedThinState::empty(),
         has_coat: false,
+        solid_state: solid_state::PreparedSolidState::empty(),
         controlled_r1: qualification.map(|owner| owner.prepared_state()),
         triangles: memory::reserved(estimate.triangles)?,
         nodes: memory::reserved(estimate.bvh_nodes)?,
@@ -537,6 +554,13 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
             coat_factors,
             coat_tint,
         };
+        if super::solid::active(&material.extensions) {
+            super::solid::material_cap(material)?;
+            gpu.flags[2] = 1;
+            // Solid profile requires exact neutral coat author state. Its tagged
+            // derived tail carries world-unit sigma_a, never another author record.
+            gpu.coat_tint = v4(super::solid::absorption(&material.extensions)?, 0.);
+        }
         for (usage, binding) in material.texture_bindings() {
             if binding.uv_set >= 4
                 || !binding
@@ -846,6 +870,20 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         estimate.thin_state,
         &check,
     )?;
+    out.solid_state = solid_state::PreparedSolidState::build(
+        scene,
+        &mesh_ranges,
+        &out.triangles,
+        &out.instances,
+        &out.materials,
+        &check,
+    )?;
+    if out.has_solid() && (out.has_thin_transmission() || out.has_clearcoat()) {
+        return Err(
+            "Unsupported solid glass cannot share the first-profile scene with Thin or Coat".into(),
+        );
+    }
+    solid_planes::tag_solid_coplanar_planes(scene, &mesh_ranges, &mut out.triangles, &check)?;
     for light in &scene.lights {
         check()?;
         out.lights.push(pack_light(light, out.origin)?);

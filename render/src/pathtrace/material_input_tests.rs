@@ -705,3 +705,57 @@ fn controlled_coat_factor_combinations_reject_and_base_mask_double_sided_remain_
     );
     assert_eq!(source, before);
 }
+
+#[test]
+fn solid_white_rough_absorption_maps_without_source_reads_and_rejects_f64_loss() {
+    let mut source = material();
+    source.double_sided = true;
+    source.model = MaterialModel::Pbr {
+        base_color: [1.; 4],
+        metallic: 0.,
+        roughness: 0.3,
+        emissive: [0.; 3],
+        normal_scale: 1.,
+        occlusion_strength: 1.,
+        extensions: PbrExtensions {
+            transmission: PbrTransmission {
+                profile: PbrTransmissionProfile::Solid,
+                factor: 1.,
+            },
+            volume: PbrVolume {
+                attenuation_color: [0.8, 0.6, 0.4],
+                attenuation_distance: 1.,
+            },
+            ..Default::default()
+        },
+    };
+    let before = source.clone();
+    let mapped = map_material(&source, |_| panic!("scalar source has no reads")).unwrap();
+    assert_eq!(mapped.extensions, *extensions(&mut source));
+    assert_eq!(source, before);
+    for variant in 0..4 {
+        let mut changed = source.clone();
+        if let MaterialModel::Pbr {
+            base_color,
+            metallic,
+            emissive,
+            normal_scale,
+            ..
+        } = &mut changed.model
+        {
+            match variant {
+                0 => base_color[0] = 1. - 1e-12,
+                1 => *metallic = f64::from_bits(1),
+                2 => emissive[0] = f64::from_bits(1),
+                _ => *normal_scale = 1. + 1e-12,
+            }
+        }
+        let original = changed.clone();
+        assert!(
+            map_material(&changed, |_| panic!("rejection precedes source reads"))
+                .unwrap_err()
+                .contains("authored white")
+        );
+        assert_eq!(changed, original);
+    }
+}

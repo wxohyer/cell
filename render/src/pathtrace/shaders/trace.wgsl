@@ -2,6 +2,9 @@
 // false/true from actual PreparedThinState; there is no runtime caller flag.
 override CELL_THIN_TRANSPORT:bool;
 override CELL_COAT_TRANSPORT:bool;
+// Default preserves old standalone opaque fixture producers; formal PipelineCache
+// always derives this specialization from checked PreparedSolidState.
+override CELL_SOLID_TRANSPORT:bool=false;
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
@@ -159,6 +162,7 @@ fn opacity(t:Triangle,m:Material,bary:vec2<f32>,f:TextureFootprint)->f32 {
 }
 // Returns the unchanged ray parameter at box entry, or -1 for a miss.
 fn box_near(ray:Ray,node:BvhNode,maximum:f32)->f32 {
+    if CELL_SOLID_TRANSPORT {return solid_box_near(ray,node,maximum);}
     var near=0.0; var far=maximum;
     for(var axis=0u;axis<3u;axis++) {
         let d=ray.direction[axis]; let o=ray.origin[axis];
@@ -181,6 +185,7 @@ fn push_children(ray:Ray,node:BvhNode,maximum:f32,stack:ptr<function,array<Trave
 
 
 fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f32> {
+    if CELL_SOLID_TRANSPORT {return solid_triangle_hit(ray,triangle_index,maximum,double_sided,false);}
     // Opaque traversal never loads normals, tangents, UVs or vertex colors.
     let p0=triangles[triangle_index].positions[0].xyz;
     let e1=triangles[triangle_index].positions[1].xyz-p0;
@@ -225,7 +230,21 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
 }
 fn accepted_triangle_interval(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,
     maximum:f32,instance_index:u32,window:RayInterval)->vec3<f32> {
-    let candidate=accepted_triangle(ray,triangle_index,material_index,visibility,maximum,instance_index);
+    if CELL_SOLID_TRANSPORT && instance_index==window.excluded_instance {
+        if triangle_index==window.excluded_triangle {return vec3<f32>(-1.0);}
+        let plane=triangles[triangle_index].positions[0].w;
+        if plane>0.0 && plane==triangles[window.excluded_triangle].positions[0].w {return vec3<f32>(-1.0);}
+    }
+    var candidate=accepted_triangle(ray,triangle_index,material_index,visibility,maximum,instance_index);
+    if CELL_SOLID_TRANSPORT && instance_index==window.excluded_instance {
+        candidate=solid_triangle_hit(ray,triangle_index,maximum,visibility.double_sided,true);
+        if candidate.x==0.0 {
+            let tri=triangles[triangle_index];let entering=solid_qsign(solid_plane_distance(ray,tri).denominator)<0;
+            // At a known boundary origin, only a crossing from the current
+            // owner-side is an event. Positive-distance mismatches still fail.
+            if entering==solid_origin_inside {return vec3<f32>(-1.0);}
+        }
+    }
     if candidate.x>0.0 && (candidate.x<window.minimum_t
         || (instance_index==window.excluded_instance && triangle_index==window.excluded_triangle
             && candidate.x==window.excluded_t)) {return vec3<f32>(-1.0);}
@@ -247,7 +266,7 @@ fn trace_blas_interval(ray:Ray,instance_index:u32,current:Hit,window:RayInterval
         if node.links.w>0u {
             for(var i=0u;i<node.links.w;i++) {
                 let index=node.links.z+i;let candidate=accepted_triangle_interval(local,index,inst.header.y,visibility,hit.distance,instance_index,window);
-                if candidate.x>0.0 {hit=Hit(candidate.x,candidate.yz,index,instance_index,NONE,1u);}
+                if candidate.x>0.0 || (CELL_SOLID_TRANSPORT && candidate.x==0.0 && instance_index==window.excluded_instance) {hit=Hit(candidate.x,candidate.yz,index,instance_index,NONE,1u);}
             }
         } else {push_children(local,node,hit.distance,&stack,&count);}
     }
@@ -757,6 +776,8 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
 // Float guides are accumulated only with valid beauty samples. Normal sums retain
 // length lost to subpixel mixing; do not re-normalize the pixel mean.
 @compute @workgroup_size(64) fn trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
+    solid_lane_index=id.x%64u;
+
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
     var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
     if pixel.count.x>=16777216u {return;}
@@ -769,7 +790,8 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     let ray=primary_ray(screen,sample_seed(key,SAMPLE_PRIMARY_ALPHA,0u));let direction=ray.direction;var value:vec4<f32>;var failure_mask=0u;
     var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
     if p.state.z==0u {
-        if CELL_COAT_TRANSPORT {let sample=integrate_coated(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;failure_mask=sample.failure_mask;}
+        if CELL_SOLID_TRANSPORT {let sample=integrate_solid(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;failure_mask=sample.failure_mask;}
+        else if CELL_COAT_TRANSPORT {let sample=integrate_coated(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;failure_mask=sample.failure_mask;}
         else if !CELL_THIN_TRANSPORT {let sample=integrate(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;}
         else {let sample=integrate_mixed_thin(ray,key);value=sample.value;albedo=sample.albedo;normal=sample.normal;failure_mask=sample.failure_mask;}
     }

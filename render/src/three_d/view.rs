@@ -1,3 +1,5 @@
+#[path = "transmission.rs"]
+pub(super) mod transmission;
 #[path = "view_graph.rs"]
 mod view_graph;
 use super::preview_lighting::LightSlice;
@@ -78,6 +80,50 @@ pub struct StaticViewLimits {
     pub max_hdr_bytes: u64,
     pub max_dimension: u32,
 }
+impl StaticViewLimits {
+    /// Bounded square preview capacity for the complete view target set: main HDR/depth,
+    /// selection mask/filter, opaque transmission mip chain and both transmission depths.
+    /// This only sets per-view caps. Actual allocations still require the device/consumer
+    /// ledger reservations, including old targets retained by an unfinished GPU submission.
+    pub fn for_preview(
+        max_dimension: u32,
+        max_instance_bytes: u64,
+    ) -> Result<Self, StaticRenderError> {
+        if max_dimension == 0 {
+            return Err(StaticRenderError::Budget("preview dimension"));
+        }
+        let overflow = || StaticRenderError::Budget("preview target arithmetic");
+        let pixels = u64::from(max_dimension)
+            .checked_mul(u64::from(max_dimension))
+            .ok_or_else(overflow)?;
+        let mut mip_pixels = 0_u64;
+        let mut edge = max_dimension;
+        while edge != 0 {
+            let level = u64::from(edge)
+                .checked_mul(u64::from(edge))
+                .ok_or_else(overflow)?;
+            mip_pixels = mip_pixels.checked_add(level).ok_or_else(overflow)?;
+            edge /= 2;
+        }
+        // Match encode admission: its HDR/postprocess cap also covers transmission's depth
+        // bundle. The separate depth cap bounds all three depth images independently.
+        let max_hdr_bytes = pixels
+            .checked_mul(24)
+            .and_then(|base| {
+                mip_pixels
+                    .checked_mul(8)
+                    .and_then(|mips| base.checked_add(mips))
+            })
+            .ok_or_else(overflow)?;
+        let max_depth_bytes = pixels.checked_mul(12).ok_or_else(overflow)?;
+        Ok(Self {
+            max_instance_bytes,
+            max_depth_bytes,
+            max_hdr_bytes,
+            max_dimension,
+        })
+    }
+}
 impl Default for StaticViewLimits {
     fn default() -> Self {
         Self {
@@ -106,6 +152,12 @@ pub struct StaticViewStats {
     pub gizmo_upload_bytes: u64,
     pub hdr_bytes: u64,
     pub display_draw_calls: usize,
+    /// Color mip chain plus frozen opaque and per-draw exit depth targets.
+    pub transmission_bytes: u64,
+    /// Backface plus frontface submissions; frontfaces are also included in draw_calls.
+    pub transmission_draw_calls: usize,
+    /// Fullscreen downsample submissions, excluding the two texture copies.
+    pub transmission_mip_draw_calls: usize,
     pub highlight_draw_calls: usize,
     pub highlight_bytes: u64,
     pub shadow_bytes: u64,
@@ -145,6 +197,7 @@ pub struct StaticSceneView {
     gizmo_capacity: u64,
     depth: Option<Arc<Charged<DepthTarget>>>,
     hdr: Option<Arc<Charged<HdrTarget>>>,
+    transmission: Option<Arc<Charged<transmission::Targets>>>,
     outline: Option<Arc<Charged<super::outline::OutlineTargets>>>,
     graph: Option<ViewGraph>,
     imported_target: Option<ResourceLease>,
@@ -235,6 +288,7 @@ impl StaticSceneView {
             gizmo_capacity: 0,
             depth: None,
             hdr: None,
+            transmission: None,
             outline: None,
             graph: None,
             imported_target: None,
@@ -266,6 +320,7 @@ impl StaticSceneView {
             self.instances.as_ref().map(|v| &v.lease),
             self.gizmo_vertices.as_ref().map(|v| &v.lease),
             self.hdr.as_ref().map(|v| &v.lease),
+            self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
@@ -331,6 +386,7 @@ impl StaticSceneView {
             self.instances.as_ref().map(|v| &v.lease),
             self.gizmo_vertices.as_ref().map(|v| &v.lease),
             self.hdr.as_ref().map(|v| &v.lease),
+            self.transmission.as_ref().map(|v| &v.lease),
             self.depth.as_ref().map(|v| &v.lease),
             self.outline.as_ref().map(|v| &v.lease),
             self.shadow.as_ref().map(|v| &v.lease),
@@ -429,6 +485,7 @@ impl StaticSceneView {
         self.gizmo_capacity = 0;
         self.depth = None;
         self.hdr = None;
+        self.transmission = None;
         self.outline = None;
         self.stats = StaticViewStats::default();
     }
@@ -855,6 +912,7 @@ impl StaticSceneRenderer {
         }
         let mut opaque: BTreeMap<BatchKey, Vec<Instance>> = BTreeMap::new();
         let mut transparent = Vec::new();
+        let mut transmitted = Vec::new();
         let mut palettes = BTreeMap::<usize, &super::scene::SkinPalette>::new();
         let mut palette_ids = BTreeMap::<usize, usize>::new();
         palettes.insert(0, &self.identity_skin);
@@ -879,9 +937,19 @@ impl StaticSceneRenderer {
                 palettes.entry(id).or_insert(skin.as_ref());
                 id
             };
-            let pipeline = pipeline_index(material.blend, material.double_sided, mirror);
+            let is_transmission = material.transmission
+                && matches!(
+                    view.shading.mode,
+                    ShadingMode::Scene | ShadingMode::MaterialPreview
+                );
+            let pipeline = pipeline_index(material.blend, material.double_sided, mirror)
+                | if is_transmission {
+                    16 | if material.solid_transmission { 64 } else { 0 }
+                } else {
+                    0
+                };
             let key = BatchKey {
-                cast_shadow: draw.cast_shadows && !material.blend,
+                cast_shadow: draw.cast_shadows && !material.blend && !is_transmission,
                 geometry: draw.geometry.clone(),
                 material: *material_key,
                 pipeline,
@@ -892,7 +960,7 @@ impl StaticSceneRenderer {
                     .and_then(|id| overlay.and_then(|o| o.highlights).and_then(|h| h.get(id)))
                     .copied(),
             };
-            if material.blend {
+            if material.blend || is_transmission {
                 // Rebase translation before adding the local center, matching GPU conversion.
                 // At a huge world origin, (translation + local) - origin loses local precision.
                 let center = world.transform_vector(self.geometries[&draw.geometry].center);
@@ -903,13 +971,18 @@ impl StaticSceneRenderer {
                 if !depth.is_finite() {
                     return Err(StaticRenderError::NonFinite);
                 }
-                transparent.push((depth, key, matrix));
+                if is_transmission {
+                    transmitted.push((depth, key, matrix));
+                } else {
+                    transparent.push((depth, key, matrix));
+                }
             } else {
                 opaque.entry(key).or_default().push(matrix);
             }
         }
         // Stable far-to-near order. Intersecting transparent geometry needs a later OIT profile.
         transparent.sort_by(|a, b| b.0.total_cmp(&a.0));
+        transmitted.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut matrices = Vec::with_capacity(self.draws.len());
         let mut batches = Vec::new();
         for (key, instances) in opaque {
@@ -921,6 +994,15 @@ impl StaticSceneRenderer {
             matrices.extend(instances);
         }
         let opaque_batches = batches.len();
+        for (_, key, matrix) in transmitted {
+            batches.push(Batch {
+                key,
+                start: matrices.len() as u32,
+                count: 1,
+            });
+            matrices.push(matrix);
+        }
+        let transmission_end = batches.len();
         for (_, key, matrix) in transparent {
             batches.push(Batch {
                 key,
@@ -989,11 +1071,19 @@ impl StaticSceneRenderer {
             .is_some()
             .then(|| self.outline_renderer())
             .transpose()?;
+        let transmission_shared = (transmission_end > opaque_batches)
+            .then(|| self.transmission_shared())
+            .transpose()?;
         let mut pipelines = std::collections::BTreeMap::new();
         for batch in &batches {
             let index = batch.key.pipeline;
             if let std::collections::btree_map::Entry::Vacant(slot) = pipelines.entry((2, index)) {
                 slot.insert(self.auxiliary_pipeline(2, index)?);
+            }
+            if index & 16 != 0 {
+                pipelines
+                    .entry((2, index | 32))
+                    .or_insert(self.auxiliary_pipeline(2, index | 32)?);
             }
             if let Some(highlight) = batch.key.highlight {
                 let family = match highlight {
@@ -1009,6 +1099,9 @@ impl StaticSceneRenderer {
         }
         if shadow_plan.is_some() {
             for batch in &batches {
+                if batch.key.pipeline & 16 != 0 {
+                    continue;
+                }
                 let index = batch.key.pipeline;
                 if let std::collections::btree_map::Entry::Vacant(slot) =
                     pipelines.entry((2, index | 8))
@@ -1049,7 +1142,8 @@ impl StaticSceneRenderer {
             background: studio_background.is_some() || sky_pipeline.is_some(),
             opaque: opaque_batches > 0,
             grid: grid_pipeline.is_some(),
-            transparent: batches.len() > opaque_batches,
+            transmission_count: transmission_end - opaque_batches,
+            transparent: batches.len() > transmission_end,
             linear: linear_overlay.is_some() || line_bytes > 0,
             selection: highlights.is_some(),
             gizmo: gizmo_bytes > 0,
@@ -1064,6 +1158,23 @@ impl StaticSceneRenderer {
         };
         let plan = graph_candidate.as_ref().or(view.graph.as_ref()).unwrap();
         let target_bytes = plan.target_bytes();
+        // Admission includes all mip texels and both additional depth targets.
+        if target_bytes[0] + target_bytes[2] + target_bytes[3] > view.limits.max_hdr_bytes
+            || target_bytes[1]
+                + if features.transmission_count > 0 {
+                    depth_bytes * 2
+                } else {
+                    0
+                }
+                > view.limits.max_depth_bytes
+        {
+            return Err(StaticRenderError::Budget("view transmission targets"));
+        }
+        let replace_transmission = features.transmission_count > 0
+            && view
+                .transmission
+                .as_ref()
+                .is_none_or(|v| v.size != (width, height));
         // Imported output is charged to this scene without creating a second physical allocation.
         let imported = target.bind_consumer(&self.resources, self.consumer())?;
         let replace_hdr = view.hdr.as_ref().is_none_or(|v| v.3 != (width, height));
@@ -1081,6 +1192,7 @@ impl StaticSceneRenderer {
             (replace_hdr, target_bytes[0]),
             (replace_depth, target_bytes[1]),
             (replace_outline, target_bytes[2] + 16),
+            (replace_transmission, target_bytes[3]),
         ] {
             if needed {
                 reservations.push(self.resources.budget().reserve(
@@ -1230,7 +1342,7 @@ impl StaticSceneRenderer {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
             let depth_view = texture.create_view(&Default::default());
@@ -1244,6 +1356,17 @@ impl StaticSceneRenderer {
         let new_outline = if replace_outline {
             Some(charged(
                 outline_renderer
+                    .as_ref()
+                    .unwrap()
+                    .targets(&self.device, (width, height)),
+                reservations.next().unwrap(),
+            )?)
+        } else {
+            None
+        };
+        let new_transmission = if replace_transmission {
+            Some(charged(
+                transmission_shared
                     .as_ref()
                     .unwrap()
                     .targets(&self.device, (width, height)),
@@ -1367,6 +1490,12 @@ impl StaticSceneRenderer {
         if target_bytes[2] == 0 {
             view.outline = None;
         }
+        if let Some(transmission) = new_transmission {
+            view.transmission = Some(transmission);
+        }
+        if features.transmission_count == 0 {
+            view.transmission = None;
+        }
         view.imported_target = Some(imported);
         if let Some(graph) = graph_candidate {
             view.graph = Some(graph);
@@ -1420,6 +1549,7 @@ impl StaticSceneRenderer {
             camera_upload_bytes: CAMERA_BYTES,
             hdr_bytes: u64::from(width) * u64::from(height) * 8,
             display_draw_calls: 1,
+            transmission_bytes: target_bytes[3],
             environment_upload_bytes: environment_bytes,
             constant_bytes: CAMERA_BYTES + super::environment::UNIFORM_BYTES,
             dynamic_upload_bytes,
@@ -1555,7 +1685,7 @@ impl StaticSceneRenderer {
                             let range = if stage == Stage::Opaque {
                                 0..opaque_batches
                             } else {
-                                opaque_batches..batches.len()
+                                transmission_end..batches.len()
                             };
                             for batch in &batches[range] {
                                 let geometry = &self.geometries[&batch.key.geometry];
@@ -1607,6 +1737,100 @@ impl StaticSceneRenderer {
                             }
                         }
                         _ => {}
+                    }
+                }
+                Stage::OpaqueSnapshot => {
+                    transmission_shared.as_ref().unwrap().snapshot(
+                        encoder,
+                        view.transmission.as_ref().unwrap(),
+                        &view.hdr.as_ref().unwrap().0,
+                        &view.depth.as_ref().unwrap().0,
+                    );
+                    stats.transmission_mip_draw_calls =
+                        (31 - width.max(height).leading_zeros()) as usize;
+                }
+                Stage::Transmission(index) | Stage::TransmissionBackface(index) => {
+                    let target = view.transmission.as_ref().unwrap();
+                    let batch = &batches[opaque_batches + index];
+                    {
+                        let geometry = &self.geometries[&batch.key.geometry];
+                        // One exit map per draw: neighboring/nested objects can never supply its thickness.
+                        {
+                            let backface = matches!(stage, Stage::TransmissionBackface(_));
+                            let colors = [Some(wgpu::RenderPassColorAttachment {
+                                view: &view.hdr.as_ref().unwrap().1,
+                                depth_slice: None,
+                                resolve_target: None,
+                                ops: wgpu::Operations {
+                                    load: wgpu::LoadOp::Load,
+                                    store: wgpu::StoreOp::Store,
+                                },
+                            })];
+                            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                label: Some(if backface {
+                                    "static.transmission.exit-depth"
+                                } else {
+                                    "static.transmission.front"
+                                }),
+                                color_attachments: if backface { &[] } else { &colors },
+                                depth_stencil_attachment: Some(
+                                    wgpu::RenderPassDepthStencilAttachment {
+                                        view: if backface {
+                                            &target.back_view
+                                        } else {
+                                            &view.depth.as_ref().unwrap().1
+                                        },
+                                        depth_ops: Some(wgpu::Operations {
+                                            load: if backface {
+                                                wgpu::LoadOp::Clear(1.)
+                                            } else {
+                                                wgpu::LoadOp::Load
+                                            },
+                                            store: wgpu::StoreOp::Store,
+                                        }),
+                                        stencil_ops: None,
+                                    },
+                                ),
+                                timestamp_writes: None,
+                                occlusion_query_set: None,
+                                multiview_mask: None,
+                            });
+                            if let Some([x, y, w, h]) = content_rect {
+                                pass.set_viewport(x, y, w, h, 0., 1.);
+                            }
+                            pass.set_pipeline(
+                                &pipelines
+                                    [&(2, batch.key.pipeline | if backface { 32 } else { 0 })]
+                                    .0,
+                            );
+                            pass.set_bind_group(0, &view.bind_group, &[]);
+                            pass.set_bind_group(
+                                1,
+                                &self.materials[&batch.key.material].gpu.bind_group,
+                                &[],
+                            );
+                            pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
+                            if !backface {
+                                pass.set_bind_group(3, &target.binding, &[]);
+                            }
+                            pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+                            pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
+                            pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
+                            pass.set_index_buffer(
+                                geometry.indices.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            pass.draw_indexed(
+                                0..geometry.index_count,
+                                0,
+                                batch.start..batch.start + batch.count,
+                            );
+                            stats.transmission_draw_calls += 1;
+                        }
+                        if matches!(stage, Stage::Transmission(_)) {
+                            stats.triangles +=
+                                u64::from(geometry.index_count / 3) * u64::from(batch.count);
+                        }
                     }
                 }
                 Stage::SelectionMask => {
@@ -1786,11 +2010,16 @@ pub(super) fn pipeline_for(
     shadow_cast: bool,
 ) -> wgpu::RenderPipeline {
     let [view, material, skin] = layouts;
+    let transmission = index & 16 != 0;
+    let backface = index & 32 != 0;
+    let shadow_cast = shadow_cast || backface;
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
-        source: wgpu::ShaderSource::Wgsl(
-            static_preview_shader_source(shadow_layout.is_some()).into(),
-        ),
+        source: wgpu::ShaderSource::Wgsl(if transmission && !backface {
+            super::shader_source::static_preview_transmission_shader_source().into()
+        } else {
+            static_preview_shader_source(shadow_layout.is_some()).into()
+        }),
     });
     let mut layouts = vec![Some(view), Some(material), Some(skin)];
     if let Some(shadow) = shadow_layout {
@@ -1873,7 +2102,13 @@ pub(super) fn pipeline_for(
             } else {
                 wgpu::FrontFace::Ccw
             },
-            cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+            cull_mode: if backface {
+                Some(wgpu::Face::Front)
+            } else if transmission && index & 64 != 0 {
+                Some(wgpu::Face::Back)
+            } else {
+                (!double_sided).then_some(wgpu::Face::Back)
+            },
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -1881,7 +2116,7 @@ pub(super) fn pipeline_for(
             depth_write_enabled: Some(shadow_cast || (highlight.is_none() && !blend)),
             depth_compare: Some(wgpu::CompareFunction::LessEqual),
             stencil: Default::default(),
-            bias: if shadow_cast {
+            bias: if shadow_cast && !backface {
                 wgpu::DepthBiasState {
                     constant: 2,
                     slope_scale: 2.0,
@@ -1895,4 +2130,50 @@ pub(super) fn pipeline_for(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod preview_budget_tests {
+    use super::*;
+    #[test]
+    fn preview_limits_cover_exact_full_graph_at_host_sizes() {
+        for edge in [1, 3, 192, 512, 2048] {
+            let limits = StaticViewLimits::for_preview(edge, 1024 * 1024).unwrap();
+            let graph = ViewGraph::compile(Features {
+                size: (edge, edge),
+                shadow_resolution: None,
+                background: false,
+                opaque: true,
+                grid: false,
+                transmission_count: 1,
+                transparent: false,
+                linear: false,
+                selection: true,
+                gizmo: false,
+            })
+            .unwrap();
+            let bytes = graph.target_bytes();
+            assert_eq!(limits.max_hdr_bytes, bytes[0] + bytes[2] + bytes[3]);
+            assert_eq!(
+                limits.max_depth_bytes,
+                u64::from(edge) * u64::from(edge) * 12
+            );
+            assert_eq!(limits.max_dimension, edge);
+            assert_eq!(limits.max_instance_bytes, 1024 * 1024);
+        }
+        let full = StaticViewLimits::for_preview(2048, 4 * 1024 * 1024).unwrap();
+        assert_eq!(full.max_hdr_bytes, 145_402_536);
+        assert_eq!(full.max_depth_bytes, 50_331_648);
+    }
+    #[test]
+    fn preview_limits_reject_zero_and_checked_byte_overflow() {
+        assert!(matches!(
+            StaticViewLimits::for_preview(0, 1024),
+            Err(StaticRenderError::Budget("preview dimension"))
+        ));
+        assert!(matches!(
+            StaticViewLimits::for_preview(u32::MAX, 1024),
+            Err(StaticRenderError::Budget("preview target arithmetic"))
+        ));
+    }
 }

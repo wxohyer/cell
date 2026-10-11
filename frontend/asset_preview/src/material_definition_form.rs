@@ -27,13 +27,17 @@ pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
         "高光颜色 · sRGB / RGB",
     ),
 ];
-const EXT: [(&str, &str); 13] = [
+const EXT: [(&str, &str); 17] = [
     ("ior", "折射率 IOR（0 或 ≥1）"),
     ("specular-weight", "高光权重"),
     ("specular-r", "高光颜色 R · Linear"),
     ("specular-g", "高光颜色 G · Linear"),
     ("specular-b", "高光颜色 B · Linear"),
     ("transmission-factor", "透射混合量"),
+    ("volume-r", "体积透过色 R · Linear"),
+    ("volume-g", "体积透过色 G · Linear"),
+    ("volume-b", "体积透过色 B · Linear"),
+    ("volume-distance", "体积衰减距离 · 世界单位"),
     ("clearcoat-weight", "清漆权重"),
     ("clearcoat-roughness", "清漆粗糙度"),
     ("clearcoat-ior", "清漆 IOR（0 或 ≥1）"),
@@ -67,6 +71,7 @@ pub(super) fn control_names() -> Vec<String> {
     names.extend(
         [
             "ma-author-alpha",
+            "ma-author-transmission-profile",
             "ma-author-double-sided",
             "ma-author-apply",
             "ma-author-cancel",
@@ -91,10 +96,18 @@ fn form() -> String {
         .to_string();
     for (key, label) in EXT {
         let limits = if key == "transmission-factor" {
-            out += r#"<Label text="光学薄片" class="ma-author-field"/><Label text="当前预览尚不支持正值透射。" class="ma-author-caption"/><Label text="参数可保存；0 表示关闭。" class="ma-author-caption"/><Label text="与 Alpha 覆盖透明度不同。" class="ma-author-caption"/>"#;
+            out += r#"<Label text="光学透射" class="ma-author-field"/><Label text="透射模型"/><HBox padding="0" spacing="0" slot-cross-align="stretch"><Select id="ma-author-transmission-profile" width="200" height="28"/></HBox><Label text="光栅提供实时折射预览。" class="ma-author-caption"/><Label text="光追按材质与几何计算透射。" class="ma-author-caption"/><Label text="参数可保存；0 表示关闭。" class="ma-author-caption"/><Label text="Alpha 控制表面覆盖率。" class="ma-author-caption"/>"#;
+            r#"min="0" max="1""#
+        } else if key == "volume-distance" {
+            out += r#"<Label text="距离必须大于 0。" class="ma-author-caption"/><Label text="实体厚度由实际几何决定。" class="ma-author-caption"/><Label text="薄片不使用体积吸收。" class="ma-author-caption"/>"#;
+            ""
+        } else if key.starts_with("volume-") {
+            if key == "volume-r" {
+                out += r#"<Label text="体积吸收" class="ma-author-field"/><Label text="颜色表示衰减距离处的透过率。" class="ma-author-caption"/><Label text="白色表示无吸收。" class="ma-author-caption"/>"#;
+            }
             r#"min="0" max="1""#
         } else if key == "clearcoat-weight" {
-            out += r#"<Label text="清漆" class="ma-author-field"/><Label text="参数可保存；当前预览尚未实现清漆。" class="ma-author-caption"/><Label text="权重为 0 时关闭，并保留其它清漆参数。" class="ma-author-caption"/>"#;
+            out += r#"<Label text="清漆" class="ma-author-field"/><Label text="光栅预览包含清漆高光与环境反射。" class="ma-author-caption"/><Label text="权重为 0 时关闭，并保留其它清漆参数。" class="ma-author-caption"/>"#;
             r#"min="0" max="1""#
         } else if key.starts_with("clearcoat-") && key != "clearcoat-ior" {
             r#"min="0" max="1""#
@@ -195,6 +208,7 @@ pub(super) fn is_number(key: &str) -> bool {
 }
 pub(super) fn is_select(key: &str) -> bool {
     key == "ma-author-alpha"
+        || key == "ma-author-transmission-profile"
         || field(key).is_some_and(|(_, field)| SELECTS.iter().any(|(key, _)| *key == field))
 }
 fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
@@ -208,6 +222,10 @@ fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
         "ma-author-specular-g" => edit.extensions.specular_color[1],
         "ma-author-specular-b" => edit.extensions.specular_color[2],
         "ma-author-transmission-factor" => edit.extensions.transmission.factor,
+        "ma-author-volume-r" => edit.extensions.volume.attenuation_color[0],
+        "ma-author-volume-g" => edit.extensions.volume.attenuation_color[1],
+        "ma-author-volume-b" => edit.extensions.volume.attenuation_color[2],
+        "ma-author-volume-distance" => edit.extensions.volume.attenuation_distance,
         "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight,
         "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness,
         "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior,
@@ -257,6 +275,10 @@ fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Resul
         "ma-author-specular-g" => edit.extensions.specular_color[1] = value,
         "ma-author-specular-b" => edit.extensions.specular_color[2] = value,
         "ma-author-transmission-factor" => edit.extensions.transmission.factor = value,
+        "ma-author-volume-r" => edit.extensions.volume.attenuation_color[0] = value,
+        "ma-author-volume-g" => edit.extensions.volume.attenuation_color[1] = value,
+        "ma-author-volume-b" => edit.extensions.volume.attenuation_color[2] = value,
+        "ma-author-volume-distance" => edit.extensions.volume.attenuation_distance = value,
         "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight = value,
         "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness = value,
         "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior = value,
@@ -331,6 +353,17 @@ fn options(
             .map(|(key, label)| eui::SelectOption::new(*key, *label))
             .collect()
     };
+    if key == "ma-author-transmission-profile" {
+        return (
+            items(&[("thin_sheet", "薄片"), ("solid", "实体玻璃")]),
+            match edit.extensions.transmission.profile {
+                PbrTransmissionProfile::ThinSheet => "thin_sheet",
+                PbrTransmissionProfile::Solid => "solid",
+            }
+            .into(),
+            true,
+        );
+    }
     if key == "ma-author-alpha" {
         return (
             items(&[("opaque", "不透明"), ("mask", "截断"), ("blend", "混合")]),
@@ -493,6 +526,14 @@ pub(super) fn edit(
     };
     if action.kind != UiActionKind::SelectionChanged {
         return Err(());
+    }
+    if key == "ma-author-transmission-profile" {
+        edit.extensions.transmission.profile = match value.as_str() {
+            "thin_sheet" => PbrTransmissionProfile::ThinSheet,
+            "solid" => PbrTransmissionProfile::Solid,
+            _ => return Err(()),
+        };
+        return Ok(());
     }
     if key == "ma-author-alpha" {
         edit.alpha = match value.as_str() {
@@ -660,7 +701,7 @@ mod clearcoat_form_tests {
             baseline.extensions.transmission
         );
         assert!(set_number(&mut draft, "ma-author-clearcoat-ior", f64::NAN).is_err());
-        assert!(form().contains("当前预览尚未实现清漆"));
+        assert!(form().contains("光栅预览包含清漆高光与环境反射"));
     }
     #[test]
     fn clearcoat_draft_cancel_uses_existing_inspector_and_preserves_accepted_value() {

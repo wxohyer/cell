@@ -64,6 +64,9 @@ impl ThinMaterialInputs {
     pub(super) fn from_trace_material(
         material: &TraceMaterial,
     ) -> Result<Option<Self>, ThinCapRejection> {
+        if crate::pathtrace::solid::active(&material.extensions) {
+            return Ok(None);
+        }
         let t = material.extensions.transmission.factor;
         if t == 0. {
             return Ok(None);

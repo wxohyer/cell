@@ -83,12 +83,14 @@ impl CommittedMaterialState {
             && self.same_bindings(other)
             && bytemuck::bytes_of(&self.cpu.uniform) == bytemuck::bytes_of(&other.cpu.uniform)
             && self.cpu.blend == other.cpu.blend
+            && self.cpu.transmission == other.cpu.transmission
+            && self.cpu.solid_transmission == other.cpu.solid_transmission
             && self.cpu.double_sided == other.cpu.double_sided
     }
 }
 fn validate_slot_uv(
     min_uv_sets: Option<usize>,
-    uv_sets: &[Option<usize>; 5],
+    uv_sets: &[Option<usize>; 7],
 ) -> Result<(), StaticRenderError> {
     if uv_sets
         .iter()
@@ -107,7 +109,7 @@ pub(super) fn next_committed_generation(generation: u64) -> Result<u64, StaticRe
         .ok_or(StaticRenderError::Budget("committed generation"))
 }
 pub(super) fn material_signature_bytes() -> u64 {
-    (b"cell.material.bind.v2".len() + std::mem::size_of::<MaterialUniform>() + 10 * 64 + 7) as u64
+    (b"cell.material.bind.v3".len() + std::mem::size_of::<MaterialUniform>() + 14 * 64 + 7) as u64
 }
 impl StaticSceneRenderer {
     /// Tokens are renderer-local and expire after any successful resource/metadata commit.
@@ -311,6 +313,8 @@ impl StaticSceneRenderer {
                 cpu.maps[1],
                 cpu.maps[2],
                 cpu.maps[3],
+                cpu.maps[4],
+                cpu.maps[5],
             ];
             let specs = [
                 cpu.sampler,
@@ -318,6 +322,8 @@ impl StaticSceneRenderer {
                 cpu.map_samplers[1],
                 cpu.map_samplers[2],
                 cpu.map_samplers[3],
+                cpu.map_samplers[4],
+                cpu.map_samplers[5],
             ];
             let texture_keys =
                 versions.map(|v| v.map_or_else(|| self.builtins.key(), |v| physical_textures[&v]));
@@ -645,7 +651,12 @@ mod tests {
             bytemuck::bytes_of(&old.cpu.uniform),
             bytemuck::bytes_of(&new.cpu.uniform)
         );
-        assert!(material_signature_bytes() < 1024);
+        // v3: 432-byte optical/seven-coordinate uniform, seven texture and
+        // seven sampler keys (64 bytes each), 21-byte domain and seven flags.
+        // v2 was 21 + 240 + 10*64 + 7 = 908 bytes: +192 uniform, +256 keys.
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 432);
+        assert_eq!(material_signature_bytes(), 21 + 432 + 14 * 64 + 7);
+        assert_eq!(material_signature_bytes(), 908 + 192 + 256);
     }
     #[test]
     fn weak_owner_does_not_retain_resources_and_other_renderer_is_distinct() {
@@ -664,10 +675,10 @@ mod tests {
     }
     #[test]
     fn committed_uv_capacity_and_generation_are_bounded_without_model_reads() {
-        assert!(validate_slot_uv(Some(1), &[Some(0), None, None, None, None]).is_ok());
-        assert!(validate_slot_uv(Some(1), &[None, Some(1), None, None, None]).is_err());
-        assert!(validate_slot_uv(None, &[Some(0), None, None, None, None]).is_err());
-        assert!(validate_slot_uv(None, &[None; 5]).is_ok());
+        assert!(validate_slot_uv(Some(1), &[Some(0), None, None, None, None, None, None]).is_ok());
+        assert!(validate_slot_uv(Some(1), &[None, Some(1), None, None, None, None, None]).is_err());
+        assert!(validate_slot_uv(None, &[Some(0), None, None, None, None, None, None]).is_err());
+        assert!(validate_slot_uv(None, &[None; 7]).is_ok());
         assert_eq!(next_committed_generation(0).unwrap(), 1);
         assert!(next_committed_generation(u64::MAX).is_err());
     }

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 pub enum PbrTransmissionProfile {
     #[default]
     ThinSheet,
+    /// Closed dielectric solid; optical path length is provided by geometry.
+    Solid,
 }
 impl<'de> Deserialize<'de> for PbrTransmissionProfile {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -15,11 +17,12 @@ impl<'de> Deserialize<'de> for PbrTransmissionProfile {
         impl serde::de::Visitor<'_> for ProfileVisitor {
             type Value = PbrTransmissionProfile;
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("the transmission profile string thin_sheet")
+                formatter.write_str("the transmission profile string thin_sheet or solid")
             }
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
                 match value {
                     "thin_sheet" => Ok(PbrTransmissionProfile::ThinSheet),
+                    "solid" => Ok(PbrTransmissionProfile::Solid),
                     _ => Err(E::custom("unknown PBR transmission profile")),
                 }
             }
@@ -95,6 +98,79 @@ impl PbrTransmission {
 impl Default for PbrTransmission {
     fn default() -> Self {
         Self::NEUTRAL
+    }
+}
+
+/// Homogeneous absorption authored in scene world units. White means no loss;
+/// geometry determines distance traveled, including internal reflections.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PbrVolume {
+    pub attenuation_color: [f64; 3],
+    pub attenuation_distance: f64,
+}
+impl PbrVolume {
+    pub const NEUTRAL: Self = Self {
+        attenuation_color: [1.; 3],
+        attenuation_distance: 1.,
+    };
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::NEUTRAL
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        require(
+            unit(&self.attenuation_color),
+            "PBR volume attenuation color range",
+        )?;
+        require(
+            self.attenuation_distance.is_finite() && self.attenuation_distance > 0.,
+            "PBR volume attenuation distance must be finite and positive",
+        )
+    }
+}
+impl Default for PbrVolume {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+impl<'de> Deserialize<'de> for PbrVolume {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            AttenuationColor,
+            AttenuationDistance,
+        }
+        struct VolumeVisitor;
+        impl<'de> serde::de::Visitor<'de> for VolumeVisitor {
+            type Value = PbrVolume;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a PBR volume object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut out = PbrVolume::NEUTRAL;
+                let mut seen = [false; 2];
+                while let Some(field) = map.next_key::<Field>()? {
+                    let (i, name) = match field {
+                        Field::AttenuationColor => (0, "attenuation_color"),
+                        Field::AttenuationDistance => (1, "attenuation_distance"),
+                    };
+                    if std::mem::replace(&mut seen[i], true) {
+                        return Err(serde::de::Error::duplicate_field(name));
+                    }
+                    match field {
+                        Field::AttenuationColor => out.attenuation_color = map.next_value()?,
+                        Field::AttenuationDistance => {
+                            out.attenuation_distance = map.next_value()?
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(VolumeVisitor)
     }
 }
 
@@ -194,6 +270,8 @@ pub struct PbrExtensions {
     pub transmission: PbrTransmission,
     #[serde(default, skip_serializing_if = "PbrClearcoat::is_neutral")]
     pub clearcoat: PbrClearcoat,
+    #[serde(default, skip_serializing_if = "PbrVolume::is_neutral")]
+    pub volume: PbrVolume,
 }
 impl<'de> Deserialize<'de> for PbrExtensions {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -205,6 +283,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
             SpecularColor,
             Transmission,
             Clearcoat,
+            Volume,
         }
         struct ExtensionsVisitor;
         impl<'de> serde::de::Visitor<'de> for ExtensionsVisitor {
@@ -217,7 +296,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
                 let mut value = PbrExtensions::NEUTRAL;
-                let mut seen = [false; 5];
+                let mut seen = [false; 6];
                 while let Some(field) = map.next_key::<Field>()? {
                     let (index, name) = match field {
                         Field::Ior => (0, "ior"),
@@ -225,6 +304,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                         Field::SpecularColor => (2, "specular_color"),
                         Field::Transmission => (3, "transmission"),
                         Field::Clearcoat => (4, "clearcoat"),
+                        Field::Volume => (5, "volume"),
                     };
                     if std::mem::replace(&mut seen[index], true) {
                         return Err(serde::de::Error::duplicate_field(name));
@@ -235,6 +315,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                         Field::SpecularColor => value.specular_color = map.next_value()?,
                         Field::Transmission => value.transmission = map.next_value()?,
                         Field::Clearcoat => value.clearcoat = map.next_value()?,
+                        Field::Volume => value.volume = map.next_value()?,
                     }
                 }
                 Ok(value)
@@ -250,6 +331,7 @@ impl PbrExtensions {
         specular_color: [1.; 3],
         transmission: PbrTransmission::NEUTRAL,
         clearcoat: PbrClearcoat::NEUTRAL,
+        volume: PbrVolume::NEUTRAL,
     };
     pub fn is_neutral(&self) -> bool {
         *self == Self::NEUTRAL
@@ -265,16 +347,29 @@ impl PbrExtensions {
             "PBR specular color range",
         )?;
         self.transmission.validate()?;
-        self.clearcoat.validate()
+        self.clearcoat.validate()?;
+        self.volume.validate()
     }
-    /// Storage neutrality is exact; an inactive coat may retain non-default
-    /// values without requiring a coating renderer for the unchanged base.
+    /// Storage neutrality is exact; inactive optical fields retain author values
+    /// without requiring their renderer for the unchanged reflective base.
     pub fn requires_rendering_extensions(&self) -> bool {
-        let without_coat = Self {
+        let rendering = Self {
             clearcoat: PbrClearcoat::NEUTRAL,
+            transmission: if self.transmission.factor == 0. {
+                PbrTransmission::NEUTRAL
+            } else {
+                self.transmission
+            },
+            volume: if self.transmission.factor != 0.
+                && self.transmission.profile == PbrTransmissionProfile::Solid
+            {
+                self.volume
+            } else {
+                PbrVolume::NEUTRAL
+            },
             ..*self
         };
-        !without_coat.is_neutral() || self.clearcoat.is_enabled()
+        !rendering.is_neutral() || self.clearcoat.is_enabled()
     }
 }
 impl Default for PbrExtensions {

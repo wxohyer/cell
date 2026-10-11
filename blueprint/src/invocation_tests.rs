@@ -5,6 +5,8 @@ use cell_id::IdGenerator;
 use std::collections::{BTreeMap, HashMap};
 #[path = "invocation_function_tests.rs"]
 mod function_tests;
+#[path = "invocation_public_sync_tests.rs"]
+mod public_sync_tests;
 #[derive(Default)]
 struct FakeHost {
     variables: HashMap<VariableId, Value>,

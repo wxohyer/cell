@@ -479,7 +479,14 @@ impl CellEditor {
                 .debugger_ui
                 .selected
                 .and_then(|index| self.debugger_ui.targets.get(index))
-                .map(|target| selected_debug_status(&target.state))
+                .map(|target| {
+                    if matches!(target.state, cell_runtime::DebugTargetState::Waiting) {
+                        self.debug_waiting_status(target.scope)
+                            .unwrap_or("当前调用正在等待回执；运行仍暂停。")
+                    } else {
+                        selected_debug_status(&target.state)
+                    }
+                })
                 .unwrap_or_else(|| {
                     if self.debugger_ui.targets.is_empty() {
                         "当前没有活动调试调用。"

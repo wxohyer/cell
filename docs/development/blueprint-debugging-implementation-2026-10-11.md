@@ -11,8 +11,8 @@
 | P1 | 作者位置、版本身份、节点访问与单步、原子校验及预算 | 已提交 `b4a67612` |
 | P2 | 离线配置、用户状态持久化、范围与冻结运行绑定 | 已提交 `f93445e6` |
 | P3 | F9、节点菜单、标记、命中高亮、列表与折叠图导航 | 已提交 `145f8d3d` |
-| P4 | 调用栈、变量、Pin 监视、轨迹与故障现场 | 实现、相关回归与 Native 界面验收通过，独立提交 |
-| P5 | 跨实例同步调用恢复、异步来源与 Host 边界 | 待实施 |
+| P4 | 调用栈、变量、Pin 监视、轨迹与故障现场 | 已提交 `2d66dd44`；相关回归与 Native 界面验收通过 |
+| P5 | 跨实例同步调用恢复、异步来源与 Host 边界 | 实现、当前格式阶段回归与 Native 界面验收通过，独立阶段交付 |
 | P6 | 执行模块收敛、热点索引化与完整应用验证 | 待实施 |
 
 条件断点、日志断点和命中次数作为后续增强。
@@ -180,6 +180,94 @@ P4 通过证据，原文件、出版档案与限定该应用／时间段的输�
 Web 仍只有编译证据，未完成浏览器实际存储与交互验收。八个 Agent 新工具有严格协议、
 授权与正式服务回归，但未单列逐工具 Native 传输端到端验收。未声称完整 workspace、
 GPU 像素或跨实例／Shared Native 调试通过；P5 与 P6 保持独立阶段。
+
+## P5
+
+契约见[跨实例同步调用、异步来源与 Host 边界](../architecture/blueprint-debug-calls.md)。
+公开同步 Function 与严格生命周期清理采用不同 VM 模式；前者允许真实断点和 CPU
+时间片，但所有帧都禁止等待、异步 Task 及生命周期安装。声明与编译器只接受完整
+导入签名为 Function 的跨实例调用，Runtime 在 begin 前重验确切冻结端点。
+Pure Function 的外部效果限制保持，不引入新节点模板或作品格式迁移。
+
+调用方的同步段保留到确切回执实际消费；同 Owner 的无关事件不能插入，同步后代
+沿原 Scheduler 继续。Into/Over/Out 进入真实 callee 或恢复 caller，真实作者实参
+依赖仍可先命中；目标 FIFO 前驱不在 StopWorld 中被跳过或擅自执行。
+每个 VM 的真实预算独立累计，异步 Task 来源不能拼成假同步帧或虚构共同计数。
+
+GUI 增加因果来源、等待来源及完整身份校验的调用方选择。现有 Agent Frames 与
+History 响应增加调用关系、截断标记及等待状态，无新增调试工具或平行协议。
+历史在清理前最多捕获 16 条／16 KiB 真实关系，保留双方冻结代码及端点来源，
+纳入原历史 reservation。Function 等待按确切 scope、ticket、kind 区分同步队列／
+返回，不误标为独立异步 Task；等待查询不推进时钟、事件、VM 或 Host。
+
+本阶段回归发现并修复：公开返回已入队、调用方尚未消费时的票据取消归属；改选
+调用方后全局 Continue 遗留旧 callee 暂停；同步 Host 边界遗漏 Prefab 销毁；
+Host 效果及取消连续 panic 遗留临时许可。公开票据在消费或取消前保持 Runtime
+归属，关闭先取消真实 VM 再回收孤立记录；异常终态只捕获及取消一次，不盲重试。
+
+当前格式新建 Function 与 Task 项目使用正式导入、保存、关闭及重开路径。
+caller 用 1 ms Delay 让 child Ready 在普通调度中完成，再暂停 PublicCall；不能
+让单步自动执行初始化前驱。嵌套公开 Function 正式编译和执行打印 `42`，保留
+`leaf → child → root` 两条真实关系。QA 生成器已实际执行 `KEEP=1`，不是未启用
+开关的空测试通过。
+
+| P5 阶段回归 | 结果 |
+| --- | --- |
+| Blueprint Core lib | 106 通过，包含 8 项公开同步模式回归 |
+| Runtime lib | 124 通过，包含 20 项调用链／只读查询及 6 项 Host 边界回归 |
+| 作者定义／编译器 lib | 分别 14／56 通过 |
+| Blueprint Frontend lib | 234 通过，1 项既有忽略；其中调试筛选 8 通过 |
+| 当前格式 App | 9 通过，包含公开端口命名及重号隔离；原生 QA 保留生成器另行启用并 1 通过 |
+| Agent 因果输出／脱敏筛选 | 4 通过 |
+| App 自动化／运行集成 | 分别 132／73 通过；自动化嵌套子进程另有 1 项通过 |
+| 旧调试器／P4 现场／布局回归 | 分别 7／7／21 通过 |
+| Native／wasm App 全目标编译 | 均通过，不等于浏览器或 Native 界面验收 |
+| 文档／格式／差异检查 | 473 Markdown 文档检查、fmt check、diff check 通过 |
+
+生成物根目录为 `/Volumes/App/codex/cell-blueprint-debugging-20261011/p5`。
+当前 Function 项目为 `function-5s5l0g/p5-function.cell`，Task 为
+`task-g8HDO4/p5-task.cell`，各有独立 `user-state` 和确切冻结 metadata。
+`native-author-before.txt` 保存六个作者文件 SHA-256 与两个项目完整 HEAD。
+完整回归日志为 `runtime-complete-final-2.log`、`author-compiler-regressions-final.log`、
+`frontend-regressions-final.log`、`app-ready-positive-nested-final.log`；
+`native-qa-fixtures.log` 记录实际保留项目。
+
+Native Function 已实际完成参数依赖步入、真实 callee 参数 `41`、同步来源展示、
+内部 Add 断点优先、步出返回原 caller、整段步过及缓存 result `42`；两次 Run 的
+屏幕与 Console 输出均为 `42`。验收后六个作者文件与两个完整项目 HEAD 与基线一致，
+记录在 `native-author-after-function.txt`。
+
+Native 检查发现公开调用 Pin／Watch 名称显示内部 PortId，已按冻结定义的节点、
+导入和端口上下文修复，避免本地及不同导入重号串名；Function／Task 缓存监视、
+重号隔离与既有 P4 临时值定向回归通过。两份新版应用已重新打包。
+
+2026-10-12 完成新版 Native 复验：Function 的公开 Pin 选项显示 `argument/result`，
+Watch 显示 `P5 public call.result · Number · 已缓存 · 42`；刷新前后轨迹保持 16 条，
+整段步过返回原 main 帧，继续后实际输出 `42`。本次 Run 为
+`bprun:01a12d24-8ff1-7ab3-92c0-76d7a0f5f961`。
+
+Task Run `bprun:01a12d22-e826-7dd0-9766-178ee2d215b8` 在独立 child 的 Delay
+断点暂停，展示确切 Task 异步来源和双方冻结代码／端点。单步安装 Delay 后，
+刷新仍为 0.250 秒、4 条轨迹；选择真实 caller 显示等待独立 Task 的 HostTask
+回执。由 caller Continue 正常命中 child 的 Host 创建节点断点，继续后输出 `42`。
+Completed 保留现场仍展示同一来源，等待显示已结束且不能改选活动调用方；停止后
+所有调试授权退休。另一次只读运行确认 Task Pin 选项同样显示 `argument/result`。
+Native 证明 Host 创建节点及返回路径可完成；第三 Owner 和效果精确次数由当前格式
+App 与 Runtime 回归证明，不以 GUI 截图推断未展示的内部计数。
+
+最终六个 P5 作者文件 SHA-256 与两个完整项目 HEAD 均与基线一致，
+`native-author-after-final.txt` 与 `native-author-before.txt` 逐字节比较通过。
+完整结果见 `native-p5-acceptance.json`。Task Console 仅一条业务输出 `42`，
+另有一条 Audio Xrun 缓冲告警，未阻止本次执行；不据此宣称音频验收通过。
+
+首次 Task 与新版 Function 载入曾阻塞于 OS 读取项目清单；堆栈与系统日志已保留。
+本次系统日志明确记录旧授权 code requirement 不匹配及可移动卷授权等待，随后项目
+正常载入。主代理未改系统权限、未申请全盘访问，也未修改存储／VM 来掩盖阻塞。
+证据为 `logs/native-task-opening-sample.txt`、
+`logs/native-function-restart-opening-sample.txt` 和 `logs/native-restart-file-access.log`。
+完整 Agent／应用旧回归和最终 Native／wasm 门禁已通过；原始日志在 `p5/logs/`。
+P5 作为本次独立阶段提交，未开始 P6；浏览器交互、GPU 像素和完整 workspace
+门禁不由阶段编译或本次 Native 用例替代。
 
 ## 验证证据
 

@@ -1,5 +1,7 @@
 //! Application runtime state. This crate has no Project writer, UI tree or renderer.
 mod debug;
+mod debug_calls;
+pub use debug_calls::{DebugWait, DebugWaitKind};
 mod debug_inspection;
 mod debug_source_policy;
 pub use debug::{
@@ -50,3 +52,7 @@ mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod debug_inspection_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "tests/debug_host_p5.rs"]
+mod debug_host_p5;

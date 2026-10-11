@@ -15,6 +15,11 @@ pub struct DebugValueRow {
 /// The Host revalidates the selected identity and lease before handling an intent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DebugInspectionModel {
+    pub causal: Vec<String>,
+    pub selected_causal: Option<usize>,
+    pub causal_detail: String,
+    pub wait_detail: String,
+    pub can_select_caller: bool,
     pub frames: Vec<String>,
     pub selected_frame: Option<usize>,
     pub frame_values: Vec<DebugValueRow>,

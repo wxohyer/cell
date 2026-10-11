@@ -832,3 +832,23 @@ GUI 与 Agent 共享 Runtime 查询服务，源码定位使用当前 Run 的确�
 [蓝图调用现场与只读调试检查](../../docs/architecture/blueprint-debug-inspection.md)。
 分阶段回归与 Native/Web 验收边界见
 [调试实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。
+
+## P5 跨实例调试（2026-10-12）
+
+调试面板提供真实同步调用方、异步发起方和 Delay/Event/HostTask 等待来源，
+共享现有授权服务和 Frames/History 查询。帧列表仍属于各自实际 Invocation；
+跨 VM 来源单独展示，历史保存有界冻结来源，不制造帧或猜测共同执行预算。
+Function 调用的 Into/Over/Out 保留返回现场与 Owner 同步段，实际作者实参依赖
+仍是单步位置；目标初始化/FIFO 前驱不能在 StopWorld 中被擅自执行。
+选择调用方后 Continue 恢复全部实际停放的 Core 暂停，不提前执行效果或时钟。
+
+当前格式 Function、Task 与嵌套公开 Function 的正式导入、编译、执行及保存重开
+回归通过，输出 `42`；相关自动化、运行集成、旧调试器与现场回归通过。
+隔离 Native Function 已实际验收调用栈、参数、来源、Into/Over/Out 与缓存返回 `42`；
+新版公开 Pin／Watch 显示 `argument/result`，读取缓存不增加轨迹。Task 已实际验收
+独立异步来源、冻结 Delay、选择真实调用方后恢复、Host 创建节点断点、返回 `42`
+及终态来源捕获。最终六个 P5 作者文件和两个完整项目 HEAD 与验收前完全一致。
+P5 独立阶段交付，P6 与浏览器交互验收未开展；具体证据和环境告警见上述实施记录。
+Native/wasm 全目标编译已通过，不代替浏览器交互、GPU 像素或 P6 完整应用门禁。
+契约与当前证据见[跨实例调试](../../docs/architecture/blueprint-debug-calls.md)及
+[阶段实施记录](../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。

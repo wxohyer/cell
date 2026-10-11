@@ -613,12 +613,7 @@ impl RunSession {
                 if let Some(task) = self.scheduler.active.get(&owner) {
                     *task
                 } else {
-                    let Some(work) = self
-                        .scheduler
-                        .ready
-                        .get_mut(&owner)
-                        .and_then(VecDeque::pop_front)
-                    else {
+                    let Some(work) = self.take_sync_ready_work(owner) else {
                         continue;
                     };
                     if self.public.requests.get(&work.task).is_some_and(|request| {
@@ -640,7 +635,7 @@ impl RunSession {
                             continue;
                         };
                         if let Some(payload) = work.resume {
-                            if let Err(message) = task.vm.resume(payload) {
+                            if let Err(message) = task.vm.resume(payload.clone()) {
                                 let mut error =
                                     RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
                                 error.scope = Some(task.scope);
@@ -659,6 +654,7 @@ impl RunSession {
                                 }
                                 continue;
                             }
+                            self.consume_sync_receipt_for_task(work.task, &payload);
                         }
                         self.scheduler.active.insert(owner, work.task);
                         work.task
@@ -1006,6 +1002,13 @@ impl RunSession {
         }
     }
     pub(crate) fn cancel_runtime_task(&mut self, id: TaskId, host: &mut dyn HostDispatcher) {
+        self.debug.cross_steps.remove(&id);
+        self.debug
+            .cross_steps
+            .retain(|_, step| step.caller.task != id);
+        self.public
+            .sync_receipts
+            .retain(|_, scope| scope.task != id);
         if self
             .debug
             .selected
@@ -1089,6 +1092,7 @@ impl RunSession {
                 task.vm.cancel(&mut bridge);
             }
         }
+        self.retire_public_receipts(ids);
         self.scheduler.waiters.retain(|w| {
             !ids.contains(&w.target.owner.owner) && self.scheduler.tasks.contains_key(&w.task)
         });

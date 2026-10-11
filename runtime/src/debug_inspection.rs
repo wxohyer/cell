@@ -30,8 +30,31 @@ pub struct DebugHistoryEntry {
     pub state: DebugTargetState,
     pub code_source: Option<DefinitionSourceKey>,
     pub endpoint_source: Option<FrozenResourceRef>,
+    /// Actual incoming public-call ancestry, captured before request/VM cleanup.
+    pub calls: Vec<DebugHistoryCall>,
+    pub calls_truncated: bool,
     /// Private diagnostic text; adapters must apply their sensitive-value policy.
     pub fault_message: Option<String>,
+}
+#[derive(Clone, Debug)]
+pub struct DebugHistoryCall {
+    pub call: PublicCallObservation,
+    pub caller_code_source: Option<DefinitionSourceKey>,
+    pub target_code_source: Option<DefinitionSourceKey>,
+    pub caller_endpoint_source: Option<FrozenResourceRef>,
+    pub target_endpoint_source: Option<FrozenResourceRef>,
+}
+fn history_calls_size(calls: &[DebugHistoryCall]) -> usize {
+    calls.iter().fold(0usize, |bytes, row| {
+        bytes
+            .saturating_add(size_of::<DebugHistoryCall>())
+            .saturating_add(
+                row.call
+                    .caller_effect
+                    .as_ref()
+                    .map_or(0, |effect| effect.node.len()),
+            )
+    })
 }
 #[derive(Clone, Copy, Debug)]
 pub struct DebugVariableSite {
@@ -534,14 +557,44 @@ impl RunSession {
         } else {
             0
         };
+        // Preflight fixed metadata plus effect-node strings without allocating.
+        // This also works when the terminating VM has been removed from tasks.
+        let call_budget = (16 * 1024).min(payload_budget.saturating_sub(minimum_fault));
+        let mut call_scope = task.scope;
+        let mut call_count = 0usize;
+        let mut call_bytes = 0usize;
+        let mut calls_truncated = false;
+        while let Some(request) = self.public.requests.get(&call_scope.task) {
+            let bytes = size_of::<DebugHistoryCall>().saturating_add(
+                request
+                    .caller_effect
+                    .as_ref()
+                    .map_or(0, |effect| effect.node.len()),
+            );
+            if request.target_scope != call_scope
+                || call_count == 16
+                || call_bytes.saturating_add(bytes) > call_budget
+            {
+                calls_truncated = true;
+                break;
+            }
+            call_count += 1;
+            call_bytes += bytes;
+            call_scope = request.caller_scope;
+        }
         let summary = message.map(|message| {
             text_prefix(
                 message,
-                1024.min(self.limits.diagnostic_message_bytes)
-                    .min(payload_budget.saturating_sub(minimum_fault)),
+                1024.min(self.limits.diagnostic_message_bytes).min(
+                    payload_budget
+                        .saturating_sub(minimum_fault)
+                        .saturating_sub(call_bytes),
+                ),
             )
         });
-        let remaining = payload_budget.saturating_sub(summary.map_or(0, str::len));
+        let remaining = payload_budget
+            .saturating_sub(summary.map_or(0, str::len))
+            .saturating_sub(call_bytes);
         let fault_budget = if message.is_some() && capture.capture_faults {
             capture.fault_limits.bytes.min(remaining)
         } else {
@@ -555,6 +608,7 @@ impl RunSession {
             0
         };
         let planned = header
+            .saturating_add(call_bytes)
             .saturating_add(summary.map_or(0, str::len))
             .saturating_add(fault_budget)
             .saturating_add(trace_budget);
@@ -564,6 +618,28 @@ impl RunSession {
                 > self.debug.inspection.reserved_bytes
         {
             self.debug.inspection.evict_front();
+        }
+        // Copy only after old retained records have yielded their reservation.
+        let mut calls = Vec::with_capacity(call_count);
+        call_scope = task.scope;
+        for _ in 0..call_count {
+            let request = &self.public.requests[&call_scope.task];
+            let caller = self.instances.get(&request.caller_scope.instance.instance);
+            let target = self.instances.get(&request.target_scope.instance.instance);
+            calls.push(DebugHistoryCall {
+                call: PublicCallObservation {
+                    caller: request.caller_scope,
+                    caller_effect: request.caller_effect.clone(),
+                    target: request.target_scope,
+                    ticket: request.ticket,
+                    kind: request.lease.kind(),
+                },
+                caller_code_source: caller.and_then(|record| record.program.definition_source),
+                target_code_source: target.and_then(|record| record.program.definition_source),
+                caller_endpoint_source: caller.and_then(|record| record.source_resource),
+                target_endpoint_source: target.and_then(|record| record.source_resource),
+            });
+            call_scope = request.caller_scope;
         }
         let mut variables = Vec::new();
         let mut variable_bytes = 0usize;
@@ -634,6 +710,8 @@ impl RunSession {
                 state,
                 code_source: record.program.definition_source,
                 endpoint_source: record.source_resource,
+                calls,
+                calls_truncated,
                 fault_message: summary.map(str::to_owned),
             },
             trace,
@@ -648,6 +726,7 @@ impl RunSession {
         // Trim in place; never clone the retained copy to fit the reservation.
         loop {
             retained.bytes = header
+                .saturating_add(history_calls_size(&retained.entry.calls))
                 .saturating_add(retained.entry.fault_message.as_ref().map_or(0, String::len))
                 .saturating_add(retained.trace.as_ref().map_or(0, trace_size))
                 .saturating_add(retained.fault.as_ref().map_or(0, fault_size))

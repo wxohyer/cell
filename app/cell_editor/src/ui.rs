@@ -52,6 +52,9 @@ mod breakpoint_binding_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/camera_controller_tests.rs"]
 mod camera_controller_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/debug_calls_p5_tests.rs"]
+mod debug_calls_p5_tests;
 mod debug_inspection;
 #[path = "ui/debugger.rs"]
 mod debugger;

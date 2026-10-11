@@ -59,7 +59,7 @@ pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
         ),
         (
             "run.debug.frames",
-            "Read real paused frames, entry/source, arguments, lexical locals, outputs and temporaries at this exact lease. Bounded, readonly, never evaluates. Text/opaque/compound contents are redacted recursively; requires the private-debug write grant.",
+            "Read real paused frames plus calls (selected callee to caller ancestry) and wait at this exact lease. Function is synchronous; Task is an independent asynchronous origin. Each call keeps full scopes, effect/ticket and exact frozen code/endpoint sources. A waiting lease returns frames_available:false and empty frames, never fabricated frames or evaluation. Text/opaque/compound contents are redacted recursively; requires private-debug write grant and full frozen-closure authorization.",
             object(
                 json!({"lease":lease(),"frames":count(64),"values":count(4096),"bytes":count(1024*1024)}),
                 &["lease", "frames", "values", "bytes"],

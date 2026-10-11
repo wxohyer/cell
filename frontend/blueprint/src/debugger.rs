@@ -27,6 +27,8 @@ pub enum DebuggerIntent {
     NextBreakpoints,
     RetryBreakpointPersistence,
     SelectFrame(usize),
+    SelectCausal(usize),
+    SelectCaller,
     SelectWatchPin(usize),
     AddWatch,
     SelectWatch(usize),
@@ -88,6 +90,7 @@ impl DebuggerView {
             ("debug-watch-list", DebuggerIntent::SelectWatch),
             ("debug-trace-list", DebuggerIntent::SelectTrace),
             ("debug-history-list", DebuggerIntent::SelectHistory),
+            ("debug-causal-list", DebuggerIntent::SelectCausal),
         ] {
             if Some(action.source) == self.template.id(id) {
                 return if action.kind == UiActionKind::SelectionChanged {
@@ -136,6 +139,7 @@ impl DebuggerView {
             ("debug-trace-toggle", DebuggerIntent::ToggleTrace),
             ("debug-trace-clear", DebuggerIntent::ClearTrace),
             ("debug-inspect-live", DebuggerIntent::InspectLive),
+            ("debug-select-caller", DebuggerIntent::SelectCaller),
             ("debug-reveal-source", DebuggerIntent::RevealSource),
             ("debug-start-project", DebuggerIntent::StartProject),
             ("debug-start-graph", DebuggerIntent::StartGraph),
@@ -282,9 +286,16 @@ impl DebuggerView {
         let watch = valid_selection(model.selected_watch, model.watches.len());
         let trace = valid_selection(model.selected_trace, model.trace.len());
         let history = valid_selection(model.selected_history, model.history.len());
+        let causal = valid_selection(model.selected_causal, model.causal.len());
         let mut truncated = model.truncated;
         for (id, items, selected, enabled) in [
             ("debug-frame", &model.frames, frame, model.can_inspect),
+            (
+                "debug-causal-list",
+                &model.causal,
+                causal,
+                model.can_inspect,
+            ),
             ("debug-watch-pin", &model.pin_choices, pin, model.can_watch),
             ("debug-watch-list", &model.watches, watch, model.can_inspect),
             ("debug-trace-list", &model.trace, trace, model.can_inspect),
@@ -355,6 +366,16 @@ impl DebuggerView {
                 "选择轨迹记录以查看位置与阶段。",
             ),
             ("debug-fault-detail", model.fault.as_str(), "无故障现场。"),
+            (
+                "debug-causal-detail",
+                model.causal_detail.as_str(),
+                "没有已捕获的公开调用来源。",
+            ),
+            (
+                "debug-wait-detail",
+                model.wait_detail.as_str(),
+                "当前调用没有已安装的异步等待。",
+            ),
         ] {
             let (text, clipped) = bounded_text(if text.is_empty() { empty } else { text }, 720, 12);
             truncated |= clipped;
@@ -390,6 +411,10 @@ impl DebuggerView {
                 model.can_record && !model.trace.is_empty(),
             ),
             ("debug-inspect-live", model.can_inspect),
+            (
+                "debug-select-caller",
+                model.can_select_caller && causal.is_some(),
+            ),
             ("debug-reveal-source", model.can_inspect),
         ] {
             scene.with_widget_mut(self.template.id(id).unwrap(), |widget| {

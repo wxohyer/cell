@@ -250,3 +250,19 @@ VM 的策略索引增长计入 Run live-bytes 门禁。
 不求值、单步后缓存 22、最终输出 30；除零案例确认任务移除后三层帧、故障时变量／
 Pin 和有界轨迹仍可读取，原任务不可继续，Stop 清除检查现场。
 Web 只有 wasm 编译证据；跨实例同步恢复、异步来源及 Host 边界增强仍属于 P5。
+
+## P5 跨实例调用与因果来源
+
+公开 Function 采用独立的 `new_public_synchronous` 模式，可保留真实 VM 现场并调试，
+但不能等待、启动 Task 或安装生命周期边界。原同步生命周期清理仍禁止取得调试暂停。
+同步公开调用保留 caller 的 Owner 同步段直到确切返回回执被实际消费；同 Owner 的
+真实同步后代可以继续该段，无关事件不能插入。Into/Over/Out 使用同一 Scheduler
+转移到真实 callee 或恢复 caller，目标 FIFO 前驱不能在 StopWorld 中被跳过或擅自推进。
+全局 Continue 解除因选择变化而停放的实际 Core 暂停，不执行效果或推进时钟。
+
+`debug_call_chain` 和 `debug_wait` 校验所选完整租约，只读返回真实调用关系与
+Delay/Event/HostTask 等待。Task 来源不是同步栈帧。终态历史有界捕获双方冻结代码与
+端点来源；公开回执入队后仍保留 Runtime 归属，实际消费或取消才回收，不能误送平台取消。
+暂停中的 Host 访问匹配确切单步或安装 scope；效果及取消连续 panic 时也收回临时能力，
+取消不重试。实现与平台证据分别见[跨实例调试契约](../docs/architecture/blueprint-debug-calls.md)
+及[实施记录](../docs/development/blueprint-debugging-implementation-2026-10-11.md)。

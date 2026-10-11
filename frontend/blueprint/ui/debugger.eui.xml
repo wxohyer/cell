@@ -23,6 +23,16 @@
     <VBox padding="4" spacing="8">
       <Label id="debug-status" text="选择运行调用。调试会暂停整个运行。"/>
       <Label id="debug-inspection-status" text="值只读，文本由宿主脱敏。"/>
+      <Label text="因果来源 · 与真实调用帧分开展示"/>
+      <Select id="debug-causal-list"/>
+      <SizeBox height="120" padding="0"><ScrollView>
+        <Label id="debug-causal-detail" text="没有已捕获的公开调用来源。"/>
+      </ScrollView></SizeBox>
+      <Button id="debug-select-caller" text="选择真实调用方" height="26"/>
+      <Label text="等待来源 · 只读"/>
+      <SizeBox height="90" padding="0"><ScrollView>
+        <Label id="debug-wait-detail" text="当前调用没有已安装的异步等待。"/>
+      </ScrollView></SizeBox>
       <Label text="调用栈 · 选择帧"/>
       <Select id="debug-frame"/>
       <Button id="debug-reveal-source" text="定位所选现场源码" height="26"/>

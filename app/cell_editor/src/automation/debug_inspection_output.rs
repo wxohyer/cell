@@ -18,7 +18,47 @@ pub fn trace(value: DebugTraceSnapshot) -> Json {
     json!({"scope":DebugScope::from(value.scope),"code_source":value.definition_source.map(definition),"events":value.events.into_iter().map(|v|json!({"sequence":v.sequence,"steps_used":v.steps_used,"cursor":cursor(v.cursor)})).collect::<Vec<_>>(),"total":value.total,"dropped":value.dropped,"truncated":value.truncated,"enabled":value.enabled,"author_history_changed":false})
 }
 pub fn history(value: DebugHistoryEntry) -> Json {
-    json!({"lease":DebugHistoryRef::from(value.lease),"state":state(&value.state),"code_source":value.code_source.map(definition),"endpoint_source":value.endpoint_source.map(resource),"fault_message":hidden_message(value.fault_message.as_deref())})
+    json!({"lease":DebugHistoryRef::from(value.lease),"state":state(&value.state),"code_source":value.code_source.map(definition),"endpoint_source":value.endpoint_source.map(resource),"fault_message":hidden_message(value.fault_message.as_deref()),"calls":value.calls.into_iter().map(|row|causal_call(row.call,row.caller_code_source,row.target_code_source,row.caller_endpoint_source,row.target_endpoint_source)).collect::<Vec<_>>(),"calls_truncated":value.calls_truncated,"calls_captured":true})
+}
+pub fn causal_call(
+    call: cell_runtime::PublicCallObservation,
+    caller_code: Option<DefinitionSourceKey>,
+    target_code: Option<DefinitionSourceKey>,
+    caller_endpoint: Option<FrozenResourceRef>,
+    target_endpoint: Option<FrozenResourceRef>,
+) -> Json {
+    let kind = match call.kind {
+        blueprint_editor::InterfaceKind::Function => "function",
+        blueprint_editor::InterfaceKind::Task => "task",
+        blueprint_editor::InterfaceKind::Command => "command",
+        blueprint_editor::InterfaceKind::Property => "property",
+        blueprint_editor::InterfaceKind::Event => "event",
+    };
+    json!({"caller":DebugScope::from(call.caller),"target":DebugScope::from(call.target),
+        "caller_effect":call.caller_effect.map(|effect|json!({"invocation":effect.invocation,"frame":effect.frame,"node":effect.node,"ordinal":effect.ordinal})),
+        "ticket":{"instance":RuntimeInstanceRef::from(call.ticket.instance),"task":call.ticket.task,"generation":call.ticket.generation},
+        "kind":kind,"relation":match kind{"task"=>"asynchronous_origin","function"=>"synchronous_caller",_=>"public_boundary"},
+        "caller_code_source":caller_code.map(definition),"target_code_source":target_code.map(definition),
+        "caller_endpoint_source":caller_endpoint.map(resource),"target_endpoint_source":target_endpoint.map(resource)})
+}
+pub fn wait(value: Option<cell_runtime::DebugWait>) -> Json {
+    let Some(wait) = value else { return Json::Null };
+    let kind = match wait.kind {
+        cell_runtime::DebugWaitKind::Delay { remaining } => {
+            json!({"kind":"delay","remaining_seconds":remaining.as_secs_f64()})
+        }
+        cell_runtime::DebugWaitKind::Event {
+            event,
+            target,
+            barrier,
+        } => {
+            json!({"kind":"event","event":event,"target":RuntimeInstanceRef::from(target),"barrier":barrier})
+        }
+        cell_runtime::DebugWaitKind::HostTask { ticket } => {
+            json!({"kind":"host_task","ticket":{"instance":RuntimeInstanceRef::from(ticket.instance),"task":ticket.task,"generation":ticket.generation}})
+        }
+    };
+    json!({"source":wait.source.map(DebugSource::from),"waiting":kind})
 }
 fn hidden_message(value: Option<&str>) -> Json {
     if value.is_some() {
@@ -139,6 +179,8 @@ mod tests {
             state: DebugTargetState::Faulted,
             code_source: None,
             endpoint_source: None,
+            calls: vec![],
+            calls_truncated: false,
             fault_message: Some("fault-private-value".into()),
         });
         assert_eq!(summary["fault_message"], json!({"redacted":true}));

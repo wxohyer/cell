@@ -560,15 +560,7 @@ impl RunSession {
                 "exact debug installation is pending",
             ));
         }
-        if let Some(selected) = &self.debug.selected {
-            if let Some(task) = self.scheduler.tasks.get_mut(&selected.scope.task) {
-                if let Some(pause) = task.vm.debug_pause() {
-                    task.vm
-                        .debug_resume(pause.generation, DebugCommand::Continue)
-                        .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
-                }
-            }
-        }
+        self.resume_parked_debug_calls()?;
         self.clear_debug_selection();
         self.state = RunState::Running;
         Ok(())

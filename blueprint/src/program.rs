@@ -1258,6 +1258,28 @@ pub trait Host {
     ) -> Result<HostTaskHandle, String> {
         Err("public call dispatcher unavailable".into())
     }
+    /// Resolve the frozen public endpoint without starting work. Runtime owns
+    /// the endpoint kind and must revalidate it before accepting the call.
+    fn public_call_is_synchronous(
+        &self,
+        _scope: &InvocationScope,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// Start only a Runtime-validated synchronous public endpoint. The ticket
+    /// represents its resumable call chain, never permission for asynchronous work.
+    fn begin_synchronous_public_call(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _import: blueprint_definition::ImportId,
+        _target: RuntimeHandle,
+        _values: NamedValues,
+    ) -> Result<HostTaskHandle, String> {
+        Err("synchronous public call dispatcher unavailable".into())
+    }
     fn subscribe_public_signal(
         &mut self,
         _scope: &InvocationScope,

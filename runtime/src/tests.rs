@@ -4485,3 +4485,6 @@ fn debug_source_multi_key_failure_preserves_all_previous_policies_and_queued_vms
     assert_eq!(session.variable(a, a_variable).unwrap(), Value::Int(1));
     assert_eq!(session.variable(b, b_variable).unwrap(), Value::Int(1));
 }
+
+#[path = "tests/debug_calls_p5.rs"]
+mod debug_calls_p5;

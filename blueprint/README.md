@@ -190,3 +190,20 @@ Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debu
 保持自己的粒度，下一请求重新选择。清除断点不改变正在执行的 Node 单步，GUI 请求也不把
 后续 Agent 请求永久变为 Node。源码视图与个人配置接入见
 [个人断点契约](../docs/architecture/blueprint-personal-breakpoints.md)。
+
+## P5 公开同步函数与生命周期隔离
+
+`ProgramInvocation::new_public_synchronous` 保留原 VM、真实调用帧及累计预算，
+允许断点、单步与 CPU 时间片，但在所有帧中禁止显式 Yield、Delay、WaitEvent、
+HostTask、CallTask 和跨实例 Signal 订阅。`new_synchronous` 仍是严格生命周期模式，
+不能取得调试暂停，也不能跨实例调用。
+
+PublicCall 在 begin 前通过 Host 查询确切同步种类；同步 Function 只可调用同步 Function，
+异步目标在任何 begin 副作用之前拒绝。同步调用只保留原 suspension、ticket、缓存与
+待完成单步请求，不把等待变成已执行返回，也不创建外来实例的假帧。
+`debug_pending_command` 与 `debug_clear_step_request` 服务 Runtime 的跨 VM 调试收口；
+清请求不推进 VM、不恢复 suspension、不重放效果。真实作者实参依赖仍是单步位置，
+不能为直接进入 callee 而隐藏作者节点或强制求值。
+
+详细身份、FIFO、异步来源及 Host 边界见
+[跨实例调试契约](../docs/architecture/blueprint-debug-calls.md)。

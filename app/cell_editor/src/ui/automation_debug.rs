@@ -101,19 +101,71 @@ impl CellEditor {
                 let live = shared
                     .as_ref()
                     .ok_or_else(|| BridgeError::new("stale_run", "run retired"))?;
-                let snapshot = live
-                    .run
-                    .session()
-                    .debug_frames(
-                        &kernel,
-                        ::blueprint::DebugSnapshotLimits {
-                            frames,
-                            values,
-                            bytes,
-                        },
-                    )
+                let session = live.run.session();
+                let calls = session.debug_call_chain(&kernel, 64).map_err(rejected)?;
+                let wait = session.debug_wait(&kernel).map_err(rejected)?;
+                let targets = session
+                    .debug_targets(session.limits().tasks)
                     .map_err(rejected)?;
-                Ok(debug_output::frames(snapshot, kernel))
+                let calls = calls
+                    .into_iter()
+                    .map(|call| {
+                        let caller = targets.iter().find(|target| target.scope == call.caller);
+                        let target = targets.iter().find(|target| target.scope == call.target);
+                        debug_output::inspection::causal_call(
+                            call.clone(),
+                            caller.and_then(|target| target.code_source),
+                            target.and_then(|target| target.code_source),
+                            caller.and_then(|target| target.endpoint_source),
+                            target.and_then(|target| target.endpoint_source),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let wait_relation = wait.as_ref().and_then(|wait| {
+                    let cell_runtime::DebugWaitKind::HostTask { ticket } = &wait.kind else {
+                        return None;
+                    };
+                    let call = session
+                        .observe_public_calls()
+                        .into_iter()
+                        .find(|call| call.caller == kernel.scope && call.ticket == *ticket)?;
+                    let caller = targets.iter().find(|target| target.scope == call.caller);
+                    let target = targets.iter().find(|target| target.scope == call.target);
+                    Some(debug_output::inspection::causal_call(
+                        call.clone(),
+                        caller.and_then(|target| target.code_source),
+                        target.and_then(|target| target.code_source),
+                        caller.and_then(|target| target.endpoint_source),
+                        target.and_then(|target| target.endpoint_source),
+                    ))
+                });
+                let mut result = if kernel.core_pause_generation.is_some() {
+                    let snapshot = session
+                        .debug_frames(
+                            &kernel,
+                            ::blueprint::DebugSnapshotLimits {
+                                frames,
+                                values,
+                                bytes,
+                            },
+                        )
+                        .map_err(rejected)?;
+                    debug_output::frames(snapshot, kernel)
+                } else {
+                    // A waiting invocation has a real lease and origin, but no
+                    // inspectable paused frame. Never manufacture a VM frame.
+                    json!({"lease":DebugLease::from(kernel.clone()),
+                        "code_source":session.debug_code_source(kernel.scope.instance).map_err(rejected)?.map(debug_output::definition),
+                        "frames":[],"frames_available":false,"steps_used":null,"charged_bytes":null,
+                        "truncated":false,"author_history_changed":false})
+                };
+                result["calls"] = json!(calls);
+                result["calls_truncated"] = json!(false);
+                result["wait"] = debug_output::inspection::wait(wait);
+                if let Some(relation) = wait_relation {
+                    result["wait"]["public_relation"] = relation;
+                }
+                Ok(result)
             }
             DebugIntent::Variables {
                 lease,

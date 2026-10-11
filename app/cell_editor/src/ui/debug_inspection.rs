@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 const WATCH_LIMIT: usize = 64;
 const ROW_LIMIT: usize = 128;
 const HISTORY_LIMIT: usize = 32;
+const CALL_LIMIT: usize = 64;
 fn limits() -> DebugSnapshotLimits {
     DebugSnapshotLimits {
         frames: 32,
@@ -69,19 +70,46 @@ fn type_name(ty: ValueType) -> &'static str {
     }
 }
 #[derive(Default)]
-struct SourceNames {
+pub(super) struct SourceNames {
+    definition: Option<blueprint_editor::DefinitionId>,
+    events: BTreeMap<blueprint_editor::EventId, String>,
     graphs: BTreeMap<blueprint_editor::GraphId, String>,
     nodes: BTreeMap<(blueprint_editor::GraphId, blueprint_editor::NodeId), String>,
     ports: BTreeMap<blueprint_editor::PortId, String>,
+    public_nodes: BTreeMap<
+        (blueprint_editor::GraphId, blueprint_editor::NodeId),
+        BTreeMap<blueprint_editor::PortId, String>,
+    >,
     variables: BTreeMap<blueprint_editor::VariableId, String>,
     entries: BTreeMap<::blueprint::EntryKey, String>,
 }
 impl SourceNames {
-    fn from_definition(definition: blueprint_editor::BlueprintDefinition) -> Self {
-        let mut names = Self::default();
+    pub(super) fn from_definition(definition: blueprint_editor::BlueprintDefinition) -> Self {
+        let mut names = Self {
+            definition: Some(definition.id),
+            ..Self::default()
+        };
         for graph in definition.graphs {
             names.graphs.insert(graph.id, caption(&graph.name));
             for node in graph.data.nodes {
+                if let blueprint_editor::NodeProperty::PublicInterface(property) = &node.property {
+                    // A foreign PortId is meaningful only within this node's exact
+                    // frozen import. Never merge imported names into local ports.
+                    let ports = names.public_nodes.entry((graph.id, node.id)).or_default();
+                    if let Some(import) = property
+                        .import
+                        .and_then(|id| definition.imports.iter().find(|import| import.id == id))
+                    {
+                        for port in import
+                            .signature
+                            .inputs
+                            .iter()
+                            .chain(&import.signature.outputs)
+                        {
+                            ports.insert(port.id, caption(&port.name));
+                        }
+                    }
+                }
                 names.nodes.insert(
                     (graph.id, node.id),
                     if node.title.is_empty() {
@@ -94,6 +122,9 @@ impl SourceNames {
         }
         for variable in definition.variables {
             names.variables.insert(variable.id, caption(&variable.name));
+        }
+        for event in definition.events {
+            names.events.insert(event.id, caption(&event.name));
         }
         for interface in definition.interfaces {
             let key = if interface.kind == blueprint_editor::InterfaceKind::Task {
@@ -121,13 +152,47 @@ impl SourceNames {
             .cloned()
             .unwrap_or_else(|| format!("图 {}", short_id(graph)))
     }
-    fn temporary_name(&self, name: &str) -> String {
-        match name.parse::<blueprint_editor::PortId>() {
-            Ok(port) => self
-                .ports
-                .get(&port)
-                .cloned()
-                .unwrap_or_else(|| format!("端口 {}", short_id(port))),
+    fn port_name(
+        &self,
+        source: Option<&SourceLocation>,
+        port: blueprint_editor::PortId,
+    ) -> Option<&String> {
+        if let Some(source) = source {
+            if self.definition != Some(source.owner.definition) {
+                return None;
+            }
+            if let Some(ports) = source
+                .node
+                .and_then(|node| self.public_nodes.get(&(source.graph, node)))
+            {
+                return ports.get(&port);
+            }
+        }
+        self.ports.get(&port)
+    }
+    pub(super) fn pin_name(&self, source: &SourceLocation, runtime_pin: &str) -> String {
+        source
+            .port
+            .or_else(|| runtime_pin.parse().ok())
+            .map(|port| {
+                self.port_name(Some(source), port)
+                    .cloned()
+                    .unwrap_or_else(|| format!("端口 {}", short_id(port)))
+            })
+            .unwrap_or_else(|| caption(runtime_pin))
+    }
+    pub(super) fn temporary_name(&self, name: &str, source: Option<&SourceLocation>) -> String {
+        let (prefix, pin) = name
+            .strip_prefix("output.")
+            .map(|pin| ("output.", pin))
+            .unwrap_or(("", name));
+        match pin.parse::<blueprint_editor::PortId>() {
+            Ok(port) => format!(
+                "{prefix}{}",
+                self.port_name(source, port)
+                    .cloned()
+                    .unwrap_or_else(|| format!("端口 {}", short_id(port)))
+            ),
             Err(_) => caption(name),
         }
     }
@@ -140,6 +205,63 @@ struct Watch {
     source: SourceLocation,
     label: String,
 }
+#[derive(Clone)]
+struct CallChoice {
+    call: cell_runtime::PublicCallObservation,
+    caller_code: Option<DefinitionSourceKey>,
+    target_code: Option<DefinitionSourceKey>,
+    caller_endpoint: Option<::blueprint::FrozenResourceRef>,
+    target_endpoint: Option<::blueprint::FrozenResourceRef>,
+}
+fn call_kind(kind: blueprint_editor::InterfaceKind) -> &'static str {
+    match kind {
+        blueprint_editor::InterfaceKind::Function => "Function · 同步调用方",
+        blueprint_editor::InterfaceKind::Task => "Task · 异步发起方",
+        _ => "公开接口调用方",
+    }
+}
+fn frozen_caption(
+    input: &crate::run_compile::PreparedRunInput,
+    source: Option<::blueprint::FrozenResourceRef>,
+) -> String {
+    let Some(source) = source else {
+        return "冻结来源未提供".into();
+    };
+    let name = input
+        .frozen
+        .assets
+        .values()
+        .find(|asset| {
+            asset.key.asset.into_raw() == source.resource
+                && crate::run_compile::frozen_reference(
+                    &input.frozen,
+                    asset.key.asset,
+                    asset.key.pinned,
+                )
+                .ok()
+                    == Some(source)
+        })
+        .map(|asset| caption(asset.path.as_str()))
+        .unwrap_or_else(|| "冻结资源".into());
+    match source.version {
+        ::blueprint::ResourceVersion::Published { revision } => {
+            format!("{name} · 发布版本 {revision}")
+        }
+        ::blueprint::ResourceVersion::Author {
+            project_revision,
+            document_revision,
+            fingerprint,
+        } => {
+            let fingerprint = fingerprint
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            format!(
+                "{name} · 作者版本 P{project_revision}/D{document_revision} · 指纹 {fingerprint}"
+            )
+        }
+    }
+}
 #[derive(Clone, PartialEq, Eq)]
 struct ChoiceStamp {
     proof: DebugHostProof,
@@ -150,6 +272,19 @@ struct ChoiceStamp {
     pins: Vec<(SourceLocation, bool)>,
     watches: Vec<(InvocationScope, FrameId, SourceLocation)>,
     trace: Vec<u64>,
+    calls: Vec<(
+        InvocationScope,
+        InvocationScope,
+        ::blueprint::HostTaskHandle,
+        Option<::blueprint::EffectCallId>,
+        blueprint_editor::InterfaceKind,
+        Option<DefinitionSourceKey>,
+        Option<DefinitionSourceKey>,
+        Option<::blueprint::FrozenResourceRef>,
+        Option<::blueprint::FrozenResourceRef>,
+    )>,
+    selected_call: Option<usize>,
+    wait_source: Option<SourceLocation>,
 }
 struct SourceView {
     proof: DebugHostProof,
@@ -176,6 +311,9 @@ pub(super) struct InspectionUi {
     selected_trace: Option<u64>,
     reveal_trace: bool,
     code: Option<DefinitionSourceKey>,
+    calls: Vec<CallChoice>,
+    selected_call: Option<usize>,
+    wait_source: Option<SourceLocation>,
     names_key: Option<(::blueprint::RunId, DefinitionSourceKey)>,
     names: SourceNames,
     types: ::blueprint::TypeTable,
@@ -353,14 +491,27 @@ impl CellEditor {
         {
             state.selected_history = None;
         }
-        state.pause = session
-            .debug_selection()
-            .filter(|lease| lease.core_pause_generation.is_some());
+        state.pause = session.debug_selection();
+        state.calls.clear();
+        state.wait_source = None;
         let mut fault = None;
         let mut instance_values = Vec::new();
         if let Some(selected) = state.selected_history.as_ref() {
             if let Some(entry) = state.history.iter().find(|entry| &entry.lease == selected) {
                 state.code = entry.code_source;
+                model.truncated |= entry.calls_truncated;
+                state.calls = entry
+                    .calls
+                    .iter()
+                    .map(|row| CallChoice {
+                        call: row.call.clone(),
+                        caller_code: row.caller_code_source,
+                        target_code: row.target_code_source,
+                        caller_endpoint: row.caller_endpoint_source,
+                        target_endpoint: row.target_endpoint_source,
+                    })
+                    .collect();
+                model.wait_detail = "终态现场；等待已结束，不读取其他活动调用代替。".into();
                 if matches!(entry.state, cell_runtime::DebugTargetState::Faulted) {
                     match session.debug_history_fault(selected, limits()) {
                         Ok(snapshot) => {
@@ -400,15 +551,86 @@ impl CellEditor {
                 .debug_code_source(lease.scope.instance)
                 .ok()
                 .flatten();
-            match session.debug_frames(lease, limits()) {
-                Ok(snapshot) => {
-                    model.truncated |= snapshot.truncated;
-                    state.frames = snapshot.frames;
+            match session.debug_call_chain(lease, CALL_LIMIT) {
+                Ok(calls) => {
+                    let targets = session
+                        .debug_targets(session.limits().tasks)
+                        .unwrap_or_default();
+                    state.calls = calls
+                        .into_iter()
+                        .map(|call| {
+                            let caller = targets.iter().find(|target| target.scope == call.caller);
+                            let target = targets.iter().find(|target| target.scope == call.target);
+                            CallChoice {
+                                caller_code: caller.and_then(|target| target.code_source),
+                                target_code: target.and_then(|target| target.code_source),
+                                caller_endpoint: caller.and_then(|target| target.endpoint_source),
+                                target_endpoint: target.and_then(|target| target.endpoint_source),
+                                call,
+                            }
+                        })
+                        .collect();
                 }
-                Err(error) => {
-                    state.frames.clear();
-                    model.status = error.to_string();
+                Err(error) => model.causal_detail = error.to_string(),
+            }
+            match session.debug_wait(lease) {
+                Ok(Some(wait)) => {
+                    state.wait_source = wait.source;
+                    model.wait_detail = match wait.kind {
+                        cell_runtime::DebugWaitKind::Delay { remaining } => format!(
+                            "Delay · 活动时间剩余 {:.3} 秒；暂停期间不计时。",
+                            remaining.as_secs_f64()
+                        ),
+                        cell_runtime::DebugWaitKind::Event {
+                            event,
+                            target,
+                            barrier,
+                        } => format!(
+                            "等待事件 {} · 注册序号 {barrier}\n接收端 {}",
+                            short_id(event),
+                            frozen_caption(
+                                live.run.prepared_input(),
+                                session
+                                    .debug_code_source(target)
+                                    .ok()
+                                    .flatten()
+                                    .map(|source| source.resource)
+                            )
+                        ),
+                        cell_runtime::DebugWaitKind::HostTask { ticket } => {
+                            let relation = session
+                                .observe_public_calls()
+                                .into_iter()
+                                .find(|call| call.caller == lease.scope && call.ticket == ticket);
+                            match relation.map(|call| call.kind) {
+                                Some(blueprint_editor::InterfaceKind::Function) => {
+                                    "Function · 等待目标 Owner 的同步队列／返回；不是独立异步 Task。".into()
+                                }
+                                Some(blueprint_editor::InterfaceKind::Task) => {
+                                    "等待独立 Task 的 HostTask 回执。".into()
+                                }
+                                _ => "等待 HostTask 回执；完整票据绑定当前调用。".into(),
+                            }
+                        }
+                    };
                 }
+                Ok(None) => {}
+                Err(error) => model.wait_detail = error.to_string(),
+            }
+            if lease.core_pause_generation.is_some() {
+                match session.debug_frames(lease, limits()) {
+                    Ok(snapshot) => {
+                        model.truncated |= snapshot.truncated;
+                        state.frames = snapshot.frames;
+                    }
+                    Err(error) => {
+                        state.frames.clear();
+                        model.status = error.to_string();
+                    }
+                }
+            } else {
+                state.frames.clear();
+                model.status = "当前调用正在等待；来源查询不推进 VM、队列或活动时钟。".into();
             }
             if let Ok(page) = session.debug_variables(lease, 0, 64, 16 * 1024) {
                 model.truncated |= page.next_offset.is_some();
@@ -466,6 +688,64 @@ impl CellEditor {
                 state.names_key = Some(key);
             }
         }
+        if let Some(source) = &state.wait_source {
+            if !model.wait_detail.is_empty() {
+                model.wait_detail.push('\n');
+            }
+            model.wait_detail.push_str(&format!(
+                "等待节点 {}\n代码 {}",
+                state.names.node(source),
+                frozen_caption(
+                    live.run.prepared_input(),
+                    state.code.map(|source| source.resource)
+                )
+            ));
+        }
+        state.selected_call = state
+            .selected_call
+            .filter(|index| *index < state.calls.len())
+            .or_else(|| (!state.calls.is_empty()).then_some(0));
+        model.causal = state
+            .calls
+            .iter()
+            .map(|row| {
+                format!(
+                    "{} · {} → {}",
+                    call_kind(row.call.kind),
+                    frozen_caption(
+                        live.run.prepared_input(),
+                        row.caller_code.map(|source| source.resource)
+                    ),
+                    frozen_caption(
+                        live.run.prepared_input(),
+                        row.target_code.map(|source| source.resource)
+                    )
+                )
+            })
+            .collect();
+        model.selected_causal = state.selected_call;
+        if let Some(row) = state.selected_call.and_then(|index| state.calls.get(index)) {
+            model.causal_detail = format!(
+                "{}\n调用方代码 {}\n被调用方代码 {}\n调用方端点 {}\n被调用方端点 {}\n关系来自真实公开请求；不是合成调用帧。",
+                call_kind(row.call.kind),
+                frozen_caption(
+                    live.run.prepared_input(),
+                    row.caller_code.map(|source| source.resource)
+                ),
+                frozen_caption(
+                    live.run.prepared_input(),
+                    row.target_code.map(|source| source.resource)
+                ),
+                frozen_caption(live.run.prepared_input(), row.caller_endpoint),
+                frozen_caption(live.run.prepared_input(), row.target_endpoint)
+            );
+            model.can_select_caller = state.selected_history.is_none()
+                && session
+                    .debug_targets(session.limits().tasks)
+                    .is_ok_and(|targets| {
+                        targets.iter().any(|target| target.scope == row.call.caller)
+                    });
+        }
         if state
             .selected_frame
             .is_none_or(|selected| !state.frames.iter().any(|frame| frame.frame == selected))
@@ -501,7 +781,9 @@ impl CellEditor {
             ] {
                 for value in values {
                     let name = if group == "temporaries" {
-                        state.names.temporary_name(&value.name)
+                        state
+                            .names
+                            .temporary_name(&value.name, frame.source.as_ref())
                     } else {
                         caption(&value.name)
                     };
@@ -557,12 +839,7 @@ impl CellEditor {
             .pins
             .iter()
             .map(|pin| {
-                let name = pin
-                    .source
-                    .port
-                    .and_then(|port| state.names.ports.get(&port))
-                    .cloned()
-                    .unwrap_or_else(|| caption(&pin.pin));
+                let name = state.names.pin_name(&pin.source, &pin.pin);
                 format!(
                     "{} · {} {} : {}",
                     state.names.node(&pin.source),
@@ -755,6 +1032,25 @@ impl CellEditor {
                 .map(|watch| (watch.scope, watch.frame, watch.source.clone()))
                 .collect(),
             trace: state.trace.iter().map(|record| record.sequence).collect(),
+            calls: state
+                .calls
+                .iter()
+                .map(|row| {
+                    (
+                        row.call.caller,
+                        row.call.target,
+                        row.call.ticket,
+                        row.call.caller_effect.clone(),
+                        row.call.kind,
+                        row.caller_code,
+                        row.target_code,
+                        row.caller_endpoint,
+                        row.target_endpoint,
+                    )
+                })
+                .collect(),
+            selected_call: state.selected_call,
+            wait_source: state.wait_source.clone(),
         };
         state.retire_widgets |= state.stamp.as_ref().is_some_and(|old| old != &stamp);
         state.stamp = Some(stamp);
@@ -799,6 +1095,8 @@ impl CellEditor {
         if !matches!(
             intent,
             DebuggerIntent::SelectFrame(_)
+                | DebuggerIntent::SelectCausal(_)
+                | DebuggerIntent::SelectCaller
                 | DebuggerIntent::SelectWatchPin(_)
                 | DebuggerIntent::AddWatch
                 | DebuggerIntent::SelectWatch(_)
@@ -831,18 +1129,63 @@ impl CellEditor {
                     {
                         return Err("保留现场已退休".into());
                     }
-                } else if self.debugger_ui.inspection.pause
-                    != live
-                        .run
-                        .session()
-                        .debug_selection()
-                        .filter(|lease| lease.core_pause_generation.is_some())
+                } else if self.debugger_ui.inspection.pause != live.run.session().debug_selection()
                 {
                     return Err("暂停现场已变化，请重新选择".into());
                 }
             }
             let state = &mut self.debugger_ui.inspection;
             match intent {
+                DebuggerIntent::SelectCausal(index) => {
+                    state.calls.get(index).ok_or("因果来源已退休")?;
+                    state.selected_call = Some(index);
+                }
+                DebuggerIntent::SelectCaller => {
+                    if state.selected_history.is_some() {
+                        return Err("保留来源只读，不能选择活动调用代替历史".into());
+                    }
+                    let row = state
+                        .selected_call
+                        .and_then(|index| state.calls.get(index))
+                        .ok_or("请先选择因果来源")?
+                        .clone();
+                    let lease = state.pause.clone().ok_or("当前调用租约已退休")?;
+                    let task = {
+                        let shared = self.application_run_ui.shared.borrow();
+                        let session = shared.as_ref().ok_or("运行已退休")?.run.session();
+                        let calls = session
+                            .debug_call_chain(&lease, CALL_LIMIT)
+                            .map_err(|error| error.to_string())?;
+                        if !calls.iter().any(|call| {
+                            call.caller == row.call.caller
+                                && call.target == row.call.target
+                                && call.ticket == row.call.ticket
+                                && call.caller_effect == row.call.caller_effect
+                                && call.kind == row.call.kind
+                        }) || session
+                            .debug_code_source(row.call.caller.instance)
+                            .ok()
+                            .flatten()
+                            != row.caller_code
+                        {
+                            return Err("确切调用关系或冻结版本已变化".into());
+                        }
+                        session
+                            .debug_targets(session.limits().tasks)
+                            .map_err(|error| error.to_string())?
+                            .into_iter()
+                            .find(|target| target.scope == row.call.caller)
+                            .ok_or("真实调用方已退休")?
+                            .task
+                    };
+                    let control = self.authorize_debug_access(DebugAccess::Control)?;
+                    if control != proof {
+                        return Err("调用方选择授权已变化".into());
+                    }
+                    self.debug_pause_task(control, task)?;
+                    self.debugger_ui.inspection.selected_frame = None;
+                    self.debugger_ui.inspection.selected_call = None;
+                }
                 DebuggerIntent::SelectFrame(index) => {
                     state.reveal_trace = false;
                     state.selected_frame =
@@ -873,7 +1216,7 @@ impl CellEditor {
                             .pins
                             .iter()
                             .find(|pin| pin.source == source)
-                            .map(|pin| caption(&pin.pin))
+                            .map(|pin| state.names.pin_name(&pin.source, &pin.pin))
                             .unwrap_or_default();
                         let label = format!(
                             "{}.{} · 帧 {}",
@@ -1030,6 +1373,7 @@ impl CellEditor {
                     .find(|frame| Some(frame.frame) == state.selected_frame)
                     .and_then(|frame| frame.source.clone())
             })
+            .or_else(|| state.wait_source.clone())
             .ok_or("所选现场没有作者节点位置")?;
         let (definition, canonical) = {
             let shared = self.application_run_ui.shared.borrow();

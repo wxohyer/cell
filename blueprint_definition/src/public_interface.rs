@@ -459,6 +459,10 @@ fn validate_public_sync_graph(
         .and_then(|id| definition.graph(id))
         .ok_or_else(|| invalid("public entry graph is unbound"))?;
     for node in graph.nodes.iter().filter(|n| n.enabled) {
+        let synchronous_public_call = node.template == NodeTemplate::PublicCall
+            && matches!(&node.property, NodeProperty::PublicInterface(property)
+                if property.import.and_then(|id| definition.imports.iter().find(|import| import.id == id))
+                    .is_some_and(|import| import.signature.kind == InterfaceKind::Function));
         if matches!(
             node.template,
             NodeTemplate::Delay
@@ -469,10 +473,11 @@ fn validate_public_sync_graph(
                 | NodeTemplate::PublicCall
                 | NodeTemplate::SetPublicProperty
                 | NodeTemplate::SubscribePublicSignal
-        ) || matches!(&node.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::UiMount|HostOperation::UiClose|HostOperation::SceneDestroyPrefab)))
+        ) && !synchronous_public_call
+            || matches!(&node.property,NodeProperty::HostCall(p) if matches!(p.operation,Some(HostOperation::UiMount|HostOperation::UiClose|HostOperation::SceneReplace|HostOperation::SceneDestroyPrefab)))
         {
             return Err(invalid(
-                "public synchronous entry cannot suspend or call another owner",
+                "public synchronous entry cannot suspend or invoke an asynchronous interface",
             ));
         }
         if node.template == NodeTemplate::CallFunction {

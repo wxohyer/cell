@@ -250,14 +250,7 @@ impl RunSession {
             RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
         })?;
         let mut vm_growth = 0usize;
-        for (id, task) in &self.scheduler.tasks {
-            // Preserve the existing public synchronous-call exclusion. Other
-            // synchronous VMs still reject policy installation in their own preflight.
-            if self.public.requests.get(id).is_some_and(|request| {
-                request.lease.kind() != blueprint_definition::InterfaceKind::Task
-            }) {
-                continue;
-            }
+        for task in self.scheduler.tasks.values() {
             if let Some(policy) = updates.get(&task.scope.instance) {
                 vm_growth =
                     vm_growth.saturating_add(task.vm.debug_policy_growth(policy).map_err(
@@ -280,12 +273,7 @@ impl RunSession {
         }
         // No callbacks or VM progress occur between preflight and installation.
         // All fallible checks in set_debug_policy were covered by debug_policy_growth.
-        for (id, task) in &mut self.scheduler.tasks {
-            if self.public.requests.get(id).is_some_and(|request| {
-                request.lease.kind() != blueprint_definition::InterfaceKind::Task
-            }) {
-                continue;
-            }
+        for task in self.scheduler.tasks.values_mut() {
             if let Some(policy) = updates.get(&task.scope.instance) {
                 task.vm.set_debug_policy(policy.clone()).expect(
                     "debug policy installation was preflighted without intervening VM changes",

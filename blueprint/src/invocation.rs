@@ -206,6 +206,7 @@ pub struct ProgramInvocation {
     suspended_host_outputs: Option<Vec<HostParameter>>,
     last_source: Option<SourceLocation>,
     synchronous: bool,
+    public_synchronous: bool,
     emitted_messages: usize,
     debug: Option<crate::debug::InvocationDebug>,
     capture: inspection::DebugCapture,
@@ -286,6 +287,7 @@ impl ProgramInvocation {
             suspended_host_outputs: None,
             last_source: None,
             synchronous: false,
+            public_synchronous: false,
             emitted_messages: 0,
             debug: None,
             capture: Default::default(),
@@ -302,6 +304,21 @@ impl ProgramInvocation {
     ) -> Result<Self, String> {
         let mut invocation = Self::new(program, entry, scope, args, limits)?;
         invocation.synchronous = true;
+        Ok(invocation)
+    }
+
+    /// Public Function/Command segments retain the real VM's debug and CPU-slice
+    /// continuation. Only Runtime-owned synchronous public calls may suspend them;
+    /// explicit yields, waits, task calls and subscriptions remain forbidden.
+    pub fn new_public_synchronous(
+        program: Arc<CompiledProgram>,
+        entry: EntryKey,
+        scope: InvocationScope,
+        args: NamedValues,
+        limits: ExecutionLimits,
+    ) -> Result<Self, String> {
+        let mut invocation = Self::new(program, entry, scope, args, limits)?;
+        invocation.public_synchronous = true;
         Ok(invocation)
     }
 
@@ -410,6 +427,23 @@ impl ProgramInvocation {
     pub fn debug_install_identity(&self) -> Option<&crate::DebugInstallIdentity> {
         self.debug.as_ref().and_then(|debug| debug.install.as_ref())
     }
+    /// The accepted request follows synchronous public-call receipts unchanged.
+    /// Reading it never creates a pause or advances the VM.
+    pub fn debug_pending_command(&self) -> Option<crate::DebugCommand> {
+        self.debug.as_ref().and_then(|debug| debug.request)
+    }
+    /// Runtime uses this for Continue across a synchronous call chain. Preserve
+    /// any actual pause lease, suspension, ticket and accepted effect receipt.
+    pub fn debug_clear_step_request(&mut self) {
+        if let Some(debug) = &mut self.debug {
+            debug.request = None;
+            debug.request_granularity = None;
+            debug.origin = None;
+            debug.origin_cursor = None;
+            debug.candidate = None;
+            debug.progress = false;
+        }
+    }
     pub fn debug_resume(
         &mut self,
         expected_pause: u64,
@@ -495,7 +529,7 @@ impl ProgramInvocation {
         }
         Ok(())
     }
-    fn capture_debug_wait(&mut self, host: &dyn Host, call: &EffectCallId) -> Result<(), String> {
+    fn record_debug_wait(&mut self, call: &EffectCallId) {
         if self.trace_enabled() {
             if let Some(frame) = self.frames.last() {
                 let cursor = self.make_debug_cursor(
@@ -508,6 +542,9 @@ impl ProgramInvocation {
                 self.record_debug_trace(&cursor);
             }
         }
+    }
+    fn capture_debug_wait(&mut self, host: &dyn Host, call: &EffectCallId) -> Result<(), String> {
+        self.record_debug_wait(call);
         if self.debug.as_ref().is_none_or(|debug| {
             !matches!(
                 debug.request,
@@ -1042,10 +1079,12 @@ impl ProgramInvocation {
                     .nodes
                     .get(&(frame.graph_id, id.clone()))
                     .cloned();
-                if self.synchronous && requires_asynchronous_execution(&source.kind) {
-                    return Err(
-                        "synchronous lifecycle forbids yielding, waiting or task calls".into(),
-                    );
+                if let Some(message) = synchronous_execution_error(
+                    self.synchronous,
+                    self.public_synchronous,
+                    &source.kind,
+                ) {
+                    return Err(message.into());
                 }
                 self.budget.retain(node_bytes(source))?;
                 let node = source.clone();
@@ -1084,14 +1123,16 @@ impl ProgramInvocation {
             return Ok(());
         }
         let top = frame.eval.last_mut().unwrap();
-        if self.synchronous && requires_asynchronous_execution(&top.node.kind) {
+        if let Some(message) =
+            synchronous_execution_error(self.synchronous, self.public_synchronous, &top.node.kind)
+        {
             self.last_source = self
                 .program
                 .sources
                 .nodes
                 .get(&(frame.graph_id, top.node.id.clone()))
                 .cloned();
-            return Err("synchronous lifecycle forbids yielding, waiting or task calls".into());
+            return Err(message.into());
         }
         if matches!(top.node.kind, NodeKind::Conditional) && top.index == 1 && top.keys.len() == 1 {
             let condition = cast(top.inputs["condition"].clone(), ValueType::Bool)?;
@@ -1411,10 +1452,11 @@ impl ProgramInvocation {
                 inputs: _,
                 outputs,
             } => {
-                if self.frames[index].function {
-                    return Err("synchronous function cannot invoke another owner".into());
-                }
                 let target = public_target(&evaluation.inputs)?;
+                let synchronous = host.public_call_is_synchronous(&self.scope, *import, target)?;
+                if (self.frames[index].function || self.public_synchronous) && !synchronous {
+                    return Err("function/public synchronous invocation cannot call a suspending public interface".into());
+                }
                 let mut args = NamedValues::new();
                 for (name, value) in &evaluation.inputs {
                     if name != "target" {
@@ -1427,7 +1469,11 @@ impl ProgramInvocation {
                     }
                 }
                 host.invocation_retained_bytes(&self.scope, self.retained_bytes());
-                let ticket = host.begin_public_call(&self.scope, &call, *import, target, args)?;
+                let ticket = if synchronous {
+                    host.begin_synchronous_public_call(&self.scope, &call, *import, target, args)?
+                } else {
+                    host.begin_public_call(&self.scope, &call, *import, target, args)?
+                };
                 if ticket.instance != self.scope.instance {
                     return Err("public call returned a foreign caller ticket".into());
                 }
@@ -1445,7 +1491,11 @@ impl ProgramInvocation {
                         .collect(),
                 );
                 self.state = InvocationState::Suspended(Suspension::HostTask { ticket });
-                self.capture_debug_wait(host, &call)?;
+                if synchronous {
+                    self.record_debug_wait(&call);
+                } else {
+                    self.capture_debug_wait(host, &call)?;
+                }
                 return Ok(());
             }
             NodeKind::HostQuery {
@@ -2084,6 +2134,23 @@ fn requires_asynchronous_execution(kind: &NodeKind) -> bool {
             | NodeKind::PublicCall { .. }
             | NodeKind::SubscribePublicSignal { .. }
     )
+}
+
+fn synchronous_execution_error(
+    lifecycle: bool,
+    public: bool,
+    kind: &NodeKind,
+) -> Option<&'static str> {
+    if !requires_asynchronous_execution(kind) {
+        return None;
+    }
+    if lifecycle {
+        Some("synchronous lifecycle forbids yielding, waiting or task calls")
+    } else if public && !matches!(kind, NodeKind::PublicCall { .. }) {
+        Some("public synchronous invocation forbids yielding, waiting or task calls")
+    } else {
+        None
+    }
 }
 
 fn validate_parameters(

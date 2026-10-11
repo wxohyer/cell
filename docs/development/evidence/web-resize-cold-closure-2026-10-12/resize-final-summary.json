@@ -1,0 +1,77 @@
+{
+  "CDP": [
+    {
+      "request": {
+        "w": 1250,
+        "h": 800,
+        "dpr": 1.25
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "configure_within_raf": [
+        true
+      ],
+      "window_errors": [],
+      "gpu_errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1281,
+        "h": 801,
+        "dpr": 1.5
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "configure_within_raf": [
+        true
+      ],
+      "window_errors": [],
+      "gpu_errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1250,
+        "h": 800,
+        "dpr": 2
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "configure_within_raf": [
+        true
+      ],
+      "window_errors": [],
+      "gpu_errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1710,
+        "h": 896,
+        "dpr": 2
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "configure_within_raf": [
+        true
+      ],
+      "window_errors": [],
+      "gpu_errors": [],
+      "losses": []
+    }
+  ],
+  "default_capture": {
+    "frames": 24,
+    "uniform_frames": 0,
+    "errors": 0,
+    "losses": 0,
+    "window_errors": 0,
+    "viewport_restored_by_capture_tool": true
+  },
+  "sampling_limit": "Finite nominal-delay capture matrices, not every physical hardware frame or historical rootcause proof"
+}

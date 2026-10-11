@@ -1,0 +1,20 @@
+{
+  "wgpu_version": "30.0.1",
+  "vcs_commit": "40f4a34ebaf56f9a046231f54125ad046239d3f3",
+  "changed_files_from_packaged_upstream": [
+    "README.md",
+    "src/api/device.rs",
+    "src/backend/webgpu.rs"
+  ],
+  "added_files": [
+    "CELL-PATCH.md"
+  ],
+  "changed_rs_files": [
+    "src/api/device.rs",
+    "src/backend/webgpu.rs"
+  ],
+  "readme_scope": "three official fixed-commit link targets and four semantically preserved hard breaks for staged whitespace",
+  "readme_link_sha256": "313a354b6bb987b3671c4c4558c07256f98c1a094cf85308bd806f216205057a",
+  "cell_patch_sha256": "a8e738d074ab198949039980f7b20afa8026345ca6824349ed43f10ecf32db3b",
+  "checker_modified": false
+}

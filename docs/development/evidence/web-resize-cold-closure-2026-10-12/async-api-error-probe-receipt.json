@@ -1,0 +1,30 @@
+{
+  "real_validation": "live BrowserWebGpu missing_entry rejected as Error::Validation; no panic",
+  "destroy_observation": "dedicated destroyed device valid_entry resolved; not proof of internal rejection or device validity",
+  "controlled_decoder_cases": [
+    "internal GPUPipelineError",
+    "unknown reason",
+    "primitive",
+    "throwing reason getter"
+  ],
+  "injection_scope": "Dedicated probe GPUDevice instance own property only, restored each case. Actual vendored Rust API/decoder, no production source edit or formal-device mutation. Not an actual GPU compiler internal error, renderer or image quality gate.",
+  "native_constructor_body_unchanged": true,
+  "native_constructor_body_sha256": "6112fd025fb4a81b1e86487fd2e58369eacb2711c08cc4d86dc9a5f62e55e1be",
+  "api_cfg": "webgpu; Native constructor remains unchanged, actual non-BrowserWebGpu branch uses old sync method",
+  "third_party_version_drift": false,
+  "binder_version": "0.2.128",
+  "build_commands": [
+    "cargo generate-lockfile --offline --manifest-path Q/Cargo.toml (seeded from root locked versions; checked no drift)",
+    "CARGO_TARGET_DIR=/Volumes/App/codex/Cell-raytrace-qa/rt5/material-app/cargo-target CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=2 cargo build --offline --locked --target wasm32-unknown-unknown --manifest-path Q/Cargo.toml",
+    "wasm-bindgen-0.2.128 --target web --out-dir Q/site[-02] cache/wasm32-unknown-unknown/debug/cell_wgpu_async_error_probe.wasm"
+  ],
+  "source_hashes": {
+    "Cargo.toml": "20320118a41177372d83b7d2c5e78c0356d402c793daf2e278c04126b0337f85",
+    "Cargo.lock": "f4a6f399fe8172a00383585b02bccf4e1eba70c1b599bdb2a9d974e110671e4f",
+    "src/lib.rs": "add39f3ebdfc25e019aa4fa5a42835c9a0bbdc208fd7878e882470f54a6c15ea",
+    "site-02/index.html": "2ef16326daa61eeb7e935036c55e2defae5b751886e8c5002a74132f3c073aca",
+    "site-02/cell_wgpu_async_error_probe_bg.wasm": "62dcf7a444058920dda8cfbe3f0ec63141a1e0b211c0f63ecb4397cc8709b25f",
+    "result-01.json": "85c649032bf7df400c22b62d55c741b955d2048590709dfc5eef9ffb7610badf",
+    "result-02.json": "f2b9a80d441bd09778fd9c2fb2c2c71fd046f15e291d26854649d836925326a5"
+  }
+}

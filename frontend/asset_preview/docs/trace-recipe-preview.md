@@ -55,6 +55,46 @@ without allocating/publishing a CPU image. New cold sources immediately revoke t
 image on the next encode. The Host must still remove the image if a removed producer
 will never receive another frame.
 
+### Web pipeline preparation before Job creation
+
+On wasm, the producer first requests the renderer's opaque
+`PathTracer::prepare_pipeline(domain, prepared_scene, Compact4)` owner. Its key is
+derived from the original `PreparedScene`; the frontend does not choose a shader,
+alter parameters or compile a second pipeline. Different views of the same key
+join the renderer's one pending producer/cache entry. Native keeps its existing
+Job creation path.
+
+An unresolved owner reports Preparing and cannot create a Job or encode a sample.
+It receives the existing Host waker; the renderer's actual async completion wakes
+the ordinary retirement/frame sequence. Pending pipeline compilation is not
+reported as a need for continuous GPU polling. After `poll` reports Ready, the
+producer retains the owner across normal `RenderJob::new` / controlled-plan Job
+creation, whose pipeline lookup must hit the ready cache. The active and retiring
+Jobs keep that Ready lease alive.
+
+The current and unwanted preparation owners share the original two ownership
+slots with active/retiring Jobs. Their original input DTOs appear in
+`retained_inputs`, and the Web control-layout upper bound includes the renderer's
+bounded Rust preparation owner/state/task layout. An invalid layout fails the
+existing 512 MiB admission rather than overflowing its two-slot accounting.
+Opaque wgpu, browser/compiler and driver allocations retain the renderer's stated
+budget limitations; this is not a complete browser RSS claim.
+
+Changing input/generation, cancelling or closing a view marks its preparation
+unwanted. A stale Ready or failure cannot be rebound to the new view; both exact
+DTO/generation and original device-domain identity gate consumption. Unwanted
+owners remain in their bounded slot until actual settlement, and their completion
+is consumed without surfacing the old error in the new view. Dropping the entire
+view cancels its interests; the renderer's detached task still owns and drains the
+underlying Promise/reservation. Cancellation never implies Promise completion or
+an early resource-charge release.
+
+The dedicated CPU lifecycle regressions cover cancellation before settlement,
+stale generation/input/domain, two-slot pressure, wanted/stale failures and the
+single Ready transition. They do not fabricate a GPU pipeline or completion; actual
+Web cold compilation, Host wake/idle behavior, shared-key compilation and Native
+regressions are separate integration gates.
+
 Terminal device-budget invalidation releases the Producer's active/retiring owners even
 when a publication receipt is still pending. A live domain must still drain both batch
 and publication receipts. An invalid active job enters Failed; encoding a new input on

@@ -1,0 +1,17 @@
+{
+  "total_files": 257,
+  "unchanged_files": 255,
+  "changed_documentation": [
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/vendor/wgpu/CELL-PATCH.md",
+      "before_sha256": "e0e384911cc3d1b57b7784d968d035bb0440a70457a4b97cfb821e761d2aad48",
+      "after_sha256": "d3f267616916e4d3f1c08c86c0333f6bf3b276485e0cf60df37b97cdf55befdc"
+    },
+    {
+      "path": "/Volumes/App/worktrees/ca75/Cell/vendor/wgpu/README.md",
+      "before_sha256": "823f06d9ae0d47150badb50b783eef383c269530a72ef0071ebcf7eb95e5f0b3",
+      "after_sha256": "abb7293bd415f3b288e6ba28dfc329fa973e54cf4e108b2c4bb7c5a7d24a923e"
+    }
+  ],
+  "parent_confirmation": "Packing agent updated 3 upstream official fixed-commit README links and CELL-PATCH explanation; no production source changes during the library test."
+}

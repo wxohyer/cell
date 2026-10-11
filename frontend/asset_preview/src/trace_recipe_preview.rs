@@ -8,6 +8,8 @@ use render::pathtrace::{
     job::{RenderJob, Wake},
     tracer::{PresentedView, TraceImage, TraceResolveTarget},
 };
+#[cfg(target_arch = "wasm32")]
+use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
 use std::sync::Arc;
 #[path = "trace_recipe_static_display.rs"]
 mod static_display;
@@ -60,6 +62,162 @@ struct Active {
     awaiting_batch_receipt: bool,
     controlled_readback_generation: Option<u64>,
     static_display: static_display::StaticDisplay,
+    #[cfg(target_arch = "wasm32")]
+    _pipeline_ready: TracePipelinePreparation,
+}
+
+/// Testable view ownership of the renderer's opaque preparation. The renderer,
+/// rather than this view, owns the underlying Promise and physical reservation.
+#[cfg(any(target_arch = "wasm32", test))]
+trait PipelinePreparationOwner {
+    fn poll(&mut self) -> Result<bool, String>;
+    fn cancel(&mut self);
+    fn is_settled(&self) -> bool;
+    fn is_cancelled(&self) -> bool;
+}
+#[cfg(target_arch = "wasm32")]
+impl PipelinePreparationOwner for TracePipelinePreparation {
+    fn poll(&mut self) -> Result<bool, String> {
+        TracePipelinePreparation::poll(self)
+    }
+    fn cancel(&mut self) {
+        TracePipelinePreparation::cancel(self)
+    }
+    fn is_settled(&self) -> bool {
+        TracePipelinePreparation::is_settled(self)
+    }
+    fn is_cancelled(&self) -> bool {
+        TracePipelinePreparation::is_cancelled(self)
+    }
+}
+#[cfg(any(target_arch = "wasm32", test))]
+struct PipelinePreparationEntry<P> {
+    owner: P,
+    data: Arc<TraceRecipePreviewData>,
+    generation: u64,
+    // The record keeps the original domain alive until Job handoff/retirement.
+    // CPU lifecycle tests have no GPU domain; production entries always hold Some.
+    _domain_keepalive: Option<Arc<render::core::device_resources::DeviceResources>>,
+    domain_identity: usize,
+    wanted: bool,
+    ready: bool,
+}
+#[cfg(any(target_arch = "wasm32", test))]
+impl<P> PipelinePreparationEntry<P> {
+    fn matches(&self, generation: u64, data: Option<&Arc<TraceRecipePreviewData>>) -> bool {
+        self.wanted
+            && self.generation == generation
+            && data.is_some_and(|data| Arc::ptr_eq(&self.data, data))
+    }
+}
+#[cfg(any(target_arch = "wasm32", test))]
+struct PipelinePreparations<P> {
+    current: Option<PipelinePreparationEntry<P>>,
+    retiring: Option<PipelinePreparationEntry<P>>,
+}
+#[cfg(any(target_arch = "wasm32", test))]
+impl<P> Default for PipelinePreparations<P> {
+    fn default() -> Self {
+        Self {
+            current: None,
+            retiring: None,
+        }
+    }
+}
+#[cfg(any(target_arch = "wasm32", test))]
+impl<P: PipelinePreparationOwner> PipelinePreparations<P> {
+    fn slots(&self) -> usize {
+        usize::from(self.current.is_some()) + usize::from(self.retiring.is_some())
+    }
+    fn can_start(&self, jobs: usize) -> bool {
+        self.current.is_none()
+            && jobs
+                .checked_add(self.slots())
+                .is_some_and(|slots| slots < 2)
+    }
+    fn unwant_current(&mut self) {
+        if let Some(current) = &mut self.current {
+            current.owner.cancel();
+            current.wanted = false;
+            current.ready = false;
+        }
+        if self.retiring.is_none() {
+            self.retiring = self.current.take();
+        }
+    }
+    fn pending(&self, generation: u64, data: Option<&Arc<TraceRecipePreviewData>>) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|entry| entry.matches(generation, data) && !entry.ready)
+    }
+    fn ready(&self, generation: u64, data: Option<&Arc<TraceRecipePreviewData>>) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|entry| entry.matches(generation, data) && entry.ready)
+    }
+    fn take_ready(
+        &mut self,
+        generation: u64,
+        domain_identity: usize,
+        data: &Arc<TraceRecipePreviewData>,
+    ) -> Option<PipelinePreparationEntry<P>> {
+        self.current.as_ref().filter(|entry| {
+            entry.matches(generation, Some(data))
+                && entry.domain_identity == domain_identity
+                && entry.ready
+                && !entry.owner.is_cancelled()
+        })?;
+        self.current.take()
+    }
+    fn poll(
+        &mut self,
+        generation: u64,
+        data: Option<&Arc<TraceRecipePreviewData>>,
+    ) -> Result<bool, String> {
+        let mut changed = false;
+        if let Some(retiring) = &mut self.retiring {
+            // A stale failure belongs to its old view, but still consume settlement.
+            let _ = retiring.owner.poll();
+            if retiring.owner.is_settled() {
+                self.retiring = None;
+                changed = true;
+            }
+        }
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|entry| !entry.matches(generation, data))
+        {
+            self.unwant_current();
+        }
+        let Some(current) = &mut self.current else {
+            return Ok(changed);
+        };
+        let result = current.owner.poll();
+        if !current.wanted {
+            if current.owner.is_settled() {
+                self.current = None;
+                changed = true;
+            }
+            return Ok(changed);
+        }
+        match result {
+            Ok(true) if !current.owner.is_cancelled() => {
+                changed |= !current.ready;
+                current.ready = true;
+                Ok(changed)
+            }
+            Ok(false) => Ok(changed),
+            Ok(true) => {
+                self.unwant_current();
+                Err("Trace pipeline preparation was cancelled before Job creation".into())
+            }
+            Err(error) => {
+                self.unwant_current();
+                Err(error)
+            }
+        }
+    }
 }
 fn batch_ready_once(awaiting: &mut bool, pending: bool, needs_encode: bool) -> bool {
     if *awaiting && !pending {
@@ -115,6 +273,18 @@ pub struct TraceRecipePreview {
     waiting_admission: bool,
     wake: Option<Wake>,
     last_encoded_batch: bool,
+    #[cfg(target_arch = "wasm32")]
+    pipelines: PipelinePreparations<TracePipelinePreparation>,
+}
+#[cfg(target_arch = "wasm32")]
+impl Drop for TraceRecipePreview {
+    fn drop(&mut self) {
+        // Render keeps its detached task/reservation until the real Promise settles.
+        self.pipelines.unwant_current();
+        if let Some(retiring) = &mut self.pipelines.retiring {
+            retiring.owner.cancel();
+        }
+    }
 }
 impl TraceRecipePreview {
     pub fn set_data(&mut self, data: Option<Arc<TraceRecipePreviewData>>) -> Result<(), String> {
@@ -130,6 +300,8 @@ impl TraceRecipePreview {
         if change == TraceRecipeChange::Unchanged {
             return Ok(());
         }
+        #[cfg(target_arch = "wasm32")]
+        self.pipelines.unwant_current();
         self.error = None;
         self.cancelled = false;
         self.waiting_admission = false;
@@ -174,6 +346,8 @@ impl TraceRecipePreview {
         Ok(())
     }
     fn retire_active(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.pipelines.unwant_current();
         if self
             .active
             .as_ref()
@@ -200,6 +374,15 @@ impl TraceRecipePreview {
     /// The Host wake schedules its usual poll/redraw loop; it grants no GPU ownership.
     pub fn set_waker(&mut self, wake: Option<Wake>) {
         self.wake = wake.clone();
+        #[cfg(target_arch = "wasm32")]
+        for entry in self
+            .pipelines
+            .current
+            .iter_mut()
+            .chain(self.pipelines.retiring.iter_mut())
+        {
+            entry.owner.set_waker(wake.clone());
+        }
         if let Some(active) = &mut self.active {
             if active.data.controlled_plan().is_none() {
                 active.job.set_waker(wake.clone());
@@ -230,6 +413,17 @@ impl TraceRecipePreview {
                 owners.push(data);
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        for entry in self
+            .pipelines
+            .current
+            .iter()
+            .chain(self.pipelines.retiring.iter())
+        {
+            if !owners.iter().any(|old| Arc::ptr_eq(old, &entry.data)) {
+                owners.push(&entry.data);
+            }
+        }
         owners
     }
     pub fn cancel(&mut self) {
@@ -251,6 +445,19 @@ impl TraceRecipePreview {
         mut freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
     ) -> Result<bool, String> {
         let mut changed = false;
+        #[cfg(target_arch = "wasm32")]
+        match self
+            .pipelines
+            .poll(self.interest.generation(), self.interest.data())
+        {
+            Ok(value) => changed |= value,
+            Err(error) => {
+                self.error = Some(error.clone());
+                self.pending_clear = true;
+                self.retire_active();
+                return Err(error);
+            }
+        }
         if let Some(old) = &mut self.retiring {
             // reset_pending discards old maps without calling either closure.
             match old.job.retire_completed_with_image_admission(
@@ -357,6 +564,8 @@ impl TraceRecipePreview {
             TraceRecipeState::Cancelled
         } else if self.interest.data().is_none() {
             TraceRecipeState::Empty
+        } else if self.pipeline_preparing() {
+            TraceRecipeState::Preparing
         } else if self.waiting_admission || active.is_none() {
             TraceRecipeState::WaitingAdmission
         } else if active.is_some_and(|a| a.job.is_complete()) {
@@ -387,8 +596,46 @@ impl TraceRecipePreview {
                 .map(|(_, data)| data.key().clone()),
             error: self.error.clone(),
             retiring: self.retiring.is_some()
-                || self.active.as_ref().is_some_and(|a| a.job.cancelled),
+                || self.active.as_ref().is_some_and(|a| a.job.cancelled)
+                || self.unwanted_pipeline_work(),
         }
+    }
+    fn pipeline_preparing(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let jobs = usize::from(self.active.is_some()) + usize::from(self.retiring.is_some());
+            return self.active.is_none()
+                && (self
+                    .pipelines
+                    .pending(self.interest.generation(), self.interest.data())
+                    || (self.unwanted_pipeline_work()
+                        && !self.pipelines.can_start(jobs)
+                        && !self
+                            .pipelines
+                            .ready(self.interest.generation(), self.interest.data())));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        false
+    }
+    fn pipeline_ready(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return self.active.is_none()
+            && self
+                .pipelines
+                .ready(self.interest.generation(), self.interest.data());
+        #[cfg(not(target_arch = "wasm32"))]
+        false
+    }
+    fn unwanted_pipeline_work(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return self.pipelines.retiring.is_some()
+            || self
+                .pipelines
+                .current
+                .as_ref()
+                .is_some_and(|entry| !entry.wanted);
+        #[cfg(not(target_arch = "wasm32"))]
+        false
     }
     pub fn has_retiring_work(&self) -> bool {
         self.retiring.is_some() || self.active.as_ref().is_some_and(|a| a.job.cancelled)
@@ -404,17 +651,40 @@ impl TraceRecipePreview {
     }
     pub fn has_pending_work(&self) -> bool {
         self.has_retiring_work()
+            || self.pipeline_preparing()
+            || self.pipeline_ready()
+            || self.unwanted_pipeline_work()
             || self.active.as_ref().is_some_and(|a| {
                 a.job.pending() || a.job.tracer.publication_pending() || a.static_display.pending()
             })
     }
     pub fn retained_job_count(&self) -> usize {
-        usize::from(self.active.is_some()) + usize::from(self.retiring.is_some())
+        let jobs = usize::from(self.active.is_some()) + usize::from(self.retiring.is_some());
+        #[cfg(target_arch = "wasm32")]
+        return jobs + self.pipelines.slots();
+        #[cfg(not(target_arch = "wasm32"))]
+        jobs
     }
     pub fn new_job_cpu_upper_bytes() -> u64 {
         // Compact4 has three scene-buffer handle records. This conservative
         // control reserve also covers bounded receipts/Arc headers, not driver RSS.
-        std::mem::size_of::<Active>() as u64 + 64 * 1024
+        let job = std::mem::size_of::<Active>() as u64 + 64 * 1024;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let preparation = TracePipelinePreparation::cpu_layout_upper_bytes()
+                .ok()
+                .and_then(|bytes| {
+                    bytes.checked_add(std::mem::size_of::<
+                        PipelinePreparationEntry<TracePipelinePreparation>,
+                    >())
+                })
+                .and_then(|bytes| u64::try_from(bytes).ok())
+                .filter(|bytes| *bytes <= 512 * 1024 * 1024)
+                .unwrap_or(512 * 1024 * 1024 + 1);
+            return job.max(preparation);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        job
     }
     /// Query immediately after encode, including Err after a batch was recorded.
     pub fn last_encode_had_batch(&self) -> bool {
@@ -438,12 +708,13 @@ impl TraceRecipePreview {
     pub fn needs_encode(&self) -> bool {
         self.error.is_none()
             && !self.cancelled
-            && self.active.as_ref().is_some_and(|a| {
-                a.job.needs_encode()
-                    || (a.data.controlled_plan().is_some()
-                        && a.job.image.is_some()
-                        && !a.static_display.presented())
-            })
+            && (self.pipeline_ready()
+                || self.active.as_ref().is_some_and(|a| {
+                    a.job.needs_encode()
+                        || (a.data.controlled_plan().is_some()
+                            && a.job.image.is_some()
+                            && !a.static_display.presented())
+                }))
     }
     pub fn has_controlled_pending_work(&self) -> bool {
         self.active.as_ref().is_some_and(|active| {
@@ -476,6 +747,56 @@ impl TraceRecipePreview {
     }
     pub fn budget_deferred(&self) -> bool {
         self.waiting_admission
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn prepare_web_pipeline(
+        &mut self,
+        domain: &Arc<render::core::device_resources::DeviceResources>,
+        data: &Arc<TraceRecipePreviewData>,
+    ) -> Result<bool, String> {
+        let domain_identity = Arc::as_ptr(domain) as usize;
+        if self.pipelines.current.as_ref().is_some_and(|entry| {
+            !entry.matches(self.interest.generation(), Some(data))
+                || entry.domain_identity != domain_identity
+        }) {
+            self.pipelines.unwant_current();
+        }
+        if self.pipelines.current.is_none() {
+            let jobs = usize::from(self.active.is_some()) + usize::from(self.retiring.is_some());
+            if !self.pipelines.can_start(jobs) {
+                self.waiting_admission = true;
+                return Ok(false);
+            }
+            let mut owner = PathTracer::prepare_pipeline(
+                domain.clone(),
+                data.prepared(),
+                render::pathtrace::TraceAbi::Compact4,
+            )?;
+            owner.set_waker(self.wake.clone());
+            self.pipelines.current = Some(PipelinePreparationEntry {
+                owner,
+                data: data.clone(),
+                generation: self.interest.generation(),
+                _domain_keepalive: Some(domain.clone()),
+                domain_identity,
+                wanted: true,
+                ready: false,
+            });
+            let owner_upper = self
+                .pipelines
+                .current
+                .as_ref()
+                .unwrap()
+                .owner
+                .retained_cpu_upper_bytes()?;
+            if owner_upper > TracePipelinePreparation::cpu_layout_upper_bytes()? {
+                return Err("Trace pipeline owner exceeds its pre-admitted control layout".into());
+            }
+        }
+        self.pipelines
+            .poll(self.interest.generation(), Some(data))?;
+        self.waiting_admission = false;
+        Ok(self.pipeline_ready())
     }
     /// Only encoding: the window Host submits the shared encoder and polls it.
     /// This method never creates a queue/device, waits, or CPU-reads pixels.
@@ -557,6 +878,11 @@ impl TraceRecipePreview {
             }
             let data = self.interest.data().unwrap().clone();
             data.capability()?;
+            #[cfg(target_arch = "wasm32")]
+            if !self.prepare_web_pipeline(frame.context.device_resources(), &data)? {
+                work.waiting_admission = self.waiting_admission;
+                return Ok(work);
+            }
             let mut job = if let Some(plan) = data.controlled_plan() {
                 plan.create_job(
                     frame.context.device_resources().clone(),
@@ -582,12 +908,23 @@ impl TraceRecipePreview {
                 job
             };
             job.paused = self.paused;
+            #[cfg(target_arch = "wasm32")]
+            let pipeline_ready = self
+                .pipelines
+                .take_ready(
+                    self.interest.generation(),
+                    Arc::as_ptr(frame.context.device_resources()) as usize,
+                    &data,
+                )
+                .ok_or("Trace pipeline Ready owner no longer belongs to this view/domain")?;
             self.active = Some(Active {
                 job,
                 publication: PublicationOwners::new(self.interest.generation(), data.clone()),
                 awaiting_batch_receipt: false,
                 static_display: Default::default(),
                 controlled_readback_generation: None,
+                #[cfg(target_arch = "wasm32")]
+                _pipeline_ready: pipeline_ready.owner,
                 data,
             });
         }
@@ -793,6 +1130,10 @@ impl TraceRecipeInterest {
 #[cfg(test)]
 #[path = "trace_recipe_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "trace_recipe_pipeline_tests.rs"]
+mod pipeline_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 #[path = "trace_recipe_gpu_tests.rs"]

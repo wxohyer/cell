@@ -26,7 +26,7 @@ pub mod material_input;
 pub mod model_bridge;
 pub mod normal_filter;
 mod pipelines;
-pub use pipelines::TracePipelinePoolStats;
+pub use pipelines::{TracePipelinePoolStats, TracePipelinePreparation};
 pub mod prepare;
 pub mod recipe_input;
 pub mod recipe_lighting;

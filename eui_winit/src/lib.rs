@@ -522,8 +522,10 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
 }
 
 // A GPU surface may be temporarily occluded before Cocoa has delivered any
-// visibility event (notably LaunchServices startup). Only real window events
-// may set persistent occlusion; retry at a bounded rate until presentation works.
+// visibility event (notably LaunchServices startup). Lost/Outdated recovery
+// also needs a frame after reconfiguration, even when the extent is unchanged.
+// Only real window events may set persistent occlusion. Reuse the existing
+// bounded deadline; repeated failures must not reset it or request immediate RAFs.
 fn retry_occluded_surface(scheduler: &mut FrameScheduler) {
     scheduler.set_frame_policy(FramePolicy::fixed(10));
     scheduler.set_continuous_redraw(true);
@@ -631,7 +633,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 log::error!("GPU frame submission rejected: {error}");
                             }
                             Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
-                                SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                SurfaceErrorAction::Reconfigure => {
+                                    state.reconfigure_surface();
+                                    retry_occluded_surface(&mut scheduler);
+                                },
                                 SurfaceErrorAction::SkipFrame => {}
                                 SurfaceErrorAction::PauseUntilVisible => {
                                     retry_occluded_surface(&mut scheduler)
@@ -831,7 +836,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                 }
                                 Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
                                     SurfaceErrorAction::Reconfigure => {
-                                        host.state.reconfigure_surface()
+                                        host.state.reconfigure_surface();
+                                        retry_occluded_surface(&mut host.scheduler);
                                     }
                                     SurfaceErrorAction::SkipFrame => {}
                                     SurfaceErrorAction::PauseUntilVisible => {
@@ -1512,17 +1518,14 @@ mod web {
                     };
                     state.resize(size);
                 }
-                WindowEvent::ScaleFactorChanged {
-                    scale_factor,
-                    mut inner_size_writer,
-                } => {
+                WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                     let size = browser_canvas_physical_size(&state.window, scale_factor)
                         .unwrap_or_else(|| state.window.inner_size());
-                    // winit applies this after the scale callback and emits a
-                    // Resized notification even when the CSS box is unchanged.
-                    if inner_size_writer.request_inner_size(size).is_err() {
-                        let _ = state.window.request_inner_size(size);
-                    }
+                    // CSS geometry belongs to the browser. Writing it back from
+                    // a ResizeObserver-driven scale callback makes winit notify
+                    // its observer again, including fractional-DPR rounding
+                    // differences. Only update the backing buffer and viewport;
+                    // trailing Resized is reconciled against the same CSS box.
                     state.resize(size);
                 }
                 WindowEvent::RedrawRequested => {
@@ -1591,7 +1594,10 @@ mod web {
                             }
                             Err(HostRenderError::Surface(error)) => {
                                 match surface_error_action(&error) {
-                                    SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                    SurfaceErrorAction::Reconfigure => {
+                                        state.reconfigure_surface();
+                                        retry_occluded_surface(&mut self.scheduler);
+                                    }
                                     SurfaceErrorAction::SkipFrame => {}
                                     SurfaceErrorAction::PauseUntilVisible => {
                                         retry_occluded_surface(&mut self.scheduler)
@@ -1937,6 +1943,120 @@ impl Drop for GpuCompletionGuard {
     }
 }
 
+/// Desired screen-uniform update retained independently from CPU UI mesh
+/// preparation. A successful mesh upload cannot erase a failed viewport update.
+#[derive(Default)]
+struct HostViewportPreparation {
+    target: Option<Vec2>,
+    retry: ui_preparation_retry::UiPreparationRetry,
+}
+
+impl HostViewportPreparation {
+    fn request(&mut self, target: Vec2) {
+        self.target = Some(target);
+        self.retry.prepared();
+    }
+
+    fn prepare(
+        &mut self,
+        context: &render::core::context::RenderContext<'_>,
+        renderer: &mut UiMeshRenderer,
+    ) -> Result<(), render::core::resource_budget::ResourceBudgetError> {
+        let Some(target) = self.target else {
+            return Ok(());
+        };
+        let had_pending_frames = context.device_resources().has_pending_frames();
+        if renderer.update_viewport_translated(context, target, Vec2::ZERO) {
+            self.target = None;
+            self.retry.prepared();
+            return Ok(());
+        }
+        let error = renderer.resource_error().unwrap_or(
+            render::core::resource_budget::ResourceBudgetError::LimitExceeded(
+                "invalid host logical viewport",
+            ),
+        );
+        self.retry.rejected(error, had_pending_frames);
+        Err(error)
+    }
+
+    fn take_ready(
+        &mut self,
+        drawing_allowed: bool,
+        budget_valid: bool,
+        frames_pending: bool,
+    ) -> bool {
+        self.retry
+            .take_ready(drawing_allowed, budget_valid, frames_pending)
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn pending(&self) -> bool {
+        self.retry.pending()
+    }
+}
+
+fn surface_resize_requires_configuration(
+    current: PhysicalSize<u32>,
+    target: PhysicalSize<u32>,
+    force: bool,
+) -> bool {
+    target.width != 0 && target.height != 0 && (force || current != target)
+}
+
+/// Web canvas configuration is destructive, so retain the latest requested
+/// extent until the complete new UI, viewport and frame admission are ready.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+struct DeferredSurfaceConfiguration {
+    target: Option<PhysicalSize<u32>>,
+    force: bool,
+    frame_pending: bool,
+}
+#[cfg(any(target_arch = "wasm32", test))]
+impl DeferredSurfaceConfiguration {
+    fn request(&mut self, current: PhysicalSize<u32>, target: PhysicalSize<u32>, force: bool) {
+        if target.width == 0 || target.height == 0 {
+            self.target = None;
+            self.force = false;
+            self.frame_pending = false;
+            return;
+        }
+        self.frame_pending = true;
+        let force = force || self.force;
+        self.target =
+            surface_resize_requires_configuration(current, target, force).then_some(target);
+        self.force = self.target.is_some() && force;
+    }
+    fn pending(&self) -> bool {
+        self.target.is_some()
+    }
+    fn needs_complete_frame(&self) -> bool {
+        self.frame_pending
+    }
+    fn take_ready(
+        &mut self,
+        mesh_ready: bool,
+        viewport_ready: bool,
+        admitted: bool,
+    ) -> Option<PhysicalSize<u32>> {
+        if !mesh_ready || !viewport_ready || !admitted {
+            return None;
+        }
+        self.force = false;
+        self.frame_pending = false;
+        self.target.take()
+    }
+}
+
+fn host_viewport_target(logical_size: Vec2) -> Vec2 {
+    // Preserve the prior update_viewport width/height rounding and minimum1.
+    Vec2::new(
+        (logical_size.x.round() as u32).max(1) as f32,
+        (logical_size.y.round() as u32).max(1) as f32,
+    )
+}
+
 struct HostState<'a, U: EuiApplication> {
     #[cfg(not(target_arch = "wasm32"))]
     _gpu_completion: GpuCompletionGuard,
@@ -1955,6 +2075,9 @@ struct HostState<'a, U: EuiApplication> {
     animations_active: bool,
     gpu_submission_deferred: bool,
     ui_preparation_retry: ui_preparation_retry::UiPreparationRetry,
+    viewport_preparation: HostViewportPreparation,
+    #[cfg(target_arch = "wasm32")]
+    deferred_surface_configuration: DeferredSurfaceConfiguration,
     uploads: Arc<UploadScheduler>,
     resource_ready_pending: bool,
     resource_upload_waiting_for_slot: bool,
@@ -2113,6 +2236,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             animations_active: false,
             gpu_submission_deferred: false,
             ui_preparation_retry: Default::default(),
+            viewport_preparation: HostViewportPreparation {
+                target: Some(host_viewport_target(logical_size)),
+                ..Default::default()
+            },
+            #[cfg(target_arch = "wasm32")]
+            deferred_surface_configuration: Default::default(),
             upload_completion_generation: uploads.completion_generation(),
             readback_generation: None,
             readback_was_pending: false,
@@ -2356,26 +2485,48 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
+        self.resize_with_configuration(size, false);
+    }
+
+    fn resize_with_configuration(&mut self, size: PhysicalSize<u32>, force: bool) {
         if size.width == 0 || size.height == 0 {
+            #[cfg(target_arch = "wasm32")]
+            self.deferred_surface_configuration
+                .request(self.physical_size, size, false);
             self.app.gpu_surface_unavailable();
+            return;
         }
-        if let Some(config) = resize_surface(&mut self.bootstrap, size) {
-            self.physical_size = size;
-            let scale = self.window.scale_factor() as f32;
-            self.logical_size =
-                Vec2::new(config.width as f32 / scale, config.height as f32 / scale);
-            self.input.set_pointer_scale_factor(scale);
-            self.app.runtime_mut().set_scale_factor(scale);
-            self.renderer.update_viewport(
-                &self.bootstrap.context,
-                self.logical_size.x.round() as u32,
-                self.logical_size.y.round() as u32,
-            );
+        let current = PhysicalSize::new(self.bootstrap.config.width, self.bootstrap.config.height);
+        // WebGPU resets the canvas drawing buffer even for equal width/height
+        // assignments. Duplicate Resize notifications need logical/DPR sync,
+        // but must not clear a surface that already has the requested extent.
+        #[cfg(not(target_arch = "wasm32"))]
+        if surface_resize_requires_configuration(current, size, force) {
+            resize_surface(&mut self.bootstrap, size);
         }
+        #[cfg(target_arch = "wasm32")]
+        self.deferred_surface_configuration
+            .request(current, size, force);
+        self.physical_size = size;
+        let scale = self.window.scale_factor() as f32;
+        self.logical_size = Vec2::new(size.width as f32 / scale, size.height as f32 / scale);
+        self.input.set_pointer_scale_factor(scale);
+        self.app.runtime_mut().set_scale_factor(scale);
+        self.viewport_preparation
+            .request(host_viewport_target(self.logical_size));
+        if let Err(error) = self
+            .viewport_preparation
+            .prepare(&self.bootstrap.context, &mut self.renderer)
+        {
+            log::debug!(target: "cell_host_trace", "window={:?} viewport preparation deferred: {error}", self.window.id());
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.arm_resource_completion_wake();
     }
 
     fn reconfigure_surface(&mut self) {
-        self.resize(self.physical_size);
+        // Lost/Outdated surfaces require real reconfiguration even at the same extent.
+        self.resize_with_configuration(self.physical_size, true);
     }
 
     /// Polls outside DeviceResources' allocation gate. In particular, a paused/occluded host
@@ -2472,7 +2623,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         let needs_completion = self.uploads.work_status().inflight_batches > 0
-            || (self.ui_preparation_retry.pending()
+            || ((self.ui_preparation_retry.pending() || self.viewport_preparation.pending())
                 && self
                     .bootstrap
                     .context
@@ -2513,9 +2664,15 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let ui_ready =
             self.ui_preparation_retry
                 .take_ready(drawing_allowed, budget_valid, frames_pending);
+        let viewport_ready =
+            self.viewport_preparation
+                .take_ready(drawing_allowed, budget_valid, frames_pending);
         if !budget_valid {
             self.gpu_submission_deferred = false;
-        } else if drawing_allowed && !frames_pending && (self.gpu_submission_deferred || ui_ready) {
+        } else if drawing_allowed
+            && !frames_pending
+            && (self.gpu_submission_deferred || ui_ready || viewport_ready)
+        {
             // This is the one frame that was rejected, not a redraw for every pending fence.
             self.gpu_submission_deferred = false;
             self.window.request_redraw();
@@ -2533,22 +2690,74 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 .protect_scheduler_upload((resource_budget.limits().upload_bytes / 2).max(4))
                 .expect("host scheduler share never exceeds the configured allowance");
         }
-        let context = &self.bootstrap.context;
-        // UI preparation can fill the tracked slots before this render call.
-        // A producer's encoded completion guard is terminally abandoned if the
-        // Host later discards that encoder. Defer before invoking any producer;
-        // new_frame() only creates pins and does not admit a submission slot.
-        if let Err(error) = host_surface_frame_admission(context.device_resources().budget()) {
+        #[cfg(target_arch = "wasm32")]
+        if self.deferred_surface_configuration.needs_complete_frame() && !self.has_uploaded_mesh {
+            let error = self.renderer.resource_error().unwrap_or(
+                render::core::resource_budget::ResourceBudgetError::LimitExceeded(
+                    "pending surface requires complete UI preparation",
+                ),
+            );
             self.gpu_submission_deferred = matches!(
                 error,
                 render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
                     | render::core::resource_budget::ResourceBudgetError::Busy
-            ) && context.device_resources().has_pending_frames();
-            log::debug!(target: "cell_host_trace", "window={:?} producer frame deferred before encode: {error}", self.window.id());
+            ) && self
+                .bootstrap
+                .context
+                .device_resources()
+                .has_pending_frames();
+            self.arm_resource_completion_wake();
+            return Err(HostRenderError::Resources(error));
+        }
+        // Retry the retained screen uniform before producers or UI composition.
+        // This may itself submit one upload; the subsequent capacity preflight
+        // still protects producers from constructing an unsubmitable batch.
+        if let Err(error) = self
+            .viewport_preparation
+            .prepare(&self.bootstrap.context, &mut self.renderer)
+        {
+            self.gpu_submission_deferred = matches!(
+                error,
+                render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
+                    | render::core::resource_budget::ResourceBudgetError::Busy
+            ) && self
+                .bootstrap
+                .context
+                .device_resources()
+                .has_pending_frames();
             #[cfg(target_arch = "wasm32")]
             self.arm_resource_completion_wake();
             return Err(HostRenderError::Resources(error));
         }
+        {
+            let context = &self.bootstrap.context;
+            // UI preparation can fill the tracked slots before this render call.
+            // A producer's encoded completion guard is terminally abandoned if the
+            // Host later discards that encoder. Defer before invoking any producer;
+            // new_frame() only creates pins and does not admit a submission slot.
+            if let Err(error) = host_surface_frame_admission(context.device_resources().budget()) {
+                self.gpu_submission_deferred = matches!(
+                    error,
+                    render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
+                        | render::core::resource_budget::ResourceBudgetError::Busy
+                ) && context.device_resources().has_pending_frames();
+                log::debug!(target: "cell_host_trace", "window={:?} producer frame deferred before encode: {error}", self.window.id());
+                #[cfg(target_arch = "wasm32")]
+                self.arm_resource_completion_wake();
+                return Err(HostRenderError::Resources(error));
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(size) = self.deferred_surface_configuration.take_ready(
+            self.has_uploaded_mesh,
+            self.viewport_preparation.target.is_none(),
+            true,
+        ) {
+            // ResizeObserver/ScaleChanged callbacks only record a request. Clear
+            // the Web bitmap within this admitted render, immediately before acquire.
+            resize_surface(&mut self.bootstrap, size);
+        }
+        let context = &self.bootstrap.context;
         let surface = context.surface().expect("EUI host requires a surface");
         let output = match surface.get_current_texture() {
             CurrentSurfaceTexture::Success(texture)
@@ -3241,6 +3450,133 @@ mod tests {
         next.report_cpu_prepared(88).unwrap();
         scheduler.set_continuous_redraw(next.should_continue(demand, false));
         assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
+    }
+
+    #[test]
+    fn deferred_web_surface_keeps_old_bitmap_until_complete_admitted_frame() {
+        let current = winit::dpi::PhysicalSize::new(3420, 1792);
+        let next = winit::dpi::PhysicalSize::new(1563, 1000);
+        let mut pending = super::DeferredSurfaceConfiguration::default();
+        pending.request(current, next, false);
+        assert!(pending.pending());
+        assert_eq!(pending.take_ready(false, true, true), None);
+        assert_eq!(pending.take_ready(true, false, true), None);
+        assert_eq!(pending.take_ready(true, true, false), None);
+        assert_eq!(pending.target, Some(next));
+        assert_eq!(pending.take_ready(true, true, true), Some(next));
+        assert!(!pending.pending());
+        assert_eq!(pending.take_ready(true, true, true), None);
+    }
+
+    #[test]
+    fn deferred_web_surface_coalesces_resize_and_retains_forced_recovery() {
+        let current = winit::dpi::PhysicalSize::new(3420, 1792);
+        let mut pending = super::DeferredSurfaceConfiguration::default();
+        pending.request(current, winit::dpi::PhysicalSize::new(2500, 1600), false);
+        pending.request(current, current, false);
+        assert!(
+            !pending.pending(),
+            "resize back to actual extent must not reset the bitmap"
+        );
+        pending.request(current, current, true);
+        pending.request(current, current, false);
+        assert!(
+            pending.pending(),
+            "trailing Resize cannot swallow Lost recovery"
+        );
+        assert_eq!(pending.take_ready(true, true, false), None);
+        assert_eq!(pending.take_ready(true, true, true), Some(current));
+        pending.request(current, winit::dpi::PhysicalSize::new(0, 0), false);
+        assert!(!pending.pending());
+    }
+
+    #[test]
+    fn same_size_surface_recovery_uses_bounded_deadline_then_returns_to_dirty_idle() {
+        use super::{
+            FramePolicy, FrameScheduler, retry_occluded_surface,
+            surface_resize_requires_configuration,
+        };
+        let size = winit::dpi::PhysicalSize::new(3420, 1792);
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert!(matches!(
+            scheduler.control_flow(),
+            winit::event_loop::ControlFlow::Wait
+        ));
+        // Lost/Outdated require configuration and a subsequent frame, although
+        // winit will not emit Resized for an unchanged observer extent.
+        assert!(surface_resize_requires_configuration(size, size, true));
+        retry_occluded_surface(&mut scheduler);
+        for _ in 0..128 {
+            // Production repeated recovery uses unchanged setter values, so
+            // FrameScheduler retains its already advanced 10fps deadline.
+            retry_occluded_surface(&mut scheduler);
+            assert_eq!(scheduler.frame_policy(), FramePolicy::fixed(10));
+            assert!(matches!(
+                scheduler.control_flow(),
+                winit::event_loop::ControlFlow::WaitUntil(_)
+            ));
+        }
+        // All three Host success branches already restore these App values.
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert!(matches!(
+            scheduler.control_flow(),
+            winit::event_loop::ControlFlow::Wait
+        ));
+    }
+
+    #[test]
+    fn same_extent_resize_preserves_canvas_but_forced_surface_recovery_configures() {
+        let current = winit::dpi::PhysicalSize::new(3420, 1792);
+        assert!(!super::surface_resize_requires_configuration(
+            current, current, false
+        ));
+        assert!(super::surface_resize_requires_configuration(
+            current, current, true
+        ));
+        assert!(super::surface_resize_requires_configuration(
+            current,
+            winit::dpi::PhysicalSize::new(2500, 1600),
+            false
+        ));
+        assert!(!super::surface_resize_requires_configuration(
+            current,
+            winit::dpi::PhysicalSize::new(0, 0),
+            true
+        ));
+        // A same physical extent can still need a new screen uniform after DPR changes.
+        let before = super::host_viewport_target(math::Vec2::new(3420. / 2., 1792. / 2.));
+        let after = super::host_viewport_target(math::Vec2::new(3420. / 1.25, 1792. / 1.25));
+        assert_eq!(before, math::Vec2::new(1710., 896.));
+        assert_eq!(after, math::Vec2::new(2736., 1434.));
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn viewport_retry_survives_mesh_success_and_occlusion_with_latest_target() {
+        use render::core::resource_budget::ResourceBudgetError;
+        let mut viewport = super::HostViewportPreparation::default();
+        viewport.request(math::Vec2::new(1710., 947.));
+        viewport.retry.rejected(
+            ResourceBudgetError::LimitExceeded("submitted frame count exceeded"),
+            true,
+        );
+        let mut mesh_retry = super::ui_preparation_retry::UiPreparationRetry::default();
+        mesh_retry.prepared();
+        assert!(viewport.pending());
+        assert!(!viewport.take_ready(false, true, false));
+        assert!(viewport.pending());
+        assert!(viewport.take_ready(true, true, false));
+        assert!(!viewport.take_ready(true, true, false));
+        assert_eq!(viewport.target, Some(math::Vec2::new(1710., 947.)));
+        // Completion consumes just the wake, not the retained desired viewport.
+        viewport.request(math::Vec2::new(1710., 896.));
+        assert_eq!(viewport.target, Some(math::Vec2::new(1710., 896.)));
+        viewport.retry.rejected(ResourceBudgetError::Busy, true);
+        assert!(!viewport.take_ready(true, false, false));
+        assert!(!viewport.pending());
     }
 
     #[test]

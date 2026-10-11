@@ -23,6 +23,8 @@ use std::{
 };
 
 mod cpu_metadata;
+#[cfg(test)]
+mod staged_tests;
 pub use cpu_metadata::{
     ImmutableNestedCpuMetadata, PoolCpuMetadata, PoolCpuMetadataCoverageGaps,
     PoolCpuMetadataForecast, PoolCpuMetadataForecastCoverage, PoolCpuMetadataWorkloadLimits,
@@ -60,6 +62,20 @@ pub struct SharedGpuAcquire<T> {
     pub resource: Arc<SharedGpuResource<T>>,
     pub lease: ResourceLease,
     pub created: bool,
+}
+
+/// A staged creator owns the original reservation across asynchronous backend
+/// creation. Dropping a waiting reader never transfers its live producer ticket.
+pub(crate) struct SharedGpuCreation {
+    reservation: Reservation,
+}
+pub(crate) struct SharedGpuWaiting {
+    reservation: Reservation,
+}
+pub(crate) enum SharedGpuStage<T> {
+    Resident(SharedGpuAcquire<T>),
+    Creation(SharedGpuCreation),
+    Waiting(SharedGpuWaiting),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,6 +227,168 @@ impl<T> SharedGpuPool<T> {
         let count = removed.len();
         drop(removed);
         count
+    }
+
+    /// Reserve without invoking a factory. No pool/ledger mutex escapes this
+    /// method. Only Creation can start an asynchronous backend allocation;
+    /// Waiting must drain the existing producer and Resident is an ordinary hit.
+    pub(crate) fn reserve_staged(
+        &self,
+        consumer: &ConsumerLease,
+        key: PhysicalKey,
+        info: ResourceInfo,
+    ) -> Result<SharedGpuStage<T>, ResourceBudgetError> {
+        for _ in 0..MAX_ADMISSION_ATTEMPTS {
+            let mut state = lock(&self.state);
+            let mut reservation = match self.budget.reserve(consumer, key, info) {
+                Ok(value) => value,
+                Err(error) => {
+                    let Some(keys) = self.eviction_candidates(&state, consumer, info, error) else {
+                        drop(state);
+                        return Err(error);
+                    };
+                    let removed = remove_entries(&mut state, keys, &self.state);
+                    drop(state);
+                    drop(removed);
+                    continue;
+                }
+            };
+            if let Some(resource) = state.entries.get(&key).map(|entry| entry.resource.clone()) {
+                if resource.info() != info {
+                    drop(state);
+                    drop(resource);
+                    drop(reservation);
+                    return Err(ResourceBudgetError::KeyConflict);
+                }
+                let lease = match reservation.try_commit() {
+                    Ok(lease) => lease,
+                    Err(error) => {
+                        drop(state);
+                        drop(resource);
+                        drop(reservation);
+                        return Err(error);
+                    }
+                };
+                state.tick = state.tick.wrapping_add(1);
+                let used = state.tick;
+                state.entries.get_mut(&key).unwrap().used = used;
+                state.stats.hits = state.stats.hits.wrapping_add(1);
+                drop(state);
+                return Ok(SharedGpuStage::Resident(SharedGpuAcquire {
+                    resource,
+                    lease,
+                    created: false,
+                }));
+            }
+            let allocation = reservation.allocation_state();
+            drop(state);
+            return match allocation? {
+                AllocationState::Create => {
+                    Ok(SharedGpuStage::Creation(SharedGpuCreation { reservation }))
+                }
+                AllocationState::Waiting => {
+                    Ok(SharedGpuStage::Waiting(SharedGpuWaiting { reservation }))
+                }
+                AllocationState::Resident => Err(ResourceBudgetError::Busy),
+            };
+        }
+        Err(ResourceBudgetError::Busy)
+    }
+
+    /// Publish an actual backend result, not a marker pipeline. Destruction on
+    /// failed commit happens outside the pool lock and before reservation release.
+    pub(crate) fn finish_creation(
+        &self,
+        creation: SharedGpuCreation,
+        value: PoolValue<T>,
+    ) -> Result<SharedGpuAcquire<T>, ResourceBudgetError> {
+        if !creation.reservation.belongs_to(&self.budget) {
+            drop(value);
+            drop(creation);
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let mut state = lock(&self.state);
+        let mut reservation = creation.reservation;
+        let key = reservation.key();
+        let info = reservation.info();
+        let allocation = reservation.allocation_state();
+        if state.entries.contains_key(&key) || allocation != Ok(AllocationState::Create) {
+            let error = allocation.err().unwrap_or(ResourceBudgetError::KeyConflict);
+            drop(state);
+            drop(value);
+            drop(reservation);
+            return Err(error);
+        }
+        let lease = match reservation.try_commit() {
+            Ok(value) => value,
+            Err(error) => {
+                drop(state);
+                drop(value);
+                drop(reservation);
+                return Err(error);
+            }
+        };
+        let resource = Arc::new(SharedGpuResource {
+            value: value.value,
+            physical: lease.physical(),
+            nested_cpu_metadata: value.nested,
+        });
+        state.tick = state.tick.wrapping_add(1);
+        let used = state.tick;
+        state.entries.insert(
+            key,
+            Entry {
+                resource: resource.clone(),
+                used,
+            },
+        );
+        state.stats.bytes += info.bytes;
+        state.stats.allocations = state.stats.allocations.wrapping_add(1);
+        drop(state);
+        Ok(SharedGpuAcquire {
+            resource,
+            lease,
+            created: true,
+        })
+    }
+
+    /// Commit a reader only after the exact typed producer result is resident.
+    /// Busy retains its reservation; failure/cancellation is owned by the caller.
+    pub(crate) fn finish_waiting(
+        &self,
+        waiting: &mut SharedGpuWaiting,
+    ) -> Result<SharedGpuAcquire<T>, ResourceBudgetError> {
+        if !waiting.reservation.belongs_to(&self.budget) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let mut state = lock(&self.state);
+        let key = waiting.reservation.key();
+        let Some(resource) = state.entries.get(&key).map(|entry| entry.resource.clone()) else {
+            return Err(ResourceBudgetError::Busy);
+        };
+        if resource.info() != waiting.reservation.info() {
+            drop(state);
+            drop(resource);
+            return Err(ResourceBudgetError::KeyConflict);
+        }
+        let lease = match waiting.reservation.try_commit() {
+            Ok(value) => value,
+            Err(error) => {
+                drop(state);
+                drop(resource);
+                return Err(error);
+            }
+        };
+        state.tick = state.tick.wrapping_add(1);
+        let used = state.tick;
+        state.entries.get_mut(&key).unwrap().used = used;
+        state.stats.hits = state.stats.hits.wrapping_add(1);
+        drop(state);
+        Ok(SharedGpuAcquire {
+            resource,
+            lease,
+            created: false,
+        })
     }
 
     pub fn acquire<E, F>(

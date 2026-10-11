@@ -1,12 +1,28 @@
 //! Device-local sharing through the formal pool. Pipeline driver sizes are unknown.
 use super::{TraceAbi, tracer::TraceTransportSpecialization};
+use crate::core::device_resources::DeviceResources;
+#[cfg(target_arch = "wasm32")]
+use crate::core::shared_gpu_pool::{SharedGpuCreation, SharedGpuStage};
 use crate::core::{
     resource_budget::{
-        ConsumerLease, DeviceBudget, PhysicalKey, ResourceBudgetError, ResourceClass, ResourceInfo,
+        ConsumerBudgetLimits, ConsumerKind, ConsumerLease, DeviceBudget, DeviceBudgetLimits,
+        PhysicalKey, ResourceBudgetError, ResourceClass, ResourceInfo,
     },
-    shared_gpu_pool::{PoolValue, SharedGpuAcquire, SharedGpuPool, SharedGpuPoolStats},
+    shared_gpu_pool::{
+        PoolValue, SharedGpuAcquire, SharedGpuPool, SharedGpuPoolStats, SharedGpuResource,
+        SharedGpuWaiting,
+    },
 };
 use sha2::{Digest, Sha256};
+#[cfg(target_arch = "wasm32")]
+use std::{fmt::Write, mem::size_of_val};
+use std::{
+    mem::size_of,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 mod cpu_metadata;
 
@@ -27,6 +43,10 @@ pub(super) struct PipelineCache {
     display: SharedGpuPool<DisplayPipeline>,
     trace_keys: [PhysicalKey; TRACE_PIPELINE_KEY_COUNT],
     display_key: PhysicalKey,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    preparations: Mutex<[Weak<PipelinePreparationState>; TRACE_PIPELINE_KEY_COUNT]>,
+    #[cfg(target_arch = "wasm32")]
+    compile_queue: Mutex<PipelinePreparationQueue<PreparationTask>>,
 }
 /// Committed pool creations/hits, not driver compilation time or GPU byte sizes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +103,9 @@ impl PipelineCache {
                 trace_key(family, source, advanced_surface)
             }),
             display_key: key(6, super::RESOLVE_SOURCE),
+            preparations: Mutex::new(std::array::from_fn(|_| Weak::new())),
+            #[cfg(target_arch = "wasm32")]
+            compile_queue: Mutex::new(PipelinePreparationQueue::new()),
         }
     }
     pub fn stats(&self) -> TracePipelinePoolStats {
@@ -105,6 +128,16 @@ impl PipelineCache {
             specialization.constants(),
             specialization.source(abi).len()
         );
+        #[cfg(target_arch = "wasm32")]
+        {
+            return self.trace.acquire_with_cpu_metadata(
+                consumer,
+                self.trace_keys[index],
+                info(),
+                || Err::<PoolValue<TracePipeline>, _>(ResourceBudgetError::Busy),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         self.trace
             .acquire_with_cpu_metadata(consumer, self.trace_keys[index], info(), || {
                 let bindings = TraceLayoutBindings::new(abi);
@@ -139,6 +172,139 @@ impl PipelineCache {
                 ))
             })
     }
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn is_trace_ready(
+        &self,
+        abi: TraceAbi,
+        specialization: TraceTransportSpecialization,
+    ) -> bool {
+        self.trace
+            .peek(self.trace_keys[specialization.key_index(abi)])
+            .is_some()
+    }
+
+    pub(super) fn prepare(
+        self: &Arc<Self>,
+        domain: &Arc<DeviceResources>,
+        abi: TraceAbi,
+        specialization: TraceTransportSpecialization,
+    ) -> Result<TracePipelinePreparation, String> {
+        let consumer = domain
+            .budget()
+            .register_consumer(
+                ConsumerKind::Other,
+                ConsumerBudgetLimits {
+                    max_working_set_bytes: 0,
+                    max_resources: 1,
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        let interest = Arc::new(PreparationInterest {
+            wanted: AtomicBool::new(true),
+            wake: Mutex::new(None),
+        });
+        #[cfg(target_arch = "wasm32")]
+        let index = specialization.key_index(abi);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let ready = self
+                .trace(domain.device(), &consumer, abi, specialization)
+                .map_err(|e| e.to_string())?;
+            let state = Arc::new(PipelinePreparationState::new());
+            state.register(&interest)?;
+            state.publish(PreparationStatus::Ready(ready.resource.clone()));
+            return Ok(TracePipelinePreparation {
+                cache: self.clone(),
+                state,
+                interest,
+                waiting: None,
+                ready: Some(ready),
+                _consumer: consumer,
+                cancelled: false,
+                domain_generation: domain.budget().generation(),
+                _domain: domain.clone(),
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut pending = self.preparations.lock().unwrap_or_else(|e| e.into_inner());
+            let stage = self
+                .trace
+                .reserve_staged(&consumer, self.trace_keys[index], info())
+                .map_err(|e| e.to_string())?;
+            let (state, waiting, ready, task) = match stage {
+                SharedGpuStage::Resident(ready) => {
+                    let state = Arc::new(PipelinePreparationState::new());
+                    state.register(&interest)?;
+                    state.publish(PreparationStatus::Ready(ready.resource.clone()));
+                    (state, None, Some(ready), None)
+                }
+                SharedGpuStage::Waiting(waiting) => {
+                    let state = pending[index]
+                        .upgrade()
+                        .ok_or("Trace pipeline producer is unavailable")?;
+                    state.register(&interest)?;
+                    (state, Some(waiting), None, None)
+                }
+                SharedGpuStage::Creation(creation) => {
+                    let state = Arc::new(PipelinePreparationState::new());
+                    state.register(&interest)?;
+                    let waiting = match self
+                        .trace
+                        .reserve_staged(&consumer, self.trace_keys[index], info())
+                        .map_err(|e| e.to_string())?
+                    {
+                        SharedGpuStage::Waiting(waiting) => waiting,
+                        _ => return Err("Trace pipeline lost its unique producer ticket".into()),
+                    };
+                    pending[index] = Arc::downgrade(&state);
+                    let task = PreparationTask {
+                        domain: Arc::downgrade(domain),
+                        cache: Arc::downgrade(self),
+                        state: state.clone(),
+                        creation,
+                        abi,
+                        specialization,
+                    };
+                    (state, Some(waiting), None, Some(task))
+                }
+            };
+            drop(pending);
+            let owner = TracePipelinePreparation {
+                cache: self.clone(),
+                state,
+                interest,
+                waiting,
+                ready,
+                _consumer: consumer,
+                cancelled: false,
+                domain_generation: domain.budget().generation(),
+                _domain: domain.clone(),
+            };
+            if let Some(task) = task {
+                let start = self
+                    .compile_queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(task);
+                match start {
+                    Ok(Some(task)) => {
+                        wasm_bindgen_futures::spawn_local(run_preparation_task(Some(task)))
+                    }
+                    Ok(None) => {}
+                    Err(task) => {
+                        let state = task.state.clone();
+                        drop(task);
+                        state.publish(PreparationStatus::Failed(
+                            "Trace pipeline compile queue is full".into(),
+                        ));
+                    }
+                }
+            }
+            Ok(owner)
+        }
+    }
+
     pub fn display(
         &self,
         device: &wgpu::Device,
@@ -182,6 +348,425 @@ impl PipelineCache {
             })
     }
 }
+/// One active detached producer and a fixed bounded queue. The queue never
+/// awaits; worker completion always advances after both success and failure.
+#[cfg(any(target_arch = "wasm32", test))]
+struct PipelinePreparationQueue<T> {
+    active: bool,
+    queued: [Option<T>; TRACE_PIPELINE_KEY_COUNT],
+    head: usize,
+    len: usize,
+}
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T> PipelinePreparationQueue<T> {
+    fn new() -> Self {
+        Self {
+            active: false,
+            queued: std::array::from_fn(|_| None),
+            head: 0,
+            len: 0,
+        }
+    }
+    fn push(&mut self, task: T) -> Result<Option<T>, T> {
+        if !self.active {
+            self.active = true;
+            return Ok(Some(task));
+        }
+        if self.len == self.queued.len() {
+            return Err(task);
+        }
+        let index = (self.head + self.len) % self.queued.len();
+        self.queued[index] = Some(task);
+        self.len += 1;
+        Ok(None)
+    }
+    fn finish(&mut self) -> Option<T> {
+        if self.len > 0 {
+            let task = self.queued[self.head].take();
+            self.head = (self.head + 1) % self.queued.len();
+            self.len -= 1;
+            return task;
+        }
+        self.active = false;
+        None
+    }
+}
+
+const MAX_PIPELINE_OBSERVERS: usize = 64;
+const PIPELINE_ERROR_BYTES: usize = 4096;
+struct PreparationInterest {
+    wanted: AtomicBool,
+    wake: Mutex<Option<super::job::Wake>>,
+}
+struct PipelinePreparationState {
+    status: Mutex<PreparationStatus>,
+    observers: Mutex<[Weak<PreparationInterest>; MAX_PIPELINE_OBSERVERS]>,
+}
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+enum PreparationStatus {
+    Pending,
+    Ready(Arc<SharedGpuResource<TracePipeline>>),
+    Failed(String),
+    Unwanted,
+}
+impl PipelinePreparationState {
+    fn new() -> Self {
+        Self {
+            status: Mutex::new(PreparationStatus::Pending),
+            observers: Mutex::new(std::array::from_fn(|_| Weak::new())),
+        }
+    }
+    fn register(&self, interest: &Arc<PreparationInterest>) -> Result<(), String> {
+        let mut observers = self.observers.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(slot) = observers.iter_mut().find(|slot| slot.strong_count() == 0) else {
+            return Err("Trace pipeline preparation exceeds64 simultaneous observers".into());
+        };
+        *slot = Arc::downgrade(interest);
+        Ok(())
+    }
+    fn readers(&self) -> [Option<Arc<PreparationInterest>>; MAX_PIPELINE_OBSERVERS] {
+        let observers = self.observers.lock().unwrap_or_else(|e| e.into_inner());
+        std::array::from_fn(|i| observers[i].upgrade())
+    }
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn wanted(&self) -> bool {
+        self.readers()
+            .iter()
+            .flatten()
+            .any(|v| v.wanted.load(Ordering::Acquire))
+    }
+    fn publish(&self, next: PreparationStatus) {
+        let previous = {
+            let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *status, next)
+        };
+        drop(previous);
+        for interest in self.readers().into_iter().flatten() {
+            let wake = interest
+                .wake
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(wake) = wake {
+                wake();
+            }
+        }
+    }
+    fn settled(&self) -> bool {
+        !matches!(
+            *self.status.lock().unwrap_or_else(|e| e.into_inner()),
+            PreparationStatus::Pending
+        )
+    }
+}
+
+/// One renderer-only preparation interest. It retains the checked cache key,
+/// not the PreparedScene or author parameters. Cancellation only withdraws this
+/// interest; the independently spawned backend Promise keeps draining.
+pub struct TracePipelinePreparation {
+    cache: Arc<PipelineCache>,
+    state: Arc<PipelinePreparationState>,
+    interest: Arc<PreparationInterest>,
+    waiting: Option<SharedGpuWaiting>,
+    ready: Option<SharedGpuAcquire<TracePipeline>>,
+    _consumer: ConsumerLease,
+    cancelled: bool,
+    domain_generation: u64,
+    // A requester can pass its sole Arc; keep the actual device alive while
+    // interested/retiring. The cache contains only weak preparation/task links.
+    _domain: Arc<DeviceResources>,
+}
+impl TracePipelinePreparation {
+    pub fn set_waker(&mut self, wake: Option<super::job::Wake>) {
+        let previous = {
+            let mut slot = self.interest.wake.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *slot, wake.clone())
+        };
+        drop(previous);
+        if self.state.settled() {
+            if let Some(wake) = wake {
+                wake();
+            }
+        }
+    }
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+        self.interest.wanted.store(false, Ordering::Release);
+        drop(self.ready.take());
+        drop(self.waiting.take());
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+    pub fn is_settled(&self) -> bool {
+        self.state.settled()
+    }
+    pub fn poll(&mut self) -> Result<bool, String> {
+        if self
+            .ready
+            .as_ref()
+            .is_some_and(|ready| !ready.lease.is_valid())
+        {
+            return Err("Trace pipeline preparation device is invalid".into());
+        }
+        if self.ready.is_some() {
+            return Ok(true);
+        }
+        if self.cancelled {
+            return Ok(self.state.settled());
+        }
+        let resource = {
+            let status = self.state.status.lock().unwrap_or_else(|e| e.into_inner());
+            match &*status {
+                PreparationStatus::Pending => return Ok(false),
+                PreparationStatus::Failed(error) => return Err(error.clone()),
+                PreparationStatus::Unwanted => {
+                    return Err("Trace pipeline preparation was withdrawn".into());
+                }
+                PreparationStatus::Ready(resource) => resource.clone(),
+            }
+        };
+        if resource.physical_lease().generation() != self.domain_generation
+            || !resource.physical_lease().is_valid()
+        {
+            return Err("Trace pipeline preparation device is invalid".into());
+        }
+        let waiting = self
+            .waiting
+            .as_mut()
+            .ok_or("Trace preparation lost its reader reservation")?;
+        self.ready = Some(
+            self.cache
+                .trace
+                .finish_waiting(waiting)
+                .map_err(|e| e.to_string())?,
+        );
+        drop(self.waiting.take());
+        Ok(true)
+    }
+    /// Cell-owned control/layout upper for one interest, conservatively charging
+    /// its whole shared state and unique detached Rust future. Opaque backend,
+    /// JS executor, allocator, mutex internals and HostWake captures are excluded.
+    pub fn cpu_layout_upper_bytes() -> Result<usize, String> {
+        let ledger = DeviceBudget::static_registered_cpu_metadata(DeviceBudgetLimits {
+            max_physical_bytes: 0,
+            max_resources: 1,
+            max_consumers: 1,
+            max_inflight_frames: 0,
+            max_frame_pins: 0,
+        })
+        .map_err(|e| e.to_string())?
+        .owned_heap_upper_bytes;
+        let ledger =
+            usize::try_from(ledger).map_err(|_| "Trace preparation ledger layout overflow")?;
+        let registry =
+            crate::core::device_resources::static_one_service_registry_layout::<PipelineCache>()
+                .map_err(|e| e.to_string())?
+                .service_registry_heap_upper_bytes;
+        let registry =
+            usize::try_from(registry).map_err(|_| "Trace preparation registry layout overflow")?;
+        let entry = SharedGpuPool::<TracePipeline>::static_registered_cpu_metadata(
+            1,
+            crate::core::shared_gpu_pool::ImmutableNestedCpuMetadata::ImmutableOwnedMetadataUpper(
+                0,
+            ),
+        )
+        .map_err(|e| e.to_string())?
+        .registered_upper
+        .ok_or("Trace preparation entry metadata unknown")?
+        .owned_heap_upper_bytes;
+        let entry =
+            usize::try_from(entry).map_err(|_| "Trace preparation entry layout overflow")?;
+        #[cfg(target_arch = "wasm32")]
+        let task = size_of_val(&run_preparation_task(None));
+        #[cfg(not(target_arch = "wasm32"))]
+        let task = 0;
+        [
+            size_of::<Self>(),
+            size_of::<PipelinePreparationState>() + 2 * size_of::<usize>(),
+            size_of::<PreparationInterest>() + 2 * size_of::<usize>(),
+            PIPELINE_ERROR_BYTES,
+            ledger,
+            registry,
+            entry,
+            task,
+        ]
+        .into_iter()
+        .try_fold(0usize, |sum, value| {
+            sum.checked_add(value)
+                .ok_or("Trace preparation CPU layout overflow".into())
+        })
+    }
+    pub fn retained_cpu_upper_bytes(&self) -> Result<usize, String> {
+        Self::cpu_layout_upper_bytes()
+    }
+}
+impl Drop for TracePipelinePreparation {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+struct PreparationTask {
+    domain: Weak<DeviceResources>,
+    cache: Weak<PipelineCache>,
+    state: Arc<PipelinePreparationState>,
+    creation: SharedGpuCreation,
+    abi: TraceAbi,
+    specialization: TraceTransportSpecialization,
+}
+#[cfg(target_arch = "wasm32")]
+async fn run_preparation_task(input: Option<PreparationTask>) {
+    let Some(mut task) = input else {
+        return;
+    };
+    let Some(cache) = task.cache.upgrade() else {
+        return;
+    };
+    loop {
+        // Exactly one real compile per device domain. Queued tasks hold weak
+        // domain/cache handles, never a registry ownership cycle.
+        compile_preparation_task(task).await;
+        let next = cache
+            .compile_queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish();
+        match next {
+            Some(value) => task = value,
+            None => return,
+        }
+    }
+}
+#[cfg(target_arch = "wasm32")]
+async fn compile_preparation_task(input: PreparationTask) {
+    let PreparationTask {
+        domain,
+        cache,
+        state,
+        creation,
+        abi,
+        specialization,
+    } = input;
+    if !state.wanted() {
+        drop(creation);
+        state.publish(PreparationStatus::Unwanted);
+        return;
+    }
+    let Some(domain) = domain.upgrade() else {
+        drop(creation);
+        state.publish(PreparationStatus::Failed(
+            "Trace preparation device was released".into(),
+        ));
+        return;
+    };
+    let Some(cache) = cache.upgrade() else {
+        drop(creation);
+        state.publish(PreparationStatus::Failed(
+            "Trace preparation cache was released".into(),
+        ));
+        return;
+    };
+    if !domain.budget().is_valid() {
+        drop(creation);
+        state.publish(PreparationStatus::Failed(
+            "Trace preparation device is invalid".into(),
+        ));
+        return;
+    }
+    // Creation reservation remains owned until the real Promise settles. No
+    // cache mutex or allocation transaction is held while invoking/awaiting it.
+    let bindings = TraceLayoutBindings::new(abi);
+    let layout = domain
+        .device()
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("raytrace trace layout"),
+            entries: bindings.as_slice(),
+        });
+    let pipeline_layout = domain
+        .device()
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("raytrace trace pipeline layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+    let shader = domain
+        .device()
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("raytrace integrator"),
+            source: wgpu::ShaderSource::Wgsl(specialization.source(abi).into()),
+        });
+    let result = domain
+        .device()
+        .create_compute_pipeline_async(&wgpu::ComputePipelineDescriptor {
+            label: Some("raytrace trace"),
+            layout: Some(&pipeline_layout),
+            module: &shader,
+            entry_point: Some(specialization.entry()),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants: specialization.constants(),
+                ..Default::default()
+            },
+            cache: None,
+        })
+        .await;
+    drop(shader);
+    drop(pipeline_layout);
+    match result {
+        Ok(pipeline) => {
+            let value = PoolValue::with_owned_metadata_upper(TracePipeline { layout, pipeline }, 0);
+            if !state.wanted() {
+                drop(value);
+                drop(creation);
+                state.publish(PreparationStatus::Unwanted);
+                return;
+            }
+            match cache.trace.finish_creation(creation, value) {
+                Ok(ready) => {
+                    let resource = ready.resource.clone();
+                    drop(ready);
+                    state.publish(PreparationStatus::Ready(resource));
+                }
+                Err(error) => state.publish(PreparationStatus::Failed(error.to_string())),
+            }
+        }
+        Err(error) => {
+            let text = bounded_pipeline_error(&error);
+            drop(error);
+            drop(layout);
+            drop(creation);
+            state.publish(PreparationStatus::Failed(text));
+        }
+    }
+}
+#[cfg(target_arch = "wasm32")]
+fn bounded_pipeline_error(error: &impl std::fmt::Display) -> String {
+    struct Writer {
+        bytes: [u8; PIPELINE_ERROR_BYTES],
+        len: usize,
+    }
+    impl std::fmt::Write for Writer {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            let mut end = text.len().min(self.bytes.len() - self.len);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.bytes[self.len..self.len + end].copy_from_slice(&text.as_bytes()[..end]);
+            self.len += end;
+            Ok(())
+        }
+    }
+    let mut writer = Writer {
+        bytes: [0; PIPELINE_ERROR_BYTES],
+        len: 0,
+    };
+    let _ = write!(&mut writer, "{error}");
+    std::str::from_utf8(&writer.bytes[..writer.len])
+        .expect("bounded UTF8 error")
+        .to_owned()
+}
+
 struct TraceLayoutBindings {
     entries: [wgpu::BindGroupLayoutEntry; 9],
     len: usize,
@@ -242,5 +827,90 @@ mod tests {
         assert_ne!(key(0, "a"), key(0, "b"));
         assert_ne!(key(0, "a"), key(1, "a"));
         assert_eq!(compact, key(0, super::super::INTEGRATOR_SOURCE));
+    }
+    #[test]
+    fn preparation_queue_is_serial_bounded_fifo_and_advances_after_failure() {
+        let mut queue = PipelinePreparationQueue::new();
+        assert_eq!(queue.push(0u32), Ok(Some(0)));
+        for id in 1..=TRACE_PIPELINE_KEY_COUNT as u32 {
+            assert_eq!(queue.push(id), Ok(None));
+        }
+        assert_eq!(queue.push(99), Err(99));
+        // A failed/unwanted active task uses the same finish transition.
+        assert_eq!(queue.finish(), Some(1));
+        assert!(queue.active);
+        assert_eq!(queue.push(21), Ok(None));
+        for id in 2..=21 {
+            assert_eq!(queue.finish(), Some(id));
+        }
+        assert_eq!(queue.finish(), None);
+        assert!(!queue.active);
+        assert_eq!(queue.push(22), Ok(Some(22)));
+    }
+
+    #[test]
+    fn preparation_publication_wakes_after_settle_outside_locks_and_keeps_unwanted_drain() {
+        use std::sync::atomic::AtomicUsize;
+        let state = Arc::new(PipelinePreparationState::new());
+        let interest = Arc::new(PreparationInterest {
+            wanted: AtomicBool::new(true),
+            wake: Mutex::new(None),
+        });
+        state.register(&interest).unwrap();
+        let observed = Arc::downgrade(&state);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        *interest.wake.lock().unwrap() = Some(Arc::new(move || {
+            let state = observed.upgrade().unwrap();
+            assert!(state.status.try_lock().is_ok());
+            assert!(state.observers.try_lock().is_ok());
+            assert!(state.settled());
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(state.wanted());
+        interest.wanted.store(false, Ordering::Release);
+        assert!(!state.wanted());
+        assert!(
+            !state.settled(),
+            "cancellation does not fabricate Promise completion"
+        );
+        state.publish(PreparationStatus::Unwanted);
+        assert!(state.settled());
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        drop(interest);
+        state.publish(PreparationStatus::Failed("settled failure".into()));
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn preparation_observers_and_cpu_control_layout_are_bounded() {
+        let state = PipelinePreparationState::new();
+        let mut interests = Vec::new();
+        for _ in 0..MAX_PIPELINE_OBSERVERS {
+            let interest = Arc::new(PreparationInterest {
+                wanted: AtomicBool::new(true),
+                wake: Mutex::new(None),
+            });
+            state.register(&interest).unwrap();
+            interests.push(interest);
+        }
+        let extra = Arc::new(PreparationInterest {
+            wanted: AtomicBool::new(true),
+            wake: Mutex::new(None),
+        });
+        assert!(state.register(&extra).is_err());
+        drop(interests.pop());
+        state.register(&extra).unwrap();
+        let upper = TracePipelinePreparation::cpu_layout_upper_bytes().unwrap();
+        assert!(
+            upper
+                >= size_of::<TracePipelinePreparation>()
+                    + size_of::<PipelinePreparationState>()
+                    + PIPELINE_ERROR_BYTES
+        );
+        assert!(
+            upper < 65536,
+            "bounded Cell control layout; backend/compiler memory remains excluded"
+        );
     }
 }

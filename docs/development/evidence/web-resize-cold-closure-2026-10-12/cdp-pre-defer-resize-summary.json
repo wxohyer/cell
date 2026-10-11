@@ -1,0 +1,103 @@
+{
+  "role": "predefer control, not finaldefer acceptance",
+  "capture": "CDP screenshot without resetting viewport; nominal delays not exact physical frame timestamps",
+  "cases": [
+    {
+      "request": {
+        "w": 1250,
+        "h": 800,
+        "dpr": 1.25
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 31.446729822584217,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1281,
+        "h": 801,
+        "dpr": 1.5
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 31.882246803103442,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1250,
+        "h": 800,
+        "dpr": 2
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 32.869486600868605,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1710,
+        "h": 896,
+        "dpr": 2
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 32.90199469648158,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    }
+  ],
+  "limitation": "24 observed frames nonuniform does not prove continuous absence of any transient black or map historical root cause"
+}

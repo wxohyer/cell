@@ -1,0 +1,751 @@
+{
+  "date": "2026-10-12",
+  "baseline": "49aef37d5344c2e58b5cfed7b41f3f9afcbbfde8",
+  "artifact_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01",
+  "status": {
+    "current_readonly_observed_cold_first_trace": "final explicit pathtrace build 18108 observed64allpixels/oneasyncpipeline/source2588; actual readback arrived after automated60s wait timeout naturally",
+    "current_original_quality_gate": "final deferred-host observed raw checker two unchanged gates passed,same linear d907 SHA",
+    "cold_scope": "fresh browser process/profile and app/project/browser caches; OS/driver caches not cleared",
+    "unobserved_cold_first_trace": "passed actualfirstSSS64,no second start;fresh profile/initScript[];lateridle64/readytrue",
+    "defer_configure_direct_resize_reverification": "passed finalCDP24framesnonuniform/1configurewithinRAFpercase/noROerrorGPUerrorLoss;defaultpath24framesnonuniform,noRO",
+    "completed_resize_matrix": "finaldefer CDP and default screenshot controlled matrices passed; no continuous physical-frame absence or historical rootcause claim",
+    "final_numerical_and_native_gates": "passed frozen formalasync snapshot native-final-01 receipt; no source/raw/gates changed",
+    "final_integrated_fullapp": "formalasync901/0/30/931471.78s and3enabledbin harnesses passed;laterHostNative6functions unchanged proof;finalHostlib47/0/4 and4GPU+2CPU passed",
+    "commit": "represented_by_git_commit_containing_this_evidence",
+    "same_key_real_second_job": "passedRaster->Trace,new64readbacks64->128,lastall64,pipelinecount1,errorloss0;epoch criterion corrected",
+    "requested_scope": "passed within explicitly bounded Chrome155/M4 and originalSSSprofile plus assignedresizeDPRmatrices;Root finalstatic/commit represented by Git",
+    "final_static": "workspace fmt/docs/dependencies/diff/vendorfmt all passed"
+  },
+  "observed_quality": {
+    "roi_pixels": 7676,
+    "roi_index_sha256": "7c8c1ae39e73c38afe8bbf14dcbd3f3c4a30d5a6d54c75d3550919d3b064aa4a",
+    "roi_definition": "centre ray cube intersection eroded 2 Chebyshev pixels",
+    "reference_linear_roi_mean": [
+      0.26018797392108095,
+      0.18367548018437677,
+      0.12888690885767892
+    ],
+    "original_display_roi_mse": 0.010081987063721284,
+    "input_sha256": {
+      "reference": "01fa45113ce72218d1d039c316c13ee96c95ec0cb3eaa7ae0263c86141f25eab",
+      "original64_png": "b5f080c2230ebc53a9d6d2d456016a7da0b7f6ed75859a7f94a5e98f980514bd",
+      "new64_png": "0f8c7e9db6db5d8454fd78d97fe90f1cf6890230c5715acbca878acf74ee2c31",
+      "new64_linear": "d90713c9b4177906fabf7194fafc3d3526ae5c6e1cb977eeb22a90c44e1356d5"
+    },
+    "gates": {
+      "new_display_rgb_roi_mse_divided_by_original_64_mse_max": 0.25,
+      "independent_linear_roi_mean_rgb_max_abs_difference": 0.015
+    },
+    "new_display_roi_mse": 0.0003441327891237389,
+    "new_original_mse_ratio": 0.03413342895093129,
+    "display_quality_pass": true,
+    "new_linear_roi_mean": [
+      0.2600220274393713,
+      0.18363829129271175,
+      0.1289023211970343
+    ],
+    "linear_roi_mean_abs_difference": 0.00016594648170964454,
+    "linear_quality_pass": true
+  },
+  "observed_pipeline": {
+    "latest": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "last": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "readbacks": 64,
+    "pipelineCount": 1,
+    "errors": [],
+    "losses": [],
+    "scopes": [
+      null,
+      null
+    ],
+    "resizeErrors": [],
+    "timeline": [
+      {
+        "stage": "pipeline-async-start",
+        "time": 557803.3000000007,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 557966.3999999985,
+        "entry": "trace_main"
+      }
+    ],
+    "formal_async_elapsed_ms": 163.09999999776483,
+    "source_logs": {
+      "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/cold-first-trace-status-01.log": "e41bdedfb2650a880397c4326f08d62aafbf2d99b3f786353e455a30e9267d63",
+      "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/cold-trace-start-01.log": "eeaa8b902d4cc5c257d8b45267112d045a8a977d818527449d2f79024b31a95d"
+    },
+    "scope_note": "two observed null scope returns are not a formal three-filter Trace scope report"
+  },
+  "previous_stage": {
+    "HostLib": {
+      "passed": 45,
+      "ignored": 3
+    },
+    "explicitGPU": 3,
+    "fullapp": {
+      "passed": 901,
+      "failed": 0,
+      "ignored": 30,
+      "filtered_out": 0,
+      "seconds": 502.8
+    },
+    "not_final_async_deferred_host_stage": true
+  },
+  "screenshot_clarification": "Previous full-acceptance Q/web-unobserved-black-01.png captured restored64, not black; previous actual black seen in tool but not synchronously saved; original image untouched",
+  "direct_new_resize_capture": "Default page.screenshot nominal0 black and17 restored64; second viewport/dimension restore is a tool interference. CDP without reset gives24 nonuniform frames and1configure percase. Cannot attribute defaultcapture black to ordinary production resize or historical black root cause.",
+  "limits": [
+    "Async compile-only91.8096s is not actual Trace run; formal observed async163.1ms is not universal cold latency or cache-erasure proof",
+    "Synchronous creation0.2/0.3ms return followed by29.38/48.1s loss does not prove CPU blocking or exactdriver cause",
+    "No new rendering math/quality/SPP gate; no new author writes or Apply claim",
+    "Private vendor wgpu30.0.1 API/backend patch and formal stagedPool remain same renderer; no prewarm/sync fallback/secondrenderer",
+    "Old vs new no-project ResizeObserver matrix is separate from actual completed-scene transient black; historical unsaved black root cause not mapped",
+    "Two observed scope results do not assert formalWeb three-filterTrace report",
+    "No large raw/wasm/profile/cache copied to repository",
+    "Final3resizecapturemethods72sampledframesnonuniform;onlyobservedCDPfourconfigurewithinRAF true;no claim continuous everyhardwareframe",
+    "Initialsamekeyepoch>1waitinvalidandtimedout preserved;newPathTracer starts epoch1;correct observation counts64newreadbacks,no code/input/gate modifications",
+    "Finalconsole0errors2warnings(originalpreload/WGSLunreachable)not warningfree;noROwarning found",
+    "Observedautomation60s timeout preserved despite later natural64;not pre-existing performance gate"
+  ],
+  "native_numerical": {
+    "baseline_head": "49aef37d5344c2e58b5cfed7b41f3f9afcbbfde8",
+    "scope": "current dirty final async+read-only source; Native Metal only",
+    "pixel80": [
+      {
+        "abi": "Compact4",
+        "case": 0,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+        "current_sha256": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339"
+      },
+      {
+        "abi": "Compact4",
+        "case": 1,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+        "current_sha256": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a"
+      },
+      {
+        "abi": "Compact4",
+        "case": 2,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+        "current_sha256": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35"
+      },
+      {
+        "abi": "Compact4",
+        "case": 3,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+        "current_sha256": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691"
+      },
+      {
+        "abi": "Extended8",
+        "case": 0,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339",
+        "current_sha256": "9e43bc74bd0ad57ed7f39254e5df9f006130e1c9f558f1557b1c6cad23593339"
+      },
+      {
+        "abi": "Extended8",
+        "case": 1,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a",
+        "current_sha256": "fb9276af373464e9f22fc60c1b5a960e66473c4b202aeb62e0686c17f77dec0a"
+      },
+      {
+        "abi": "Extended8",
+        "case": 2,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35",
+        "current_sha256": "1439084f5d90eae10d27ca78f57f47c41873dedc12626d44e466231c7602ed35"
+      },
+      {
+        "abi": "Extended8",
+        "case": 3,
+        "pixel_count": 256,
+        "stride": 80,
+        "bytes": 20480,
+        "exact": true,
+        "different_words": 0,
+        "max_ulp": 0,
+        "old_sha256": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691",
+        "current_sha256": "b4787b5d15e68297d11f4a0476490291d8b991e909fae5115d113c8dda00f691"
+      }
+    ],
+    "bsdf194": {
+      "cases": 194,
+      "samples_per_seed": 4096,
+      "original_qualifying_test": true,
+      "executed_exact_test": true,
+      "log_sha256": "2e649a92fd3c945c15ce1819b3cf76e3142da7d4e5e058da7c11054a22f90687"
+    },
+    "positive234": {
+      "Compact4": {
+        "output.bin": "70f9e1a2acb1272c1a4bbf4b1d3464e427202c1bbfb2405dc782dd0a28306187",
+        "parameters.u32le": "98a3f8c76bcc3218b4261d85926d2469b024faa3f446425b221b2bd6d2450004",
+        "table-buffer.f32le": "94ccedf9628e89a5b8d3143db636283a5d6bda01c004c96fe408bcf9e90223d0",
+        "raw_bytes": 108592,
+        "row_count": 234,
+        "checker_rows": 234,
+        "checker_error_rows": 0
+      },
+      "Extended8": {
+        "output.bin": "70f9e1a2acb1272c1a4bbf4b1d3464e427202c1bbfb2405dc782dd0a28306187",
+        "parameters.u32le": "98a3f8c76bcc3218b4261d85926d2469b024faa3f446425b221b2bd6d2450004",
+        "table-buffer.f32le": "94ccedf9628e89a5b8d3143db636283a5d6bda01c004c96fe408bcf9e90223d0",
+        "raw_bytes": 108592,
+        "row_count": 234,
+        "checker_rows": 234,
+        "checker_error_rows": 0
+      }
+    },
+    "positive234_two_abi_raw_exact": true,
+    "positive234_historical_gpu07_exact": {
+      "Compact4": {
+        "output.bin": true,
+        "parameters.u32le": true,
+        "table-buffer.f32le": true
+      },
+      "Extended8": {
+        "output.bin": true,
+        "parameters.u32le": true,
+        "table-buffer.f32le": true
+      }
+    },
+    "fault": {
+      "Compact4": {
+        "output.bin": "694177a10e209426655ebbfd407676d665efbdb147da715924df4bac869961cd",
+        "parameters.u32le": "98a3f8c76bcc3218b4261d85926d2469b024faa3f446425b221b2bd6d2450004",
+        "table-buffer.f32le": "94ccedf9628e89a5b8d3143db636283a5d6bda01c004c96fe408bcf9e90223d0",
+        "raw_bytes": 2336,
+        "row_count": 5
+      },
+      "Extended8": {
+        "output.bin": "694177a10e209426655ebbfd407676d665efbdb147da715924df4bac869961cd",
+        "parameters.u32le": "98a3f8c76bcc3218b4261d85926d2469b024faa3f446425b221b2bd6d2450004",
+        "table-buffer.f32le": "94ccedf9628e89a5b8d3143db636283a5d6bda01c004c96fe408bcf9e90223d0",
+        "raw_bytes": 2336,
+        "row_count": 5
+      }
+    },
+    "fault_input_sha256": "56d517722c36de74b7acf3119d9f6ea1fd24282d1a489455c21001daffdbc359",
+    "fault_input_matches_earlier_fixed02": true,
+    "fault_two_abi_raw_exact": true,
+    "original_joint_checker_windows": "relative radius1/2048; full width1/1024; exact zeros remain zeros",
+    "authority_37_files_unchanged": true,
+    "source_371_files_unchanged": true,
+    "binaries_3_unchanged": true,
+    "generated_pixel80_migration": "hard-coded legacy root fresh label migrated to Q/pixel80; old label is a symlink",
+    "unverified": [
+      "No Native GUI authoring/save/reopen in this numeric rerun",
+      "No Web/browser GPU in this subtask",
+      "No other backend or device hardware proof",
+      "No full workspace tests in this subtask"
+    ]
+  },
+  "formal_async_app_stage": {
+    "baseline": "49aef37d5344c2e58b5cfed7b41f3f9afcbbfde8",
+    "branch": "raytrace",
+    "stage": "final-async-01-before-subsequent-host-deferconfigure-repair",
+    "lib": {
+      "total": 931,
+      "passed": 901,
+      "failed": 0,
+      "ignored": 30,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 471.78,
+      "exit_code": 0
+    },
+    "bins": {
+      "exit_code": 0,
+      "build_seconds": 26.39,
+      "targets": [
+        {
+          "name": "cell_editor_bridge",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "name": "cell_editor_desktop",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "name": "cell_render_recipe",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ]
+    },
+    "original_matrices": {
+      "immediate_drag_starts_from_body_and_value_across_frame_batches": {
+        "total": 16,
+        "passed": 16,
+        "test_result": "ok"
+      },
+      "immediate_press_drag_full_host_event_matrix_commits_once": {
+        "total": 16,
+        "passed": 16,
+        "failures": [],
+        "test_result": "ok"
+      }
+    },
+    "source_hashes": {
+      "total_files": 257,
+      "library_unchanged_files": 255,
+      "library_changes_only_two_packing_docs": true,
+      "library_documentation_changes": [
+        {
+          "path": "/Volumes/App/worktrees/ca75/Cell/vendor/wgpu/CELL-PATCH.md",
+          "before_sha256": "e0e384911cc3d1b57b7784d968d035bb0440a70457a4b97cfb821e761d2aad48",
+          "after_sha256": "d3f267616916e4d3f1c08c86c0333f6bf3b276485e0cf60df37b97cdf55befdc"
+        },
+        {
+          "path": "/Volumes/App/worktrees/ca75/Cell/vendor/wgpu/README.md",
+          "before_sha256": "823f06d9ae0d47150badb50b783eef383c269530a72ef0071ebcf7eb95e5f0b3",
+          "after_sha256": "abb7293bd415f3b288e6ba28dfc329fa973e54cf4e108b2c4bb7c5a7d24a923e"
+        }
+      ],
+      "packing_confirmation": "Packing agent updated 3 upstream official fixed-commit README links and CELL-PATCH explanation; no production source changes during the library test.",
+      "bins_before_after_exact": true,
+      "host_sources_at_library_completion": [
+        {
+          "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/README.md",
+          "sha256": "6eb81a632f8a08383853c58778b602903ec72afbad4e23e0c001953f7e017dcc"
+        },
+        {
+          "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/lib.rs",
+          "sha256": "792be17daa4afa83f7ebf373af0f649de7e7edb1faa77c589fc8dae8b0be89a9"
+        },
+        {
+          "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/ui_preparation_retry_gpu_tests.rs",
+          "sha256": "c8193aac48c3547b85cdb327f31296d0f6fbd80b4ef163a5077fbc59d0be3fc8"
+        }
+      ]
+    },
+    "wgpu_resolution": {
+      "version": "30.0.1",
+      "source": "local-workspace-patch",
+      "manifest_path": "/Volumes/App/worktrees/ca75/Cell/vendor/wgpu/Cargo.toml",
+      "package_version_and_other_dependency_edge_audit": "Owned by Root; this agent captured Cargo/lock/vendor source hashes and verified actual resolved wgpu local version."
+    },
+    "coverage_boundary": "These completed gates cover the stable formal async integration snapshot. They do not cover the later Host deferconfigure repair announced after the library suite completed.",
+    "agent_source_changes": [],
+    "no_test_input_assertion_iteration_threshold_or_ignore_changes": true,
+    "external_integration_targets": [],
+    "environment_check": "passed",
+    "files": {
+      "lib_command": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/lib-command-final-async-01.txt",
+        "sha256": "7a030e8b5c7422360eb69f042966b3f6f7c7d33990ef31daf27e469b19b833d9"
+      },
+      "lib_log": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/full-suite-final-async-01.log",
+        "sha256": "b12a81201fa3a41545d01cd9b21bb0ca3d62d83cb10b82645a3f2b4750c6a3e5"
+      },
+      "bins_command": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/bins-command-final-async-01.txt",
+        "sha256": "0ea55bd9d915c152e0fadf4f64f981f715d2b85fcc718da114fb33361a26c3a4"
+      },
+      "bins_log": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/bins-suite-final-async-01.log",
+        "sha256": "ad24510f1bb66f59b063b6764a1fdff98d61e321fd233779035eb450bc4eeb53"
+      },
+      "sourcehash_before": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/sourcehash-before-final-async-01.json",
+        "sha256": "913557ff125cebbc268dc63ebefe10e4d29e7eaf6a7e5d2156f047aa2654cacb"
+      },
+      "sourcehash_after_lib": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/sourcehash-after-lib-final-async-01.json",
+        "sha256": "b14ae306f3c816b2e873dee59fa091db8eba725c71ff97e7f162a43d235c3b2a"
+      },
+      "sourcehash_lib_deltas": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/sourcehash-lib-deltas-final-async-01.json",
+        "sha256": "1bdd542e71f991033eb2c089368c7e52da43300df3971c5116b2c4294053f507"
+      },
+      "sourcehash_before_bins": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/sourcehash-before-bins-final-async-01.json",
+        "sha256": "b14ae306f3c816b2e873dee59fa091db8eba725c71ff97e7f162a43d235c3b2a"
+      },
+      "sourcehash_after_bins": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/sourcehash-after-bins-final-async-01.json",
+        "sha256": "b14ae306f3c816b2e873dee59fa091db8eba725c71ff97e7f162a43d235c3b2a"
+      },
+      "metadata": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/cargo-metadata-all-final-async-01.json",
+        "sha256": "cdb0f78d1926abdf2b5274a6c3c55f3237fc6e8f06d5fdb47bb420a0431f6e3b"
+      },
+      "environment": {
+        "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-resize-cold-closure-01/app-tests/environment-final-async-01.log",
+        "sha256": "06c88f5faa14a81941ab8e09f911953050e853f0236cb7b63969450b96c8c69c"
+      }
+    }
+  },
+  "cdp_pre_defer": [
+    {
+      "request": {
+        "w": 1250,
+        "h": 800,
+        "dpr": 1.25
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 31.446729822584217,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1281,
+        "h": 801,
+        "dpr": 1.5
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 31.882246803103442,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1250,
+        "h": 800,
+        "dpr": 2
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 32.869486600868605,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    },
+    {
+      "request": {
+        "w": 1710,
+        "h": 896,
+        "dpr": 2
+      },
+      "frames": 6,
+      "uniform_frames": 0,
+      "configure_count": 1,
+      "minimum_channel_std": 32.90199469648158,
+      "last": {
+        "minSpp": 64,
+        "maxSpp": 64,
+        "invalid": 0,
+        "mask": 0,
+        "epoch": 1,
+        "mixedEpoch": false,
+        "finite": true,
+        "nonnegative": true,
+        "byteLength": 1310720
+      },
+      "errors": [],
+      "losses": []
+    }
+  ],
+  "api_error_probe": {
+    "real_validation": "actual missing_entry on live BrowserWebGpu device ->Error::Validation,no panic",
+    "destroyed_device_observation": "valid entry resolved on dedicated destroyed device; not an internal error or device validity guarantee",
+    "controlled_internal_decoder": "four own-property Promise rejection cases on dedicated probe device, restored; actual Rust decoder returnsInternal without panic; not actual GPU compilerInternal/OOM/hang or formalapp gate",
+    "internal_forced_actual_gpu_fault": "not performed"
+  },
+  "final_observed": {
+    "latest": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "readbacks": 64,
+    "pipelines": [
+      {
+        "label": "raytrace trace",
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_SOLID_TRANSPORT": 1,
+          "CELL_ADVANCED_SURFACE": 0
+        },
+        "source_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      }
+    ],
+    "errors": [],
+    "losses": [],
+    "resizeErrors": []
+  },
+  "final_observed_quality": {
+    "roi_pixels": 7676,
+    "roi_index_sha256": "7c8c1ae39e73c38afe8bbf14dcbd3f3c4a30d5a6d54c75d3550919d3b064aa4a",
+    "roi_definition": "centre ray cube intersection eroded 2 Chebyshev pixels",
+    "reference_linear_roi_mean": [
+      0.26018797392108095,
+      0.18367548018437677,
+      0.12888690885767892
+    ],
+    "original_display_roi_mse": 0.010081987063721284,
+    "input_sha256": {
+      "reference": "01fa45113ce72218d1d039c316c13ee96c95ec0cb3eaa7ae0263c86141f25eab",
+      "original64_png": "b5f080c2230ebc53a9d6d2d456016a7da0b7f6ed75859a7f94a5e98f980514bd",
+      "new64_png": "0f8c7e9db6db5d8454fd78d97fe90f1cf6890230c5715acbca878acf74ee2c31",
+      "new64_linear": "d90713c9b4177906fabf7194fafc3d3526ae5c6e1cb977eeb22a90c44e1356d5"
+    },
+    "gates": {
+      "new_display_rgb_roi_mse_divided_by_original_64_mse_max": 0.25,
+      "independent_linear_roi_mean_rgb_max_abs_difference": 0.015
+    },
+    "new_display_roi_mse": 0.0003441327891237389,
+    "new_original_mse_ratio": 0.03413342895093129,
+    "display_quality_pass": true,
+    "new_linear_roi_mean": [
+      0.2600220274393713,
+      0.18363829129271175,
+      0.1289023211970343
+    ],
+    "linear_roi_mean_abs_difference": 0.00016594648170964454,
+    "linear_quality_pass": true
+  },
+  "native_host_delta": {
+    "tested_host_sha256": "792be17daa4afa83f7ebf373af0f649de7e7edb1faa77c589fc8dae8b0be89a9",
+    "later_host_sha256": "cd9f698b2525c63380c1828eda5e43ff509c49247c645f1ed55dd9617e31e95a",
+    "native_dependency_cfg": {
+      "target_arch": "aarch64",
+      "test": false
+    },
+    "checked_functions": [
+      {
+        "function": "surface_resize_requires_configuration",
+        "native_tokens_equal": true,
+        "native_token_sha256": "531f14707e25ae37669c86cb84c55cb7fbeecd8a5672d4060364416d84f9be9d",
+        "borrow_only_scope_normalized": false
+      },
+      {
+        "function": "host_viewport_target",
+        "native_tokens_equal": true,
+        "native_token_sha256": "bce5b86f1966e19e16985b0dfb599294f1a2efcaed7bebf34cfcac4b3bf70eac",
+        "borrow_only_scope_normalized": false
+      },
+      {
+        "function": "resize",
+        "native_tokens_equal": true,
+        "native_token_sha256": "8089c36b60556137ca56c7e9e4a96af3d6612297b534cdd427fc3bbe2c4b3801",
+        "borrow_only_scope_normalized": false
+      },
+      {
+        "function": "resize_with_configuration",
+        "native_tokens_equal": true,
+        "native_token_sha256": "4e0391dcf775be9a9d77181ee66110a63b199d025a9b427912ddab3c339a3162",
+        "borrow_only_scope_normalized": false
+      },
+      {
+        "function": "reconfigure_surface",
+        "native_tokens_equal": true,
+        "native_token_sha256": "d7a5ce17bac89f0400c5b482d17992289c1fb052f72a5e6450dcc10f342a75cf",
+        "borrow_only_scope_normalized": false
+      },
+      {
+        "function": "render",
+        "native_tokens_equal": true,
+        "native_token_sha256": "b1931f619e34e23264c6e27c4eb22357df92dca40010c7a79ebe9778d01f9f39",
+        "borrow_only_scope_normalized": true
+      }
+    ],
+    "changes_excluded_from_native_dependency": [
+      "DeferredSurfaceConfiguration type/impl is cfg(any(wasm32,test))",
+      "HostState field and initializer are cfg(wasm32)",
+      "zero-size request clearing is cfg(wasm32)",
+      "pending mesh/full-frame check is cfg(wasm32)",
+      "deferred configure after admission is cfg(wasm32)",
+      "new helper regression functions are inside existing cfg(all(test,not(wasm32))) module"
+    ],
+    "native_runtime_effect": "Native resize/configure, DPI/input/UI scale, viewport preparation, forced Lost/Outdated recovery, admission, texture acquire and producer order are unchanged. Shared render admission only gains a lexical immutable-reference scope and identical immediate rebinding.",
+    "minimal_revalidation": [
+      "Run affected eui_winit CPU/explicit GPU helper gates already owned by GPU agent.",
+      "Run current wasm/pathtrace Trunk build and fresh BrowserWebGpu resize/idle/full-frame recovery replay owned by Root."
+    ],
+    "full_native_app_suite_rerun_needed": false,
+    "scope": "Static Native path assessment against the exact Host source used for the completed 901/30 app gate; not a substitute for later Web/GPU runtime validation."
+  },
+  "final_resize": {
+    "cdp_frames": 24,
+    "cdp_uniform_frames": 0,
+    "cdp_configure_count_per_case": 1,
+    "cdp_all_configure_within_raf": true,
+    "default_frames": 24,
+    "default_uniform_frames": 0,
+    "errors_losses_ro": 0,
+    "unobserved_cdp_frames": 24,
+    "unobserved_cdp_uniform_frames": 0,
+    "all_three_final_matrices_sampled_frames": 72,
+    "unobserved_cdp_observer_undefined_all_readytrue_errors_empty": true
+  },
+  "candidate_build": {
+    "dist": "web-dist-deferred-pathtrace-fixed-01",
+    "origin": "http://127.0.0.1:18108/",
+    "features": [
+      "pathtrace"
+    ],
+    "default_feature_only_first_build": "compiled successfully but not counted as Trace acceptance; logs retained"
+  },
+  "automated_wait_boundary": "Observed first automated60s wait timedout; actual production run naturally later reached64. Other QA window/background and cold compiler could affect timing, but cause/performance not concluded and no60s speed gate claimed",
+  "remaining_scope": "all requested validation complete; local commit follows",
+  "same_key_reuse": {
+    "pipelines": 1,
+    "readbacks": 128,
+    "latest": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "errors": [],
+    "losses": [],
+    "before": 64,
+    "criterion": "second trace actual readbacks64 additional, last all64/invalid0/fault0; actual compiled trace pipeline count remains1",
+    "first_automation_attempt": "reuse01 wrongly waited for epoch>first; new PathTracer starts epoch1 by existing tracer.rs constructor; timeout preserved; corrected observation uses new readback count, no production/test gate changes"
+  },
+  "final_unobserved": {
+    "observer": "undefined",
+    "ready": "true",
+    "backend": "BrowserWebGpu",
+    "body": "",
+    "screenshot": "final-unobserved-cold-progress-02.png",
+    "screenshot_manually_verified": "SSS 64/64 sampling completed, exposure0, denoiseOff",
+    "first_trace_no_second_start": true,
+    "scope": "fresh browser profile/app/project caches; OSdriver cache not cleared; no observation GPU API overrides",
+    "automation_note": "observed-stage waitForFunction60s timeout preserved; later actual readback64; not an acceptance deadline gate"
+  },
+  "final_host": {
+    "lib": {
+      "passed": 47,
+      "failed": 0,
+      "ignored": 4,
+      "seconds": 7.21
+    },
+    "explicit_gpu": {
+      "passed": 4,
+      "failed": 0,
+      "seconds": 7.62
+    },
+    "deferred_cpu": {
+      "passed": 2,
+      "failed": 0,
+      "seconds": 0
+    },
+    "ignored_scope": "4GPU explicitly executed separately;ignored libcounts not counted as pass"
+  },
+  "development_watch": {
+    "trunk_shared_watch_added": "../../vendor/wgpu",
+    "syntax_and_directory_valid": true,
+    "build_options_unchanged": true,
+    "accepted_wasm_runtime_unchanged": true,
+    "new_runtime_gate": "none"
+  }
+}

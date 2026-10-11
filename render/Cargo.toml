@@ -38,6 +38,8 @@ db = { path = "../db" }
 getrandom = { workspace = true, features = ["wasm_js"] }
 js-sys = { workspace = true }
 web-sys = { workspace = true }
+# Detached Web pipeline preparation drains native Promises after view cancellation.
+wasm-bindgen-futures = { workspace = true }
 
 # wgpu-hal and gpu-allocator 0.28 must share the same `windows` crate
 # version on the DX12 backend. Keep the resolver on the version expected by

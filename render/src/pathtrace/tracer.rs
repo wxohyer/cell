@@ -1069,6 +1069,38 @@ pub struct PathTracer {
     static_profile: Option<Arc<StaticRecipeProfile>>,
 }
 impl PathTracer {
+    /// Prepare only the device-local compiled key derived from a checked source.
+    /// The returned owner retains no Scene, pixels, author fields or permission.
+    /// Web starts one detached asynchronous backend creation and the Host polls
+    /// this owner; cancellation withdraws interest without dropping its Promise.
+    pub fn prepare_pipeline(
+        domain: Arc<DeviceResources>,
+        scene: &PreparedScene,
+        abi: TraceAbi,
+    ) -> Result<super::TracePipelinePreparation, String> {
+        if !domain.budget().is_valid() {
+            return Err("Trace pipeline device is invalid".into());
+        }
+        let capabilities = super::TraceCapabilities::from_device(domain.device());
+        if !capabilities.supported {
+            return Err(capabilities.reason.expect("unsupported reason"));
+        }
+        if abi == TraceAbi::Extended8
+            && domain
+                .device()
+                .limits()
+                .max_storage_buffers_per_shader_stage
+                < 8
+        {
+            return Err("Extended8 pipeline requires eight compute storage buffers".into());
+        }
+        let specialization = TraceTransportSpecialization::for_prepared(scene);
+        let cache = domain.shared(|| super::pipelines::PipelineCache::new(domain.budget().clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let _transaction = domain.allocation_transaction();
+        cache.prepare(&domain, abi, specialization)
+    }
+
     pub fn new(
         domain: Arc<DeviceResources>,
         scene: Arc<PreparedScene>,
@@ -1111,6 +1143,18 @@ impl PathTracer {
         let capabilities = super::TraceCapabilities::from_device(domain.device());
         if !capabilities.supported {
             return Err(capabilities.reason.expect("unsupported reason"));
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let specialization = TraceTransportSpecialization::for_prepared(&scene);
+            let cache =
+                domain.shared(|| super::pipelines::PipelineCache::new(domain.budget().clone()));
+            if !cache.is_trace_ready(abi, specialization) {
+                return Err(
+                    "Trace pipeline requires asynchronous preparation before creating the job"
+                        .into(),
+                );
+            }
         }
         let pixel_bytes = (width as u64)
             .checked_mul(height as u64)

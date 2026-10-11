@@ -24,6 +24,8 @@ Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干�
 Control 命令。
 
 GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功后恢复应用帧策略。
+Lost／Outdated 强制重配置后也使用同一有界 deadline 申请恢复帧；重复失败不重置 deadline，
+不靠同尺寸 Resized 通知或用户输入恢复，也不直接创建无条件 RAF 循环。
 只有真实窗口的遮挡/挂起事件会持续暂停绘制，避免启动时缺少可见性事件导致白屏。
 当所有遮挡/挂起原因解除时，单窗口、多窗口与 Web 宿主显式请求一次重绘，使已进入
 Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不会清除仍有效的遮挡原因。
@@ -31,6 +33,17 @@ Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不�
 CPU界面改动已消费但GPU preparation因既有在途帧造成槽拒绝／Busy时，Host独立保留恢复需求。
 旧完整界面提交成功仍保留该需求；资源退役后活动窗口只请求一次重绘，准备成功回到空闲。
 遮挡期间保留需求，设备失效清除；没有在途释放来源的固定错误不自动循环重绘。
+
+Host 去重同物理尺寸的 surface resize，避免锁定 wgpu30.0.1 的 WebGPU configure 重设 canvas
+width／height 并清掉当前画面。
+Web 尺寸事件只登记目标，configure 延后到最新 UI mesh、viewport uniform 和提交准入都准备好
+的 render 内、surface acquire 前；满槽或新 mesh 准备失败时保留旧 canvas 内容，不提前清空再等下一 RAF。
+同尺寸 DPR 的逻辑布局变化也须等完整新帧；Native 继续原立即 resize。DPR 变化仍同步逻辑尺寸、Input／UI scale 和 screen uniform；
+Lost／Outdated 的 surface 恢复继续强制同尺寸配置。viewport uniform 失败独立保留最新目标，
+不由 mesh preparation 成功清除，已有提交退休后申请一次恢复重绘，producer 编码前重试；
+没有待退休提交的固定错误不增加空闲循环。显式 ignored 的 viewport 回归使用真实队列、
+受控提交槽退休与同一 UI mesh 的像素位置检查，CPU 格式检查不代替浏览器 resize 验收。
+
 真实GPU交错、像素与调度回归见
 [UI preparation恢复](../docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
 

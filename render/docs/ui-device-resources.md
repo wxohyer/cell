@@ -60,6 +60,24 @@ Host 仍负责设备轮询与退出 drain。
 注册到 managed registry，以防通过旧 API 绕过设备准入；正式 Host 与预览生产者需共享同一
 设备域。跨设备目标在创建采样 bind group 前被拒绝。
 
+## Web Trace 管线准备
+
+`PathTracer::prepare_pipeline` 只从实际 PreparedScene 派生设备／ABI／transport cache key，
+返回不透明 `TracePipelinePreparation`；owner 不复制 Scene 或作者参数。Web 使用正式
+`create_compute_pipeline_async`，Native 原构造器继续同步缓存路径。Shader、entry、constants、
+layout 和 ABI 与原正式描述符相同，Web 构造 Job 时必须命中真实 Ready 管线，缺失不回退同步编译。
+
+同一设备最多一个真实编译 Promise，其余既有20键使用固定有界队列；同键用
+SharedGpuPool 的 Creation／Waiting／Resident reservation 共享一个 producer，最多64观察者。
+等待期间不持 pool mutex 或 allocation transaction。Ready owner 持实际资源 Arc 与 consumer lease，
+防止 Job 接手前被驱逐；队列仅持弱设备／cache 引用，owner／active future 保设备生存。
+
+取消只撤回兴趣。尚未调用后端的 queued 工作可释放；已启动 Promise 继续排空，settle 后先销毁
+不再需要的 GPU 对象，再释放 creation charge。成功与失败都推进串行队列；通知在状态发布和锁释放后
+调用，Host 在安全点 poll，不靠 continuous redraw 等待编译。Cell 控制布局上界包含 owner、固定观察者
+state、实际 Rust future、单记录 ledger／cache 元数据和4KiB错误文本；opaque compiler／driver／JS executor
+及 HostWake capture 不在该上界内，不声明为完整显存或系统CPU内存覆盖。
+
 ## 验证入口
 
 - `external_image_composition`：原有 alpha、文字/图像 painter order、resize、跨设备回归；新增

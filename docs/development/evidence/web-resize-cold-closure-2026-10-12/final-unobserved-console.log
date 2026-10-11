@@ -1,0 +1,8 @@
+[      45ms] [WARNING] The `integrity` attribute is currently ignored for preload destinations that do not support subresource integrity. See https://crbug.com/981419 for more information @ http://127.0.0.1:18108/:224
+[  286611ms] [WARNING] Compilation log for [ShaderModule "raytrace integrator"]:
+
+1 warning(s) generated while compiling the shader:
+:3041:21 warning: code is unreachable
+    out.failure_mask|=THIN_PATH_QUERY;return out;
+                    ^^
+ @ http://127.0.0.1:18108/:0

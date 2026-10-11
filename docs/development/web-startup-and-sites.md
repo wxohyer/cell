@@ -10,7 +10,8 @@ cd app/cell_editor
 NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 ```
 
-访问 `http://127.0.0.1:8080/`。Trunk 配置锁定依赖并监听共享模块；修改 render 着色器或 eui_winit 会重新构建。
+访问 `http://127.0.0.1:8080/`。Trunk 配置锁定依赖并显式监听共享模块及 `vendor/wgpu`；
+修改 render 着色器、eui_winit 或本地wgpu源码会重新构建，build选项保持。
 需要示例工程时增加 `--features scene-demo`，访问 `http://127.0.0.1:8080/?cell-scene-demo=create`；每次带此参数都会创建新示例工程。
 
 ## 光追与真实浏览器验收
@@ -41,6 +42,25 @@ PNG 必须注明诊断来源，不能冒充应用新增正式导出功能。移�
 macOS AppleM4及这三个保存配方；6条warn、一次输入后恢复的resize黑画面和早期中间构建
 GPU process lost原证据保留，原因未确定，不宣称driver恢复修复或cold-cache／全部浏览器
 覆盖。旧启动故障与旧线上发布记录保留其原日期和范围。
+
+## Resize与首次管线准备后续（2026-10-12）
+
+当前Web Trace采用同版本wgpu30.0.1的正式异步管线构造，结果进入原PipelineCache／Pool，
+未解析时保留真实Preparing，不用预热后sync或第二renderer替代；Native路径保持。
+配方、WGSL、layout、原采样／质量门保持，缓存key／domain／source及取消、预算合同见
+[共享设备资源](../../render/docs/ui-device-resources.md#web-trace-管线准备)。
+
+新的浏览器profile首次正式SSS64与原质量门观察轮已通过，但OS／driver缓存没有清空，
+不称绝对hardware-cold。无observer新profile首次SSS64及指定Host整合回归已通过。Resize方面，默认截图路径标称第0ms黑图随后17ms恢复，但工具会二次重置尺寸；不重置viewport的
+CDP pre-defer矩阵24帧都nonuniform，不能把工具capture黑认定为普通生产resize根因。
+最终defer的CDP与默认工具两个24帧矩阵都nonuniform、无RO／GPUerror／loss；CDP每case
+仅1次configure并在RAF内。再加无observer CDP24帧，总72抽样帧未见纯黑；同key第二Job实际新增64readback而pipeline
+仍1。有限抽样不授予每个硬件帧或历史根因证明，错误epoch等待和60秒自动化超时保留，
+后续成功不宣称通过未定义性能门。
+
+分层证据和明确范围见[2026-10-12验收记录](evidence/web-resize-cold-closure-2026-10-12/README.md)。
+历史2026-10-11结果保持其原范围；旧名为black的PNG实际捕获时已经恢复，不作为黑帧
+同步快照，新批次明确补充这个用途澄清。
 
 ## 2026-09-14 启动故障
 

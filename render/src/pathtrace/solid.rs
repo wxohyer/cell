@@ -2,6 +2,9 @@
 use super::input::{TraceMaterial, TraceResult};
 use cell_3d::asset::{PbrExtensions, PbrTransmissionProfile};
 
+pub(super) fn closed_medium(e: &PbrExtensions) -> bool {
+    active(e) || crate::subsurface::active(e)
+}
 pub(super) fn active(e: &PbrExtensions) -> bool {
     e.transmission.profile == PbrTransmissionProfile::Solid && e.transmission.factor != 0.
 }
@@ -14,6 +17,7 @@ pub(super) fn extension_cap(e: &PbrExtensions) -> TraceResult<()> {
         || e.specular_weight != 1.
         || e.specular_color != [1.; 3]
         || !e.clearcoat.is_neutral()
+        || crate::subsurface::active(e)
     {
         return Err("Unsupported solid glass requires full transmission, IOR [1,4], neutral specular and clearcoat; author values retained".into());
     }

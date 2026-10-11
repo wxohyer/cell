@@ -15,7 +15,7 @@ struct TestCase { base_metal:vec4<f32>, rough_view:vec4<f32> }
 @compute @workgroup_size(64) fn furnace(@builtin(global_invocation_id) id:vec3<u32>) {
     let task=id.x;let case_id=task/16u;if case_id>=arrayLength(&cases) {return;}
     let c=cases[case_id];let alternative=task%16u>=8u;
-    let s=Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),c.base_metal.xyz,vec3<f32>(0.0),c.base_metal.w,c.rough_view.x,vec3<f32>(0.04),1.0);
+    let s=Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),c.base_metal.xyz,vec3<f32>(0.0),c.base_metal.w,c.rough_view.x,vec3<f32>(0.04),1.0,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));
     let mu=c.rough_view.y;let wo=vec3<f32>(sqrt(max(0.0,1.0-mu*mu)),0.0,mu);
     let ad=c.rough_view.z==1.0;let ag=c.rough_view.w==1.0;
     var state=prepare_bsdf(s,wo,ad,ag);
@@ -149,6 +149,7 @@ fn run_legacy_furnace(samples: usize, qualify: bool) {
     );
     // Test-only private p defaults to zero, so table starts at texel zero. Other
     // production entry points and their unused bindings are not in this pipeline.
+    let setup_errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("production BSDF furnace"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -214,6 +215,15 @@ fn run_legacy_furnace(samples: usize, qualify: bool) {
             },
         ],
     });
+    let setup_error = pollster::block_on(setup_errors.pop());
+    independent::artifact(
+        "legacy/setup-validation.txt",
+        format!("{setup_error:?}").as_bytes(),
+    );
+    assert!(
+        setup_error.is_none(),
+        "Compact4 furnace pipeline/layout/bindings failed validation: {setup_error:?}"
+    );
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_compute_pass(&Default::default());

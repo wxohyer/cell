@@ -1,0 +1,50 @@
+{
+  "format_generation": "cell-baseline-1",
+  "schema_id": "cell.material",
+  "schema_version": 1,
+  "data": {
+    "kind": "material",
+    "value": {
+      "model": {
+        "kind": "pbr",
+        "value": {
+          "base_color": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "metallic": 0.0,
+          "roughness": 0.0,
+          "emissive": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "normal_scale": 1.0,
+          "occlusion_strength": 1.0,
+          "extensions": {
+            "ior": 1.0,
+            "transmission": {
+              "profile": "solid",
+              "factor": 1.0
+            },
+            "volume": {
+              "attenuation_color": [
+                0.2,
+                0.5,
+                0.8
+              ],
+              "attenuation_distance": 1.0
+            }
+          }
+        }
+      },
+      "alpha": {
+        "kind": "opaque"
+      },
+      "double_sided": true,
+      "textures": []
+    }
+  }
+}

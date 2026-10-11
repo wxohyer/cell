@@ -10,6 +10,9 @@
 - [动画静态数据复用](docs/animation-preparation-cache.md)：不可变模型身份、验证缓存和逐帧准备计数。
 - [分帧高斯预览](docs/streamed-gaussian.md)：扫描、排序、共享上传及冻结相机。
 - [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
+- [材质组合合同](docs/material-composition.md)：Aniso／Sheen／SSS 共享作者 schema、固定 ABI、同材质互斥、不同物体场景档案与集成验证。
+- [布料微纤维光泽](docs/cloth-sheen.md)：LTC Sheen 模型、双后端范围与数值回归。
+- [次表面散射](docs/subsurface-scattering.md)：均匀体随机游走、共享闭合壳资格与光栅近似。
 - [已提交材质局部更新](docs/material-only-updates.md)：不透明资源身份、封闭纹理继承与原子替换，保留已提交几何。
 - [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
 - `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和七种贴图用途，
@@ -18,6 +21,7 @@
 - [厚玻璃与粗糙玻璃](docs/solid-glass.md)：正式路径追踪的闭合几何、介质边界与有限能力。
 - `effects`：冻结课件粒子与 UV 代理表面、线性 HDR/只读深度绘制；见[特效绘制合同](docs/courseware-effects.md)。
 - `pathtrace`：默认关闭的[软件路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成；算法与接入范围见模块说明。
+- [各向异性金属](docs/anisotropic-metal.md)：标量参数、匹配方向能量、切线坐标与光栅近似。
 - [固定配方的 Trace 参数转换](docs/recipe-trace-input.md)：共用相机与追踪字段映射，在 f64 中合并来源和准备原点。
 - [光追输入布局与复制](docs/pathtrace-input-layout.md)：正式与实验 Host 共用有界布局估算及可取消深复制。
 - `altas`：字体/图片图集与素材导出。

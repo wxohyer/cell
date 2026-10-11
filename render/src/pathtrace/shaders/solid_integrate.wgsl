@@ -98,9 +98,38 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
   solid_origin_inside=false;
   for(var j=0u;j<medium_count;j++) {if owners[j]==window.excluded_instance {solid_origin_inside=true;}}
   let hit=trace_scene_interval(ray,maximum,depth>0u,window);
+  let group=2u+4u*depth;
   if medium_count>0u {
    if hit.kind==0u {return thin_failure_sample(albedo,normal,THIN_PATH_BSDF);}
-   throughput*=exp(-sigma[medium_count-1u]*hit.distance);
+   let medium_material=load_material(load_instance(owners[medium_count-1u]).header.y);
+   if medium_material.flags.z==2u {
+    let flight_randoms=sample_group(key,SAMPLE_BEAUTY,group+3u,p.sampling.x);
+    let flight=subsurface_flight(sigma[medium_count-1u],medium_material.base_color.xyz,hit.distance,flight_randoms.xy);
+    for(var c=0u;c<3u;c++) {
+     let product=thin_bsdf_checked_product(throughput[c],flight.weight[c]);
+     if product.fault_mask!=0u {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}throughput[c]=product.value;
+    }
+    if !all(throughput<vec3<f32>(1e25)) || any(throughput<vec3<f32>(0.0)) {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}
+    if all(throughput==vec3<f32>(0.0)) {break;}
+    if flight.collision {
+     if depth+1u>=p.settings.y || diffuse_depth>=p.settings.z {break;}
+     diffuse_depth++;
+     let phase_randoms=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);
+     let direction=subsurface_phase(ray.direction,medium_material.coat_factors.x,phase_randoms.xy);
+     let position=ray.origin+ray.direction*flight.distance;
+     // No boundary offset or owner mutation for a true interior event.
+     ray=point_ray(position,direction,sample_seed(key,SAMPLE_CONTINUATION_ALPHA,depth));
+     // A very short free flight may round back onto the exact owner boundary.
+     // Preserve known owner-side classification without excluding any face.
+     window=RayInterval(0.0,owners[medium_count-1u],NONE,0.0);
+     previous_delta=true;previous_pdf=0.0;
+     if depth+1u>=p.misc.x {
+      let probability=clamp(max(max(throughput.x,throughput.y),throughput.z)*indices[medium_count-1u]*indices[medium_count-1u],0.05,0.95);
+      if sample_1d(key,SAMPLE_BEAUTY,4u*(group+2u),p.sampling.x)>=probability {break;}throughput/=probability;
+     }
+     continue;
+    }
+   } else {throughput*=exp(-sigma[medium_count-1u]*hit.distance);}
    if all(throughput==vec3<f32>(0.0)) {break;}
   }
   if hit.kind==0u {
@@ -126,7 +155,7 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
    let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
   }
   let allow_d=diffuse_depth<p.settings.z;let allow_g=glossy_depth<p.settings.w;if !allow_d && !allow_g {break;}
-  let instance=load_instance(hit.instance);let material=load_material(instance.header.y);let glass=material.flags.z==1u;
+  let instance=load_instance(hit.instance);let material=load_material(instance.header.y);let subsurface=material.flags.z==2u;var glass=material.flags.z!=0u;
   if glass {
    let face=triangles[hit.triangle];let u=clamp(hit.bary.x,0.0,1.0);let v=clamp(hit.bary.y,0.0,1.0-u);
    // Affine reconstruction preserves constant face coordinates. The bounds
@@ -151,11 +180,27 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
    }
    eta=target_index/current_index;
   }
+  var randoms=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);
+  if subsurface && entering {
+   // Select the complete reflective or random-walk closure only on entry.
+   // Exit is always the owned medium boundary and never pays weight again.
+   let weight=material.coat_factors.y;
+   let probability=round(weight*16777216.0)/16777216.0;
+   glass=randoms.x<probability;
+   if glass {throughput*=weight/probability;randoms.x=randoms.x/probability;}
+   else {throughput*=(1.0-weight)/(1.0-probability);randoms.x=(randoms.x-probability)/(1.0-probability);}
+  }
+  // The scattering closure crosses the actual geometric boundary. Interpolated
+  // shading normals cannot redefine a participating medium or its interface.
+  // The reflective mixture component keeps its ordinary PBR shading normal.
+  if subsurface && glass {s.normal=s.geometric;}
   let frame=basis(s.normal);let local_wo=transpose(frame)*wo;let alpha=s.roughness*s.roughness;
   var opaque:BsdfState;if !glass {opaque=prepare_bsdf(s,wo,allow_d,allow_g);}
-  let group=2u+4u*depth;
-  let direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));
-  if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
+  var direct:LightSample;
+  if !subsurface {direct=sample_light(s.position,sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x));}
+  // Subsurface entry/exit uses only closure sampling. This first estimator has
+  // no boundary/volume NEE, so its endpoint contribution must not be MIS-dimmed.
+  if !subsurface && direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
    var value=vec3<f32>(0.0);var pdf=0.0;var cosine=dot(s.normal,direct.direction);var shadow_sigma=current_sigma;
    if glass {
     let evaluated=solid_eval(alpha,eta,local_wo,transpose(frame)*direct.direction);value=vec3<f32>(evaluated.value);pdf=evaluated.pdf;
@@ -176,7 +221,7 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
    }
   }
   if depth+1u>=p.settings.y {break;}
-  let randoms=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);var sampled:BsdfSample;var transmitted=false;
+  var sampled:BsdfSample;var transmitted=false;
   if glass {
    let candidate=solid_sample(alpha,eta,local_wo,u32(randoms.x*16777216.0),randoms.yz);
    if candidate.fault!=0u {return thin_failure_sample(albedo,normal,candidate.fault);}
@@ -195,7 +240,7 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
     owners[medium_count]=hit.instance;indices[medium_count]=target_index;sigma[medium_count]=target_sigma;medium_count++;
    } else {medium_count--;}
   }
-  previous_pdf=sampled.pdf;previous_delta=sampled.delta;
+  previous_pdf=sampled.pdf;previous_delta=sampled.delta || subsurface;
   if !all(throughput<vec3<f32>(1e25)) || any(throughput<vec3<f32>(0.0)) {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}
   if all(throughput==vec3<f32>(0.0)) {break;}
   if depth+1u>=p.misc.x {

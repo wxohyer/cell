@@ -36,7 +36,7 @@ fn thin_bsdf_probe(@builtin(global_invocation_id) gid:vec3<u32>) {
     let eval_mu=a.albedo.z;let wi=vec3<f32>(sqrt(max(1.0-eval_mu*eval_mu,0.0)),0.0,eval_mu);
     let s=Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),
         vec3<f32>(a.sum.w,a.catcher.xy),vec3<f32>(0.0),a.albedo.x,a.catcher.w,
-        vec3<f32>(a.catcher.z),a.albedo.y);
+        vec3<f32>(a.catcher.z),a.albedo.y,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));
     let state=prepare_thin_bsdf(s,wo,t,eta,a.count.z!=0u,a.count.w!=0u);
     let sample=sample_prepared_thin_bsdf(s,state,wo,a.count.x,b.sum.xy);
     let eval=evaluate_prepared_thin_bsdf(s,state,wo,wi);
@@ -326,6 +326,20 @@ fn bin_intervals(a: reference::Atoms) -> [[u32; 2]; 4] {
 fn production_helpers_validate_both_abis_and_diagnostic_extends_same_core() {
     for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
         let production = shader_sources_for_abi(abi)[0].1;
+        let buffers = buffer_data(abi);
+        assert_eq!(buffers.len(), if abi == TraceAbi::Compact4 { 3 } else { 7 });
+        if abi == TraceAbi::Extended8 {
+            assert_eq!(
+                buffers[5].len(),
+                16,
+                "binding 6 supplies the neutral texel record"
+            );
+            assert_eq!(
+                buffers[6],
+                bytemuck::cast_slice::<_, u8>(&coefficients::ENERGY_TABLE),
+                "binding 7 supplies the actual isotropic energy coefficients"
+            );
+        }
         assert!(production.contains("prepare_thin_bsdf"));
         assert!(production.contains("thin_sheet_coefficients"));
         let text = source(abi);

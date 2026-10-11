@@ -18,6 +18,129 @@ use cell_project::ProjectDomainAdapter;
 use std::collections::BTreeMap;
 
 #[test]
+fn complete_nine_key_definition_and_legacy_commands_preserve_all_new_blocks() {
+    let a = asset();
+    let mut before = material();
+    let AssetData::Material(original) = &mut before.data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = &mut original.model else {
+        panic!()
+    };
+    extensions.anisotropy = PbrAnisotropy {
+        strength: 0.5,
+        rotation: 0.123456789012345,
+    };
+    extensions.sheen = PbrSheen {
+        weight: 0.6,
+        roughness: 0.25,
+        tint: [0.2, 0.4, 0.6],
+    };
+    extensions.subsurface = PbrSubsurface {
+        weight: 0.7,
+        radius: [0.1, 0.2, 0.3],
+        scale: 0.75,
+        anisotropy: -0.5,
+    };
+    let expected = *extensions;
+    let edit = MaterialDefinitionEdit::from_material(original).unwrap();
+    let complete = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(193754).generate())
+        .unwrap();
+    assert_eq!(definition::parse(original, &complete).unwrap(), edit);
+    for key in [
+        "ior",
+        "specular_weight",
+        "specular_color",
+        "transmission",
+        "clearcoat",
+        "volume",
+        "anisotropy",
+        "sheen",
+        "subsurface",
+    ] {
+        let mut incomplete = complete.clone();
+        let SemanticValue::Object(def) = incomplete
+            .arguments
+            .get_mut(&name(definition::ARGUMENT))
+            .unwrap()
+        else {
+            panic!()
+        };
+        let SemanticValue::Object(ext) = def.get_mut(&name("extensions")).unwrap() else {
+            panic!()
+        };
+        assert_eq!(ext.len(), 9);
+        ext.remove(&name(key));
+        assert!(
+            definition::parse(original, &incomplete).is_err(),
+            "missing {key}"
+        );
+    }
+    let bytes = before.encode().unwrap();
+    let mut texture = first_binding(&before);
+    texture.transform.rotation = 0.875;
+    for command in [
+        request(a),
+        extension_request(
+            a,
+            PbrExtensions {
+                ior: 2.,
+                ..Default::default()
+            },
+        ),
+        texture_request(a, textures::SET, &texture),
+    ] {
+        let applied = reduce(a, &bytes, 4, &command, None, None).unwrap();
+        let AssetData::Material(after) = AssetDocument::decode(&applied.bytes).unwrap().data else {
+            panic!()
+        };
+        let MaterialModel::Pbr {
+            extensions: actual, ..
+        } = after.model
+        else {
+            panic!()
+        };
+        assert_eq!(actual.anisotropy, expected.anisotropy);
+        assert_eq!(actual.sheen, expected.sheen);
+        assert_eq!(actual.subsurface, expected.subsurface);
+        assert_eq!(
+            applied.diff,
+            diff_complete_snapshots(
+                &snapshot(a, &bytes, 4).unwrap(),
+                &snapshot(a, &applied.bytes, 5).unwrap()
+            )
+            .unwrap()
+        );
+    }
+    let applied = apply(
+        a,
+        &bytes,
+        4,
+        &anisotropy_request(
+            a,
+            PbrAnisotropy {
+                strength: 0.,
+                ..expected.anisotropy
+            },
+        ),
+    )
+    .unwrap();
+    let AssetData::Material(after) = AssetDocument::decode(&applied.bytes).unwrap().data else {
+        panic!()
+    };
+    let MaterialModel::Pbr {
+        extensions: actual, ..
+    } = after.model
+    else {
+        panic!()
+    };
+    assert_eq!(actual.sheen, expected.sheen);
+    assert_eq!(actual.subsurface, expected.subsurface);
+    assert_eq!(actual.anisotropy.rotation, expected.anisotropy.rotation);
+}
+
+#[test]
 fn complete_definition_schema_preflight_is_bounded_before_source_requests() {
     let asset = asset();
     let document = material();
@@ -220,7 +343,7 @@ fn six_parameters_preserve_complete_bindings_and_generate_reversible_complete_di
             .unwrap()
             .affordances
             .len(),
-        4
+        5
     );
     assert!(
         view.nodes
@@ -357,7 +480,7 @@ fn full_identity_author_revision_model_budget_and_noop_are_enforced() {
             .unwrap()
             .operations
             .len(),
-        6
+        7
     );
 }
 
@@ -468,7 +591,7 @@ fn texture_schema_keeps_complete_utf8_identity_order_and_actual_binding_values()
     );
     assert!(root.properties.contains_key(&name("material.textures")));
     let schema = schema();
-    assert_eq!(schema.operations.len(), 6);
+    assert_eq!(schema.operations.len(), 7);
     assert!(schema.operations.iter().all(
         |op| op.action.reversible && op.action.permission == Some(name("project.domain.edit"))
     ));
@@ -659,6 +782,7 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
         panic!()
     };
     *extensions = PbrExtensions {
+        sheen: Default::default(),
         ior: 0.,
         specular_weight: 0.4,
         specular_color: [2., 0.3, 1.],
@@ -668,6 +792,11 @@ fn nonneutral_extensions_survive_six_field_reducer_and_noop() {
         },
         clearcoat: Default::default(),
         volume: Default::default(),
+        anisotropy: PbrAnisotropy {
+            strength: 0.6,
+            rotation: -0.75,
+        },
+        subsurface: Default::default(),
     };
     let extension = *extensions;
     let bytes = before.encode().unwrap();
@@ -901,12 +1030,15 @@ fn extension_operation_preserves_base_fields_references_and_complete_reversible_
         NO_CHANGE
     );
     let value = PbrExtensions {
+        sheen: Default::default(),
         ior: 0.,
         specular_weight: 0.123456789012345,
         specular_color: [3., 0.2, f64::MAX],
         transmission: Default::default(),
         clearcoat: Default::default(),
         volume: Default::default(),
+        anisotropy: Default::default(),
+        subsurface: Default::default(),
     };
     let request = extension_request(a, value);
     let applied = apply(a, &bytes, 4, &request).unwrap();
@@ -961,12 +1093,15 @@ fn extension_operation_requires_exact_fields_legal_numbers_and_valid_owner() {
     let valid = extension_request(
         a,
         PbrExtensions {
+            sheen: Default::default(),
             ior: 1.123456789012345,
             specular_weight: 0.8,
             specular_color: [2., 3., 4.],
             transmission: Default::default(),
             clearcoat: Default::default(),
             volume: Default::default(),
+            anisotropy: Default::default(),
+            subsurface: Default::default(),
         },
     );
     for value in [
@@ -1260,4 +1395,286 @@ fn solid_definition_strict_volume_shape_and_range_fail_before_sources() {
         }
         assert!(definition::parse(material, &bad).is_err(), "case {case}");
     }
+}
+
+fn anisotropy_request(asset: AssetId, value: PbrAnisotropy) -> SemanticActionRequest {
+    let mut request = request(asset);
+    request.operation = name(ANISOTROPY_OPERATION);
+    request.arguments = BTreeMap::from([(name(ANISOTROPY_PARAMETER), anisotropy_value(&value))]);
+    request
+}
+#[test]
+fn anisotropy_operation_full_definition_diff_noop_and_other_operations_preserve_values() {
+    let a = asset();
+    let before = material();
+    let bytes = before.encode().unwrap();
+    let value = PbrAnisotropy {
+        strength: 0.7,
+        rotation: 0.123456789012345,
+    };
+    let rotation_only = anisotropy_request(
+        a,
+        PbrAnisotropy {
+            strength: 0.,
+            ..value
+        },
+    );
+    let rotated = apply(a, &bytes, 4, &rotation_only).unwrap();
+    assert_eq!(
+        rotated.diff.changes.len(),
+        1,
+        "disabled direction changes are still author changes"
+    );
+    let request = anisotropy_request(a, value);
+    let applied = apply(a, &bytes, 4, &request).unwrap();
+    assert_eq!(applied.diff.changes.len(), 1);
+    assert_eq!(
+        applied.diff,
+        diff_complete_snapshots(
+            &snapshot(a, &bytes, 4).unwrap(),
+            &snapshot(a, &applied.bytes, 5).unwrap()
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        applied.reverse_diff,
+        diff_complete_snapshots(
+            &snapshot(a, &applied.bytes, 5).unwrap(),
+            &snapshot(a, &bytes, 4).unwrap()
+        )
+        .unwrap()
+    );
+    let AssetData::Material(original) = before.data else {
+        panic!()
+    };
+    let mut definition = MaterialDefinitionEdit::from_material(&original).unwrap();
+    definition.extensions.anisotropy = value;
+    let full = definition
+        .semantic_request(a, 4, SequenceIdGenerator::new(827529).generate())
+        .unwrap();
+    assert_eq!(definition::parse(&original, &full).unwrap(), definition);
+    assert_eq!(
+        reduce(a, &bytes, 4, &full, None, None).unwrap().bytes,
+        applied.bytes
+    );
+    let mut noop = request.clone();
+    noop.expected_revision = Some(5);
+    assert_eq!(
+        apply(a, &applied.bytes, 5, &noop).unwrap_err().message,
+        NO_CHANGE
+    );
+    let mut disabled = anisotropy_request(
+        a,
+        PbrAnisotropy {
+            strength: 0.,
+            ..value
+        },
+    );
+    disabled.expected_revision = Some(5);
+    let disabled = apply(a, &applied.bytes, 5, &disabled).unwrap();
+    let mut legacy = extension_request(
+        a,
+        PbrExtensions {
+            ior: 2.,
+            ..Default::default()
+        },
+    );
+    legacy.expected_revision = Some(6);
+    let legacy = apply(a, &disabled.bytes, 6, &legacy).unwrap();
+    let AssetData::Material(after) = AssetDocument::decode(&legacy.bytes).unwrap().data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = after.model else {
+        panic!()
+    };
+    assert_eq!(
+        extensions.anisotropy,
+        PbrAnisotropy {
+            strength: 0.,
+            ..value
+        }
+    );
+    assert_eq!(
+        after.model.base_parameters(),
+        original.model.base_parameters()
+    );
+    assert_eq!(after.textures, original.textures);
+    assert_eq!(after.alpha, original.alpha);
+    let mut binding = first_binding(&AssetDocument::decode(&applied.bytes).unwrap());
+    binding.transform.rotation = 0.875;
+    let mut texture = texture_request(a, textures::SET, &binding);
+    texture.expected_revision = Some(5);
+    let changed_texture = reduce(a, &applied.bytes, 5, &texture, None, None).unwrap();
+    let AssetData::Material(changed) = AssetDocument::decode(&changed_texture.bytes).unwrap().data
+    else {
+        panic!()
+    };
+    assert!(
+        matches!(changed.model, MaterialModel::Pbr { extensions, .. } if extensions.anisotropy == value)
+    );
+}
+#[test]
+fn anisotropy_action_rejects_incomplete_unknown_invalid_and_stale_inputs_before_sources() {
+    let a = asset();
+    let doc = material();
+    let bytes = doc.encode().unwrap();
+    let valid = anisotropy_request(
+        a,
+        PbrAnisotropy {
+            strength: 0.7,
+            rotation: 1.25,
+        },
+    );
+    for field in ["strength", "rotation"] {
+        for replacement in [
+            None,
+            Some(SemanticValue::Null),
+            Some(SemanticValue::Text("0.5".into())),
+            Some(SemanticValue::Number(f64::NAN)),
+            Some(SemanticValue::Integer(9_007_199_254_740_993)),
+        ] {
+            let mut bad = valid.clone();
+            let SemanticValue::Object(fields) =
+                bad.arguments.get_mut(&name(ANISOTROPY_PARAMETER)).unwrap()
+            else {
+                panic!()
+            };
+            if let Some(value) = replacement {
+                fields.insert(name(field), value);
+            } else {
+                fields.remove(&name(field));
+            }
+            assert!(source_requirements(a, &bytes, &bad, &Default::default()).is_err());
+        }
+    }
+    for value in [
+        PbrAnisotropy {
+            strength: -0.1,
+            rotation: 0.,
+        },
+        PbrAnisotropy {
+            strength: 1.01,
+            rotation: 0.,
+        },
+        PbrAnisotropy {
+            strength: 0.,
+            rotation: 4.,
+        },
+        PbrAnisotropy {
+            strength: 0.,
+            rotation: -4.,
+        },
+    ] {
+        assert!(apply(a, &bytes, 4, &anisotropy_request(a, value)).is_err());
+    }
+    let mut bad = valid.clone();
+    let SemanticValue::Object(fields) = bad.arguments.get_mut(&name(ANISOTROPY_PARAMETER)).unwrap()
+    else {
+        panic!()
+    };
+    fields.insert(name("extra"), SemanticValue::Null);
+    assert!(apply(a, &bytes, 4, &bad).is_err());
+    let mut stale = valid.clone();
+    stale.expected_revision = Some(3);
+    assert_eq!(
+        apply(a, &bytes, 4, &stale).unwrap_err().code,
+        ProjectErrorCode::RevisionConflict
+    );
+    let mut wrong = valid;
+    wrong.target = root_ref(SequenceIdGenerator::new(873921).generate());
+    assert_eq!(
+        apply(a, &bytes, 4, &wrong).unwrap_err().code,
+        ProjectErrorCode::InvalidTarget
+    );
+    let AssetData::Material(material) = doc.data else {
+        panic!()
+    };
+    let full = MaterialDefinitionEdit::from_material(&material)
+        .unwrap()
+        .semantic_request(a, 4, SequenceIdGenerator::new(827530).generate())
+        .unwrap();
+    for field in [None, Some("strength"), Some("rotation")] {
+        let mut bad = full.clone();
+        let SemanticValue::Object(def) =
+            bad.arguments.get_mut(&name(definition::ARGUMENT)).unwrap()
+        else {
+            panic!()
+        };
+        let SemanticValue::Object(ext) = def.get_mut(&name("extensions")).unwrap() else {
+            panic!()
+        };
+        if let Some(field) = field {
+            let SemanticValue::Object(anisotropy) = ext.get_mut(&name("anisotropy")).unwrap()
+            else {
+                panic!()
+            };
+            anisotropy.remove(&name(field));
+        } else {
+            ext.remove(&name("anisotropy"));
+        }
+        assert!(source_requirements(a, &bytes, &bad, &Default::default()).is_err());
+    }
+}
+
+#[test]
+fn sheen_full_definition_diff_and_legacy_fields_preserve_disabled_author_values() {
+    let a = asset();
+    let before = material();
+    let bytes = before.encode().unwrap();
+    let AssetData::Material(original) = &before.data else {
+        panic!()
+    };
+    let mut edit = MaterialDefinitionEdit::from_material(original).unwrap();
+    edit.extensions.sheen = cell_3d::asset::PbrSheen {
+        weight: 0.,
+        roughness: 0.123456789012345,
+        tint: [0.25, 0.5, 0.75],
+    };
+    let request = edit
+        .semantic_request(a, 4, SequenceIdGenerator::new(837531).generate())
+        .unwrap();
+    let parsed = definition::parse(original, &request).unwrap();
+    assert_eq!(parsed, edit);
+    let applied = reduce(a, &bytes, 4, &request, None, None).unwrap();
+    assert_eq!(applied.diff.changes.len(), 1);
+    let with_coat = AssetDocument::decode(&applied.bytes).unwrap();
+    // The old exact-three-key reducer edits only IOR/specular, including when a
+    // disabled new extension has non-default author parameters.
+    let mut legacy = extension_request(
+        a,
+        PbrExtensions {
+            ior: 2.,
+            ..Default::default()
+        },
+    );
+    legacy.expected_revision = Some(4);
+    let result = apply(a, &with_coat.encode().unwrap(), 4, &legacy).unwrap();
+    let AssetData::Material(after) = AssetDocument::decode(&result.bytes).unwrap().data else {
+        panic!()
+    };
+    let MaterialModel::Pbr {
+        extensions: actual, ..
+    } = after.model
+    else {
+        panic!()
+    };
+    assert_eq!(actual.sheen, edit.extensions.sheen);
+    assert_eq!(actual.transmission, edit.extensions.transmission);
+    assert_eq!(actual.ior, 2.);
+    let snapshot_before = snapshot(a, &bytes, 4).unwrap();
+    let snapshot_after = snapshot(a, &with_coat.encode().unwrap(), 5).unwrap();
+    let changes = diff_complete_snapshots(&snapshot_before, &snapshot_after).unwrap();
+    let value = changes
+        .changes
+        .iter()
+        .find_map(|change| match change {
+            SemanticChange::PropertyChanged {
+                property,
+                after: Some(value),
+                ..
+            } if property.as_str() == "material.pbr.extensions" => Some(value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(value, &extension_value(&edit.extensions));
 }

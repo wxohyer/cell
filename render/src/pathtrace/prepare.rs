@@ -4,11 +4,27 @@ use bytemuck::{Pod, Zeroable};
 use sha2::{Digest, Sha256};
 
 /// Digest domain for exact base GPU inputs, before transient material patches.
+pub const SUBSURFACE_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-subsurface-homogeneous-random-walk-v1";
 pub const SOLID_PREPARED_INPUT_PROFILE: &str =
     "cell-pathtrace-material32-solid-closed-ggx-radiance-absorption-v1";
+pub const SHEEN_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-microfiber-ltc-volume32-directional-layer-v1";
 pub const PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ior-specular-f90-unified-ms-horizon95-scalar-diffuse-node-loss-u24-mips-source-alpha-sah16-input-v3";
 pub const THIN_PREPARED_INPUT_PROFILE: &str =
     "cell-pathtrace-material32-smooth-thin-flat-axis-finite-depth-u24-input-v1";
+pub const ANISOTROPY_PREPARED_INPUT_PROFILE: &str = "cell-anisotropic-metal-directional-energy-v1";
+/// Multiple independent surface closure families in one immutable scene.
+pub const COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-composite-surface-anisotropy-sheen-v1";
+/// Multiple closure families sharing the checked closed-medium transport.
+pub const COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE: &str =
+    "cell-pathtrace-material32-composite-closed-anisotropy-sheen-subsurface-v1";
+const MODEL_ANISOTROPY: u8 = 1;
+const MODEL_SHEEN: u8 = 2;
+const MODEL_SUBSURFACE: u8 = 4;
+const MODEL_GLASS: u8 = 8;
+const MODEL_COAT: u8 = 16;
 /// Fixed rendering coefficients included in the texel binding and its budget.
 pub const COAT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-smooth-coat-same-point-reciprocal-u24-ms-horizon95-source-alpha-sah16-input-v4";
 pub const ROUGH_LAMBERT_PREPARED_INPUT_PROFILE: &str = "cell-pathtrace-material32-ss-ggx-coat-normalized-lambert-node-loss-eb-bounded-normal-r1-u24-input-v2";
@@ -24,6 +40,8 @@ pub const CORRELATED_BSDF_ENERGY_TEXELS: usize =
 mod abi_bytes_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod abi_gpu_tests;
+#[cfg(test)]
+mod anisotropy_tests;
 mod bvh;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod bvh_gpu_tests;
@@ -37,6 +55,8 @@ pub use refit::{
     InstanceRefitCandidate, InstanceRefitCandidateEstimate, InstanceRefitEstimate,
     InstanceRefitStatistics,
 };
+#[cfg(test)]
+mod material_layers_tests;
 mod solid_planes;
 mod solid_state;
 #[cfg(test)]
@@ -117,17 +137,17 @@ pub(super) struct GpuMaterial {
     pub emission: [f32; 4],
     /// metallic, perceptual roughness, normal scale, cutoff (-1 opaque, -2 stochastic Blend)
     pub factors: [f32; 4],
-    /// double sided, unused,unused,unused
+    /// double sided, thin profile, closed tag (0 surface/1 glass/2 SSS), anisotropy rotation f32 bits
     pub flags: [u32; 4],
     pub maps: [GpuTextureBinding; 4],
     /// Reserved zero, derived IOR F0, specular weight, IOR-zero mode (0/1).
     pub extension_factors: [f32; 4],
-    /// Linear specular color factor RGB, reserved zero.
+    /// Linear specular RGB; w is active transmission IOR, or -1 for microfiber sheen.
     pub specular_color: [f32; 4],
     pub specular_maps: [GpuTextureBinding; 2],
-    /// Smooth coating weight, authored perceptual roughness, raw IOR, reserved0.
+    /// Coating weight, roughness, raw IOR; w is anisotropy table offset only when emission.w>0.
     pub coat_factors: [f32; 4],
-    /// Linear per-pass coating transmission tint RGB, reserved0.
+    /// Coat tint, solid sigma_a, tagged SSS sigma_t, or sheen weighted RGB + roughness.
     pub coat_tint: [f32; 4],
 }
 pub const MATERIAL_RECORDS: usize = 32;
@@ -195,8 +215,36 @@ pub struct PreparedScene {
     thin_state: thin_state::PreparedThinState,
     /// Immutable derived transport fact; never supplied by a Host or author.
     has_coat: bool,
+    /// Immutable checked closure presence; getters do not rescan author or GPU records.
+    material_model_mask: u8,
     solid_state: solid_state::PreparedSolidState,
     pub(in crate::pathtrace) controlled_r1: Option<super::controlled_rough::PreparedR1State>,
+}
+
+fn packed_has_coat(m: &GpuMaterial) -> bool {
+    m.flags[2] == 0 && m.specular_color[3] != -1. && m.coat_factors[0] > 0.
+}
+
+fn subsurface_material_cap(m: &TraceMaterial) -> TraceResult<()> {
+    if !crate::subsurface::active(&m.extensions) {
+        return Ok(());
+    }
+    crate::subsurface::extension_cap(&m.extensions)?;
+    if m.metallic != 0.
+        || m.emissive != [0.; 3]
+        || m.normal_scale != 1.
+        || m.base_color[3] != 1.
+        || m.base_color[..3]
+            .iter()
+            .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+        || !m.double_sided
+        || m.alpha_blend
+        || m.alpha_cutoff.is_some()
+        || m.texture_bindings().next().is_some()
+    {
+        return Err("Unsupported subsurface requires scalar opaque double-sided nonmetal, unit alpha/normal scale, no maps or emission".into());
+    }
+    Ok(())
 }
 
 impl PreparedScene {
@@ -220,7 +268,7 @@ impl PreparedScene {
     pub(in crate::pathtrace) fn has_rough_lambert(&self) -> bool {
         self.controlled_r1.is_none()
             && self.materials.iter().any(|m| {
-                m.coat_factors[0] != 0.
+                packed_has_coat(m)
                     && m.coat_factors[1] != 0.
                     && m.coat_factors[2] == 1.5
                     && m.factors[0] == 0.
@@ -230,7 +278,7 @@ impl PreparedScene {
     pub(in crate::pathtrace) fn has_rough_pbr(&self) -> bool {
         self.controlled_r1.is_none()
             && self.materials.iter().any(|m| {
-                m.coat_factors[0] != 0.
+                packed_has_coat(m)
                     && m.coat_factors[1] != 0.
                     && m.coat_factors[2] == 1.5
                     && (m.factors[0] != 0. || m.extension_factors[2] != 0.)
@@ -282,7 +330,23 @@ impl PreparedScene {
     }
     /// Exact digest domain for this owner; neutral inputs retain their existing domain.
     pub fn input_profile(&self) -> &'static str {
-        if self.has_solid() {
+        let new_models =
+            self.material_model_mask & (MODEL_ANISOTROPY | MODEL_SHEEN | MODEL_SUBSURFACE);
+        let composite = new_models.count_ones() > 1
+            || (new_models != 0 && self.material_model_mask & (MODEL_GLASS | MODEL_COAT) != 0);
+        if composite {
+            if self.has_solid() {
+                COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE
+            } else {
+                COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE
+            }
+        } else if new_models & MODEL_ANISOTROPY != 0 {
+            ANISOTROPY_PREPARED_INPUT_PROFILE
+        } else if new_models & MODEL_SHEEN != 0 {
+            SHEEN_PREPARED_INPUT_PROFILE
+        } else if new_models & MODEL_SUBSURFACE != 0 {
+            SUBSURFACE_PREPARED_INPUT_PROFILE
+        } else if self.has_solid() {
             SOLID_PREPARED_INPUT_PROFILE
         } else if self.controlled_r1.is_some() {
             "cell-controlled-normalview-r1-author-owner-v1"
@@ -449,6 +513,7 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         bvh_statistics: BvhBuildStatistics::default(),
         thin_state: thin_state::PreparedThinState::empty(),
         has_coat: false,
+        material_model_mask: 0,
         solid_state: solid_state::PreparedSolidState::empty(),
         controlled_r1: qualification.map(|owner| owner.prepared_state()),
         triangles: memory::reserved(estimate.triangles)?,
@@ -512,6 +577,7 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         {
             return Err(format!("invalid PBR factors in {}", material.name));
         }
+        super::material_input::anisotropy_material_cap(material)?;
         let (extension_factors, specular_color) = if qualification.is_some() {
             super::material_input::extension_records_with_qualification(
                 &material.extensions,
@@ -530,7 +596,14 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
         };
         let mut gpu = GpuMaterial {
             base_color: material.base_color,
-            emission: v4(material.emissive, 0.),
+            emission: v4(
+                material.emissive,
+                if material.extensions.anisotropy.strength == 0. {
+                    0.
+                } else {
+                    material.extensions.anisotropy.strength as f32
+                },
+            ),
             factors: [
                 material.metallic,
                 material.roughness,
@@ -545,7 +618,11 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
                 material.double_sided as u32,
                 u32::from(controlled_thin_material_inputs(material)?.is_some()),
                 0,
-                0,
+                if material.extensions.anisotropy.strength > 0. {
+                    (material.extensions.anisotropy.rotation as f32).to_bits()
+                } else {
+                    0
+                },
             ],
             maps: [GpuTextureBinding::zeroed(); 4],
             extension_factors,
@@ -554,12 +631,29 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
             coat_factors,
             coat_tint,
         };
+        if let Some(sheen) = crate::sheen::record(&material.extensions).map_err(str::to_string)? {
+            // Negative sentinel cannot alias any accepted transmission IOR.
+            gpu.specular_color[3] = -1.;
+            gpu.coat_tint = sheen;
+        }
         if super::solid::active(&material.extensions) {
             super::solid::material_cap(material)?;
             gpu.flags[2] = 1;
             // Solid profile requires exact neutral coat author state. Its tagged
             // derived tail carries world-unit sigma_a, never another author record.
             gpu.coat_tint = v4(super::solid::absorption(&material.extensions)?, 0.);
+        }
+        if crate::subsurface::active(&material.extensions) {
+            subsurface_material_cap(material)?;
+            gpu.flags[2] = 2;
+            gpu.coat_tint = v4(crate::subsurface::coefficients(&material.extensions)?, 0.);
+            gpu.coat_factors = [
+                material.extensions.subsurface.anisotropy as f32,
+                material.extensions.subsurface.weight as f32,
+                0.,
+                0.,
+            ];
+            gpu.specular_color[3] = material.extensions.ior as f32;
         }
         for (usage, binding) in material.texture_bindings() {
             if binding.uv_set >= 4
@@ -862,6 +956,24 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
     }
     // Sorted instances preserve original membership in meta[3]. Qualify the same
     // packed geometry and effective transforms before publishing this owner.
+    out.has_coat = out.materials.iter().any(packed_has_coat);
+    out.material_model_mask = out.materials.iter().fold(0, |mask, m| {
+        mask | if m.emission[3] > 0. {
+            MODEL_ANISOTROPY
+        } else {
+            0
+        } | if m.specular_color[3] == -1. {
+            MODEL_SHEEN
+        } else {
+            0
+        } | if m.flags[2] == 2 { MODEL_SUBSURFACE } else { 0 }
+            | if m.flags[1] != 0 || m.flags[2] == 1 {
+                MODEL_GLASS
+            } else {
+                0
+            }
+            | if packed_has_coat(m) { MODEL_COAT } else { 0 }
+    });
     out.thin_state = thin_state::PreparedThinState::build_checked(
         scene,
         &out.triangles,
@@ -880,7 +992,7 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
     )?;
     if out.has_solid() && (out.has_thin_transmission() || out.has_clearcoat()) {
         return Err(
-            "Unsupported solid glass cannot share the first-profile scene with Thin or Coat".into(),
+            "Unsupported closed medium cannot share the first-profile scene with Thin or Coat; author values retained".into(),
         );
     }
     solid_planes::tag_solid_coplanar_planes(scene, &mesh_ranges, &mut out.triangles, &check)?;
@@ -933,6 +1045,34 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
     out.environment_integral = env_power;
     lights::assign(&mut out, env_power, &check)?;
     check()?;
+    // Dynamic anisotropic moments belong to the existing texel owner in both
+    // ABIs. Keep the historical fixed tables last so their old offset contract
+    // and neutral bytes remain unchanged. Identical axes share one local table.
+    let mut anisotropy_tables = BTreeMap::<(u32, u32), u32>::new();
+    for (source, material) in scene.materials.iter().zip(&mut out.materials) {
+        if source.extensions.anisotropy.strength == 0. {
+            continue;
+        }
+        let key = (
+            source.roughness.to_bits(),
+            (source.extensions.anisotropy.strength as f32).to_bits(),
+        );
+        let offset = if let Some(offset) = anisotropy_tables.get(&key) {
+            *offset
+        } else {
+            check()?;
+            let values = super::anisotropy_energy::build(
+                source.roughness,
+                source.extensions.anisotropy.strength as f32,
+                cancelled,
+            )?;
+            let offset = out.texels.len() as u32;
+            out.texels.extend_from_slice(&values);
+            anisotropy_tables.insert(key, offset);
+            offset
+        };
+        material.coat_factors[3] = offset as f32;
+    }
     out.texels
         .extend_from_slice(&super::bsdf_energy_data::ENERGY_TABLE);
     // Both ABIs borrow this canonical contiguous owner: historical table first,
@@ -995,10 +1135,6 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
     if out.retained_cpu_bytes()? > estimate.retained_bytes {
         return Err("prepared allocation exceeded its declared layout budget".into());
     }
-    out.has_coat = out
-        .materials
-        .iter()
-        .any(|material| material.coat_factors[0] != 0.);
     if qualification.is_some() {
         let expected_positions = [
             [[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.]],

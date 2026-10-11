@@ -221,6 +221,11 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     let mut keys = reserved(key_slots)?;
     let mut has_coat = false;
     let mut has_thin = false;
+    let mut has_closed_medium = false;
+    // At most sixteen distinct scalar pairs. A fixed array avoids unbounded
+    // preflight allocation and records every unique production table.
+    let mut anisotropy_keys = [(0u32, 0u32); 16];
+    let mut anisotropy_count = 0;
     for material in &scene.materials {
         check()?;
         crate::pathtrace::material_input::extension_range_with_qualification(
@@ -233,7 +238,24 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
         } else {
             has_coat |= crate::pathtrace::material_input::controlled_coat_material(material)?;
         }
+        crate::pathtrace::material_input::anisotropy_material_cap(material)?;
+        if material.extensions.anisotropy.strength > 0. {
+            let key = (
+                material.roughness.to_bits(),
+                (material.extensions.anisotropy.strength as f32).to_bits(),
+            );
+            if !anisotropy_keys[..anisotropy_count].contains(&key) {
+                if anisotropy_count == anisotropy_keys.len() {
+                    return Err("anisotropy exceeds sixteen unique scalar energy tables".into());
+                }
+                anisotropy_keys[anisotropy_count] = key;
+                anisotropy_count += 1;
+            }
+        }
         crate::pathtrace::solid::material_cap(material)?;
+        super::subsurface_material_cap(material)?;
+        has_closed_medium |= crate::pathtrace::solid::active(&material.extensions)
+            || crate::subsurface::active(&material.extensions);
         has_thin |= material.extensions.transmission.factor != 0.
             && !crate::pathtrace::solid::active(&material.extensions);
         for (role, binding) in material.texture_bindings() {
@@ -243,6 +265,9 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
                 .ok_or("missing texture")?;
             keys.push(textures::key(binding, role, texture));
         }
+    }
+    if has_closed_medium && (has_thin || has_coat) {
+        return Err("Unsupported closed medium cannot share the first-profile scene with Thin or Coat; author values retained".into());
     }
     if has_coat && has_thin {
         return Err("Unsupported pathtrace scene combines active thin transmission and clearcoat; author values retained".into());
@@ -277,7 +302,11 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     } else {
         BSDF_ENERGY_TEXELS
     };
-    texels = add(add(texels, environment_texels)?, energy_texels)?;
+    let anisotropy_texels = mul(anisotropy_count, 129 * 33)?;
+    texels = add(
+        add(add(texels, environment_texels)?, energy_texels)?,
+        anisotropy_texels,
+    )?;
     if environment_texels == 0 || env.pixels.len() != environment_texels || texels > MAX_TEXELS {
         return Err("invalid environment dimensions/intensity or budget".into());
     }
@@ -338,13 +367,16 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     let solid_scratch = if scene
         .materials
         .iter()
-        .any(|m| crate::pathtrace::solid::active(&m.extensions))
+        .any(|m| crate::pathtrace::solid::closed_medium(&m.extensions))
     {
         64 * 1024 * 1024
     } else {
         0
     };
-    let scratch_bytes = add(add(common, phase)?, solid_scratch)?;
+    // One generated f32 table, f64 differential moments and fixed quadrature
+    // samples, plus sixteen conservative BTreeMap nodes; not sixteen scratch tables.
+    let anisotropy_scratch = if anisotropy_count > 0 { 512 * 1024 } else { 0 };
+    let scratch_bytes = add(add(add(common, phase)?, solid_scratch)?, anisotropy_scratch)?;
     let managed_peak_bytes = add(retained_bytes, scratch_bytes)?.max(preflight_bytes);
     check()?;
     Ok(PreparationEstimate {

@@ -1,4 +1,5 @@
 //! Optional portable software path tracing. Hosts own source reads, submission and polling.
+mod anisotropy_energy;
 mod bsdf_coat_fresnel_energy_data;
 mod bsdf_correlated_energy_data;
 mod bsdf_energy_data;
@@ -41,6 +42,10 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
     include_str!("shaders/thin_transmission.wgsl"),
     include_str!("shaders/thin_bsdf.wgsl"),
     include_str!("shaders/thin_optical_paths.wgsl"),
@@ -51,6 +56,7 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/solid_precision.wgsl"),
     include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
     include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl")
 );
@@ -63,6 +69,10 @@ pub(super) const EXTENDED_INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
     include_str!("shaders/thin_transmission.wgsl"),
     include_str!("shaders/thin_bsdf.wgsl"),
     include_str!("shaders/thin_optical_paths.wgsl"),
@@ -73,6 +83,7 @@ pub(super) const EXTENDED_INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/solid_precision.wgsl"),
     include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
     include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl")
 );
@@ -85,6 +96,10 @@ pub(super) const CONTROLLED_R1_COMPACT_SOURCE: &str = concat!(
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
     include_str!("shaders/thin_transmission.wgsl"),
     include_str!("shaders/thin_bsdf.wgsl"),
     include_str!("shaders/thin_optical_paths.wgsl"),
@@ -95,6 +110,7 @@ pub(super) const CONTROLLED_R1_COMPACT_SOURCE: &str = concat!(
     include_str!("shaders/solid_precision.wgsl"),
     include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
     include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl"),
     include_str!("shaders/clearcoat_controlled_r1.wgsl")
@@ -107,6 +123,10 @@ pub(super) const CONTROLLED_R1_EXTENDED_SOURCE: &str = concat!(
     include_str!("shaders/trace.wgsl"),
     include_str!("shaders/sampling.wgsl"),
     include_str!("shaders/bsdf.wgsl"),
+    include_str!("../anisotropy.wgsl"),
+    include_str!("../sheen/ltc_table.wgsl"),
+    include_str!("../sheen/ltc.wgsl"),
+    include_str!("shaders/sheen.wgsl"),
     include_str!("shaders/thin_transmission.wgsl"),
     include_str!("shaders/thin_bsdf.wgsl"),
     include_str!("shaders/thin_optical_paths.wgsl"),
@@ -117,6 +137,7 @@ pub(super) const CONTROLLED_R1_EXTENDED_SOURCE: &str = concat!(
     include_str!("shaders/solid_precision.wgsl"),
     include_str!("shaders/solid_bsdf.wgsl"),
     include_str!("shaders/clearcoat_smooth.wgsl"),
+    include_str!("shaders/subsurface.wgsl"),
     include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl"),
     include_str!("shaders/clearcoat_controlled_r1.wgsl")

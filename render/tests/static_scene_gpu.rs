@@ -4333,3 +4333,9 @@ fn generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth_nat
 
 #[path = "static_scene_gpu/transmission.rs"]
 mod transmission;
+
+#[path = "static_scene_gpu/subsurface.rs"]
+mod subsurface;
+
+#[path = "static_scene_gpu/sheen.rs"]
+mod sheen;

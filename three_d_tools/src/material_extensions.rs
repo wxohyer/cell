@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 const IOR: &str = "KHR_materials_ior";
 const SPECULAR: &str = "KHR_materials_specular";
+const SHEEN: &str = "KHR_materials_sheen";
 
 type TextureInfo<'a> = (
     &'static str,
@@ -89,6 +90,35 @@ pub(crate) fn pbr_extensions(raw: &Value) -> ImportResult<PbrExtensions> {
             SPECULAR,
         )?;
     }
+    // KHR sheen allows renderer-specific BRDFs, but its Charlie reference is
+    // different from Cell's volume LTC. Optional scalar conversion is explicitly
+    // Approximate; required sheen and textured payloads remain unsupported.
+    let sheen = match extensions.get(SHEEN) {
+        Some(value)
+            if value.get("sheenColorTexture").is_none()
+                && value.get("sheenRoughnessTexture").is_none() =>
+        {
+            require(
+                extensions.get("KHR_materials_unlit").is_none()
+                    && extensions
+                        .get("KHR_materials_pbrSpecularGlossiness")
+                        .is_none(),
+                "sheen extension incompatible with unlit or specular-glossiness",
+            )?;
+            object(
+                value,
+                &["sheenColorFactor", "sheenRoughnessFactor"],
+                &[],
+                SHEEN,
+            )?;
+            PbrSheen {
+                weight: 1.,
+                tint: array(value.get("sheenColorFactor"), [0.; 3])?,
+                roughness: number(value.get("sheenRoughnessFactor"), 0.)?,
+            }
+        }
+        _ => PbrSheen::NEUTRAL,
+    };
     let result = PbrExtensions {
         ior: number(ior.and_then(|v| v.get("ior")), 1.5)?,
         specular_weight: number(specular.and_then(|v| v.get("specularFactor")), 1.)?,
@@ -97,6 +127,9 @@ pub(crate) fn pbr_extensions(raw: &Value) -> ImportResult<PbrExtensions> {
         transmission: PbrTransmission::NEUTRAL,
         clearcoat: PbrClearcoat::NEUTRAL,
         volume: Default::default(),
+        anisotropy: Default::default(),
+        sheen,
+        subsurface: Default::default(),
     };
     result.validate()?;
     Ok(result)
@@ -195,5 +228,12 @@ pub(super) fn unsupported_losses(raw: &Value) -> Vec<cell_3d::provenance::Import
             _ => {}
         }
     }
-    names.into_iter().map(|feature| cell_3d::provenance::ImportLoss {feature,description:"Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material.".into()}).collect()
+    names.into_iter().map(|feature| {
+        let description = if feature == SHEEN {
+            "Optional scalar sheen is converted to Cell's LTC microfiber model, which differs from the glTF Charlie reference. Textured sheen is retained only in the source snapshot; no partial texture conversion."
+        } else {
+            "Optional material extension is retained in the source snapshot; its semantics are not represented by the imported material."
+        };
+        cell_3d::provenance::ImportLoss {feature,description:description.into()}
+    }).collect()
 }

@@ -15,8 +15,12 @@
 
 - 完整 Material Definition 支持薄片/实体透射与体积吸收参数；基础、高光三字段与纹理操作保留完整参数块，见[作者合同](docs/material-transmission-authoring.md)。
   参数保存、严格类型与事务边界见[薄片作者合同](docs/material-transmission-authoring.md)。
-  清漆标量同样通过完整定义保存，权重 0 保留其它参数；正权重渲染仍明确拒绝，
+  清漆标量同样通过完整定义保存，权重 0 保留其它参数；活动组合由渲染消费者验证，
   见[清漆作者合同](docs/material-clearcoat-authoring.md)。
+  各向异性提供强度与弧度旋转的独立操作及完整定义入口，关闭时保留方向，
+  见[各向异性作者合同](docs/material-anisotropy-authoring.md)。
+  布料微纤维光泽与次表面散射通过同一完整定义入口保存，关闭时保留参数，
+  见[布料光泽作者合同](docs/material-sheen-authoring.md)与[次表面作者合同](docs/material-subsurface-authoring.md)。
   可保存参数不代表渲染器支持对应散射模型。
 - Entity、层级、完整局部 TRS、实体启用、组件添加/删除、Prefab 实例化、片段复制/粘贴、批量删除。
 - Point、Sun、Spot、Area 独立灯光组件与 Camera 光学参数、显式主相机引用。
@@ -66,6 +70,10 @@ Scene 公开 `scene.ready/closed`，Prefab 公开 `prefab.ready/closed`；AudioS
 `material.pbr_extensions_set` 以 `material.extensions` 一次确认恰好三键
 `material.ior/specular_weight/specular_color`，保持六个基础字段及全部引用。
 Snapshot 始终投影有效默认值；canonical 正文仍在精确中性时省略扩展块。
+`material.pbr_anisotropy_set` 通过唯一 `material.anisotropy` 参数一次确认恰好
+`material.strength/material.rotation` 两键；强度为 [0,1]，旋转为 [-π,π] 弧度，均为有限 f64。
+它保留基础参数、其它扩展与全部纹理；旧 IOR/specular 三键操作也保留各向异性。
+强度为 0 时改变合法旋转仍产生作者 Diff；完全无变化才不增加事务。
 `material.texture_binding_add/set/remove` 编辑完整七用途绑定；Add 由 Project 分配新 LocalId，
 Set 保留 ID、用途与顺序，固定 pin 不回退 current。Material-only 关系根读取实际 Texture 描述并验证授权。
 完整目标、完整正反 Diff、无变化与保存重开复用同一 Project 路径，
@@ -78,6 +86,10 @@ Alpha、双面与至多七个完整纹理绑定。DTO 是 Command 输入，不�
 真实 LocalId、用途与相对顺序；新增项显式 `existing_id = None`，由 Project nonce 与用途派生
 不同的新 ID。删除后重新添加不复用身份。全部来源仍做授权与精确 pin 校验，无变化不产生事务。
 该操作独立使用 16 KiB／512 节点／7 层／128 数字预算；原基础、扩展及逐纹理 API 与预算保留。
+完整 extensions 要求 IOR、specular weight/color、transmission、clearcoat、volume、
+anisotropy、sheen 与 subsurface 九个键；各块必须提供完整字段，作者允许合法参数组合，
+渲染准入由消费者判断。字段、独立命令、渲染准入及
+回归入口见[各向异性作者合同](docs/material-anisotropy-authoring.md)。
 
 ## RenderRecipe 作者入口
 
@@ -144,3 +156,7 @@ cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 未绑定 clip 的 Source 可保存，绑定后依原始 Audio 资源路径授权读取，固定版本不回退。
 声音仍是 WAV/MP3/OGG 原始内容，无额外声音描述文件或 Audio Adapter。
 完整配置进入语义 Diff，Undo/Redo/保存沿用 ProjectSession；解码与设备在 App/音频模块。
+
+
+[布料光泽作者合同](docs/material-sheen-authoring.md)说明 Sheen 的完整 Definition、Diff、
+Draft/Apply、来源转换与历史保存边界。

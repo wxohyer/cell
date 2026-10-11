@@ -529,7 +529,14 @@ impl RenderJobSnapshot {
             self.renderer_profile.as_str(),
             SOLID_RENDERER_PROFILE | SOLID_EXTENDED_RENDERER_PROFILE
         );
-        if solid_variant != (self.prepared_profile == prepare::SOLID_PREPARED_INPUT_PROFILE) {
+        if solid_variant
+            != [
+                prepare::SOLID_PREPARED_INPUT_PROFILE,
+                prepare::SUBSURFACE_PREPARED_INPUT_PROFILE,
+                prepare::COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE,
+            ]
+            .contains(&self.prepared_profile.as_str())
+        {
             return Err("snapshot solid specialization differs from its input profile".into());
         }
         let thin_variant = matches!(
@@ -540,14 +547,23 @@ impl RenderJobSnapshot {
             self.renderer_profile.as_str(),
             COAT_RENDERER_PROFILE | COAT_EXTENDED_RENDERER_PROFILE
         );
-        if coat_variant != (self.prepared_profile == prepare::COAT_PREPARED_INPUT_PROFILE) {
+        let composite_surface =
+            self.prepared_profile == prepare::COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE;
+        // The composite surface profile records a material family set rather than
+        // a single transport. load() still derives and compares the exact renderer,
+        // shader and full prepared-input digest before replay.
+        if !composite_surface
+            && coat_variant != (self.prepared_profile == prepare::COAT_PREPARED_INPUT_PROFILE)
+        {
             return Err("snapshot coat specialization differs from its input profile".into());
         }
         let rough_variant = matches!(
             self.renderer_profile.as_str(),
             ROUGH_LAMBERT_RENDERER_PROFILE | ROUGH_LAMBERT_EXTENDED_RENDERER_PROFILE
         );
-        if rough_variant != (self.prepared_profile == prepare::ROUGH_LAMBERT_PREPARED_INPUT_PROFILE)
+        if !composite_surface
+            && rough_variant
+                != (self.prepared_profile == prepare::ROUGH_LAMBERT_PREPARED_INPUT_PROFILE)
         {
             return Err("snapshot rough Lambert model differs from its input profile".into());
         }
@@ -555,15 +571,24 @@ impl RenderJobSnapshot {
             self.renderer_profile.as_str(),
             ROUGH_PBR_RENDERER_PROFILE | ROUGH_PBR_EXTENDED_RENDERER_PROFILE
         );
-        if pbr_variant != (self.prepared_profile == prepare::ROUGH_PBR_PREPARED_INPUT_PROFILE) {
+        if !composite_surface
+            && pbr_variant != (self.prepared_profile == prepare::ROUGH_PBR_PREPARED_INPUT_PROFILE)
+        {
             return Err("snapshot rough PBR model differs from its input profile".into());
         }
-        if thin_variant != (self.prepared_profile == prepare::THIN_PREPARED_INPUT_PROFILE) {
+        if !composite_surface
+            && thin_variant != (self.prepared_profile == prepare::THIN_PREPARED_INPUT_PROFILE)
+        {
             return Err("snapshot transport specialization differs from its input profile".into());
         }
         let (trace, resolve) = shader_digests(abi);
         if ![
             prepare::SOLID_PREPARED_INPUT_PROFILE,
+            prepare::SUBSURFACE_PREPARED_INPUT_PROFILE,
+            prepare::ANISOTROPY_PREPARED_INPUT_PROFILE,
+            prepare::SHEEN_PREPARED_INPUT_PROFILE,
+            prepare::COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE,
+            prepare::COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE,
             prepare::PREPARED_INPUT_PROFILE,
             prepare::THIN_PREPARED_INPUT_PROFILE,
             prepare::COAT_PREPARED_INPUT_PROFILE,
@@ -1701,6 +1726,311 @@ mod tests {
             assert!(value.validate().is_err());
         }
     }
+    // Synthetic CPU source: these tests exercise snapshot identity against a
+    // fresh prepare of the same frozen input. File/GLB loader replay is separate.
+    fn composite_loaded(kind: u8, budget: &CpuBudget) -> LoadedScene {
+        use render::pathtrace::input::*;
+        let closed = kind == 1;
+        let thin = kind == 2;
+        let mut first = TraceMaterial::default();
+        if closed {
+            first.double_sided = true;
+            first.extensions.subsurface.weight = 0.5;
+            first.extensions.subsurface.anisotropy = 0.6;
+        } else if thin {
+            first.double_sided = true;
+            first.roughness = 0.;
+            first.extensions.transmission.factor = 1.;
+        } else {
+            first.extensions.clearcoat.weight = 0.5;
+        }
+        let mut second = TraceMaterial::default();
+        second.extensions.sheen.weight = 0.5;
+        let mut shifted = IDENTITY;
+        shifted[3][0] = 4.;
+        let scene = TraceScene {
+            name: "snapshot composite identity fixture".into(),
+            meshes: vec![TraceMesh {
+                name: "closed cube and independent surface".into(),
+                geometry: if thin {
+                    cell_3d::asset::DecodedPrimitive {
+                        positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                        indices: vec![0, 1, 2],
+                        normals: None,
+                        tangents: None,
+                        colors: None,
+                        texcoords: vec![],
+                        joints: None,
+                        weights: None,
+                    }
+                } else {
+                    cell_3d::asset::DecodedPrimitive {
+                        positions: vec![
+                            [-1., -1., -1.],
+                            [1., -1., -1.],
+                            [1., 1., -1.],
+                            [-1., 1., -1.],
+                            [-1., -1., 1.],
+                            [1., -1., 1.],
+                            [1., 1., 1.],
+                            [-1., 1., 1.],
+                        ],
+                        indices: vec![
+                            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+                            0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
+                        ],
+                        normals: None,
+                        tangents: None,
+                        colors: None,
+                        texcoords: vec![],
+                        joints: None,
+                        weights: None,
+                    }
+                },
+            }],
+            materials: vec![first, second],
+            instances: vec![
+                TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world: IDENTITY,
+                },
+                TraceInstance {
+                    mesh: 0,
+                    material: 1,
+                    world: shifted,
+                },
+            ],
+            ..Default::default()
+        };
+        let base = Arc::new(scene.clone());
+        let bytes = crate::cpu_scene::retained_scene_bytes(&base).unwrap() + 2 * size_of::<usize>();
+        budget
+            .reserve(bytes)
+            .unwrap()
+            .bind_arc(&base, bytes)
+            .unwrap();
+        let bytes = crate::cpu_scene::retained_scene_bytes(&scene).unwrap();
+        let scene = budget.reserve(bytes).unwrap().own(scene, bytes).unwrap();
+        let prepared = crate::cpu_prepare::prepare_with_budget(&scene, budget, &|| false).unwrap();
+        LoadedScene {
+            base,
+            scene,
+            prepared,
+            model_path: None,
+            environment_path: None,
+            environment_receipt: None,
+            keep_camera: false,
+            source_views: None,
+            frozen_model: None,
+            canonical: None,
+            raster: Err("CPU snapshot identity fixture has no raster source".into()),
+        }
+    }
+
+    fn composite_capture(loaded: &LoadedScene, budget: &CpuBudget) -> CpuOwned<SnapshotCapture> {
+        let settings = TraceSettings {
+            max_bounces: 8,
+            diffuse_bounces: 8,
+            glossy_bounces: 8,
+            roulette_start: 8,
+            ..Default::default()
+        };
+        render::pathtrace::tracer::validate_scene_settings(&loaded.prepared, settings).unwrap();
+        SnapshotCapture::new(budget, || {
+            Ok((
+                SnapshotModel::Materials,
+                SnapshotEnvironment::Original,
+                CameraSelection::Custom,
+                parameters(
+                    loaded.prepared.default_camera(),
+                    loaded.prepared.origin(),
+                    settings,
+                    (32, 32),
+                    2,
+                    4096,
+                    0.5,
+                    RecipeDisplayProfile::default(),
+                    RecipeDenoise::Off,
+                    &StageOptions::default(),
+                    &[],
+                )?,
+                loaded.prepared.clone(),
+            ))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn composite_profiles_roundtrip_both_abis_and_verify_fresh_preparation() {
+        for kind in 0..3 {
+            let closed = kind == 1;
+            let thin = kind == 2;
+            let budget = CpuBudget::new(256 * 1024 * 1024);
+            let loaded = composite_loaded(kind, &budget);
+            let profile = if closed {
+                prepare::COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE
+            } else {
+                prepare::COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE
+            };
+            assert_eq!(loaded.prepared.input_profile(), profile);
+            let derived = render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(
+                &loaded.prepared,
+            );
+            assert_eq!(derived.is_solid(), closed);
+            assert_eq!(derived.is_coated(), !closed && !thin);
+            assert_eq!(derived.is_thin(), thin);
+            let capture = composite_capture(&loaded, &budget);
+            let mut abi_digest = None;
+            for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+                let snapshot = capture.freeze_with_abi(&budget, abi).unwrap();
+                assert_eq!(snapshot.prepared_profile, profile);
+                assert_eq!(snapshot.renderer_profile, renderer_profile(abi, derived));
+                assert_eq!(snapshot.buffer_abi().unwrap(), abi);
+                if let Some(digest) = &abi_digest {
+                    assert_eq!(&snapshot.base_prepared_input_sha256, digest);
+                } else {
+                    abi_digest = Some(snapshot.base_prepared_input_sha256.clone());
+                }
+                let bytes = snapshot.encode(&budget).unwrap();
+                let decoded = RenderJobSnapshot::decode(&bytes, &budget, &|| false).unwrap();
+                assert_eq!(*decoded, *snapshot);
+                decoded.verify_loaded(&loaded).unwrap();
+                let mut replay = composite_loaded(kind, &budget);
+                assert!(!Arc::ptr_eq(&loaded.prepared, &replay.prepared));
+                decoded.verify_loaded(&replay).unwrap();
+                // Valid author data can change while retaining the same model
+                // family/profile. The complete prepared digest must catch it.
+                replay.scene.materials[1].extensions.sheen.weight = 0.25;
+                replay.prepared =
+                    crate::cpu_prepare::prepare_with_budget(&replay.scene, &budget, &|| false)
+                        .unwrap();
+                assert_eq!(replay.prepared.input_profile(), profile);
+                assert!(
+                    decoded
+                        .verify_loaded(&replay)
+                        .unwrap_err()
+                        .contains("base prepared input differs")
+                );
+            }
+            drop(capture);
+            drop(loaded);
+            assert_eq!(budget.stats().unwrap().used, 0);
+        }
+    }
+
+    #[test]
+    fn composite_profiles_reject_tampered_renderer_transport_and_input_domains() {
+        for kind in 0..3 {
+            let closed = kind == 1;
+            let thin = kind == 2;
+            let budget = CpuBudget::new(256 * 1024 * 1024);
+            let loaded = composite_loaded(kind, &budget);
+            let capture = composite_capture(&loaded, &budget);
+            for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+                let snapshot = capture.freeze_with_abi(&budget, abi).unwrap();
+                let original = snapshot.to_value().unwrap();
+                let before = budget.stats().unwrap().used;
+                let opposite_composite = if closed {
+                    prepare::COMPOSITE_SURFACE_PREPARED_INPUT_PROFILE
+                } else {
+                    prepare::COMPOSITE_CLOSED_PREPARED_INPUT_PROFILE
+                };
+                for (key, value) in [
+                    ("profile", "unknown-composite-renderer-v1"),
+                    ("prepared_input_profile", "unknown-composite-input-v1"),
+                    ("prepared_input_profile", opposite_composite),
+                ] {
+                    let mut bad = original.clone();
+                    bad["renderer"][key] = json!(value);
+                    assert!(
+                        RenderJobSnapshot::decode(
+                            &serde_json::to_vec(&bad).unwrap(),
+                            &budget,
+                            &|| false
+                        )
+                        .is_err(),
+                        "closed={closed}, ABI={abi:?}, field={key}, value={value}"
+                    );
+                    assert_eq!(budget.stats().unwrap().used, before);
+                }
+                // Composite Surface intentionally admits several surface
+                // transports at the metadata stage. Replay must still derive
+                // the exact transport from the newly prepared immutable input.
+                let mut changed_transport = original.clone();
+                changed_transport["renderer"]["profile"] = json!(match abi {
+                    TraceAbi::Compact4 => RENDERER_PROFILE,
+                    TraceAbi::Extended8 => EXTENDED_RENDERER_PROFILE,
+                });
+                let parsed = RenderJobSnapshot::decode(
+                    &serde_json::to_vec(&changed_transport).unwrap(),
+                    &budget,
+                    &|| false,
+                );
+                if closed {
+                    assert!(parsed.is_err());
+                } else {
+                    let parsed = parsed.unwrap();
+                    assert!(
+                        parsed
+                            .verify_loaded(&loaded)
+                            .unwrap_err()
+                            .contains("base prepared input differs")
+                    );
+                }
+                assert_eq!(budget.stats().unwrap().used, before);
+                // A known single-family input domain has valid syntax and can
+                // match the transport, but cannot relabel a composite owner.
+                let mut changed_domain = original.clone();
+                changed_domain["renderer"]["prepared_input_profile"] = json!(if closed {
+                    prepare::SUBSURFACE_PREPARED_INPUT_PROFILE
+                } else if thin {
+                    prepare::THIN_PREPARED_INPUT_PROFILE
+                } else {
+                    prepare::COAT_PREPARED_INPUT_PROFILE
+                });
+                let parsed = RenderJobSnapshot::decode(
+                    &serde_json::to_vec(&changed_domain).unwrap(),
+                    &budget,
+                    &|| false,
+                )
+                .unwrap();
+                assert!(
+                    parsed
+                        .verify_loaded(&loaded)
+                        .unwrap_err()
+                        .contains("base prepared input differs")
+                );
+                drop(parsed);
+                assert_eq!(budget.stats().unwrap().used, before);
+                let mut mixed_abi = original.clone();
+                let other_abi = if abi == TraceAbi::Compact4 {
+                    TraceAbi::Extended8
+                } else {
+                    TraceAbi::Compact4
+                };
+                mixed_abi["renderer"]["profile"] = json!(renderer_profile(
+                    other_abi,
+                    render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(
+                        &loaded.prepared
+                    )
+                ));
+                assert!(
+                    RenderJobSnapshot::decode(
+                        &serde_json::to_vec(&mixed_abi).unwrap(),
+                        &budget,
+                        &|| false
+                    )
+                    .is_err()
+                );
+                assert_eq!(budget.stats().unwrap().used, before);
+            }
+            drop(capture);
+            drop(loaded);
+            assert_eq!(budget.stats().unwrap().used, 0);
+        }
+    }
+
     #[test]
     fn both_buffer_abis_roundtrip_with_the_same_canonical_input_and_parameters() {
         let loaded = loaded();

@@ -34,6 +34,32 @@ fn narrow_array<const N: usize>(values: [f64; N], field: &str) -> TraceResult<[f
     }
     Ok(out)
 }
+/// A raw TraceMaterial must pass the same finite scalar capability as Domain input.
+pub(super) fn anisotropy_material_cap(value: &TraceMaterial) -> TraceResult<()> {
+    let a = value.extensions.anisotropy;
+    if a.strength == 0. {
+        return Ok(());
+    }
+    if !(a.strength as f32).is_normal() || (a.rotation != 0. && !(a.rotation as f32).is_normal()) {
+        return Err(unsupported(
+            "anisotropy scalar outside normal f32 range; author value retained",
+        ));
+    }
+    if value.metallic != 1.
+        || !(0.1..=1.).contains(&value.roughness)
+        || value.alpha_blend
+        || value.alpha_cutoff.is_some()
+        || value.texture_bindings().next().is_some()
+        || value.extensions.clearcoat.weight != 0.
+        || value.extensions.transmission.factor != 0.
+    {
+        return Err(unsupported(crate::anisotropy::PROFILE));
+    }
+    gpu_range(a.strength, "anisotropy strength")?;
+    gpu_range(a.rotation, "anisotropy rotation")?;
+    Ok(())
+}
+
 /// Scalar surface-layer capability: smooth, exact matched IOR, or the
 /// IOR1.5 rough interval. The latter also needs the complete unit-albedo
 /// Lambert material predicate; scalar coat parameters alone do not admit it.
@@ -148,10 +174,15 @@ pub(super) fn extension_range_with_qualification(
     value: &PbrExtensions,
     qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
 ) -> TraceResult<()> {
+    crate::material_layers::validate_extensions(value).map_err(unsupported)?;
     if let Some(owner) = qualification {
         return owner.validate_extensions(value);
     }
     value.validate().map_err(|e| e.to_string())?;
+    crate::sheen::record(value).map_err(unsupported)?;
+    if crate::subsurface::active(value) {
+        return crate::subsurface::extension_cap(value);
+    }
     if super::solid::active(value) {
         return super::solid::extension_cap(value);
     }
@@ -192,6 +223,11 @@ pub(in crate::pathtrace) fn map_recipe_material(
     resolve: impl FnMut(&TextureBinding) -> TraceResult<usize>,
 ) -> TraceResult<TraceMaterial> {
     material.validate().map_err(|e| e.to_string())?;
+    if let MaterialModel::Pbr { extensions, .. } = material.model {
+        crate::material_layers::validate_extensions(&extensions).map_err(unsupported)?;
+    }
+    crate::anisotropy::validate_material(material).map_err(unsupported)?;
+    crate::subsurface::author_cap(material)?;
     if let MaterialModel::Pbr {
         base_color,
         metallic,
@@ -250,6 +286,11 @@ pub fn map_material(
     mut resolve: impl FnMut(&TextureBinding) -> TraceResult<usize>,
 ) -> TraceResult<TraceMaterial> {
     material.validate().map_err(|e| e.to_string())?;
+    if let MaterialModel::Pbr { extensions, .. } = material.model {
+        crate::material_layers::validate_extensions(&extensions).map_err(unsupported)?;
+    }
+    crate::anisotropy::validate_material(material).map_err(unsupported)?;
+    crate::subsurface::author_cap(material)?;
     if let MaterialModel::Pbr { extensions, .. } = material.model {
         if extensions.clearcoat.weight != 0.
             && extensions.clearcoat.roughness != 0.

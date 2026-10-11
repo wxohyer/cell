@@ -96,7 +96,7 @@ impl RecipeRenderPlan {
         if scene
             .materials
             .iter()
-            .any(|m| super::solid::active(&m.extensions))
+            .any(|m| super::solid::closed_medium(&m.extensions))
         {
             super::tracer::validate_settings(settings)?;
             if settings.debug_mode != 0

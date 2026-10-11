@@ -303,3 +303,52 @@ fn rough_pbr_four_energy_tables_match_forecast_and_borrowed_abi_slices() {
         prepared.texels[start..].as_ptr().cast::<u8>()
     );
 }
+
+#[test]
+fn sheen_packing_keeps_32_records_and_does_not_alias_glass_or_coat() {
+    let mut scene = TraceScene {
+        meshes: vec![TraceMesh {
+            name: "sheen".into(),
+            geometry: DecodedPrimitive {
+                positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                indices: vec![0, 1, 2],
+                normals: None,
+                tangents: None,
+                colors: None,
+                texcoords: vec![],
+                joints: None,
+                weights: None,
+            },
+        }],
+        instances: vec![TraceInstance {
+            mesh: 0,
+            material: 0,
+            world: IDENTITY,
+        }],
+        materials: vec![TraceMaterial::default()],
+        ..Default::default()
+    };
+    scene.materials[0].extensions.sheen = cell_3d::asset::PbrSheen {
+        weight: 0.5,
+        roughness: 0.25,
+        tint: [0.2, 0.4, 0.8],
+    };
+    let packed = prepare(&scene).unwrap();
+    assert_eq!(packed.materials[0].specular_color[3], -1.);
+    assert_eq!(packed.materials[0].coat_tint, [0.1, 0.2, 0.4, 0.25]);
+    assert_eq!(packed.materials[0].coat_factors, [0.; 4]);
+    assert_eq!(packed.materials[0].flags, [0; 4]);
+    assert!(!packed.has_solid() && !packed.has_clearcoat() && !packed.has_thin_transmission());
+    assert_eq!(packed.input_profile(), SHEEN_PREPARED_INPUT_PROFILE);
+    let extended = packed.gpu_scene_bytes(TraceAbi::Extended8, 3);
+    let start = packed.record_offsets[2] as usize;
+    let compact =
+        bytemuck::cast_slice::<[u32; 4], u8>(&packed.records[start..start + MATERIAL_RECORDS]);
+    assert_eq!(extended.len(), 512);
+    assert_eq!(extended, compact);
+    scene.materials[0].extensions.sheen.weight = 0.;
+    let dormant = prepare(&scene).unwrap();
+    assert_eq!(dormant.input_profile(), PREPARED_INPUT_PROFILE);
+    assert_eq!(dormant.materials[0].specular_color[3], 0.);
+    assert_eq!(dormant.materials[0].coat_tint, [0.; 4]);
+}

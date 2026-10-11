@@ -47,7 +47,7 @@ fn contract_mixture_pdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>)->f3
     let c=normal_cases[id.x];
     let ng=vec3<f32>(0.0,0.0,1.0);let ns=safe_normalize(c.ns_rough.xyz);
     let wo=safe_normalize(c.wo_metal.xyz);let wi=safe_normalize(c.wi.xyz);
-    let s=Surface(vec3<f32>(0.0),ng,ns,vec3<f32>(0.8,0.3,0.05),vec3<f32>(0.0),c.wo_metal.w,c.ns_rough.w,c.d0_f90.xyz,c.d0_f90.w);
+    let s=Surface(vec3<f32>(0.0),ng,ns,vec3<f32>(0.8,0.3,0.05),vec3<f32>(0.0),c.wo_metal.w,c.ns_rough.w,c.d0_f90.xyz,c.d0_f90.w,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));
     let state=prepare_bsdf(s,wo,true,true);
     var invalid=vec4<f32>(0.0);var errors=vec4<f32>(0.0);
     var delta_errors=vec4<f32>(0.0);var counts=vec4<f32>(0.0);
@@ -143,6 +143,30 @@ fn contract_mixture_pdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>)->f3
     normal_results[id.x*9u+8u]=ms_counts;
 }
 "#;
+
+#[test]
+fn cpu_fixed_shading_normal_contract_validates_both_abis() {
+    for abi in [
+        render::pathtrace::TraceAbi::Compact4,
+        render::pathtrace::TraceAbi::Extended8,
+    ] {
+        let production = render::pathtrace::shader_sources_for_abi(abi)[0].1;
+        let uniform = "@group(0) @binding(0) var<uniform> p:Parameters;";
+        assert_eq!(production.matches(uniform).count(), 1);
+        let source = format!(
+            "{}\n{HARNESS}",
+            production.replace(uniform, "var<private> p:Parameters;")
+        );
+        let module = wgpu::naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{abi:?}: {}", error.emit_to_string(&source)));
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|error| panic!("normal probe {abi:?}: {error:?}"));
+    }
+}
 
 fn direction(angle: f64) -> [f32; 3] {
     [angle.sin() as f32, 0., angle.cos() as f32]
@@ -295,6 +319,7 @@ fn production_fixed_shading_normal_bsdf_preserves_pdf_weight_and_null_event_cont
         );
         // Private p starts at zero, placing the actual production albedo LUT at
         // texel offset zero. Unused production bindings are not in this entry point.
+        let setup_errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("fixed shading-normal production BSDF"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -330,16 +355,25 @@ fn production_fixed_shading_normal_bsdf_preserves_pdf_weight_and_null_event_cont
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // Extended8 base dispatch reaches anisotropic energy through texels (6)
+        // as well as isotropic coefficients (7), even for a neutral Surface.
+        let mut probe_bindings = vec![wgpu::BindGroupEntry {
+            binding: match abi {
+                render::pathtrace::TraceAbi::Compact4 => 3,
+                render::pathtrace::TraceAbi::Extended8 => 7,
+            },
+            resource: lut.as_entire_binding(),
+        }];
+        if abi == render::pathtrace::TraceAbi::Extended8 {
+            probe_bindings.push(wgpu::BindGroupEntry {
+                binding: 6,
+                resource: lut.as_entire_binding(),
+            });
+        }
         let group0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: match abi {
-                    render::pathtrace::TraceAbi::Compact4 => 3,
-                    render::pathtrace::TraceAbi::Extended8 => 7,
-                },
-                resource: lut.as_entire_binding(),
-            }],
+            entries: &probe_bindings,
         });
         let group1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -355,6 +389,15 @@ fn production_fixed_shading_normal_bsdf_preserves_pdf_weight_and_null_event_cont
                 },
             ],
         });
+        let setup_error = pollster::block_on(setup_errors.pop());
+        independent::artifact(
+            &format!("normal/{abi:?}/setup-validation.txt"),
+            format!("{setup_error:?}").as_bytes(),
+        );
+        assert!(
+            setup_error.is_none(),
+            "normal probe {abi:?} pipeline/layout/bindings failed validation: {setup_error:?}"
+        );
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -594,6 +637,14 @@ fn production_fixed_shading_normal_bsdf_preserves_pdf_weight_and_null_event_cont
         );
         drop(mapped);
         readback.unmap();
-        assert!(pollster::block_on(errors.pop()).is_none());
+        let validation_error = pollster::block_on(errors.pop());
+        independent::artifact(
+            &format!("normal/{abi:?}/validation.txt"),
+            format!("{validation_error:?}").as_bytes(),
+        );
+        assert!(
+            validation_error.is_none(),
+            "normal validation scope {abi:?}: {validation_error:?}"
+        );
     }
 }

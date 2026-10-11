@@ -19,13 +19,13 @@ BSDF 及组合范围，光栅预览包含标量清漆 direct 高光与 IBL。具
 ## 完整定义、旧操作与预算
 
 `MaterialDefinitionEdit::semantic_request` 继续构造 `material.definition_set`；extensions
-要求完整的六个命名空间键：`material.ior/specular_weight/specular_color/transmission/clearcoat/volume`。
+要求完整的九个命名空间键：`material.ior/specular_weight/specular_color/transmission/clearcoat/volume/anisotropy/sheen/subsurface`。
 其中 clearcoat 必须是恰好 `material.weight/roughness/ior/tint` 四键的对象；tint 是三个数值的
 List。沿用严格 f64 数字转换，非有限值或不能精确转 f64 的 Integer 拒绝。完整 Command
 不使用作者 wire 的缺字段默认，防止不完整候选丢失已确认值。
 
 旧 `material.pbr_extensions_set` 仍只接收原三个键，reducer 保留当前 transmission 与
-clearcoat/volume；基础六字段和单纹理绑定操作也保留它们。完整 Snapshot 与正反 Diff 通过同一
+clearcoat/volume/anisotropy/sheen/subsurface；基础六字段和单纹理绑定操作也保留它们。完整 Snapshot 与正反 Diff 通过同一
 `extension_value` 投影全部参数，不能用它替代旧三键请求 builder。关闭状态下的参数变化
 仍是作者修改，必须产生实际 Diff；所有字段相同才是 no-op。
 

@@ -71,10 +71,10 @@ Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaq
 所有 cutoff 在 [0,1]，double-sided 明确记录。具体 shader 与 GPU 验证由 render 拥有。
 
 PBR 的可选 `extensions` 严格对象包含 `ior`、`specular_weight`、`specular_color`、
-可选 `transmission`、`clearcoat` 与 `volume`。缺失扩展或字段分别取默认值；IOR/specular 的中性值
+可选 `transmission`、`clearcoat`、`volume`、`anisotropy`、`sheen` 与 `subsurface`。缺失扩展或字段分别取默认值；IOR/specular 的中性值
 是 `1.5 / 1 / [1,1,1]`，薄片为 `thin_sheet factor=0`，清漆默认值见下表。显式 null、错型、
 未知字段和重复键拒绝。全部字段精确等于中性值时省略整个对象；即使其它字段非中性，
-中性 `transmission` / `clearcoat` / `volume` 仍各自省略，默认块不改变既有 canonical bytes。
+中性 `transmission` / `clearcoat` / `volume` / `anisotropy` / `sheen` / `subsurface` 仍各自省略，默认块不改变既有 canonical bytes。
 IOR 必须有限且为 0 或 >=1；weight 在 [0,1]；color 为有限非负 RGB，允许大于 1。
 
 `PbrTransmission` 是 Copy 的作者参数块：`profile` 为 `thin_sheet` 或 `solid`，`factor`
@@ -117,6 +117,40 @@ KHR transmission/volume 未自动映射为 thin_sheet，required 拒、optional 
 loss，不把可保存的 Cell 标量误报为完整来源扩展支持。无独立清漆 normal 或 maps。
 作者操作、预算及验证边界见[清漆作者合同](../../editor/scene/docs/material-clearcoat-authoring.md)。
 
+
+### 布料光泽标量作者块
+
+`PbrSheen` 的 weight、roughness 和线性 RGB tint 共五个 f64 分量，均须有限且在 [0,1]。
+默认 `0 / 0.5 / [1,1,1]`，完整默认块省略；权重 0 时保留非默认粗糙度与染色。
+对象之外的形状、显式 null、未知键、重复键与错型拒绝，wire 缺字段采用当前默认。
+完整 `material.definition_set` 仍要求完整 Sheen 三键，不以 wire 默认补全截断候选。
+
+活动 Sheen 的渲染模型为 LTC 微纤维层；来源 glTF optional 无纹理标量可近似映射，
+明确记录与 Charlie 参考模型的差异；required 与纹理能力不伪称完整支持。
+没有新增纹理用途或资源身份，旧字段操作保留 Sheen。详见
+[布料光泽作者合同](../../editor/scene/docs/material-sheen-authoring.md)和
+[渲染范围](../../render/docs/cloth-sheen.md)。
+
+### 各向异性标量作者块
+
+`PbrExtensions.anisotropy` 使用 `PbrAnisotropy` 保存强度与旋转，不新增资源引用、
+持久 ID、纹理用途或格式代际。
+
+| 字段 | 默认值 | 作者校验 |
+| --- | --- | --- |
+| `strength` | `0` | 有限 f64，范围 [0,1]；0 关闭 |
+| `rotation` | `0` | 有限 f64，范围 [-π,π]，单位为弧度 |
+
+缺失块或块内字段采用默认；显式 null、错型、未知键、重复键与非法数值拒绝。仅两字段
+均为默认值时省略块；`strength=0` 且旋转角非默认时仍保存角度。保存不自动折返角度或
+改变精度。`requires_rendering_extensions` 忽略仅由关闭的各向异性所保留的旋转角，
+其它扩展的能力要求仍独立生效。合法作者组合的渲染资格由消费者检查。
+
+`material.pbr_anisotropy_set` 一次确认完整两字段；旧 IOR/specular 三字段操作保留该块。
+完整 Definition 要求包含全部九个扩展键，Snapshot/Diff 保留有效强度和旋转角。
+首版活动各向异性渲染限制为无贴图、无活动清漆／透射、Opaque、metallic=1 且基础
+roughness 在 [0.1,1] 的纯金属；强度为 0 沿既有路径。字段保存不代表 GPU 或 GUI 验收。
+完整操作、预算与验证边界见[各向异性作者合同](../../editor/scene/docs/material-anisotropy-authoring.md)。
 
 | 纹理用途 | 解码色彩空间 | 通道 |
 | --- | --- | --- |
@@ -164,3 +198,19 @@ source-project namespace + Persistent/Sidecar object identity → AssetId + loca
 非 Exact 必须解释损失，记录工具版本、语义档案、依赖摘要和导入预算/统计。
 它们是有新基线头部的纯记录，由 ImportRecord 随实际生成图、来源摘要和最终 baseline 一起发布；不得创建 Model↔SourceMap 强依赖环。
 纯校验不能证明外部生产者的 ID 稳定，也不能据声明统计断言真实解码器峰值内存。
+### 次表面散射标量作者块
+
+`PbrSubsurface` 位于 `extensions.subsurface`，保持当前代际与资源身份规则。
+
+| 字段 | 默认值 | 作者校验与含义 |
+| --- | --- | --- |
+| `weight` | `0` | 有限 [0,1]，完整普通 PBR 与 SSS 的凸混合权重 |
+| `radius` | `[1,1,1]` | RGB 有限正值；乘 scale 得到世界单位平均自由程 |
+| `scale` | `1` | 有限正值，散射长度倍率 |
+| `anisotropy` | `0` | 有限 [-0.9,0.9]，HG 平均散射余弦 |
+
+基色 RGB 在活动 SSS 中表示单次散射反照率。缺块／缺字段采用默认；显式 null、
+数组、未知键和重复字段拒绝。整个块精确中性时省略，weight=0 的其它非默认值仍保留。
+原生 Material/ResourceImportDraft 保存同一份参数，完整 definition Command 与 Diff 包含
+全部字段；旧三键 IOR/specular 操作保持 SSS 不变。渲染能力与作者合法范围分别校验，
+细节见[次表面散射](../../render/docs/subsurface-scattering.md)。

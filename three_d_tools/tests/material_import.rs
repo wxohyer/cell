@@ -544,9 +544,12 @@ fn required_pbr_extensions_map_exact_values_roles_uv_sampler_pixels_and_source_i
         panic!()
     };
     assert!(
-        matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100],
-                    transmission: Default::default(),
-                 clearcoat: Default::default(),              volume: Default::default(),
+        matches!(material.model,MaterialModel::Pbr {extensions,..} if extensions==PbrExtensions {
+        sheen: Default::default(),ior:0.,specular_weight:0.123456789012345,specular_color:[2.3,0.4,1e100],
+                            transmission: Default::default(),
+                         clearcoat: Default::default(),              volume: Default::default(),
+                subsurface: Default::default(),
+        anisotropy: Default::default(),
         })
     );
     assert_eq!(material.textures.len(), 7);
@@ -929,20 +932,26 @@ fn actual_specular_binding_locators_are_charged_to_the_source_identity_budget() 
 fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping() {
     for expected in [
         PbrExtensions {
+            sheen: Default::default(),
             ior: f64::MAX,
             specular_weight: 1e-100,
             specular_color: [f64::MAX, 0., 2.],
             transmission: Default::default(),
             clearcoat: Default::default(),
             volume: Default::default(),
+            anisotropy: Default::default(),
+            subsurface: Default::default(),
         },
         PbrExtensions {
+            sheen: Default::default(),
             ior: f64::from_bits(1.5f64.to_bits() + 1),
             specular_weight: 0.,
             specular_color: [0., 0., 0.],
             transmission: Default::default(),
             clearcoat: Default::default(),
             volume: Default::default(),
+            anisotropy: Default::default(),
+            subsurface: Default::default(),
         },
     ] {
         let (mut raw, mut resolver) = fixture();
@@ -969,4 +978,44 @@ fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping
                 .contains("extensions")
         );
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn optional_scalar_sheen_maps_with_model_loss_and_required_or_textured_stays_explicit() {
+    let (mut raw, mut resolver) = fixture();
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_sheen"));
+    raw["materials"][0]["extensions"] = json!({"KHR_materials_sheen":{
+        "sheenColorFactor":[0.2,0.4,0.8],"sheenRoughnessFactor":0.123456789012345}});
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let ResourceDraftData::Material(m) = &imported_material(&draft).document.data else {
+        panic!()
+    };
+    assert!(matches!(m.model,MaterialModel::Pbr {extensions,..}
+        if extensions.sheen==PbrSheen {weight:1.,roughness:0.123456789012345,tint:[0.2,0.4,0.8]}));
+    assert!(draft.outcomes.iter().any(|o| {
+        o.fidelity == cell_3d::provenance::ImportFidelity::Approximate
+            && o.losses
+                .iter()
+                .any(|l| l.feature == "KHR_materials_sheen" && l.description.contains("LTC"))
+    }));
+    raw["extensionsRequired"] = json!(["KHR_materials_sheen"]);
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Unsupported(_))));
+    assert!(sink.blobs.is_empty());
+    raw.as_object_mut().unwrap().remove("extensionsRequired");
+    raw["materials"][0]["extensions"]["KHR_materials_sheen"]["sheenColorTexture"] =
+        json!({"index":0});
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let ResourceDraftData::Material(m) = &imported_material(&draft).document.data else {
+        panic!()
+    };
+    assert!(
+        matches!(m.model,MaterialModel::Pbr {extensions,..} if extensions.sheen==PbrSheen::NEUTRAL)
+    );
 }

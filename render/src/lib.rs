@@ -1,14 +1,18 @@
 //! Render crate: shared rendering abstractions for Cell engine.
+mod sheen;
 
 pub mod altas;
+mod anisotropy;
 pub mod core;
 pub mod display;
 pub mod effects;
 pub mod frame_scheduler;
 pub mod gaussian;
 pub mod graph;
+mod material_layers;
 #[cfg(feature = "pathtrace")]
 pub mod pathtrace;
+mod subsurface;
 pub mod surface_error;
 pub mod three_d;
 pub mod ui;

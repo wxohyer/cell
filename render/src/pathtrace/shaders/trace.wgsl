@@ -45,7 +45,7 @@ fn footprint(t:Triangle,local:Ray,bary:vec2<f32>)->TextureFootprint {
     return TextureFootprint(x.xy-bary,y.xy-bary,true,x.z==0.0 || y.z==0.0);
 }
 struct Hit { distance:f32, bary:vec2<f32>, triangle:u32, instance:u32, light:u32, kind:u32 }
-struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32, dielectric_f0:vec3<f32>, dielectric_f90:f32 }
+struct Surface { position:vec3<f32>, geometric:vec3<f32>, normal:vec3<f32>, base:vec3<f32>, emission:vec3<f32>, metallic:f32, roughness:f32, dielectric_f0:vec3<f32>, dielectric_f90:f32, tangent:vec4<f32>, anisotropy:vec2<f32>, anisotropy_energy:u32 , sheen:vec4<f32> }
 struct Bsdf { value:vec3<f32>, pdf:f32 }
 struct LightSample { direction:vec3<f32>, radiance:vec3<f32>, distance:f32, pdf:f32, delta:u32 }
 struct PathSample { value:vec4<f32>, albedo:vec4<f32>, normal:vec4<f32> }
@@ -204,7 +204,9 @@ fn triangle_hit(ray:Ray,triangle_index:u32,maximum:f32,double_sided:u32)->vec3<f
     return vec3<f32>(distance,u,v);
 }
 // Inclusive world-ray parameter window. Local instance rays stay unnormalized.
-// Exclusion is only one already-observed mesh pair at its exact observed t.
+// Exclusion is one already-observed mesh pair at its exact observed t.
+// A known interior owner with triangle NONE classifies zero-distance exits
+// without excluding geometry after a scattering event.
 struct RayInterval { minimum_t:f32, excluded_instance:u32, excluded_triangle:u32, excluded_t:f32 }
 fn ray_interval_none()->RayInterval {return RayInterval(0.0,NONE,NONE,0.0);}
 // Share the exact sidedness and alpha decision for nearest and shadow rays.
@@ -230,14 +232,21 @@ fn accepted_triangle(ray:Ray,triangle_index:u32,material_index:u32,visibility:Vi
 }
 fn accepted_triangle_interval(ray:Ray,triangle_index:u32,material_index:u32,visibility:VisibilityMaterial,
     maximum:f32,instance_index:u32,window:RayInterval)->vec3<f32> {
-    if CELL_SOLID_TRANSPORT && instance_index==window.excluded_instance {
+    if CELL_SOLID_TRANSPORT && instance_index==window.excluded_instance && window.excluded_triangle!=NONE {
         if triangle_index==window.excluded_triangle {return vec3<f32>(-1.0);}
         let plane=triangles[triangle_index].positions[0].w;
         if plane>0.0 && plane==triangles[window.excluded_triangle].positions[0].w {return vec3<f32>(-1.0);}
     }
     var candidate=accepted_triangle(ray,triangle_index,material_index,visibility,maximum,instance_index);
     if CELL_SOLID_TRANSPORT && instance_index==window.excluded_instance {
-        candidate=solid_triangle_hit(ray,triangle_index,maximum,visibility.double_sided,true);
+        if window.excluded_triangle==NONE {
+            // An interior scattering event retains owner-side information, but
+            // never excludes a face or changes positive-distance tangent rules.
+            if candidate.x<0.0 {
+                let boundary=solid_triangle_hit(ray,triangle_index,maximum,visibility.double_sided,true);
+                if boundary.x==0.0 {candidate=boundary;}
+            }
+        } else {candidate=solid_triangle_hit(ray,triangle_index,maximum,visibility.double_sided,true);}
         if candidate.x==0.0 {
             let tri=triangles[triangle_index];let entering=solid_qsign(solid_plane_distance(ray,tri).denominator)<0;
             // At a known boundary origin, only a crossing from the current
@@ -380,7 +389,23 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     // Multiply before clamping. IOR-first also keeps IOR=1 with a very large
     // accepted color factor finite, even at a saturated texture sample.
     let dielectric_f0=specular_weight*clamp((ior_f0*m.specular_color.xyz)*color_texture,vec3<f32>(0.0),vec3<f32>(1.0));
-    return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission,clamp(m.factors.x*mr.z,0.0,1.0),roughness,dielectric_f0,specular_weight);
+    var anisotropy_tangent=vec4<f32>(0.0);var anisotropy=vec2<f32>(0.0);var energy_index=0u;
+    if m.emission.w>0.0 {
+        var local_tangent=triangle.tangents[0]*w.x+triangle.tangents[1]*w.y+triangle.tangents[2]*w.z;
+        // Missing authored tangents use local +X, transported by the instance.
+        // The frame helper handles its isolated normal-aligned singularity.
+        if dot(local_tangent.xyz,local_tangent.xyz)<1e-16 {local_tangent=vec4<f32>(1.0,0.0,0.0,1.0);}
+        let sign=select(1.0,-1.0,local_tangent.w<0.0)*select(1.0,-1.0,inst.header.z!=0u);
+        anisotropy_tangent=vec4<f32>(vector(inst.world,local_tangent.xyz),sign);
+        anisotropy=vec2<f32>(m.emission.w,bitcast<f32>(m.flags.w));
+        energy_index=u32(m.coat_factors.w);
+    }
+    let sheen=select(vec4<f32>(0.0),m.coat_tint,m.specular_color.w==-1.0);
+    var emission_scale=1.0;
+    if any(sheen.xyz>vec3<f32>(0.0)) {
+        emission_scale=sheen_base_scale(sheen.xyz,sheen_coefficients(dot(normal,-ray.direction),sheen.w));
+    }
+    return Surface(ray.origin+hit.distance*ray.direction,geometric,normal,base.xyz,emission*emission_scale,clamp(m.factors.x*mr.z,0.0,1.0),roughness,dielectric_f0,specular_weight,anisotropy_tangent,anisotropy,energy_index,sheen);
 }
 fn basis(n:vec3<f32>)->mat3x3<f32> {
     var helper=vec3<f32>(0.0,0.0,1.0); if abs(n.z)>0.999 {helper=vec3<f32>(0.0,1.0,0.0);}
@@ -453,6 +478,14 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
         let tri=triangles[light.header.z];let inst=load_instance(light.header.y);let m=load_material(inst.header.y);
         normal=safe_normalize(vector(inst.normal,cross(tri.positions[1].xyz-tri.positions[0].xyz,tri.positions[2].xyz-tri.positions[0].xyz)));
         double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)).xyz;
+        // Directional fiber attenuation must also affect sampled emission.
+        // Reuse the same complete normal/texture evaluation as a BSDF hit.
+        if m.specular_color.w==-1.0 && any(emission>vec3<f32>(0.0)) {
+            let delta=light_position-position;let distance=length(delta);
+            let emitter_ray=point_ray(position,delta/max(distance,1e-20),0u);
+            let emitter_hit=Hit(distance,bary,light.header.z,light.header.y,NONE,1u);
+            emission=surface(emitter_hit,emitter_ray).emission;
+        }
         if m.factors.w>=0.0 && opacity(tri,m,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false))<m.factors.w {emission=vec3<f32>(0.0);}
         // NEE samples the full triangle area; include expected emitter coverage here.
         // BSDF-hit emission is already selected by accepted_triangle and is not scaled again.
@@ -542,7 +575,7 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
         // A constant environment has no spatial light proposal advantage for a
         // pure Lambert surface. Use its cosine proposal when a continuation is
         // available; the endpoint must also know that no light strategy ran.
-        let environment_nee=!(p.env.y==1u && p.env.z==1u && p.misc.z==0u
+        let environment_nee=!(all(s.sheen.xyz==vec3<f32>(0.0)) && p.env.y==1u && p.env.z==1u && p.misc.z==0u
             && allow_diffuse && depth+1u<p.settings.y && depth+1u<p.misc.x
             && all(bsdf_state.f0==vec3<f32>(0.0)) && bsdf_state.f90==0.0
             && all(bsdf_state.ms==vec3<f32>(0.0))

@@ -1,0 +1,480 @@
+{
+  "model": "homogeneous HG Volume Scatter plus Volume Absorption with IOR=1 Glass boundary; not Principled SSS",
+  "cycles_metadata": {
+    "build_hash": "fbe6228777e7",
+    "build_date": "2026-07-14",
+    "node_distributions": {
+      "glass": "MULTI_GGX",
+      "volume_scatter_phase": "HENYEY_GREENSTEIN"
+    },
+    "threads": 2,
+    "model": "homogeneous HG Volume Scatter plus Volume Absorption with IOR=1 Glass boundary; not Principled SSS",
+    "mapping": {
+      "surface": "Glass BSDF white, roughness 0, IOR 1; Diffuse BSDF only for ordinary closure",
+      "sigma_t": "1 / radius in world units",
+      "sigma_s": "albedo * sigma_t",
+      "sigma_a": "(1-albedo) * sigma_t",
+      "volume_scatter": "density=max(sigma_t); color=sigma_s / density; anisotropy=g",
+      "volume_absorption": "density=max(sigma_t); color=1 - sigma_a / density",
+      "mixed": "separate complete scatter and ordinary closure renders, linear RGB convex mixture at weight0.5"
+    },
+    "blender": "5.2.0 LTS",
+    "engine": "CYCLES CPU",
+    "samples": 4096,
+    "denoise": false,
+    "max_bounces": 32,
+    "volume_bounces": 32,
+    "exposure": 0,
+    "view_transform": "Raw",
+    "camera": {
+      "ortho_scale": 0.25,
+      "position": [
+        0,
+        0,
+        4
+      ]
+    },
+    "geometry": {
+      "cube_side": 2
+    },
+    "cases": {
+      "white": {
+        "mean": [
+          0.9999799728393555,
+          0.9999799728393555,
+          0.9999799728393555
+        ],
+        "albedo": [
+          1,
+          1,
+          1
+        ],
+        "radius": [
+          1,
+          1,
+          1
+        ],
+        "anisotropy": 0,
+        "weight": 1,
+        "sigma_t": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "absorb": {
+        "mean": [
+          0.13533451879629865,
+          0.3678786817472428,
+          0.6065133707597852
+        ],
+        "albedo": [
+          0,
+          0,
+          0
+        ],
+        "radius": [
+          1,
+          2,
+          4
+        ],
+        "anisotropy": 0,
+        "weight": 1,
+        "sigma_t": [
+          1.0,
+          0.5,
+          0.25
+        ]
+      },
+      "scatter": {
+        "mean": [
+          0.8117327766958624,
+          0.5490956422872841,
+          0.31261035334318876
+        ],
+        "albedo": [
+          0.9,
+          0.7,
+          0.4
+        ],
+        "radius": [
+          1,
+          1,
+          1
+        ],
+        "anisotropy": 0,
+        "weight": 1,
+        "sigma_t": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "forward": {
+        "mean": [
+          0.8124195418786258,
+          0.5402064174413681,
+          0.2970315628917888
+        ],
+        "albedo": [
+          0.9,
+          0.7,
+          0.4
+        ],
+        "radius": [
+          1,
+          1,
+          1
+        ],
+        "anisotropy": 0.7,
+        "weight": 1,
+        "sigma_t": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "backward": {
+        "mean": [
+          0.8133090941701084,
+          0.5657328905072063,
+          0.3376499037258327
+        ],
+        "albedo": [
+          0.9,
+          0.7,
+          0.4
+        ],
+        "radius": [
+          1,
+          1,
+          1
+        ],
+        "anisotropy": -0.7,
+        "weight": 1,
+        "sigma_t": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "ordinary": {
+        "mean": [
+          0.8999661803245544,
+          0.6999716758728027,
+          0.4000154137611389
+        ],
+        "albedo": [
+          0.9,
+          0.7,
+          0.4
+        ],
+        "radius": [
+          1,
+          1,
+          1
+        ],
+        "anisotropy": 0,
+        "weight": 0,
+        "sigma_t": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "mixed": {
+        "mean": [
+          0.8558494785102084,
+          0.6245336590800434,
+          0.35631288355216384
+        ],
+        "albedo": [
+          0.9,
+          0.7,
+          0.4
+        ],
+        "radius": [
+          1,
+          1,
+          1
+        ],
+        "anisotropy": 0,
+        "weight": 0.5,
+        "sigma_t": [
+          1,
+          1,
+          1
+        ],
+        "method": "linear radiance convex mixture of complete scatter and ordinary closure renders; no repeated boundary selection"
+      }
+    }
+  },
+  "comparisons": 12,
+  "maximum_absolute_error": 0.00053959502838552,
+  "rows": [
+    {
+      "abi": "Compact4",
+      "case": "white",
+      "cell": [
+        0.9999999958090484,
+        0.9999999958090484,
+        0.9999999958090484
+      ],
+      "cycles": [
+        0.9999799728393555,
+        0.9999799728393555,
+        0.9999799728393555
+      ],
+      "absolute_error": [
+        2.002296969294548e-05,
+        2.002296969294548e-05,
+        2.002296969294548e-05
+      ],
+      "fixed_tolerance": 0.015,
+      "cell_raw_sha256": "7364582e36cdcb85544f1203862f31c187834bbc8bee92ea48dfb59cb8d04b63",
+      "cycles_raw_sha256": "19117ca073a1098a97a89d6885217f45355746c84b077a7bccd6729ddecddc67"
+    },
+    {
+      "abi": "Compact4",
+      "case": "absorb",
+      "cell": [
+        0.13521934452001005,
+        0.36756455921567976,
+        0.6060113608837128
+      ],
+      "cycles": [
+        0.13533451879629865,
+        0.3678786817472428,
+        0.6065133707597852
+      ],
+      "absolute_error": [
+        0.00011517427628859878,
+        0.0003141225315630436,
+        0.0005020098760724068
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "1f9279d6f86f0559999860c690bc380b91bf6574bba0f580482fe141e0d57dc2",
+      "cycles_raw_sha256": "d40d3f9a310a75fda48fddb6a9a41d091bb7df153f6860d200c92184543466ea"
+    },
+    {
+      "abi": "Compact4",
+      "case": "scatter",
+      "cell": [
+        0.8119088811799884,
+        0.5496352373156697,
+        0.3129420947516337
+      ],
+      "cycles": [
+        0.8117327766958624,
+        0.5490956422872841,
+        0.31261035334318876
+      ],
+      "absolute_error": [
+        0.0001761044841259718,
+        0.00053959502838552,
+        0.00033174140844494104
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "b542221b822383e1530aaed27987717b4c897b7df1e4fac46706f299024411fc",
+      "cycles_raw_sha256": "042f37e65b573a3ac9da941b481e94a52cfd79f2d425aebc461af8a188d73dff"
+    },
+    {
+      "abi": "Compact4",
+      "case": "forward",
+      "cell": [
+        0.8123934601899236,
+        0.5404365533031523,
+        0.2971457456005737
+      ],
+      "cycles": [
+        0.8124195418786258,
+        0.5402064174413681,
+        0.2970315628917888
+      ],
+      "absolute_error": [
+        2.6081688702106476e-05,
+        0.00023013586178421974,
+        0.00011418270878493786
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "88dd57bae8b812f3814f9e239a02d10d7fffc63bba21642a957108cd7e653248",
+      "cycles_raw_sha256": "fef0e4092b2fc30e787ffdf23f6034962039151d27186f2da1ecade64ba60942"
+    },
+    {
+      "abi": "Compact4",
+      "case": "backward",
+      "cell": [
+        0.8130897691007704,
+        0.5657411608844995,
+        0.3375972509384155
+      ],
+      "cycles": [
+        0.8133090941701084,
+        0.5657328905072063,
+        0.3376499037258327
+      ],
+      "absolute_error": [
+        0.00021932506933808327,
+        8.270377293229103e-06,
+        5.2652787417173386e-05
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "954b1c16d7272735a66da3fae348ed11defe4aa2dc20b0c9a51769668aea6f2b",
+      "cycles_raw_sha256": "59f1988eb7c1e7b9f4f0cdd86f00eddab1c1acfb7b5d11153c15e707a2ec1852"
+    },
+    {
+      "abi": "Compact4",
+      "case": "mixed",
+      "cell": [
+        0.8555920287035406,
+        0.6243884337600321,
+        0.35641561448574066
+      ],
+      "cycles": [
+        0.8558494800236076,
+        0.6245336586143821,
+        0.35631288355216384
+      ],
+      "absolute_error": [
+        0.00025745132006704807,
+        0.00014522485435009003,
+        0.00010273093357682228
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "7d423d02437ed96d71be9a5d205eda2775262554030375d87bf2846ebaa5ffab",
+      "cycles_raw_sha256": "6d0d3b57231176b6a7a21684c06a3a6ceaa248311e235f5ea472b3f69c772be3"
+    },
+    {
+      "abi": "Extended8",
+      "case": "white",
+      "cell": [
+        0.9999999958090484,
+        0.9999999958090484,
+        0.9999999958090484
+      ],
+      "cycles": [
+        0.9999799728393555,
+        0.9999799728393555,
+        0.9999799728393555
+      ],
+      "absolute_error": [
+        2.002296969294548e-05,
+        2.002296969294548e-05,
+        2.002296969294548e-05
+      ],
+      "fixed_tolerance": 0.015,
+      "cell_raw_sha256": "7364582e36cdcb85544f1203862f31c187834bbc8bee92ea48dfb59cb8d04b63",
+      "cycles_raw_sha256": "19117ca073a1098a97a89d6885217f45355746c84b077a7bccd6729ddecddc67"
+    },
+    {
+      "abi": "Extended8",
+      "case": "absorb",
+      "cell": [
+        0.13521934452001005,
+        0.36756455921567976,
+        0.6060113608837128
+      ],
+      "cycles": [
+        0.13533451879629865,
+        0.3678786817472428,
+        0.6065133707597852
+      ],
+      "absolute_error": [
+        0.00011517427628859878,
+        0.0003141225315630436,
+        0.0005020098760724068
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "1f9279d6f86f0559999860c690bc380b91bf6574bba0f580482fe141e0d57dc2",
+      "cycles_raw_sha256": "d40d3f9a310a75fda48fddb6a9a41d091bb7df153f6860d200c92184543466ea"
+    },
+    {
+      "abi": "Extended8",
+      "case": "scatter",
+      "cell": [
+        0.8119088811799884,
+        0.5496352373156697,
+        0.3129420947516337
+      ],
+      "cycles": [
+        0.8117327766958624,
+        0.5490956422872841,
+        0.31261035334318876
+      ],
+      "absolute_error": [
+        0.0001761044841259718,
+        0.00053959502838552,
+        0.00033174140844494104
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "b542221b822383e1530aaed27987717b4c897b7df1e4fac46706f299024411fc",
+      "cycles_raw_sha256": "042f37e65b573a3ac9da941b481e94a52cfd79f2d425aebc461af8a188d73dff"
+    },
+    {
+      "abi": "Extended8",
+      "case": "forward",
+      "cell": [
+        0.8123934601899236,
+        0.5404365533031523,
+        0.2971457456005737
+      ],
+      "cycles": [
+        0.8124195418786258,
+        0.5402064174413681,
+        0.2970315628917888
+      ],
+      "absolute_error": [
+        2.6081688702106476e-05,
+        0.00023013586178421974,
+        0.00011418270878493786
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "88dd57bae8b812f3814f9e239a02d10d7fffc63bba21642a957108cd7e653248",
+      "cycles_raw_sha256": "fef0e4092b2fc30e787ffdf23f6034962039151d27186f2da1ecade64ba60942"
+    },
+    {
+      "abi": "Extended8",
+      "case": "backward",
+      "cell": [
+        0.8130897691007704,
+        0.5657411608844995,
+        0.3375972509384155
+      ],
+      "cycles": [
+        0.8133090941701084,
+        0.5657328905072063,
+        0.3376499037258327
+      ],
+      "absolute_error": [
+        0.00021932506933808327,
+        8.270377293229103e-06,
+        5.2652787417173386e-05
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "954b1c16d7272735a66da3fae348ed11defe4aa2dc20b0c9a51769668aea6f2b",
+      "cycles_raw_sha256": "59f1988eb7c1e7b9f4f0cdd86f00eddab1c1acfb7b5d11153c15e707a2ec1852"
+    },
+    {
+      "abi": "Extended8",
+      "case": "mixed",
+      "cell": [
+        0.8555920287035406,
+        0.6243884337600321,
+        0.35641561448574066
+      ],
+      "cycles": [
+        0.8558494800236076,
+        0.6245336586143821,
+        0.35631288355216384
+      ],
+      "absolute_error": [
+        0.00025745132006704807,
+        0.00014522485435009003,
+        0.00010273093357682228
+      ],
+      "fixed_tolerance": 0.012,
+      "cell_raw_sha256": "7d423d02437ed96d71be9a5d205eda2775262554030375d87bf2846ebaa5ffab",
+      "cycles_raw_sha256": "6d0d3b57231176b6a7a21684c06a3a6ceaa248311e235f5ea472b3f69c772be3"
+    }
+  ]
+}

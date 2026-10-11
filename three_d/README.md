@@ -69,12 +69,19 @@ lighting、Spot、skinning 和 typed streams 的完整能力；能力不同不�
 `PbrClearcoat` 提供清漆权重、粗糙度、IOR 与线性 RGB 染色的 f64 作者参数；
 关闭时保留已设置值，默认块省略。活动权重由 Trace 与 Raster 按各自支持范围验证；
 字段、完整定义与导入边界见[清漆作者合同](../editor/scene/docs/material-clearcoat-authoring.md)。
+`PbrAnisotropy` 保存 [0,1] 强度和 [-π,π] 弧度旋转，均为有限 f64；全默认省略，关闭时
+保留非默认方向。首版活动渲染限于无贴图的受控纯金属组合，作者可保存范围与渲染准入
+见[各向异性作者合同](../editor/scene/docs/material-anisotropy-authoring.md)。
 
 `PbrTransmission` 保存薄片/实体 profile 与权重，`PbrVolume` 保存世界距离处的透过色。
 实体玻璃的粗糙度和 IOR 复用基础材质；有限渲染准入不改变可保存作者值。
 见[透射与体积作者合同](../editor/scene/docs/material-transmission-authoring.md)及
 [实体玻璃能力](../render/docs/solid-glass.md)。
 
+`PbrSheen` 保存布料微纤维光泽权重、粗糙度和线性染色；完整作者与来源边界见
+[布料光泽作者合同](../editor/scene/docs/material-sheen-authoring.md)。
+`PbrSubsurface` 提供次表面权重、RGB 平均自由程、尺度和方向性；默认块省略，关闭保留参数。
+作者与命令规则见[次表面作者合同](../editor/scene/docs/material-subsurface-authoring.md)。
 Texture 同时有显式 RGBA8 与线性 RGBA16F 格式。浮点像素按8字节完整pixel分块，
 little-endian half通道拒绝NaN／Infinity；与RGBA8共享同一Blob、typed验证与sealed mip证明。
 中性signed存储不自动授权所有渲染角色，具体消费者须明确验证或拒绝；正式环境引用仍在后续接入。

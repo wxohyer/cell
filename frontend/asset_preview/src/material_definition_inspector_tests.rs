@@ -1,6 +1,72 @@
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 type Decision = MaterialDefinitionInspectorDecision;
+
+#[test]
+fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
+    let mut f = transmission_fixture(0.);
+    let author = f.author.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    let edits = [
+        ("ma-author-anisotropy-strength", 0.5),
+        ("ma-author-anisotropy-rotation", 0.123456789012345),
+        ("ma-author-sheen-weight", 0.6),
+        ("ma-author-sheen-roughness", 0.234567890123456),
+        ("ma-author-sheen-tint-r", 0.25),
+        ("ma-author-subsurface-weight", 0.7),
+        ("ma-author-subsurface-radius-r", 0.345678901234567),
+        ("ma-author-subsurface-scale", 0.456789012345678),
+        ("ma-author-subsurface-anisotropy", -0.5),
+    ];
+    for (key, value) in edits {
+        f.change(key, value);
+        assert_eq!(f.author, author);
+        assert!(f.view.submitted.is_none());
+    }
+    let combined = f.view.definition_preview_candidate().unwrap().definition;
+    assert_eq!(combined.extensions.anisotropy.strength, 0.5);
+    assert_eq!(combined.extensions.sheen.weight, 0.6);
+    assert_eq!(combined.extensions.subsurface.weight, 0.7);
+    assert_eq!(combined.textures, accepted.textures);
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    for (key, value) in edits {
+        f.change(key, value);
+    }
+    for key in [
+        "ma-author-anisotropy-strength",
+        "ma-author-sheen-weight",
+        "ma-author-subsurface-weight",
+    ] {
+        f.change(key, 0.);
+    }
+    let request = transmission_apply(&mut f);
+    let mut dormant = combined;
+    dormant.extensions.anisotropy.strength = 0.;
+    dormant.extensions.sheen.weight = 0.;
+    dormant.extensions.subsurface.weight = 0.;
+    assert_eq!(request.definition, dormant);
+    let semantic = request
+        .semantic_request(SequenceIdGenerator::new(187392).generate())
+        .unwrap();
+    let SemanticValue::Object(def) = &semantic.arguments[&"material.definition".parse().unwrap()]
+    else {
+        panic!()
+    };
+    let SemanticValue::Object(ext) = &def[&"material.extensions".parse().unwrap()] else {
+        panic!()
+    };
+    assert_eq!(ext.len(), 9);
+    assert_eq!(f.author, author);
+    assert!(f.view.submitted.is_some());
+}
+
 struct Fixture {
     ui: DeclarativeUi,
     view: MaterialDefinitionInspector,
@@ -959,7 +1025,7 @@ fn solid_profile_and_volume_drafts_cancel_and_emit_one_complete_command() {
     let SemanticValue::Object(ext) = &def[&"material.extensions".parse().unwrap()] else {
         panic!()
     };
-    assert_eq!(ext.len(), 6);
+    assert_eq!(ext.len(), 9);
     let SemanticValue::Object(transmission) = &ext[&"material.transmission".parse().unwrap()]
     else {
         panic!()
@@ -1022,5 +1088,369 @@ fn solid_volume_invalid_distance_and_unknown_profile_leave_valid_draft_unchanged
         f.view.definition_preview_candidate().unwrap().definition,
         valid
     );
+    assert!(f.view.submitted.is_none());
+}
+
+#[test]
+fn anisotropy_mounted_updates_segment_cancel_and_apply_match_headless_definition() {
+    let mut f = transmission_fixture(0.);
+    let before = f.author.clone();
+    let baseline = f.baseline.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    for index in 1..=100 {
+        let value = index as f64 / 101.;
+        let decisions = transmission_semantics(
+            &mut f,
+            "ma-author-anisotropy-strength",
+            eui::SemanticsAction::SetValue(value.to_string()),
+        );
+        assert!(!decisions.is_empty());
+        assert!(
+            decisions
+                .iter()
+                .all(|decision| *decision == Decision::Updated)
+        );
+        let mut expected = accepted.clone();
+        expected.extensions.anisotropy.strength = value;
+        let preview = f.view.definition_preview_candidate().unwrap();
+        assert_eq!(preview.definition, expected);
+        assert_eq!(preview.baseline, baseline);
+        assert_eq!(preview.kind, MaterialPreviewSourceKind::Draft);
+        assert_eq!(
+            f.view.preview_candidate().unwrap().kind,
+            MaterialPreviewSourceKind::Author
+        );
+        assert!(f.view.submitted.is_none());
+        assert_eq!(f.author, before);
+        assert!(Arc::ptr_eq(
+            &f.author.document.bytes,
+            &before.document.bytes
+        ));
+    }
+    let before_segment = f.view.draft.clone();
+    assert_eq!(
+        f.action(
+            "ma-author-anisotropy-rotation",
+            UiActionKind::EditStarted,
+            UiActionValue::None
+        ),
+        Some(Decision::Updated)
+    );
+    for index in 1..=100 {
+        assert_eq!(
+            f.action(
+                "ma-author-anisotropy-rotation",
+                UiActionKind::ValueChanged,
+                UiActionValue::Number(index as f64 / 101.)
+            ),
+            Some(Decision::Updated)
+        );
+        assert_eq!(f.author, before);
+        assert!(f.view.submitted.is_none());
+    }
+    assert_eq!(
+        f.action(
+            "ma-author-anisotropy-rotation",
+            UiActionKind::EditCancelled,
+            UiActionValue::None
+        ),
+        Some(Decision::Updated)
+    );
+    assert_eq!(f.view.draft, before_segment);
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert!(f.view.draft.is_none());
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    f.change("ma-author-anisotropy-strength", 0.7);
+    f.change("ma-author-anisotropy-rotation", 0.123456789012345);
+    f.change("ma-author-anisotropy-strength", 0.);
+    let request = transmission_apply(&mut f);
+    let mut expected = accepted;
+    expected.extensions.anisotropy.rotation = 0.123456789012345;
+    assert_eq!(request.definition, expected);
+    assert_eq!(request.baseline, baseline);
+    assert!(
+        request
+            .definition
+            .textures
+            .iter()
+            .all(|binding| binding.existing_id.is_some())
+    );
+    let id = SequenceIdGenerator::new(781450).generate();
+    let gui = request.semantic_request(id).unwrap();
+    let headless = request
+        .definition
+        .semantic_request(
+            request.baseline.version.asset,
+            request.baseline.version.author_revision,
+            id,
+        )
+        .unwrap();
+    assert_eq!(gui, headless);
+    assert_eq!(
+        serde_json::to_value(request.definition.extensions).unwrap()["anisotropy"]["rotation"],
+        serde_json::json!(0.123456789012345)
+    );
+    assert_eq!(f.author, before);
+}
+#[test]
+fn anisotropy_mounted_clamp_typed_rejection_and_stale_readonly_preserve_author() {
+    let mut f = transmission_fixture(0.);
+    let before = f.author.clone();
+    let rotation = f.view.control_id("ma-author-anisotropy-rotation").unwrap();
+    f.ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(rotation, |widget| {
+            let number = widget
+                .as_any_mut()
+                .downcast_mut::<eui::InputNumber>()
+                .unwrap();
+            // The mounted control must retain f64 bounds: f32 PI is outside the
+            // author's legal range and would make a clamped input fail validation.
+            assert_eq!(number.normalize_value(4.), std::f64::consts::PI);
+            assert_eq!(number.normalize_value(-4.), -std::f64::consts::PI);
+        })
+        .expect("mounted anisotropy rotation control");
+    for (key, input, expected) in [
+        ("ma-author-anisotropy-strength", 2., 1.),
+        ("ma-author-anisotropy-strength", -1., 0.),
+        ("ma-author-anisotropy-rotation", 4., std::f64::consts::PI),
+        ("ma-author-anisotropy-rotation", -4., -std::f64::consts::PI),
+    ] {
+        let decisions = transmission_semantics(
+            &mut f,
+            key,
+            eui::SemanticsAction::SetValue(input.to_string()),
+        );
+        assert!(!decisions.is_empty());
+        assert!(
+            decisions
+                .iter()
+                .all(|decision| *decision == Decision::Updated)
+        );
+        let value = f.view.draft.as_ref().unwrap().extensions.anisotropy;
+        assert_eq!(
+            if key.ends_with("strength") {
+                value.strength
+            } else {
+                value.rotation
+            },
+            expected
+        );
+    }
+    f.change("ma-author-anisotropy-rotation", 0.25);
+    let valid = f.view.draft.clone();
+    for (key, values) in [
+        (
+            "ma-author-anisotropy-strength",
+            [-0.01, 1.01, f64::NAN, f64::INFINITY],
+        ),
+        (
+            "ma-author-anisotropy-rotation",
+            [-4., 4., f64::NAN, f64::NEG_INFINITY],
+        ),
+    ] {
+        assert_eq!(
+            f.action(key, UiActionKind::EditStarted, UiActionValue::None),
+            Some(Decision::Updated)
+        );
+        for value in values {
+            assert_eq!(
+                f.action(
+                    key,
+                    UiActionKind::ValueChanged,
+                    UiActionValue::Number(value)
+                ),
+                Some(Decision::Rejected)
+            );
+            assert_eq!(f.view.draft, valid);
+        }
+        assert_eq!(
+            f.action(key, UiActionKind::EditCancelled, UiActionValue::None),
+            Some(Decision::Updated)
+        );
+    }
+    let old = f.view.control_id("ma-author-anisotropy-strength").unwrap();
+    f.baseline.lease.view_generation += 1;
+    f.sync();
+    assert!(f.view.draft.is_none());
+    assert_eq!(
+        f.view
+            .action(&mut f.ui, &UiAction::new(old, UiActionKind::EditStarted)),
+        Some(Decision::Rejected)
+    );
+    f.view
+        .sync(
+            &mut f.ui,
+            Some(MaterialDefinitionInspectorFrame {
+                base: MaterialInspectorFrame {
+                    project: f.author.project,
+                    asset: f.author.asset,
+                    project_revision: f.author.project_revision,
+                    author: Some(&f.author),
+                    writable: false,
+                    pending: false,
+                    error: None,
+                },
+                baseline: Some(&f.baseline),
+                source: None,
+                textures: &f.options,
+                options_generation: f.options_generation,
+            }),
+        )
+        .unwrap();
+    assert!(
+        transmission_semantics(
+            &mut f,
+            "ma-author-anisotropy-strength",
+            eui::SemanticsAction::SetValue("0.7".into())
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        f.action(
+            "ma-author-anisotropy-strength",
+            UiActionKind::EditStarted,
+            UiActionValue::None
+        ),
+        Some(Decision::Rejected)
+    );
+    assert_eq!(f.author, before);
+}
+
+#[test]
+fn sheen_live_draft_updates_cancel_and_apply_preserve_full_author_candidate() {
+    let mut f = transmission_fixture(0.);
+    let before = f.author.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    for index in 1..=100 {
+        let value = index as f64 / 101.;
+        let decisions = transmission_semantics(
+            &mut f,
+            "ma-author-sheen-weight",
+            eui::SemanticsAction::SetValue(value.to_string()),
+        );
+        assert!(!decisions.is_empty());
+        assert!(decisions.iter().all(|d| *d == Decision::Updated));
+        let candidate = f.view.definition_preview_candidate().unwrap();
+        assert_eq!(candidate.definition.extensions.sheen.weight, value);
+        assert_eq!(candidate.definition.textures, accepted.textures);
+        assert_eq!(f.author, before);
+        assert!(f.view.submitted.is_none());
+    }
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    for (key, value) in [
+        ("ma-author-sheen-weight", 0.6),
+        ("ma-author-sheen-roughness", 0.123456789012345),
+        ("ma-author-sheen-tint-r", 0.2),
+        ("ma-author-sheen-tint-g", 0.4),
+        ("ma-author-sheen-tint-b", 0.8),
+    ] {
+        f.change(key, value);
+    }
+    let request = transmission_apply(&mut f);
+    assert_eq!(
+        request.definition.extensions.sheen,
+        cell_3d::asset::PbrSheen {
+            weight: 0.6,
+            roughness: 0.123456789012345,
+            tint: [0.2, 0.4, 0.8]
+        }
+    );
+    assert_eq!(request.definition.textures, accepted.textures);
+    assert_eq!(
+        request.definition.extensions.transmission,
+        accepted.extensions.transmission
+    );
+    assert_eq!(f.author, before);
+    request
+        .semantic_request(SequenceIdGenerator::new(789459).generate())
+        .unwrap();
+}
+
+#[test]
+fn subsurface_semantic_updates_are_drafts_cancel_and_apply_one_complete_command() {
+    let mut f = transmission_fixture(0.);
+    let original = f.author.clone();
+    let accepted = f.view.accepted.as_ref().unwrap().clone();
+    for i in 1..=100 {
+        let decisions = transmission_semantics(
+            &mut f,
+            "ma-author-subsurface-weight",
+            eui::SemanticsAction::SetValue((i as f64 / 101.).to_string()),
+        );
+        assert!(decisions.iter().all(|d| *d == Decision::Updated));
+        assert_eq!(f.author, original);
+        assert!(f.view.submitted.is_none());
+    }
+    assert_eq!(
+        transmission_semantics(&mut f, "ma-author-cancel", eui::SemanticsAction::Activate),
+        vec![Decision::Cancelled]
+    );
+    assert_eq!(
+        f.view.definition_preview_candidate().unwrap().definition,
+        accepted
+    );
+    for (key, value) in [
+        ("weight", 0.6),
+        ("radius-r", 0.123456789012345),
+        ("radius-g", 0.2),
+        ("radius-b", 0.3),
+        ("scale", 0.45),
+        ("anisotropy", -0.7),
+    ] {
+        f.change(&format!("ma-author-subsurface-{key}"), value);
+    }
+    let request = transmission_apply(&mut f);
+    assert_eq!(
+        request.definition.extensions.subsurface,
+        cell_3d::asset::PbrSubsurface {
+            weight: 0.6,
+            radius: [0.123456789012345, 0.2, 0.3],
+            scale: 0.45,
+            anisotropy: -0.7
+        }
+    );
+    assert_eq!(f.author, original);
+}
+
+#[test]
+fn subsurface_invalid_values_preserve_the_last_valid_draft() {
+    let mut f = transmission_fixture(0.);
+    f.change("ma-author-subsurface-scale", 0.5);
+    let valid = f.view.definition_preview_candidate().unwrap().definition;
+    for (key, value) in [
+        ("ma-author-subsurface-scale", 0.),
+        ("ma-author-subsurface-radius-r", -1.),
+        ("ma-author-subsurface-anisotropy", 0.91),
+        ("ma-author-subsurface-weight", f64::NAN),
+    ] {
+        f.action(key, UiActionKind::EditStarted, UiActionValue::None);
+        assert_eq!(
+            f.action(
+                key,
+                UiActionKind::EditConfirmed,
+                UiActionValue::Number(value)
+            ),
+            Some(Decision::Rejected)
+        );
+        assert_eq!(
+            f.view.definition_preview_candidate().unwrap().definition,
+            valid
+        );
+        f.action(key, UiActionKind::EditCancelled, UiActionValue::None);
+    }
     assert!(f.view.submitted.is_none());
 }

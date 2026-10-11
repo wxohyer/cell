@@ -7,7 +7,7 @@ Host 保留原 ProjectSession、作者读取、Command、异步回执与恢复�
 
 ## 完整字段与一次确认
 
-表单编辑基础 PBR 六字段、IOR / Specular 三字段、薄片／实体透射模型、透射混合量、体积透过色与衰减距离、Alpha（opaque / mask / blend）、
+表单编辑基础 PBR 六字段、IOR / Specular 三字段、各向异性强度与弧度旋转、薄片／实体透射模型、透射混合量、体积透过色与衰减距离、Alpha（opaque / mask / blend）、
 mask cutoff、双面，以及七用途完整纹理绑定。每个角色固定合法色彩空间和通道，
 可选当前授权浮动或精确 pin 来源、UV0–3、UV 偏移／缩放／旋转、U/V 寻址、min/mag/mip。
 不存在任意 LocalId、任意 JSON 或 Texture 像素写入入口。
@@ -19,6 +19,25 @@ mask cutoff、双面，以及七用途完整纹理绑定。每个角色固定合
 取消只清尚未提交 Draft，已确认作者状态和历史不受影响。
 
 原 `MaterialInspector`、`MaterialApplyRequest` 与基础操作仍保留，原调用者不必构造完整定义。
+
+## 各向异性作者参数
+
+`ma-author-anisotropy-strength` 编辑有限 f64 强度 [0,1]，0 表示关闭；
+`ma-author-anisotropy-rotation` 编辑有限 f64 旋转角 [-π,π]，控件明确标注“弧度”。
+π/2 表示 90°。InputNumber 对有限越界输入按范围夹取；typed/Command 输入严格拒绝
+非法数值，失败保留此前合法 Draft。关闭强度保留旋转角，不自动修改 metallic、roughness、
+Alpha、清漆、透射或纹理。
+
+两个控件使用既有数字编辑分段和完整 Definition Draft。连续 Update 不修改作者正文、
+版本或历史；Apply 构造一次包含完整 `material.anisotropy` 两字段的 `material.definition_set`，
+Cancel 只丢弃未提交 Draft。完整 extensions 当前为九个键；中性块省略由 Domain 处理。
+独立的无窗口操作 `material.pbr_anisotropy_set` 沿同一 Project 路径编辑两字段，
+见[各向异性作者合同](../../../editor/scene/docs/material-anisotropy-authoring.md)。
+
+首版活动各向异性渲染要求强度大于 0、纯金属 metallic=1、Opaque、无活动清漆／透射、
+基础 roughness 在 [0.1,1] 且无纹理绑定。表单允许保存其它合法作者组合，具体渲染资格
+由 renderer 明确报告；强度为 0 时沿既有渲染路径。完整 Draft 保留基线、来源、选项
+版本和未触碰字段；旧 scalar 预览只使用已确认作者图像。
 
 ## 透射与体积吸收作者参数
 
@@ -44,6 +63,13 @@ options generation 和全部作者字段。
 [实体玻璃 profile](../../../render/docs/solid-glass.md)另外校验材质、几何、相机和数值能力。
 可以保存作者参数与对应图像能够运行是两项不同资格；Renderer 的具体 Unsupported
 由视口报告。普通 Alpha Blend 画面不表示实体折射已执行。
+
+
+## 布料光泽
+
+`ma-author-sheen-weight/roughness/tint-r/tint-g/tint-b` 编辑五个 f64 纤维参数，复用完整
+Draft、Apply 和 Cancel。0 权重关闭但保留参数；连续编辑不触发作者写入。模型与范围见
+[作者合同](../../../editor/scene/docs/material-sheen-authoring.md)。
 
 ## 基线、权限与预览
 
@@ -85,8 +111,15 @@ CPU 回归覆盖无 pixels proof 的完整表单、七用途一次请求、合�
 薄片字段追加真实挂载控件的100次语义更新、完整 Cancel/Apply、GUI clamp 与 typed 拒绝分离、
 readonly/stale、原七角色 pin/LocalId/UV/sampler 保留及 neutral omission 回归。
 实体 profile/volume 追加挂载距离控件100次更新、Cancel/Apply、非法距离和未知 profile
-不替换合法 Draft，以及命令传递完整六扩展块的回归。
+不替换合法 Draft，以及命令传递完整扩展块的回归。
+各向异性回归要求覆盖两个字段的连续 Update、分段取消与完整 Cancel/Apply、有限值 clamp
+和 typed 拒绝、关闭时保留旋转，以及完整请求与无窗口 DTO 的命令等价；执行结果以本次
+测试证据为准。
 前端只断言作者状态未修改且更新期间没有发出 Apply；未据此前端检查宣称 Host History 已验证。
 Command 的真实 Project／权限／保存重开回归由 scene_editor 的 material_actions 提供。
 编译与 CPU 回归不代表 CellEditor 实际控件操作、GPU 画面或 Web 浏览器验收；Host 接线后的
 这些证据应分别记录。
+
+
+次表面散射增加权重、RGB 平均自由程、尺度与方向性六个数值项，继续由完整 Draft 与一次 Apply 提交。
+含义、光追闭合网格限制和光栅近似见[SSS 渲染](../../../render/docs/subsurface-scattering.md)。

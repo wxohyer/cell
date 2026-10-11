@@ -4,6 +4,82 @@ use cell_3d::asset::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use db::BlobId;
 
+#[test]
+fn all_nine_extensions_coexist_roundtrip_and_keep_independent_wire_identity() {
+    let authored = PbrExtensions {
+        ior: 2.,
+        specular_weight: 0.75,
+        specular_color: [1.25, 0.5, 0.25],
+        transmission: PbrTransmission {
+            profile: PbrTransmissionProfile::Solid,
+            factor: 0.3,
+        },
+        clearcoat: PbrClearcoat {
+            weight: 0.4,
+            ..Default::default()
+        },
+        volume: PbrVolume {
+            attenuation_color: [0.2, 0.4, 0.6],
+            attenuation_distance: 2.,
+        },
+        anisotropy: PbrAnisotropy {
+            strength: 0.5,
+            rotation: 0.123456789012345,
+        },
+        sheen: PbrSheen {
+            weight: 0.6,
+            roughness: 0.2,
+            tint: [0.3, 0.5, 0.7],
+        },
+        subsurface: PbrSubsurface {
+            weight: 0.7,
+            radius: [0.1, 0.2, 0.3],
+            scale: 2.,
+            anisotropy: -0.4,
+        },
+    };
+    authored.validate().unwrap();
+    let wire = serde_json::to_value(authored).unwrap();
+    assert_eq!(wire.as_object().unwrap().len(), 9);
+    assert_eq!(
+        serde_json::from_value::<PbrExtensions>(wire.clone()).unwrap(),
+        authored
+    );
+    for field in ["anisotropy", "sheen", "subsurface"] {
+        let bytes = serde_json::to_string(&wire).unwrap();
+        let duplicate = format!(
+            "{},\"{field}\":{}}}",
+            &bytes[..bytes.len() - 1],
+            wire[field]
+        );
+        assert!(
+            serde_json::from_str::<PbrExtensions>(&duplicate).is_err(),
+            "{field}"
+        );
+    }
+    let dormant = PbrExtensions {
+        anisotropy: PbrAnisotropy {
+            strength: 0.,
+            ..authored.anisotropy
+        },
+        sheen: PbrSheen {
+            weight: 0.,
+            ..authored.sheen
+        },
+        subsurface: PbrSubsurface {
+            weight: 0.,
+            ..authored.subsurface
+        },
+        ..Default::default()
+    };
+    assert!(!dormant.is_neutral());
+    assert!(!dormant.requires_rendering_extensions());
+    assert_eq!(
+        serde_json::from_value::<PbrExtensions>(serde_json::to_value(dormant).unwrap()).unwrap(),
+        dormant
+    );
+}
+
 fn material(textured: bool) -> MaterialAsset {
     let mut ids = SequenceIdGenerator::new(4_701_000);
     let textures = if textured {
@@ -373,12 +449,15 @@ fn seven_maps_preserve_references_copy_and_demand_without_truncation() {
 fn base_edit_preserves_extensions_and_neutrality_uses_exact_equality() {
     let mut m = seven_maps();
     *extensions(&mut m) = PbrExtensions {
+        sheen: Default::default(),
         ior: 0.,
         specular_weight: 0.25,
         specular_color: [2., 3., 4.],
         transmission: Default::default(),
         clearcoat: Default::default(),
         volume: Default::default(),
+        anisotropy: Default::default(),
+        subsurface: Default::default(),
     };
     let before = m.clone();
     let mut base = m.model.base_parameters().unwrap();
@@ -683,4 +762,225 @@ fn dormant_optics_do_not_hide_active_base_extensions_or_coat() {
         assert!(active.requires_rendering_extensions());
         assert_eq!(active, before);
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn anisotropy_strict_wire_defaults_ranges_and_disabled_rotation_roundtrip() {
+    let original = material(true);
+    let neutral = serde_json::to_value(&original.model).unwrap();
+    for block in [
+        serde_json::json!({}),
+        serde_json::json!({"strength":0.}),
+        serde_json::json!({"rotation":0.}),
+        serde_json::json!({"strength":0.,"rotation":0.}),
+    ] {
+        let mut value = neutral.clone();
+        value["value"]["extensions"] = serde_json::json!({"anisotropy":block});
+        let parsed: MaterialModel = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed, original.model);
+        assert_eq!(serde_json::to_value(parsed).unwrap(), neutral);
+    }
+    for invalid in [
+        r#"null"#,
+        r#"false"#,
+        r#"[0,0]"#,
+        r#"{"strength":null}"#,
+        r#"{"rotation":"1"}"#,
+        r#"{"strength":0,"extra":1}"#,
+        r#"{"strength":0,"strength":1}"#,
+        r#"{"rotation":0,"rotation":1}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<PbrAnisotropy>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+    assert!(serde_json::from_str::<PbrExtensions>(r#"{"anisotropy":{},"anisotropy":{}}"#).is_err());
+    for strength in [0., f64::MIN_POSITIVE, 0.123456789012345, 1.] {
+        for rotation in [
+            -std::f64::consts::PI,
+            0.,
+            0.123456789012345,
+            std::f64::consts::PI,
+        ] {
+            let mut changed = original.clone();
+            let value = PbrAnisotropy { strength, rotation };
+            extensions(&mut changed).anisotropy = value;
+            changed.validate().unwrap();
+            let bytes = AssetDocument::new(AssetData::Material(changed.clone()))
+                .encode()
+                .unwrap();
+            assert_eq!(
+                AssetDocument::decode(&bytes).unwrap().data,
+                AssetData::Material(changed.clone())
+            );
+            let imported = draft(&changed);
+            assert_eq!(
+                ResourceImportDraft::decode(&imported.encode().unwrap()).unwrap(),
+                imported
+            );
+            assert_eq!(changed.textures, original.textures);
+            assert_eq!(
+                serde_json::to_value(extensions(&mut changed))
+                    .unwrap()
+                    .get("anisotropy")
+                    .is_none(),
+                value.is_neutral()
+            );
+            assert_eq!(
+                extensions(&mut changed).requires_rendering_extensions(),
+                strength != 0.
+            );
+        }
+    }
+    let mut external =
+        serde_json::to_value(AssetDocument::new(AssetData::Material(original))).unwrap();
+    for value in [
+        PbrAnisotropy {
+            strength: -f64::MIN_POSITIVE,
+            rotation: 0.,
+        },
+        PbrAnisotropy {
+            strength: 1f64.next_up(),
+            rotation: 0.,
+        },
+        PbrAnisotropy {
+            strength: f64::NAN,
+            rotation: 0.,
+        },
+        PbrAnisotropy {
+            strength: f64::INFINITY,
+            rotation: 0.,
+        },
+        PbrAnisotropy {
+            strength: 0.,
+            rotation: -std::f64::consts::PI.next_up(),
+        },
+        PbrAnisotropy {
+            strength: 0.,
+            rotation: std::f64::consts::PI.next_up(),
+        },
+        PbrAnisotropy {
+            strength: 0.,
+            rotation: f64::NEG_INFINITY,
+        },
+        PbrAnisotropy {
+            strength: 0.,
+            rotation: f64::NAN,
+        },
+    ] {
+        assert!(value.validate().is_err());
+        external["data"]["value"]["model"]["value"]["extensions"] =
+            serde_json::json!({"anisotropy":value});
+        assert!(AssetDocument::decode(&serde_json::to_vec(&external).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn sheen_wire_defaults_dormant_roundtrip_and_strict_validation() {
+    assert!(PbrExtensions::NEUTRAL.is_neutral());
+    let neutral: PbrSheen = serde_json::from_str("{}").unwrap();
+    assert_eq!(neutral, PbrSheen::NEUTRAL);
+    for invalid in [
+        "null",
+        "[]",
+        "[0,0.5,[1,1,1]]",
+        r#"{"weight":null}"#,
+        r#"{"roughness":null}"#,
+        r#"{"tint":null}"#,
+        r#"{"weight":0,"weight":1}"#,
+        r#"{"unknown":0}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<PbrSheen>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+    let mut model = material(false);
+    extensions(&mut model).sheen = PbrSheen {
+        weight: 0.,
+        roughness: 0.123456789012345,
+        tint: [0.2, 0.4, 0.8],
+    };
+    assert!(!model.requires_pbr_extensions());
+    let json = serde_json::to_value(&model).unwrap();
+    let roundtrip: MaterialAsset = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(model, roundtrip);
+    assert!(json.to_string().contains("sheen"));
+    extensions(&mut model).sheen.weight = 0.7;
+    assert!(model.requires_pbr_extensions());
+    for bad in [
+        PbrSheen {
+            weight: -0.1,
+            ..neutral
+        },
+        PbrSheen {
+            roughness: 1.01,
+            ..neutral
+        },
+        PbrSheen {
+            tint: [f64::NAN, 1., 1.],
+            ..neutral
+        },
+        PbrSheen {
+            weight: f64::INFINITY,
+            ..neutral
+        },
+    ] {
+        assert!(bad.validate().is_err());
+    }
+}
+
+#[test]
+fn subsurface_strict_wire_roundtrip_dormant_and_native_import() {
+    for bad in [
+        "null",
+        "[]",
+        "[0,[1,1,1],1,0]",
+        r#"{"weight":0,"weight":1}"#,
+        r#"{"radius":null}"#,
+        r#"{"unknown":1}"#,
+    ] {
+        assert!(serde_json::from_str::<PbrSubsurface>(bad).is_err(), "{bad}");
+    }
+    let mut m = material(false);
+    let s = PbrSubsurface {
+        weight: 0.,
+        radius: [0.123456789012345, 0.2, 0.3],
+        scale: 0.0123456789012345,
+        anisotropy: -0.35,
+    };
+    extensions(&mut m).subsurface = s;
+    assert!(!extensions(&mut m).requires_rendering_extensions());
+    let bytes = AssetDocument::new(AssetData::Material(m.clone()))
+        .encode()
+        .unwrap();
+    let AssetData::Material(decoded) = AssetDocument::decode(&bytes).unwrap().data else {
+        panic!()
+    };
+    assert_eq!(decoded, m);
+    let encoded = draft(&m).encode().unwrap();
+    let decoded = ResourceImportDraft::decode(&encoded).unwrap();
+    assert_eq!(decoded.encode().unwrap(), encoded);
+    assert!(String::from_utf8(encoded).unwrap().contains("subsurface"));
+    for invalid in [
+        PbrSubsurface { weight: -0.1, ..s },
+        PbrSubsurface {
+            radius: [0., 1., 1.],
+            ..s
+        },
+        PbrSubsurface {
+            scale: f64::NAN,
+            ..s
+        },
+        PbrSubsurface {
+            anisotropy: 0.91,
+            ..s
+        },
+    ] {
+        assert!(invalid.validate().is_err());
+    }
+    extensions(&mut m).subsurface.weight = 0.5;
+    assert!(extensions(&mut m).requires_rendering_extensions());
 }

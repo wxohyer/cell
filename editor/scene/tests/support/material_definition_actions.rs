@@ -56,6 +56,11 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
         let mut edit = candidate(&baseline);
         edit.base.base_color = [0.6, 0.2, 0.9, 0.75];
         edit.extensions = PbrExtensions {
+            sheen: PbrSheen {
+                weight: 0.35,
+                roughness: 0.123456789012345,
+                tint: [0.25, 0.5, 0.75],
+            },
             ior: 0.,
             specular_weight: 0.7,
             specular_color: [2., 3., 4.],
@@ -69,7 +74,20 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
                 ior: 0.,
                 tint: [0.25, 0.5, 0.75],
             },
-            volume: Default::default(),
+            volume: PbrVolume {
+                attenuation_color: [0.25, 0.5, 0.75],
+                attenuation_distance: 2.25,
+            },
+            anisotropy: PbrAnisotropy {
+                strength: 0.65,
+                rotation: 0.123456789012345,
+            },
+            subsurface: PbrSubsurface {
+                weight: 0.45,
+                radius: [0.12, 0.34, 0.56],
+                scale: 0.789012345678901,
+                anisotropy: -0.65,
+            },
         };
         edit.alpha = AlphaMode::Mask {
             cutoff: 0.123456789,
@@ -263,7 +281,7 @@ fn definition_one_transaction_all_fields_seven_identities_diffs_history_and_reop
 fn solid_volume_one_transaction_cancel_legacy_history_save_and_reopen() {
     pollster::block_on(async {
         let qa = std::path::Path::new(
-            "/Volumes/App/codex/Cell-raytrace-qa/rt6/glass-core-01/author-audit/project-tests",
+            "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/author-merge/project-tests",
         );
         std::fs::create_dir_all(qa).unwrap();
         let temporary = tempfile::Builder::new()
@@ -465,5 +483,186 @@ fn definition_preflight_identity_roles_budget_and_cancel_leave_author_unchanged(
             .is_err()
         );
         assert_eq!(author(&session, asset).await, baseline);
+    });
+}
+
+#[test]
+fn anisotropy_definition_disable_preserves_rotation_history_cancel_save_and_reopen() {
+    pollster::block_on(async {
+        let qa = std::path::Path::new(
+            "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/author-merge/project-tests",
+        );
+        std::fs::create_dir_all(qa).unwrap();
+        let temporary = tempfile::Builder::new()
+            .prefix("anisotropy-")
+            .tempdir_in(qa)
+            .unwrap();
+        let root = temporary.path().join("Anisotropy.cell");
+        let (session, asset) = material_project(&root).await;
+        let baseline = author(&session, asset).await;
+        let history = session.history_state();
+        let mut edit = candidate(&baseline);
+        edit.extensions.anisotropy = PbrAnisotropy {
+            strength: 0.7,
+            rotation: 0.123456789012345,
+        };
+        let cancelled = prepare(&session, asset, &edit).await.unwrap();
+        drop(cancelled);
+        assert_eq!(author(&session, asset).await, baseline);
+        assert_eq!(session.history_state(), history);
+        let plan = prepare(&session, asset, &edit).await.unwrap();
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let applied = author(&session, asset).await;
+        assert_eq!(candidate(&applied), edit);
+        assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+        assert!(prepare(&session, asset, &edit).await.is_none());
+        for (command, expected) in [
+            (ProjectCommand::Undo, &baseline.document),
+            (ProjectCommand::Redo, &applied.document),
+        ] {
+            assert_eq!(
+                session
+                    .execute_command(command, "Anisotropy history")
+                    .unwrap()
+                    .status,
+                ProjectCommandStatus::Applied
+            );
+            assert_eq!(&author(&session, asset).await.document, expected);
+        }
+        edit.extensions.anisotropy.strength = 0.;
+        let plan = prepare(&session, asset, &edit).await.unwrap();
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(session.history_state().undo_len, history.undo_len + 2);
+        let disabled = author(&session, asset).await;
+        assert_eq!(candidate(&disabled), edit);
+        assert!(!edit.extensions.anisotropy.is_neutral());
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: "保存各向异性旋转".into()
+                    },
+                    "保存材质"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let saved = author(&session, asset).await;
+        assert!(!saved.document.dirty);
+        drop(session);
+        let reopened = open(&root, ProjectAccessMode::ReadOnly).await;
+        let restored = author(&reopened, asset).await;
+        assert_eq!(restored.document.bytes, saved.document.bytes);
+        assert_eq!(candidate(&restored), edit);
+    });
+}
+
+#[test]
+fn subsurface_one_transaction_cancel_legacy_history_save_and_reopen() {
+    pollster::block_on(async {
+        let qa = std::path::Path::new(
+            "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/author-merge/project-tests",
+        );
+        std::fs::create_dir_all(qa).unwrap();
+        let temporary = tempfile::Builder::new()
+            .prefix("subsurface-")
+            .tempdir_in(qa)
+            .unwrap();
+        let root = temporary.path().join("Subsurface.cell");
+        let (session, asset) = material_project(&root).await;
+        let baseline = author(&session, asset).await;
+        let history = session.history_state();
+        let mut edit = candidate(&baseline);
+        edit.extensions.subsurface = cell_3d::asset::PbrSubsurface {
+            weight: 0.7,
+            radius: [0.123456789012345, 0.4, 0.6],
+            scale: 0.25,
+            anisotropy: 0.65,
+        };
+        let cancelled = prepare(&session, asset, &edit).await.unwrap();
+        drop(cancelled);
+        assert_eq!(author(&session, asset).await, baseline);
+        assert_eq!(session.history_state(), history);
+        let plan = prepare(&session, asset, &edit).await.unwrap();
+        assert_eq!(
+            session.apply_prepared(plan).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let applied = author(&session, asset).await;
+        assert_eq!(candidate(&applied), edit);
+        assert_eq!(session.history_state().undo_len, history.undo_len + 1);
+        for (command, expected) in [
+            (ProjectCommand::Undo, &baseline.document),
+            (ProjectCommand::Redo, &applied.document),
+        ] {
+            assert_eq!(
+                session
+                    .execute_command(command, "Subsurface material history")
+                    .unwrap()
+                    .status,
+                ProjectCommandStatus::Applied
+            );
+            assert_eq!(&author(&session, asset).await.document, expected);
+        }
+        let mut legacy_value = edit.extensions;
+        legacy_value.ior = 2.;
+        let legacy = ThreeDResourceAdapter::prepare_material_action(
+            &session,
+            session.manifest().project_id,
+            asset,
+            session.revision(),
+            extension_value_request(asset, applied.document.revision, legacy_value),
+            "Change IOR only".into(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            session.apply_prepared(legacy).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let updated = author(&session, asset).await;
+        assert_eq!(
+            candidate(&updated).extensions.subsurface,
+            edit.extensions.subsurface
+        );
+        assert_eq!(
+            candidate(&updated).extensions.transmission,
+            edit.extensions.transmission
+        );
+        assert_eq!(candidate(&updated).extensions.ior, 2.);
+        assert_eq!(
+            session
+                .execute_command(
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: "Save subsurface material".into()
+                    },
+                    "Save subsurface material"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let saved = author(&session, asset).await.document.bytes;
+        drop(session);
+        let readonly = open(&root, ProjectAccessMode::ReadOnly).await;
+        let reopened = author(&readonly, asset).await;
+        assert_eq!(reopened.document.bytes, saved);
+        let reopened = candidate(&reopened);
+        assert_eq!(reopened.extensions.subsurface, edit.extensions.subsurface);
+        assert_eq!(
+            reopened.extensions.transmission.profile,
+            PbrTransmissionProfile::ThinSheet
+        );
     });
 }

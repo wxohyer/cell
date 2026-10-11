@@ -30,8 +30,8 @@ Unsupported，不能在准备时夹取或替换它们。
 ## 一个完整定义与保留字段的旧操作
 
 `MaterialDefinitionEdit::semantic_request` 为 `material.definition_set` 提供完整 base、
-extensions、Alpha、double_sided 和至多七个绑定候选。extensions 对象要求恰好六个
-命名空间键：`material.ior/specular_weight/specular_color/transmission/clearcoat/volume`。
+extensions、Alpha、double_sided 和至多七个绑定候选。extensions 对象要求恰好九个
+命名空间键：`material.ior/specular_weight/specular_color/transmission/clearcoat/volume/anisotropy/sheen/subsurface`。
 清漆四字段见[清漆作者合同](material-clearcoat-authoring.md)。transmission 恰好包含
 `material.profile/factor`；volume 恰好包含
 `material.attenuation_color/attenuation_distance`。数字使用共享严格转换，拒非有限值或

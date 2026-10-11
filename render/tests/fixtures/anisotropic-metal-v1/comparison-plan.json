@@ -1,0 +1,42 @@
+{
+  "kind": "comparison_plan_not_executed",
+  "units": "meters",
+  "geometry": {
+    "sphere": {"radius": 1.0, "longitude_segments": 64, "latitude_segments": 32},
+    "plane": {"corners": [[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0]], "normal": [0,0,1], "tangent": [1,0,0,1]},
+    "sphere_tangent": "increasing longitude; explicit tangent.w=+1; same exported mesh in both engines",
+    "instance_cases": [
+      {"name": "identity", "scale": [1,1,1]},
+      {"name": "mirrored_x", "scale": [-1,1,1]},
+      {"name": "nonuniform", "scale": [1,0.7,1.2]}
+    ]
+  },
+  "camera": {"eye": [0,0,4], "target": [0,0,0], "up": [0,1,0], "vertical_fov_degrees": 35, "near": 0.01, "far": 100},
+  "material_cases": {
+    "metallic": 1.0,
+    "alpha": "opaque",
+    "roughness": [0.1,0.35,0.7,1.0],
+    "strength": [0.0,0.25,0.75,1.0],
+    "rotation_radians": [0.0,0.7853981633974483,1.5707963267948966],
+    "linear_base_rgb": [[1,1,1],[0.8,0.4,0.1]],
+    "textures": [],
+    "emission": [0,0,0],
+    "transmission": 0.0,
+    "clearcoat": 0.0
+  },
+  "lighting_cases": [
+    {"name": "white_furnace", "environment_linear_rgb": [1,1,1], "lights": []},
+    {"name": "rect_highlight", "environment_linear_rgb": [0,0,0], "rectangle": {"corner": [-1.5,1.5,2], "edge_u": [3,0,0], "edge_v": [0,-0.25,0], "emitted_radiance_rgb": [8,8,8], "one_sided_normal": [0,0,-1]}},
+    {"name": "raster_direct", "environment_linear_rgb": [0,0,0], "directional_light": {"direction_toward_surface": [0.408248290463863,-0.408248290463863,-0.816496580927726], "linear_irradiance_rgb": [3,3,3]}}
+  ],
+  "sampling": {"width": 256, "height": 256, "spp": 512, "seeds": [11,37,101], "max_surface_bounces": 8, "denoise": false, "adaptive_sampling": false},
+  "output": {"space": "scene_linear", "exposure_multiplier": 1.0, "tone_mapping": false, "clamp_radiance": false, "format": "float32 EXR or raw float32 RGBA", "also_save": ["mesh", "material parameters", "camera", "light radiance and geometry", "renderer version/build hash", "shader source SHA256", "seed", "sample counts", "diagnostics"]},
+  "comparison": {
+    "zero_strength": "current Cell versus pre-anisotropy Cell at identical input; raw pixel bytes are the regression target",
+    "orientation": "compare highlight principal axes and profiles at 0/45/90 degrees; mirrored transform must preserve the documented tangent handedness",
+    "cycles_intersection": "record actual alpha_x/alpha_y, G2, Fresnel closure and MS mode; cases with alpha_x>1 are labelled axis-clamped in Cycles and excluded from pixel-equivalence assertions",
+    "cycles_rotation": "if the selected Blender node uses turns, set rotation=Cell rotation_radians/(2*pi), then verify tangent direction with the plane case",
+    "cycles_furnace": "first establish a true unit-Fresnel reflection closure; do not infer constant F=1 solely from white Principled base color",
+    "raster": "direct-light orientation and IBL rotation are independent approximation gates, not path-tracing energy parity"
+  }
+}

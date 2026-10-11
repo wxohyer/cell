@@ -260,6 +260,154 @@ impl<'de> Deserialize<'de> for PbrClearcoat {
     }
 }
 
+/// Scalar anisotropic microfacet author data. The tangent orientation is measured
+/// in radians; disabling the lobe retains its authored rotation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PbrAnisotropy {
+    pub strength: f64,
+    pub rotation: f64,
+}
+impl PbrAnisotropy {
+    pub const NEUTRAL: Self = Self {
+        strength: 0.,
+        rotation: 0.,
+    };
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::NEUTRAL
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.strength != 0.
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        require(unit(&[self.strength]), "PBR anisotropy strength range")?;
+        require(
+            self.rotation.is_finite()
+                && (-std::f64::consts::PI..=std::f64::consts::PI).contains(&self.rotation),
+            "PBR anisotropy rotation must be finite radians from -PI to PI",
+        )
+    }
+}
+impl Default for PbrAnisotropy {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+impl<'de> Deserialize<'de> for PbrAnisotropy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Clone, Copy, Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Strength,
+            Rotation,
+        }
+        struct AnisotropyVisitor;
+        impl<'de> serde::de::Visitor<'de> for AnisotropyVisitor {
+            type Value = PbrAnisotropy;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a PBR anisotropy object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut value = PbrAnisotropy::NEUTRAL;
+                let mut seen = [false; 2];
+                while let Some(field) = map.next_key::<Field>()? {
+                    let (index, name) = match field {
+                        Field::Strength => (0, "strength"),
+                        Field::Rotation => (1, "rotation"),
+                    };
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Err(serde::de::Error::duplicate_field(name));
+                    }
+                    match field {
+                        Field::Strength => value.strength = map.next_value()?,
+                        Field::Rotation => value.rotation = map.next_value()?,
+                    }
+                }
+                Ok(value)
+            }
+        }
+        deserializer.deserialize_map(AnisotropyVisitor)
+    }
+}
+
+/// A multiple-scattering microfiber surface layer. Scalar author values remain
+/// available while disabled; this is not a volume or a second normal/texture set.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PbrSheen {
+    pub weight: f64,
+    pub roughness: f64,
+    /// Linear RGB reflectance of the fibers.
+    pub tint: [f64; 3],
+}
+impl PbrSheen {
+    pub const NEUTRAL: Self = Self {
+        weight: 0.,
+        roughness: 0.5,
+        tint: [1.; 3],
+    };
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::NEUTRAL
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.weight != 0. && self.tint != [0.; 3]
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        require(
+            unit(&[self.weight, self.roughness]) && unit(&self.tint),
+            "PBR sheen weight, roughness or tint range",
+        )
+    }
+}
+impl Default for PbrSheen {
+    fn default() -> Self {
+        Self::NEUTRAL
+    }
+}
+impl<'de> Deserialize<'de> for PbrSheen {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Weight,
+            Roughness,
+            Tint,
+        }
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = PbrSheen;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a PBR sheen object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut value = PbrSheen::NEUTRAL;
+                let mut seen = [false; 3];
+                while let Some(field) = map.next_key::<Field>()? {
+                    let (index, name) = match field {
+                        Field::Weight => (0, "weight"),
+                        Field::Roughness => (1, "roughness"),
+                        Field::Tint => (2, "tint"),
+                    };
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Err(serde::de::Error::duplicate_field(name));
+                    }
+                    match field {
+                        Field::Weight => value.weight = map.next_value()?,
+                        Field::Roughness => value.roughness = map.next_value()?,
+                        Field::Tint => value.tint = map.next_value()?,
+                    }
+                }
+                Ok(value)
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
 /// Author-side optical parameters. Neutral values retain the original PBR wire shape.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct PbrExtensions {
@@ -272,6 +420,12 @@ pub struct PbrExtensions {
     pub clearcoat: PbrClearcoat,
     #[serde(default, skip_serializing_if = "PbrVolume::is_neutral")]
     pub volume: PbrVolume,
+    #[serde(default, skip_serializing_if = "PbrAnisotropy::is_neutral")]
+    pub anisotropy: PbrAnisotropy,
+    #[serde(default, skip_serializing_if = "PbrSheen::is_neutral")]
+    pub sheen: PbrSheen,
+    #[serde(default, skip_serializing_if = "PbrSubsurface::is_neutral")]
+    pub subsurface: PbrSubsurface,
 }
 impl<'de> Deserialize<'de> for PbrExtensions {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -284,6 +438,9 @@ impl<'de> Deserialize<'de> for PbrExtensions {
             Transmission,
             Clearcoat,
             Volume,
+            Anisotropy,
+            Sheen,
+            Subsurface,
         }
         struct ExtensionsVisitor;
         impl<'de> serde::de::Visitor<'de> for ExtensionsVisitor {
@@ -296,7 +453,7 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                 mut map: A,
             ) -> Result<Self::Value, A::Error> {
                 let mut value = PbrExtensions::NEUTRAL;
-                let mut seen = [false; 6];
+                let mut seen = [false; 9];
                 while let Some(field) = map.next_key::<Field>()? {
                     let (index, name) = match field {
                         Field::Ior => (0, "ior"),
@@ -305,6 +462,9 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                         Field::Transmission => (3, "transmission"),
                         Field::Clearcoat => (4, "clearcoat"),
                         Field::Volume => (5, "volume"),
+                        Field::Anisotropy => (6, "anisotropy"),
+                        Field::Sheen => (7, "sheen"),
+                        Field::Subsurface => (8, "subsurface"),
                     };
                     if std::mem::replace(&mut seen[index], true) {
                         return Err(serde::de::Error::duplicate_field(name));
@@ -316,6 +476,9 @@ impl<'de> Deserialize<'de> for PbrExtensions {
                         Field::Transmission => value.transmission = map.next_value()?,
                         Field::Clearcoat => value.clearcoat = map.next_value()?,
                         Field::Volume => value.volume = map.next_value()?,
+                        Field::Anisotropy => value.anisotropy = map.next_value()?,
+                        Field::Sheen => value.sheen = map.next_value()?,
+                        Field::Subsurface => value.subsurface = map.next_value()?,
                     }
                 }
                 Ok(value)
@@ -332,6 +495,9 @@ impl PbrExtensions {
         transmission: PbrTransmission::NEUTRAL,
         clearcoat: PbrClearcoat::NEUTRAL,
         volume: PbrVolume::NEUTRAL,
+        anisotropy: PbrAnisotropy::NEUTRAL,
+        sheen: PbrSheen::NEUTRAL,
+        subsurface: PbrSubsurface::NEUTRAL,
     };
     pub fn is_neutral(&self) -> bool {
         *self == Self::NEUTRAL
@@ -348,13 +514,19 @@ impl PbrExtensions {
         )?;
         self.transmission.validate()?;
         self.clearcoat.validate()?;
-        self.volume.validate()
+        self.volume.validate()?;
+        self.anisotropy.validate()?;
+        self.sheen.validate()?;
+        self.subsurface.validate()
     }
     /// Storage neutrality is exact; inactive optical fields retain author values
     /// without requiring their renderer for the unchanged reflective base.
     pub fn requires_rendering_extensions(&self) -> bool {
         let rendering = Self {
             clearcoat: PbrClearcoat::NEUTRAL,
+            anisotropy: PbrAnisotropy::NEUTRAL,
+            sheen: PbrSheen::NEUTRAL,
+            subsurface: PbrSubsurface::NEUTRAL,
             transmission: if self.transmission.factor == 0. {
                 PbrTransmission::NEUTRAL
             } else {
@@ -369,7 +541,11 @@ impl PbrExtensions {
             },
             ..*self
         };
-        !rendering.is_neutral() || self.clearcoat.is_enabled()
+        !rendering.is_neutral()
+            || self.clearcoat.is_enabled()
+            || self.anisotropy.is_enabled()
+            || self.sheen.is_enabled()
+            || self.subsurface.is_enabled()
     }
 }
 impl Default for PbrExtensions {

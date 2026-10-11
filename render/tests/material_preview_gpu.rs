@@ -408,6 +408,8 @@ async fn read_pixels_with_camera(
     camera: StaticCamera,
     clear: [f64; 4],
 ) -> Vec<u8> {
+    let diagnostic_scope = std::env::var_os("CELL_ANISOTROPY_RASTER_OUTPUT")
+        .map(|_| ctx.device().push_error_scope(wgpu::ErrorFilter::Validation));
     let mut encoder = ctx
         .device()
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -480,6 +482,23 @@ async fn read_pixels_with_camera(
             .collect::<Vec<_>>()
     };
     buffer.unmap();
+    if let Some(scope) = diagnostic_scope {
+        let error = scope.pop().await;
+        if let Some(root) = std::env::var_os("CELL_ANISOTROPY_RASTER_OUTPUT") {
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                std::path::Path::new(&root).join("last-readback.rgba8"),
+                &rgba,
+            )
+            .unwrap();
+        }
+        eprintln!(
+            "ANISO_RASTER_READBACK alpha_min={} alpha_max={} validation={error:?}",
+            rgba.chunks_exact(4).map(|p| p[3]).min().unwrap(),
+            rgba.chunks_exact(4).map(|p| p[3]).max().unwrap()
+        );
+        assert!(error.is_none(), "raster command validation: {error:?}");
+    }
     if clear[3] == 1. {
         assert!(
             rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
@@ -2419,3 +2438,6 @@ fn raster_matched_ior_has_no_grazing_ibl_reflection_native() {
         validation(scope).await;
     });
 }
+
+#[path = "support/raster_anisotropy.rs"]
+mod raster_anisotropy;

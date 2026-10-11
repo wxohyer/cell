@@ -1,0 +1,87 @@
+{
+  "date": "2026-10-11",
+  "status": "bsdf_cpu_gpu_and_author_contract_qualified_scene_visual_pending",
+  "parent_head": "7883292c133f2a592a44f44055781df7918a0caa",
+  "inherited_glass_baseline_tree": "3c8d4dfbb0b0c40b8e4445c42b1029a343025b1a",
+  "source_worktree": "/Volumes/App/worktrees/anisotropic-metal/Cell",
+  "artifacts": "/Volumes/App/codex/Cell-raytrace-qa/rt6/anisotropic-metal-01",
+  "gpu": {
+    "cases": 36,
+    "samples_per_case": 65536,
+    "abi_raw_equal": true,
+    "white_furnace_min": 0.9931139945983887,
+    "white_furnace_max": 1.006543517112732,
+    "max_pdf_relative_error": 0.0,
+    "max_reciprocity_relative_error": 3.522918063936231e-07,
+    "invalid_samples": 0.0,
+    "adapter": "Apple M4 Metal",
+    "raw_sha256": "1afe9c94ae609369195d0361d35932f51dadbd4ac36df29a8b8b8b4fe7133500",
+    "tests_passed": 1,
+    "workgroup_size": 1,
+    "furnace_gate_absolute": 0.025,
+    "pdf_gate": 2e-05,
+    "reciprocity_gate": 0.0001,
+    "wall_seconds": 47.06314541600295,
+    "is_performance_measurement": false,
+    "scope": "production BSDF functions; test Surface and packed test coefficient owner; not a complete Job/scene"
+  },
+  "shader_sha256": {
+    "compact4": "ca73ebe691f8a4c4ae9edd837df51066c32e84111278f9315c1fa485d68d2e65",
+    "extended8": "8b553dbb070bff84c23a821455c811c81d2d6c014b35b72581aeef2142b3a674"
+  },
+  "cpu_reference": {
+    "tests_passed": 9,
+    "material_cases": 5,
+    "directions_per_material": 60,
+    "fixed_absolute_E_B_furnace_gate": 0.003,
+    "max_E_error": 0.002186667,
+    "max_B_error": 0.002859033,
+    "dense_extra_directions": 833,
+    "production_build_matrix": 35,
+    "log": "cpu/reference-tests-final.log"
+  },
+  "author": {
+    "domain_tests": 12,
+    "scene_reducer_tests": 21,
+    "project_tests": 12,
+    "mounted_inspector_tests": 12,
+    "mounted_inspector_log": "render-logs/frontend-definition-tests-final.log",
+    "precision_fix": "restored exact f64 +/-PI InputNumber bounds; original rejection/clamp assertions preserved"
+  },
+  "compilation": {
+    "naga_actual_sources_and_probe": 2,
+    "naga_explicit_gpu_test_ignored_in_cpu_command": 1,
+    "wasm_asset_preview_with_pathtrace": "passed",
+    "wasm_log": "render-logs/wasm-check.log"
+  },
+  "known_pending": [
+    "full RenderJob and actual instance tangent/negative-transform propagation",
+    "complete NEE/MIS scene regression",
+    "raster direct-light and IBL pixel/visual acceptance",
+    "actual Native and browser authoring acceptance",
+    "Cycles same-fixture comparison",
+    "global continuous-domain numerical bound",
+    "three-new-closure integration and mutual exclusion"
+  ],
+  "additional_cpu": {
+    "anisotropy_material_and_preparation": 4,
+    "material_input_all": 17,
+    "input_layout": 5,
+    "legacy_bsdf_source_parse": 1,
+    "material_import": 17,
+    "notes": "anisotropy filter and material_input filter overlap in one test; do not sum these as unique tests",
+    "logs": [
+      "render-logs/render-lib-anisotropy-verified.log",
+      "render-logs/render-material-input-verified.log",
+      "render-logs/render-input-layout-verified.log",
+      "render-logs/legacy-bsdf-parse.log",
+      "render-logs/material-import-tests.log"
+    ]
+  },
+  "documentation_checks": {
+    "markdown_files": 542,
+    "result": "passed",
+    "rustfmt_changed_files": 32,
+    "git_diff_check": "passed"
+  }
+}

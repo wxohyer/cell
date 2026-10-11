@@ -26,7 +26,7 @@ fn bright_lambert_probe(@builtin(global_invocation_id) id:vec3<u32>) {
  let tint=bitcast<vec4<f32>>(rough_probe[input+6u]);let f0=bitcast<vec4<f32>>(rough_probe[input+7u]);
  let em=bitcast<vec4<f32>>(rough_probe[input+8u]);let position=bitcast<vec4<f32>>(rough_probe[input+9u]);
  let flags=rough_probe[input].w;
- let s=Surface(position.xyz,g.xyz,n.xyz,base.xyz,em.xyz,tint.w,params.w,f0.xyz,f0.w);
+ let s=Surface(position.xyz,g.xyz,n.xyz,base.xyz,em.xyz,tint.w,params.w,f0.xyz,f0.w,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));
  let prepared=prepare_rough_lambert_coat(s,wo.xyz,CoatScalar(params.x,params.y,params.z,tint.xyz),(flags&1u)!=0u,(flags&2u)!=0u);
  let evaluated=evaluate_rough_lambert_coat(prepared,wi.xyz);
  let sampled=sample_rough_lambert_coat(prepared,rough_probe[input+1u].w,vec2<f32>(wo.w,wi.w));
@@ -132,35 +132,45 @@ fn bright_lambert_actual_gpu_capture() {
         let i = device.push_error_scope(wgpu::ErrorFilter::Internal);
         let shader_text = source(abi);
         std::fs::write(path.join("source.wgsl"), &shader_text).unwrap();
+        let setup_errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("rough Lambert candidate helper"),
             source: wgpu::ShaderSource::Wgsl(shader_text.into()),
         });
         let table_binding = if abi == TraceAbi::Compact4 { 3 } else { 7 };
+        // Neutral Surface anisotropy still leaves the production texel accessor
+        // reachable in Extended8. Bind both exact ABI slots; the shared energy
+        // bytes are a safe dummy texel buffer for these isotropic probe cases.
+        let mut probe_layout_entries = vec![
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: table_binding,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ];
+        if abi == TraceAbi::Extended8 {
+            let mut texels = probe_layout_entries[1];
+            texels.binding = 6;
+            probe_layout_entries.push(texels);
+        }
         let empty = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("actual canonical p + energy table route"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: table_binding,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
+            entries: &probe_layout_entries,
         });
         // Nonzero offset verifies that both actual accessors respect p.env.w.
         let mut parameter_words = [0u32; 64];
@@ -236,20 +246,38 @@ fn bright_lambert_actual_gpu_capture() {
                 resource: data.as_entire_binding(),
             }],
         });
+        let mut probe_bindings = vec![
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: parameters.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: table_binding,
+                resource: table.as_entire_binding(),
+            },
+        ];
+        if abi == TraceAbi::Extended8 {
+            probe_bindings.push(wgpu::BindGroupEntry {
+                binding: 6,
+                resource: table.as_entire_binding(),
+            });
+        }
         let empty_binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &empty,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: parameters.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: table_binding,
-                    resource: table.as_entire_binding(),
-                },
-            ],
+            entries: &probe_bindings,
         });
+        let setup_error = pollster::block_on(setup_errors.pop());
+        std::fs::write(
+            path.join("setup-validation.txt"),
+            format!("{setup_error:?}"),
+        )
+        .unwrap();
+        assert!(
+            setup_error.is_none(),
+            "{abi:?} probe pipeline/layout/bindings failed validation: {setup_error:?}; evidence={}",
+            path.display()
+        );
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -287,7 +315,11 @@ fn bright_lambert_actual_gpu_capture() {
             format!("{scopes:?}; uncaptured={:?}", uncaptured.lock().unwrap()),
         )
         .unwrap();
-        assert!(scopes.0.is_none() && scopes.1.is_none() && scopes.2.is_none());
+        assert!(
+            scopes.0.is_none() && scopes.1.is_none() && scopes.2.is_none(),
+            "{abi:?} probe error scopes: {scopes:?}; evidence={}",
+            path.display()
+        );
         assert!(uncaptured.lock().unwrap().is_empty());
     }
     assert_eq!(binary_before, std::fs::read(binary).unwrap());

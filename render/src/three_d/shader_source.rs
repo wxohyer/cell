@@ -8,7 +8,17 @@ pub fn static_preview_shader_source(shadowed: bool) -> String {
     format!(
         "{}\n{}\n{}\n{}",
         include_str!("view_types.wgsl"),
-        include_str!("static_preview.wgsl"),
+        concat!(
+            include_str!("static_preview.wgsl"),
+            "\n",
+            include_str!("../anisotropy.wgsl"),
+            "\n",
+            include_str!("../sheen/ltc_table.wgsl"),
+            "\n",
+            include_str!("../sheen/ltc.wgsl"),
+            "\n",
+            include_str!("sheen.wgsl")
+        ),
         shadow,
         "fn raster_transmission(input:VertexOutput,n:vec3<f32>,v:vec3<f32>,base:vec3<f32>,roughness:f32)->vec3<f32>{return vec3<f32>(0.0);}",
     )
@@ -21,7 +31,17 @@ pub fn static_preview_transmission_shader_source() -> String {
     format!(
         "{}\n{}\n{}\n{}",
         include_str!("view_types.wgsl"),
-        include_str!("static_preview.wgsl"),
+        concat!(
+            include_str!("static_preview.wgsl"),
+            "\n",
+            include_str!("../anisotropy.wgsl"),
+            "\n",
+            include_str!("../sheen/ltc_table.wgsl"),
+            "\n",
+            include_str!("../sheen/ltc.wgsl"),
+            "\n",
+            include_str!("sheen.wgsl")
+        ),
         "fn direct_shadow(world:vec3<f32>,normal:vec3<f32>,light:vec3<f32>,index:u32,receive:f32)->f32{return 1.0;}",
         include_str!("transmission.wgsl")
     )

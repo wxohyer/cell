@@ -166,7 +166,7 @@ impl TextureCoordinates {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MaterialUniform {
     color: [f32; 4],
-    // Reserved lanes, cutoff, alpha mode (0 opaque, 1 mask, 2 blend).
+    // Reserved lane, anisotropy rotation radians, cutoff, alpha mode.
     params: [f32; 4],
     factors: [f32; 4],
     emission: [f32; 4],
@@ -1680,6 +1680,11 @@ impl CpuMaterial {
             return Ok(result);
         };
         document.validate()?;
+        if let MaterialModel::Pbr { extensions, .. } = document.model {
+            crate::material_layers::validate_extensions(&extensions)
+                .map_err(StaticRenderError::Unsupported)?;
+        }
+        crate::anisotropy::validate_material(document).map_err(StaticRenderError::Unsupported)?;
         let matcap = matches!(document.model, MaterialModel::MatCap { .. });
         let color = match document.model {
             MaterialModel::Pbr {
@@ -1724,11 +1729,20 @@ impl CpuMaterial {
                         1.
                     },
                 ];
+                result.uniform.params[1] = if extensions.anisotropy.strength > 0. {
+                    extensions.anisotropy.rotation as f32
+                } else {
+                    0.
+                };
                 result.uniform.coat_tint = [
                     extensions.clearcoat.tint[0] as f32,
                     extensions.clearcoat.tint[1] as f32,
                     extensions.clearcoat.tint[2] as f32,
-                    0.,
+                    if extensions.anisotropy.strength == 0. {
+                        0.
+                    } else {
+                        extensions.anisotropy.strength as f32
+                    },
                 ];
                 result.uniform.transmission = [
                     extensions.transmission.factor as f32,
@@ -1771,6 +1785,12 @@ impl CpuMaterial {
                     }
                 }
                 result.uniform.volume_log[3] = zero_mask as f32;
+                if let Some(sheen) =
+                    crate::sheen::record(&extensions).map_err(StaticRenderError::Unsupported)?
+                {
+                    result.uniform.specular_map_flags[2] = 1;
+                    result.uniform.volume_log = sheen;
+                }
                 // Preserve the original neutral base model, including its colored
                 // metallic diffuse coupling, until an extension changes that model.
                 result.uniform.specular_f0[3] = if extensions.ior == 1.5
@@ -1786,6 +1806,23 @@ impl CpuMaterial {
                 } else {
                     0.
                 };
+                if crate::subsurface::active(&extensions) {
+                    crate::subsurface::author_cap(document).map_err(|_| StaticRenderError::Unsupported("subsurface scalar profile: opaque double-sided nonmetal without maps, emission, transmission or coat"))?;
+                    let sigma = crate::subsurface::coefficients(&extensions).map_err(|_| {
+                        StaticRenderError::Unsupported(
+                            "subsurface mean free path outside [1e-6,1e6] world units",
+                        )
+                    })?;
+                    result.uniform.specular_map_flags[2] = 2;
+                    result.uniform.volume = [
+                        1. / sigma[0],
+                        1. / sigma[1],
+                        1. / sigma[2],
+                        extensions.subsurface.weight as f32,
+                    ];
+                    result.uniform.volume_log =
+                        [0., 0., 0., extensions.subsurface.anisotropy as f32];
+                }
                 result.uniform.factors = [
                     metallic as f32,
                     roughness as f32,
@@ -1886,7 +1923,8 @@ impl CpuMaterial {
         if !demand.pbr_maps {
             result.maps = [None; 6];
             result.uniform.map_flags = [0; 4];
-            result.uniform.specular_map_flags = [0; 4];
+            result.uniform.specular_map_flags[0] = 0;
+            result.uniform.specular_map_flags[1] = 0;
         }
         if !result
             .uniform
@@ -2213,7 +2251,7 @@ pub(super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
         entries: &[
             uniform_entry(
                 0,
-                wgpu::ShaderStages::FRAGMENT,
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
                 std::mem::size_of::<MaterialUniform>() as u64,
             ),
             wgpu::BindGroupLayoutEntry {
@@ -2828,5 +2866,144 @@ mod pbr_extension_tests {
         assert_eq!(mapped.uniform.extension_factors[2], 1.);
         assert_eq!(mapped.uniform.extension_factors[3], 0.);
         assert_eq!(mapped.uniform.specular_f0[..3], [1.; 3]);
+    }
+    #[test]
+    fn sheen_packing_keeps_raster_stride_and_dormant_values() {
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 0.,
+                roughness: 0.5,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions {
+                    sheen: cell_3d::asset::PbrSheen {
+                        weight: 0.5,
+                        roughness: 0.25,
+                        tint: [0.2, 0.4, 0.8],
+                    },
+                    ..Default::default()
+                },
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![],
+        };
+        use cell_id::IdGeneratorExt;
+        let mut ids = cell_id::SequenceIdGenerator::new(6738291);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let before = material.clone();
+        let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(mapped.uniform.specular_map_flags[2], 1);
+        assert_eq!(mapped.uniform.volume_log, [0.1, 0.2, 0.4, 0.25]);
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 432);
+        assert_eq!(material, before);
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.sheen.weight = 0.;
+        extensions.sheen.roughness = 0.123456789012345;
+        let dormant = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(dormant.uniform.specular_map_flags[2], 0);
+        assert_eq!(dormant.uniform.volume_log, [0.; 4]);
+    }
+
+    #[test]
+    fn subsurface_raster_tag_and_derived_lanes_are_atomic_and_mutually_exclusive() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(992132);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [0.8, 0.6, 0.3, 1.],
+                metallic: 0.,
+                roughness: 0.3,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions {
+                    subsurface: cell_3d::asset::PbrSubsurface {
+                        weight: 0.5,
+                        radius: [1., 2., 4.],
+                        scale: 0.25,
+                        anisotropy: 0.6,
+                    },
+                    ..Default::default()
+                },
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: true,
+            textures: vec![],
+        };
+        let before = material.clone();
+        let mapped = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(mapped.uniform.specular_map_flags[2], 2);
+        assert_eq!(mapped.uniform.volume, [0.25, 0.5, 1., 0.5]);
+        assert_eq!(mapped.uniform.volume_log[3], 0.6);
+        assert!(!mapped.transmission);
+        assert_eq!(material, before);
+        let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+            panic!()
+        };
+        extensions.clearcoat.weight = 0.5;
+        assert!(CpuMaterial::new(Some(version), Some(&material), &Empty).is_err());
+    }
+
+    #[test]
+    fn new_closure_pairs_reject_in_raster_and_anisotropy_keeps_its_packed_lanes() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(998271);
+        let version = ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [1.; 4],
+                metallic: 1.,
+                roughness: 0.35,
+                emissive: [0.; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+                extensions: cell_3d::asset::PbrExtensions::default(),
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: true,
+            textures: vec![],
+        };
+        if let MaterialModel::Pbr { extensions, .. } = &mut material.model {
+            extensions.anisotropy.strength = 0.75;
+            extensions.anisotropy.rotation = -0.6;
+        }
+        let packed = CpuMaterial::new(Some(version), Some(&material), &Empty).unwrap();
+        assert_eq!(std::mem::size_of::<MaterialUniform>(), 432);
+        assert_eq!(packed.uniform.coat_tint[3], 0.75);
+        assert_eq!(packed.uniform.params[1], -0.6);
+        for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+            if let MaterialModel::Pbr { extensions, .. } = &mut material.model {
+                *extensions = Default::default();
+                for kind in [a, b] {
+                    match kind {
+                        0 => extensions.anisotropy.strength = 0.5,
+                        1 => extensions.sheen.weight = 0.5,
+                        _ => extensions.subsurface.weight = 0.5,
+                    }
+                }
+            }
+            let before = material.clone();
+            let error = match CpuMaterial::new(Some(version), Some(&material), &Empty) {
+                Err(StaticRenderError::Unsupported(message)) => message,
+                _ => panic!("expected unsupported new closure composition"),
+            };
+            assert!(error.contains("cannot share one material"), "{error}");
+            assert_eq!(material, before);
+        }
     }
 }

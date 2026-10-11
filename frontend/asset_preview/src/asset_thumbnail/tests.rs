@@ -745,3 +745,48 @@ fn suspended_surface_withdraws_waiting_thumbnail_and_background_turn_continues()
     drop(permit);
     assert!(background.try_acquire().is_some());
 }
+
+#[test]
+#[cfg(feature = "pathtrace")]
+fn subsurface_preview_sphere_is_the_same_canonical_closed_shell() {
+    use render::pathtrace::{input::*, prepare};
+    let sphere = sphere::PreviewSphere::new();
+    let geometry = sphere.verified.decoded_arc();
+    for row in 0..=24 {
+        assert_eq!(
+            geometry.positions[row * 49],
+            geometry.positions[row * 49 + 48]
+        );
+    }
+    for column in 0..=48 {
+        assert_eq!(geometry.positions[column], [0., 1., 0.]);
+        assert_eq!(geometry.positions[24 * 49 + column], [0., -1., 0.]);
+    }
+    let source = TraceScene {
+        meshes: vec![TraceMesh {
+            name: "canonical preview sphere".into(),
+            geometry: (*geometry).clone(),
+        }],
+        instances: vec![TraceInstance {
+            mesh: 0,
+            material: 0,
+            world: IDENTITY,
+        }],
+        materials: vec![TraceMaterial {
+            base_color: [1.; 4],
+            metallic: 0.,
+            double_sided: true,
+            extensions: cell_3d::asset::PbrExtensions {
+                subsurface: cell_3d::asset::PbrSubsurface {
+                    weight: 1.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let prepared = prepare::prepare(&source).unwrap();
+    assert!(prepared.input_profile().contains("subsurface"));
+}

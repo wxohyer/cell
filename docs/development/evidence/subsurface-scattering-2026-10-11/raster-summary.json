@@ -1,0 +1,12 @@
+{
+  "adapter": "Apple M4 Metal",
+  "changed_pixels": 1352,
+  "fixed_minimum_changed_pixels": 100,
+  "restored_rgba_bytes_equal": true,
+  "validation_scope": "None",
+  "captures": {
+    "neutral": "3d2a9fdc97e81b2cdb37e2fe1b9552334d04b349e5177be8acf1502dec9ae55c",
+    "subsurface": "651c6418bdbfe154e78f4ba20b3a0147650f5e147fb809806eb5470efe12f153",
+    "restored": "3d2a9fdc97e81b2cdb37e2fe1b9552334d04b349e5177be8acf1502dec9ae55c"
+  }
+}

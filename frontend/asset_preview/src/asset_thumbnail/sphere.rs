@@ -21,10 +21,21 @@ impl PreviewSphere {
         let mut indices = Vec::new();
         for row in 0..=ROWS {
             let v = row as f32 / ROWS as f32;
-            let (sin_phi, cos_phi) = (v * std::f32::consts::PI).sin_cos();
+            // A UV seam duplicates attributes, never geometric positions. Use
+            // mathematical endpoints so closed-medium validation can weld the
+            // same canonical sphere without a renderer-specific repair mesh.
+            let (sin_phi, cos_phi) = match row {
+                0 => (0., 1.),
+                ROWS => (0., -1.),
+                _ => (v * std::f32::consts::PI).sin_cos(),
+            };
             for column in 0..=COLUMNS {
                 let u = column as f32 / COLUMNS as f32;
-                let (sin_theta, cos_theta) = (u * std::f32::consts::TAU).sin_cos();
+                let (sin_theta, cos_theta) = if column == COLUMNS {
+                    (0., 1.)
+                } else {
+                    (u * std::f32::consts::TAU).sin_cos()
+                };
                 let normal = [sin_phi * cos_theta, cos_phi, sin_phi * sin_theta];
                 positions.extend(normal);
                 normals.extend(normal);

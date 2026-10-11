@@ -82,11 +82,15 @@ struct VertexOutput {
         + skin_palette.matrices[joints.w] * weights.w;
     let local_position = skin * vec4<f32>(input.position, 1.0);
     let local_normal = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * input.normal;
-    let local_tangent = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * input.tangent.xyz;
+    var authored_tangent=input.tangent;
+    if material.coat_tint.w>0.0 && dot(authored_tangent.xyz,authored_tangent.xyz)<1e-16 {
+        authored_tangent=vec4<f32>(1.0,0.0,0.0,1.0);
+    }
+    let local_tangent = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * authored_tangent.xyz;
     output.position = camera.view_projection * world * local_position;
     output.world = (world * local_position).xyz;
     output.normal = mat3x3<f32>(input.normal0.xyz,input.normal1.xyz,input.normal2.xyz) * local_normal;
-    output.tangent = vec4<f32>((world * vec4<f32>(local_tangent,0.0)).xyz, input.tangent.w * input.normal0.w);
+    output.tangent = vec4<f32>((world * vec4<f32>(local_tangent,0.0)).xyz, authored_tangent.w * input.normal0.w);
     output.color = input.color;
     output.receive_shadow=input.normal1.w;
     output.uv01 = vec4<f32>(input.uv0, input.uv1);
@@ -96,12 +100,28 @@ struct VertexOutput {
 fn unit(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     let d = dot(v,v); if d > 1e-20 { return v * inverseSqrt(d); } return fallback;
 }
-fn brdf(n: vec3<f32>, nc:vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, dielectric:RasterDielectricSpecular) -> vec3<f32> {
+// Normalized full-sphere wrapped cosine: integral is PI*(1+w)^2.
+// The authored length maps to w in [0,1]; real thickness is not inferred.
+fn raster_subsurface_cosine(nl:f32)->vec3<f32> {
+ let path=material.volume.xyz*(1.0-material.volume_log.w);
+ let wrap=path/(path+vec3<f32>(1.0));
+ return max(vec3<f32>(nl)+wrap,vec3<f32>(0.0))/((vec3<f32>(1.0)+wrap)*(vec3<f32>(1.0)+wrap));
+}
+fn brdf(n: vec3<f32>, nc:vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32, dielectric:RasterDielectricSpecular,tangent:vec4<f32>) -> vec3<f32> {
     let nl = max(dot(n,l),0.0); let nv = max(dot(n,v),0.0001);
     let h=unit(v+l,n); let nh=max(dot(n,h),0.0); let vh=max(dot(v,h),0.0);
     let alpha=max(roughness*roughness,0.0001);let a2=alpha*alpha;
-    let d=a2/max(3.14159265359*pow(nh*nh*(a2-1.0)+1.0,2.0),1e-12);
-    let visibility=0.5/max(nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2),1e-7);
+    var d=a2/max(3.14159265359*pow(nh*nh*(a2-1.0)+1.0,2.0),1e-12);
+    var visibility=0.5/max(nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2),1e-7);
+    if material.coat_tint.w>0.0 {
+        let frame=anisotropic_frame(n,tangent,material.params.y);let local=transpose(frame);
+        let axes=anisotropic_axes(roughness,material.coat_tint.w);
+        d=anisotropic_d(local*h,axes);
+        let lv=local*v;let ll=local*l;
+        let vv=axes*lv.xy;let vl=axes*ll.xy;
+        // Height-correlated visibility preserves raster's existing isotropic limit.
+        visibility=0.5/max(nl*sqrt(nv*nv+dot(vv,vv))+nv*sqrt(nl*nl+dot(vl,vl)),1e-7);
+    }
     let f0=mix(dielectric.f0,base,metallic);
     let f90=mix(vec3<f32>(dielectric.f90),vec3<f32>(1.0),metallic);
     let f=raster_fresnel(f0,f90,vh);
@@ -110,6 +130,12 @@ fn brdf(n: vec3<f32>, nc:vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>,
     if material.specular_f0.w>0.0 {diffuse=(vec3<f32>(1.0)-f)*(1.0-metallic)*base/3.14159265359;}
     if material.transmission.x>0.0 {diffuse*=1.0-material.transmission.x;}
     var result=(diffuse+f*d*visibility)*nl;
+    if material.specular_map_flags.z==2u {
+        let wrapped=raster_subsurface_cosine(dot(n,l));
+        // One convex replacement of the diffuse irradiance, retaining the
+        // original bounded dielectric share; never add an extra diffuse lobe.
+        result=diffuse*mix(vec3<f32>(nl),wrapped,material.volume.w)+f*d*visibility*nl;
+    }
     if material.coat_factors.x>0.0 {
         result*=raster_coat_base_scale(nc,v,l);
         let cl=max(dot(nc,l),0.0);let cv=max(dot(nc,v),0.0001);
@@ -120,16 +146,30 @@ fn brdf(n: vec3<f32>, nc:vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>,
             result+=vec3<f32>(material.coat_factors.x*raster_coat_fresnel(vh)*cd*cg*cl);
         }
     }
-    return result;
+    return raster_sheen_direct(n,v,l,result);
 }
 // Existing split-sum environment approximation, extended with colored F0/F90.
 // The coat uses its own roughness/reflection frame; neither is a delta integral.
-fn studio_ibl(n:vec3<f32>,nc:vec3<f32>,v:vec3<f32>,base:vec3<f32>,metallic:f32,roughness:f32,dielectric:RasterDielectricSpecular)->vec3<f32> {
+fn studio_ibl(n:vec3<f32>,nc:vec3<f32>,v:vec3<f32>,base:vec3<f32>,metallic:f32,roughness:f32,dielectric:RasterDielectricSpecular,tangent:vec4<f32>)->vec3<f32> {
     let nv=max(dot(n,v),0.0);
     let f0=mix(dielectric.f0,base,metallic);let f90=mix(vec3<f32>(dielectric.f90),vec3<f32>(1.0),metallic);
     let fresnel=f0+(max(f90*(1.0-roughness),f0)-f0)*pow(1.0-nv,5.0);
     let diffuse=textureSampleLevel(studio_diffuse,studio_sampler,studio_direction(n),0.0).rgb;
-    let radiance=textureSampleLevel(studio_radiance,studio_sampler,studio_direction(reflect(-v,n)),roughness*6.0).rgb;
+    var radiance=textureSampleLevel(studio_radiance,studio_sampler,studio_direction(reflect(-v,n)),roughness*6.0).rgb;
+    if material.coat_tint.w>0.0 {
+        // Five filtered footprint taps approximate an elliptical environment lobe.
+        // This is not a Monte Carlo path integral or anisotropic prefilter.
+        let frame=anisotropic_frame(n,tangent,material.params.y);
+        let axes=anisotropic_axes(roughness,material.coat_tint.w);
+        let spread=axes.x-axes.y;let mip=sqrt(axes.y)*6.0;
+        radiance=0.4*textureSampleLevel(studio_radiance,studio_sampler,studio_direction(reflect(-v,n)),mip).rgb;
+        for(var tap=0u;tap<4u;tap++) {
+            let positions=array<f32,4>(-1.0,-0.5,0.5,1.0);
+            let weights=array<f32,4>(0.1,0.2,0.2,0.1);
+            let h=normalize(n+frame[0]*(spread*positions[tap]));
+            radiance+=weights[tap]*textureSampleLevel(studio_radiance,studio_sampler,studio_direction(reflect(-v,h)),mip).rgb;
+        }
+    }
     let fit=roughness*vec4<f32>(-1.0,-0.0275,-0.572,0.022)+vec4<f32>(1.0,0.0425,1.04,-0.04);
     let a=min(fit.x*fit.x,exp2(-9.28*nv))*fit.x+fit.y;let ab=vec2<f32>(-1.04,1.04)*a+fit.zw;
     let specular=radiance*max(f0*ab.x+f90*ab.y,vec3<f32>(0.0));
@@ -138,6 +178,15 @@ fn studio_ibl(n:vec3<f32>,nc:vec3<f32>,v:vec3<f32>,base:vec3<f32>,metallic:f32,r
     if material.specular_f0.w>0.0 {diffuse_base=(vec3<f32>(1.0)-fresnel)*(1.0-metallic)*base*diffuse;}
     if material.transmission.x>0.0 {diffuse_base*=1.0-material.transmission.x;}
     var result=diffuse_base+specular;
+    if material.specular_map_flags.z==2u {
+        let back=textureSampleLevel(studio_diffuse,studio_sampler,studio_direction(-n),0.0).rgb;
+        let path=material.volume.xyz*(1.0-material.volume_log.w);
+        let wrap=path/(path+vec3<f32>(1.0));
+        let back_weight=wrap*wrap/((vec3<f32>(1.0)+wrap)*(vec3<f32>(1.0)+wrap));
+        let scatter_irradiance=mix(diffuse,back,back_weight);
+        let scatter_base=(vec3<f32>(1.0)-fresnel)*(1.0-metallic)*base*scatter_irradiance;
+        result=mix(diffuse_base,scatter_base,material.volume.w)+specular;
+    }
     if material.coat_factors.x>0.0 {
         let cv=max(dot(nc,v),0.0);let cr=material.coat_factors.y;
         result*=raster_coat_outgoing_scale(nc,v);
@@ -147,7 +196,7 @@ fn studio_ibl(n:vec3<f32>,nc:vec3<f32>,v:vec3<f32>,base:vec3<f32>,metallic:f32,r
         let spec=max(material.coat_factors.z*cab.x+material.coat_factors.w*cab.y,0.0);
         result+=material.coat_factors.x*coat_radiance*spec;
     }
-    return result*camera.studio.x;
+    return raster_sheen_ibl(n,v,result)*camera.studio.x;
 }
 // Binding transforms apply equally to mesh UVs and generated MatCap coordinates.
 fn transform_uv(uv: vec2<f32>, index: u32) -> vec2<f32> {
@@ -240,9 +289,12 @@ fn raster_dielectric_specular(input:VertexOutput)->RasterDielectricSpecular {
         if material.coat_factors.x>0.0 {
             emission_scale=vec3<f32>(1.0-material.coat_factors.x)+material.coat_factors.x*material.coat_tint.rgb*(1.0-raster_coat_fresnel(abs(dot(coat_normal,v))));
         }
-        radiance=color.rgb*(0.03*ao)*(1.0-material.transmission.x)*coat_scale+emission*emission_scale;
+        var sheen_scale=1.0;
+        if material.specular_map_flags.z==1u && dot(n,v)>0.0 {sheen_scale=sheen_base_scale(material.volume_log.xyz,sheen_coefficients(dot(n,v),material.volume_log.w));}
+        emission_scale*=sheen_scale;
+        radiance=color.rgb*(0.03*ao)*(1.0-material.transmission.x)*coat_scale*sheen_scale+emission*emission_scale;
         if camera.studio.w > 0.0 {
-            radiance=studio_ibl(n,coat_normal,v,color.rgb,metallic,roughness,dielectric)*ao+emission*emission_scale;
+            radiance=studio_ibl(n,coat_normal,v,color.rgb,metallic,roughness,dielectric,input.tangent)*ao+emission*emission_scale;
         }
         for (var i=0u; i<u32(camera.settings.z); i++) {
             let light = camera.lights[i];
@@ -266,7 +318,7 @@ fn raster_dielectric_specular(input:VertexOutput)->RasterDielectricSpecular {
                     }
                 }
             }
-            radiance += brdf(n,coat_normal,v,l,color.rgb,metallic,roughness,dielectric)
+            radiance += brdf(n,coat_normal,v,l,color.rgb,metallic,roughness,dielectric,input.tangent)
                 * light.color_intensity.rgb * light.color_intensity.w * attenuation * direct_shadow(input.world,n,l,i,input.receive_shadow);
         }
         if material.transmission.x>0.0 {

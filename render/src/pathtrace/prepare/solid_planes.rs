@@ -79,7 +79,7 @@ pub(super) fn tag_solid_coplanar_planes(
             .materials
             .get(source.material)
             .ok_or("solid plane source material missing")?;
-        active |= super::super::solid::active(&material.extensions);
+        active |= super::super::solid::closed_medium(&material.extensions);
     }
     if !active {
         cancelled()?;
@@ -99,7 +99,7 @@ pub(super) fn tag_solid_coplanar_planes(
     for source in &scene.instances {
         work.step()?;
         let material = &scene.materials[source.material];
-        if !super::super::solid::active(&material.extensions) {
+        if !super::super::solid::closed_medium(&material.extensions) {
             continue;
         }
         let seen = visited

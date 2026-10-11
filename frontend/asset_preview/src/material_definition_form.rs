@@ -27,12 +27,14 @@ pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
         "高光颜色 · sRGB / RGB",
     ),
 ];
-const EXT: [(&str, &str); 17] = [
+const EXT: [(&str, &str); 30] = [
     ("ior", "折射率 IOR（0 或 ≥1）"),
     ("specular-weight", "高光权重"),
     ("specular-r", "高光颜色 R · Linear"),
     ("specular-g", "高光颜色 G · Linear"),
     ("specular-b", "高光颜色 B · Linear"),
+    ("anisotropy-strength", "各向异性强度"),
+    ("anisotropy-rotation", "方向旋转（弧度 −π 至 π）"),
     ("transmission-factor", "透射混合量"),
     ("volume-r", "体积透过色 R · Linear"),
     ("volume-g", "体积透过色 G · Linear"),
@@ -44,6 +46,17 @@ const EXT: [(&str, &str); 17] = [
     ("clearcoat-tint-r", "清漆染色 R · Linear"),
     ("clearcoat-tint-g", "清漆染色 G · Linear"),
     ("clearcoat-tint-b", "清漆染色 B · Linear"),
+    ("sheen-weight", "布料光泽权重"),
+    ("sheen-roughness", "纤维粗糙度"),
+    ("sheen-tint-r", "纤维染色 R · Linear"),
+    ("sheen-tint-g", "纤维染色 G · Linear"),
+    ("sheen-tint-b", "纤维染色 B · Linear"),
+    ("subsurface-weight", "次表面散射权重"),
+    ("subsurface-radius-r", "平均自由程 R · 世界单位"),
+    ("subsurface-radius-g", "平均自由程 G · 世界单位"),
+    ("subsurface-radius-b", "平均自由程 B · 世界单位"),
+    ("subsurface-scale", "散射距离倍率"),
+    ("subsurface-anisotropy", "散射方向性 · -0.9 至 0.9"),
     ("cutoff", "Alpha 截断值"),
 ];
 const UV: [(&str, &str); 6] = [
@@ -95,7 +108,12 @@ fn form() -> String {
         .expect("base form prefix")
         .to_string();
     for (key, label) in EXT {
-        let limits = if key == "transmission-factor" {
+        let limits = if key == "anisotropy-strength" {
+            out += r#"<Label text="各向异性" class="ma-author-field"/><Label text="强度为 0 时关闭，并保留方向旋转。" class="ma-author-caption"/>"#;
+            r#"min="0" max="1""#
+        } else if key == "anisotropy-rotation" {
+            r#"min="-3.141592653589793" max="3.141592653589793""#
+        } else if key == "transmission-factor" {
             out += r#"<Label text="光学透射" class="ma-author-field"/><Label text="透射模型"/><HBox padding="0" spacing="0" slot-cross-align="stretch"><Select id="ma-author-transmission-profile" width="200" height="28"/></HBox><Label text="光栅提供实时折射预览。" class="ma-author-caption"/><Label text="光追按材质与几何计算透射。" class="ma-author-caption"/><Label text="参数可保存；0 表示关闭。" class="ma-author-caption"/><Label text="Alpha 控制表面覆盖率。" class="ma-author-caption"/>"#;
             r#"min="0" max="1""#
         } else if key == "volume-distance" {
@@ -106,6 +124,16 @@ fn form() -> String {
                 out += r#"<Label text="体积吸收" class="ma-author-field"/><Label text="颜色表示衰减距离处的透过率。" class="ma-author-caption"/><Label text="白色表示无吸收。" class="ma-author-caption"/>"#;
             }
             r#"min="0" max="1""#
+        } else if key.starts_with("sheen-") {
+            if key == "sheen-weight" {
+                out += r#"<Label text="布料光泽" class="ma-author-field"/><Label text="模拟表面微纤维的柔和光泽。" class="ma-author-caption"/><Label text="权重 0 关闭，并保留纤维参数。" class="ma-author-caption"/>"#;
+            }
+            r#"min="0" max="1""#
+        } else if key == "subsurface-weight" {
+            out += r#"<Label text="次表面散射" class="ma-author-field"/><Label text="基色表示单次散射反照率。" class="ma-author-caption"/><Label text="权重为 0 时关闭，并保留散射参数。" class="ma-author-caption"/><Label text="暂不叠加透射、清漆、金属与贴图。" class="ma-author-caption"/><Label text="自由程乘倍率；光追需要闭合双面网格。" class="ma-author-caption"/><Label text="光栅提供包裹漫反射近似。" class="ma-author-caption"/>"#;
+            r#"min="0" max="1""#
+        } else if key == "subsurface-anisotropy" {
+            r#"min="-0.9" max="0.9""#
         } else if key == "clearcoat-weight" {
             out += r#"<Label text="清漆" class="ma-author-field"/><Label text="光栅预览包含清漆高光与环境反射。" class="ma-author-caption"/><Label text="权重为 0 时关闭，并保留其它清漆参数。" class="ma-author-caption"/>"#;
             r#"min="0" max="1""#
@@ -221,11 +249,24 @@ fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
         "ma-author-specular-r" => edit.extensions.specular_color[0],
         "ma-author-specular-g" => edit.extensions.specular_color[1],
         "ma-author-specular-b" => edit.extensions.specular_color[2],
+        "ma-author-anisotropy-strength" => edit.extensions.anisotropy.strength,
+        "ma-author-anisotropy-rotation" => edit.extensions.anisotropy.rotation,
         "ma-author-transmission-factor" => edit.extensions.transmission.factor,
+        "ma-author-sheen-weight" => edit.extensions.sheen.weight,
+        "ma-author-sheen-roughness" => edit.extensions.sheen.roughness,
+        "ma-author-sheen-tint-r" => edit.extensions.sheen.tint[0],
+        "ma-author-sheen-tint-g" => edit.extensions.sheen.tint[1],
+        "ma-author-sheen-tint-b" => edit.extensions.sheen.tint[2],
         "ma-author-volume-r" => edit.extensions.volume.attenuation_color[0],
         "ma-author-volume-g" => edit.extensions.volume.attenuation_color[1],
         "ma-author-volume-b" => edit.extensions.volume.attenuation_color[2],
         "ma-author-volume-distance" => edit.extensions.volume.attenuation_distance,
+        "ma-author-subsurface-weight" => edit.extensions.subsurface.weight,
+        "ma-author-subsurface-radius-r" => edit.extensions.subsurface.radius[0],
+        "ma-author-subsurface-radius-g" => edit.extensions.subsurface.radius[1],
+        "ma-author-subsurface-radius-b" => edit.extensions.subsurface.radius[2],
+        "ma-author-subsurface-scale" => edit.extensions.subsurface.scale,
+        "ma-author-subsurface-anisotropy" => edit.extensions.subsurface.anisotropy,
         "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight,
         "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness,
         "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior,
@@ -274,11 +315,24 @@ fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Resul
         "ma-author-specular-r" => edit.extensions.specular_color[0] = value,
         "ma-author-specular-g" => edit.extensions.specular_color[1] = value,
         "ma-author-specular-b" => edit.extensions.specular_color[2] = value,
+        "ma-author-anisotropy-strength" => edit.extensions.anisotropy.strength = value,
+        "ma-author-anisotropy-rotation" => edit.extensions.anisotropy.rotation = value,
         "ma-author-transmission-factor" => edit.extensions.transmission.factor = value,
+        "ma-author-sheen-weight" => edit.extensions.sheen.weight = value,
+        "ma-author-sheen-roughness" => edit.extensions.sheen.roughness = value,
+        "ma-author-sheen-tint-r" => edit.extensions.sheen.tint[0] = value,
+        "ma-author-sheen-tint-g" => edit.extensions.sheen.tint[1] = value,
+        "ma-author-sheen-tint-b" => edit.extensions.sheen.tint[2] = value,
         "ma-author-volume-r" => edit.extensions.volume.attenuation_color[0] = value,
         "ma-author-volume-g" => edit.extensions.volume.attenuation_color[1] = value,
         "ma-author-volume-b" => edit.extensions.volume.attenuation_color[2] = value,
         "ma-author-volume-distance" => edit.extensions.volume.attenuation_distance = value,
+        "ma-author-subsurface-weight" => edit.extensions.subsurface.weight = value,
+        "ma-author-subsurface-radius-r" => edit.extensions.subsurface.radius[0] = value,
+        "ma-author-subsurface-radius-g" => edit.extensions.subsurface.radius[1] = value,
+        "ma-author-subsurface-radius-b" => edit.extensions.subsurface.radius[2] = value,
+        "ma-author-subsurface-scale" => edit.extensions.subsurface.scale = value,
+        "ma-author-subsurface-anisotropy" => edit.extensions.subsurface.anisotropy = value,
         "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight = value,
         "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness = value,
         "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior = value,
@@ -610,6 +664,11 @@ pub(super) fn sync_widgets(
                 .scene_mut()
                 .with_widget_mut_preserving_structure(*id, |w| {
                     let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+                    if key == "ma-author-anisotropy-rotation" {
+                        // Declarative numeric styles pass through f32. Install the
+                        // exact author bounds so GUI clamping cannot exceed f64 PI.
+                        input.set_bounds(Some(-std::f64::consts::PI), Some(std::f64::consts::PI));
+                    }
                     input.set_enabled(enabled && allowed);
                     if segment != Some(key.as_str()) {
                         input.set_value(value.unwrap_or(0.));
@@ -664,6 +723,39 @@ mod clearcoat_form_tests {
             double_sided: false,
             textures: vec![],
         }
+    }
+    #[test]
+    fn sheen_controls_are_unique_complete_f64_draft_fields() {
+        let ids = control_names();
+        let mut unique = std::collections::BTreeSet::new();
+        for id in &ids {
+            assert!(unique.insert(id));
+        }
+        let baseline = accepted();
+        let mut draft = baseline.clone();
+        for (key, value) in [
+            ("ma-author-sheen-weight", 0.),
+            ("ma-author-sheen-roughness", 0.123456789012345),
+            ("ma-author-sheen-tint-r", 0.25),
+            ("ma-author-sheen-tint-g", 0.5),
+            ("ma-author-sheen-tint-b", 0.75),
+        ] {
+            assert!(ids.iter().any(|id| id == key));
+            assert!(is_number(key));
+            set_number(&mut draft, key, value).unwrap();
+            assert_eq!(number(&draft, key), Some(value));
+        }
+        validate(&draft).unwrap();
+        assert_eq!(baseline.extensions.sheen, cell_3d::asset::PbrSheen::NEUTRAL);
+        assert_eq!(draft.extensions.sheen.weight, 0.);
+        assert!(!draft.extensions.sheen.is_neutral());
+        assert!(!same_nonbase(&draft, &baseline));
+        assert_eq!(draft.base, baseline.base);
+        assert_eq!(
+            draft.extensions.transmission,
+            baseline.extensions.transmission
+        );
+        assert!(set_number(&mut draft, "ma-author-sheen-weight", f64::NAN).is_err());
     }
     #[test]
     fn clearcoat_controls_are_unique_complete_f64_draft_fields() {

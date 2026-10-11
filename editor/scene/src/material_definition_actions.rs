@@ -331,9 +331,13 @@ pub(super) fn parse(
             "transmission",
             "clearcoat",
             "volume",
+            "anisotropy",
+            "sheen",
+            "subsurface",
         ],
     )?;
     let extensions = PbrExtensions {
+        anisotropy: anisotropy_fields(&ext[&name("anisotropy")])?,
         ior: number(&ext[&name("ior")])?,
         specular_weight: number(&ext[&name("specular_weight")])?,
         specular_color: vector(&ext[&name("specular_color")])?,
@@ -359,6 +363,26 @@ pub(super) fn parse(
                 roughness: number(&value[&name("roughness")])?,
                 ior: number(&value[&name("ior")])?,
                 tint: vector(&value[&name("tint")])?,
+            }
+        },
+        sheen: {
+            let value = textures::object(&ext[&name("sheen")], &["weight", "roughness", "tint"])?;
+            cell_3d::asset::PbrSheen {
+                weight: number(&value[&name("weight")])?,
+                roughness: number(&value[&name("roughness")])?,
+                tint: vector(&value[&name("tint")])?,
+            }
+        },
+        subsurface: {
+            let value = textures::object(
+                &ext[&name("subsurface")],
+                &["weight", "radius", "scale", "anisotropy"],
+            )?;
+            cell_3d::asset::PbrSubsurface {
+                weight: number(&value[&name("weight")])?,
+                radius: vector(&value[&name("radius")])?,
+                scale: number(&value[&name("scale")])?,
+                anisotropy: number(&value[&name("anisotropy")])?,
             }
         },
         volume: {

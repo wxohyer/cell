@@ -759,3 +759,78 @@ fn solid_white_rough_absorption_maps_without_source_reads_and_rejects_f64_loss()
         assert_eq!(changed, original);
     }
 }
+
+#[test]
+fn anisotropy_scalar_contract_checks_capability_before_texture_reads() {
+    let mut source = material();
+    if let MaterialModel::Pbr {
+        metallic,
+        roughness,
+        extensions,
+        ..
+    } = &mut source.model
+    {
+        *metallic = 1.;
+        *roughness = 0.35;
+        extensions.anisotropy = PbrAnisotropy {
+            strength: 0.8,
+            rotation: -1.2,
+        };
+    }
+    let before = source.clone();
+    let mapped = map_material(&source, |_| panic!("scalar material has no reads")).unwrap();
+    assert_eq!(mapped.extensions.anisotropy.strength, 0.8);
+    assert_eq!(source, before);
+    if let MaterialModel::Pbr { metallic, .. } = &mut source.model {
+        *metallic = 0.5;
+    }
+    assert!(
+        map_material(&source, |_| panic!("cap precedes reads"))
+            .unwrap_err()
+            .contains("anisotropy")
+    );
+    extensions(&mut source).anisotropy.strength = 0.;
+    let disabled = map_material(&source, |_| unreachable!()).unwrap();
+    assert_eq!(disabled.extensions.anisotropy.rotation, -1.2);
+}
+
+#[test]
+fn sheen_is_mapped_without_texture_side_effects_and_rejects_unimplemented_layers() {
+    let mut extensions = PbrExtensions::NEUTRAL;
+    extensions.sheen = cell_3d::asset::PbrSheen {
+        weight: 0.5,
+        roughness: 0.7,
+        tint: [0.2, 0.4, 0.8],
+    };
+    assert!(extension_range(&extensions).is_ok());
+    extensions.transmission.factor = 0.2;
+    assert!(extension_range(&extensions).unwrap_err().contains("sheen"));
+    extensions.transmission.factor = 0.;
+    extensions.clearcoat.weight = 0.2;
+    assert!(extension_range(&extensions).unwrap_err().contains("sheen"));
+    extensions.sheen.weight = 0.;
+    assert!(extension_range(&extensions).is_ok());
+}
+
+#[test]
+fn new_closure_pair_conflicts_are_rejected_before_mapping_reads() {
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let mut source = material();
+        for kind in [a, b] {
+            let e = extensions(&mut source);
+            match kind {
+                0 => e.anisotropy.strength = 0.5,
+                1 => e.sheen.weight = 0.5,
+                _ => e.subsurface.weight = 0.5,
+            }
+        }
+        let before = source.clone();
+        for error in [
+            map_material(&source, |_| panic!("capability precedes reads")).unwrap_err(),
+            map_recipe_material(&source, |_| panic!("capability precedes reads")).unwrap_err(),
+        ] {
+            assert!(error.contains("cannot share one material"), "{error}");
+        }
+        assert_eq!(source, before);
+    }
+}

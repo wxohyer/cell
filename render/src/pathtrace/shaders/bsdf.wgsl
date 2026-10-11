@@ -127,6 +127,7 @@ fn sample_ms_cosine(alpha:f32,log_norm:f32,u:f32)->f32 {
     return sqrt(max(1.0-remapped,0.0));
 }
 fn prepare_bsdf(s:Surface,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->BsdfState {
+    if s.anisotropy.x>0.0 {return prepare_anisotropic_bsdf(s,wo,allow_glossy);}
     return prepare_bsdf_at_cosine(s,clamp(dot(s.normal,wo),0.0,1.0),allow_diffuse,allow_glossy);
 }
 // Layer adapters may already own an independently normalized geometric cosine.
@@ -171,7 +172,8 @@ fn prepare_bsdf_at_cosine_model(s:Surface,mu:f32,allow_diffuse:bool,allow_glossy
     if allow_diffuse && ta>0.0 {weights.z=positive_energy_proxy(diffuse*to);}
     return BsdfState(f0,f90.x,ms,diffuse,e,loss,vec4<f32>(to,ta,dominant,dominant_ms),quantized_lobe_probabilities(weights),ms_log,is_delta);
 }
-fn evaluate_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
+fn evaluate_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
+    if s.anisotropy.x>0.0 {return evaluate_anisotropic_bsdf(s,state,wo,wi,allow_glossy);}
     let nov=dot(s.normal,wo);let nol=dot(s.normal,wi);
     if nov<=0.0 || nol<=0.0 || dot(s.geometric,wi)<=0.0 {return Bsdf(vec3<f32>(0.0),0.0);}
     var incoming:vec4<f32>;var incoming_loss:vec4<f32>;
@@ -206,8 +208,9 @@ fn sample_visible_ggx(wo:vec3<f32>,alpha:f32,u:vec2<f32>)->vec3<f32> {
     let nh=a*t1+b*t2+sqrt(max(0.0,1.0-a*a-b*b))*v;
     return safe_normalize(vec3<f32>(alpha*nh.xy,max(0.0,nh.z)));
 }
-fn sample_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool,lobe:f32,u:vec2<f32>)->BsdfSample {
-    let frame=basis(s.normal);
+fn sample_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool,lobe:f32,u:vec2<f32>)->BsdfSample {
+    var frame=basis(s.normal);
+    if s.anisotropy.x>0.0 {frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);}
     let single=lobe<state.probability.x;
     let glossy=lobe<state.probability.x+state.probability.y;
     var wi:vec3<f32>;
@@ -216,14 +219,19 @@ fn sample_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffuse:boo
         if dot(s.geometric,wi)<=0.0 {return BsdfSample(wi,vec3<f32>(0.0),0.0,true,true);}
         return BsdfSample(wi,fresnel(state.f0,vec3<f32>(state.f90),dot(s.normal,wo))/state.probability.x,state.probability.x,true,true);
     }
-    if single {let h=frame*sample_visible_ggx(transpose(frame)*wo,max(s.roughness*s.roughness,0.001),u);wi=reflect(-wo,h);}
+    if single {
+        var h:vec3<f32>;
+        if s.anisotropy.x>0.0 {h=frame*anisotropic_visible_normal(transpose(frame)*wo,anisotropic_axes(s.roughness,s.anisotropy.x),u);}
+        else {h=frame*sample_visible_ggx(transpose(frame)*wo,max(s.roughness*s.roughness,0.001),u);}
+        wi=reflect(-wo,h);
+    }
     else if glossy {
         let mu=sample_ms_cosine(max(s.roughness*s.roughness,0.001),state.ms_log,u.x);
         let radius=sqrt(max(0.0,1.0-mu*mu));let phi=2.0*PI*u.y;
         wi=frame*vec3<f32>(radius*cos(phi),radius*sin(phi),mu);
     }
     else {let r=sqrt(u.x);let phi=2.0*PI*u.y;wi=frame*vec3<f32>(r*cos(phi),r*sin(phi),sqrt(max(0.0,1.0-u.x)));}
-    let b=evaluate_prepared_bsdf(s,state,wo,wi,allow_diffuse,allow_glossy);
+    let b=evaluate_base_prepared_bsdf(s,state,wo,wi,allow_diffuse,allow_glossy);
     if b.pdf<=0.0 {return BsdfSample(wi,vec3<f32>(0.0),0.0,false,glossy);}
     return BsdfSample(wi,b.value*(max(dot(s.normal,wi),0.0)/b.pdf),b.pdf,false,glossy);
 }
@@ -237,4 +245,51 @@ fn bsdf_layer_diffuse_energy(base_roughness:f32,coat_roughness:f32)->vec4<f32> {
  let offset=p.env.w+49923u+r*129u+c;
  return mix(mix(bsdf_table_texel(offset),bsdf_table_texel(offset+1u),col-f32(c)),
             mix(bsdf_table_texel(offset+129u),bsdf_table_texel(offset+130u),col-f32(c)),row-f32(r));
+}
+
+// Scalar pure-metal profile. These moments are generated for the actual two
+// GGX axes; reusing the isotropic loss causes substantial furnace failure.
+fn anisotropic_energy(s:Surface,direction:vec3<f32>)->BsdfEnergy {
+    let frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);
+    let v=transpose(frame)*direction;let mu=clamp(v.z,1e-6,1.0);
+    let coordinate=clamp(log2(mu/1e-6)*(128.0/19.931568569324174),0.0,128.0);
+    let row=min(u32(coordinate),127u);
+    let lo=exp2(-19.931568569324174+f32(row)*(19.931568569324174/128.0));
+    let hi=exp2(-19.931568569324174+f32(row+1u)*(19.931568569324174/128.0));
+    let t=clamp((mu-lo)/(hi-lo),0.0,1.0);
+    var phi=0.0;
+    if dot(v.xy,v.xy)>1e-20 {phi=atan2(abs(v.y),abs(v.x));}
+    let azimuth=clamp(phi*(64.0/PI),0.0,32.0);let col=min(u32(azimuth),31u);
+    let offset=s.anisotropy_energy+row*33u+col;
+    let low0=texels[offset];let low1=texels[offset+1u];
+    let high0=texels[offset+33u];let high1=texels[offset+34u];
+    let k=azimuth-f32(col);
+    let moments=mix(mix(low0,low1,k),mix(high0,high1,k),t);
+    let dl=mix(mix(energy_loss(low0.xy),energy_loss(low1.xy),k),mix(energy_loss(high0.xy),energy_loss(high1.xy),k),t);
+    // A single stored mean is independent of viewing direction.
+    let average=texels[s.anisotropy_energy].zw;
+    return BsdfEnergy(vec4<f32>(moments.xy,average),vec4<f32>(dl,energy_loss(average)));
+}
+fn prepare_anisotropic_bsdf(s:Surface,wo:vec3<f32>,allow_glossy:bool)->BsdfState {
+    let e=anisotropic_energy(s,wo);
+    let ms=multiple_scatter(s.base,vec3<f32>(1.0),e.moments.z);
+    var weights=vec3<f32>(0.0);
+    if allow_glossy {
+        weights.x=positive_energy_proxy(s.base*e.moments.x+(vec3<f32>(1.0)-s.base)*e.moments.y);
+        weights.y=positive_energy_proxy(ms*e.loss.x);
+    }
+    let alpha=s.roughness*s.roughness;
+    return BsdfState(s.base,1.0,ms,vec3<f32>(0.0),e.moments,e.loss,vec4<f32>(0.0),quantized_lobe_probabilities(weights),log(1.0+1.0/(alpha*alpha)),false);
+}
+fn evaluate_anisotropic_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_glossy:bool)->Bsdf {
+    let no=dot(s.normal,wo);let ni=dot(s.normal,wi);
+    if !allow_glossy || no<=0.0 || ni<=0.0 || dot(s.geometric,wi)<=0.0 {return Bsdf(vec3<f32>(0.0),0.0);}
+    let frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);let local=transpose(frame);
+    let h=normalize(wo+wi);let axes=anisotropic_axes(s.roughness,s.anisotropy.x);
+    let d=anisotropic_d(local*h,axes);let go=anisotropic_g1(local*wo,axes);let gi=anisotropic_g1(local*wi,axes);
+    let incoming=anisotropic_energy(s,wi);
+    let single=fresnel(s.base,vec3<f32>(1.0),dot(wo,h))*d*go*gi/(4.0*no*ni);
+    let multiple=state.ms*state.outgoing_loss.x*incoming.loss.x/(PI*max(state.outgoing_loss.z,1e-8));
+    let pdf=state.probability.x*d*go/(4.0*no)+state.probability.y*ms_proposal_pdf(s.roughness*s.roughness,state.ms_log,ni);
+    return Bsdf(single+multiple,pdf);
 }

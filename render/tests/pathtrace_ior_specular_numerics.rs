@@ -278,7 +278,7 @@ const DIAGNOSTIC: &str = r#"
 struct NumericCase {base_metal:vec4<f32>,d0_f90:vec4<f32>,wo_rough:vec4<f32>,wi:vec4<f32>}
 @group(1) @binding(0) var<storage,read> numerical_cases:array<NumericCase>;
 @group(1) @binding(1) var<storage,read_write> numerical_output:array<vec4<f32>>;
-fn numerical_surface(c:NumericCase)->Surface {return Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),c.base_metal.xyz,vec3<f32>(0.0),c.base_metal.w,c.wo_rough.w,c.d0_f90.xyz,c.d0_f90.w);}
+fn numerical_surface(c:NumericCase)->Surface {return Surface(vec3<f32>(0.0),vec3<f32>(0.0,0.0,1.0),vec3<f32>(0.0,0.0,1.0),c.base_metal.xyz,vec3<f32>(0.0),c.base_metal.w,c.wo_rough.w,c.d0_f90.xyz,c.d0_f90.w,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));}
 @compute @workgroup_size(64) fn numerical_terms(@builtin(global_invocation_id) id:vec3<u32>) {
  if id.x>=arrayLength(&numerical_cases) {return;}
  let c=numerical_cases[id.x];let s=numerical_surface(c);let wo=safe_normalize(c.wo_rough.xyz);let wi=safe_normalize(c.wi.xyz);
@@ -470,6 +470,7 @@ fn compute(
     tasks: usize,
     rows: usize,
 ) -> Vec<[f32; 4]> {
+    let setup_errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some(entry),
         layout: None,
@@ -491,16 +492,25 @@ fn compute(
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
+    // Extended8 base dispatch reaches anisotropic energy through texels (6)
+    // as well as isotropic coefficients (7), even for a neutral Surface.
+    let mut probe_bindings = vec![wgpu::BindGroupEntry {
+        binding: match abi {
+            TraceAbi::Compact4 => 3,
+            TraceAbi::Extended8 => 7,
+        },
+        resource: table.as_entire_binding(),
+    }];
+    if abi == TraceAbi::Extended8 {
+        probe_bindings.push(wgpu::BindGroupEntry {
+            binding: 6,
+            resource: table.as_entire_binding(),
+        });
+    }
     let group0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[wgpu::BindGroupEntry {
-            binding: match abi {
-                TraceAbi::Compact4 => 3,
-                TraceAbi::Extended8 => 7,
-            },
-            resource: table.as_entire_binding(),
-        }],
+        entries: &probe_bindings,
     });
     let group1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
@@ -516,6 +526,15 @@ fn compute(
             },
         ],
     });
+    let setup_error = pollster::block_on(setup_errors.pop());
+    artifact(
+        &format!("{abi:?}/{entry}-setup-validation.txt"),
+        format!("{setup_error:?}").as_bytes(),
+    );
+    assert!(
+        setup_error.is_none(),
+        "{abi:?} {entry} pipeline/layout/bindings failed validation: {setup_error:?}"
+    );
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_compute_pass(&Default::default());
@@ -607,8 +626,9 @@ fn run_numerical_gpu(chunks: usize) {
             (device, queue, adapter.get_info())
         });
         eprintln!(
-            "independent numerical ABI={abi:?} adapter={info:?} declaredStorageSlots={} activeDiagnosticBuffers=3",
-            device.limits().max_storage_buffers_per_shader_stage
+            "independent numerical ABI={abi:?} adapter={info:?} declaredStorageSlots={} activeDiagnosticBuffers={}",
+            device.limits().max_storage_buffers_per_shader_stage,
+            if abi == TraceAbi::Compact4 { 3 } else { 4 }
         );
         let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let source = diagnostic_source(abi, chunks);
@@ -684,9 +704,14 @@ fn run_numerical_gpu(chunks: usize) {
             &format!("{name}/furnace_case_mode_seed_chunk_rows4.f32le"),
             bytemuck::cast_slice(&furnace),
         );
+        let validation_error = pollster::block_on(errors.pop());
+        artifact(
+            &format!("{name}/validation.txt"),
+            format!("{validation_error:?}").as_bytes(),
+        );
         assert!(
-            pollster::block_on(errors.pop()).is_none(),
-            "validation scope {abi:?}"
+            validation_error.is_none(),
+            "numerical validation scope {abi:?}: {validation_error:?}"
         );
         let mut widest = 0f64;
         for (id, c) in cases.iter().enumerate() {

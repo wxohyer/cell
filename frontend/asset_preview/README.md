@@ -79,8 +79,8 @@ receipt/cancellation and actual Host rendering/GUI acceptance still required.
 
 ## Complete Material author form
 
-`MaterialDefinitionInspector` edits base PBR, IOR/specular, clearcoat, thin/solid transmission,
-volume absorption, Alpha, double-sided and seven
+`MaterialDefinitionInspector` edits base PBR, IOR/specular, clearcoat, anisotropy strength
+and rotation in radians, cloth sheen, subsurface parameters, thin/solid transmission, volume absorption, Alpha, double-sided and seven
 texture roles in one bounded Definition Draft. The Host selects this form or the existing
 base Inspector as its one mounted row owner. An authorized cached baseline binds cursor,
 read fingerprint, saved/dirty state and view lease; pixels are optional for author editing.
@@ -90,6 +90,10 @@ its other fields keep the accepted Author image until Apply. Hosts can use
 `definition_preview_candidate` with sealed Anchor/dependency owners for the separate
 [complete Draft preview](docs/material-draft-preview.md). See the
 [complete Material form contract](docs/material-definition-inspector.md).
+Anisotropy controls retain rotation while strength is zero and use the same Draft/Apply/Cancel
+boundary. The [anisotropy author contract](../../editor/scene/docs/material-anisotropy-authoring.md)
+defines strict numeric ranges, the independent headless command and the initial pure-metal
+rendering admission limits. Authoring support does not establish GPU or GUI acceptance.
 CPU/wasm form checks do not prove actual Host, Native/Web input or new Texture Draft pixels.
 
 ## Material parameter Inspector

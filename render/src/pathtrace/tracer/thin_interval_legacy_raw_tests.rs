@@ -76,9 +76,9 @@ fn old_source(abi: TraceAbi) -> &'static str {
 fn current_source(abi: TraceAbi) -> &'static str {
     let source = shader_sources_for_abi(abi)[0].1;
     let expected = if abi == TraceAbi::Compact4 {
-        "e325820642d9fed77e67735e1dfaa681a6bbf8d25f0c33e89fb413ee9b7f048a"
+        "ca944e53e170e918e46faad306bed0a6838822be9f322b02e76c312fdefc4c3a"
     } else {
-        "0992e5218b08f73ec02d06ff4e2b0f354b04bf28567b9848047f5d2908a7c861"
+        "3787aacda23a93822c9ff4c7acd257b9b885fd8820795f37f3284cb849f76c3e"
     };
     assert_eq!(
         hash(source.as_bytes()),

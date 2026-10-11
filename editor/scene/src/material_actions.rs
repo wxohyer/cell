@@ -1,6 +1,7 @@
 //! Pure material reducer and its existing ProjectSession preparation bridge.
 use cell_3d::asset::{
-    AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES, MaterialModel, PbrBaseParameters, PbrExtensions,
+    AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES, MaterialModel, PbrAnisotropy,
+    PbrBaseParameters, PbrExtensions,
 };
 use cell_project::{
     ProjectCommand, ProjectCommandError, ProjectDomainApplyResult, ProjectDomainSchema,
@@ -19,6 +20,8 @@ const OPERATION: &str = "material.pbr_parameters_set";
 const PARAMETER: &str = "material.parameters";
 const EXTENSIONS_OPERATION: &str = "material.pbr_extensions_set";
 const EXTENSIONS_PARAMETER: &str = "material.extensions";
+const ANISOTROPY_OPERATION: &str = "material.pbr_anisotropy_set";
+const ANISOTROPY_PARAMETER: &str = "material.anisotropy";
 pub(super) const NO_CHANGE: &str =
     "material.no_change: parameters equal the authorized author baseline";
 
@@ -99,6 +102,17 @@ pub(super) fn schema() -> ProjectDomainSchema {
             Some(SemanticValueKind::Object),
             true,
             "Exactly material.ior (0 or >=1), material.specular_weight (0..1), material.specular_color (nonnegative linear RGB); finite f64 values, no implicit defaults",
+        )],
+    ));
+    operations.push(cell_project::domain_operation(
+        ANISOTROPY_OPERATION,
+        &["resource3d.document"],
+        "Set complete PBR anisotropy author parameters, preserving all other material fields",
+        vec![cell_project::domain_parameter(
+            ANISOTROPY_PARAMETER,
+            Some(SemanticValueKind::Object),
+            true,
+            "Exactly material.strength (0..1) and material.rotation (radians -PI..PI); finite f64 values, no implicit defaults",
         )],
     ));
     for (operation, target, summary, argument) in [
@@ -317,13 +331,36 @@ fn extensions(request: &SemanticActionRequest) -> Result<PbrExtensions, ProjectC
         transmission: Default::default(),
         clearcoat: Default::default(),
         volume: Default::default(),
+        anisotropy: Default::default(),
+        sheen: Default::default(),
+        subsurface: Default::default(),
     };
     result.validate().map_err(super::asset_error)?;
     Ok(result)
 }
+fn anisotropy_fields(value: &SemanticValue) -> Result<PbrAnisotropy, ProjectCommandError> {
+    let values = textures::object(value, &["strength", "rotation"])?;
+    let result = PbrAnisotropy {
+        strength: number(&values[&name("strength")])?,
+        rotation: number(&values[&name("rotation")])?,
+    };
+    result.validate().map_err(super::asset_error)?;
+    Ok(result)
+}
+fn anisotropy(request: &SemanticActionRequest) -> Result<PbrAnisotropy, ProjectCommandError> {
+    cell_project::validate_domain_request(&schema(), request)?;
+    anisotropy_fields(&request.arguments[&name(ANISOTROPY_PARAMETER)])
+}
+fn anisotropy_value(value: &PbrAnisotropy) -> SemanticValue {
+    SemanticValue::Object(std::collections::BTreeMap::from([
+        (name("strength"), SemanticValue::Number(value.strength)),
+        (name("rotation"), SemanticValue::Number(value.rotation)),
+    ]))
+}
 fn extension_value(value: &PbrExtensions) -> SemanticValue {
     SemanticValue::Object(std::collections::BTreeMap::from([
         (name("ior"), SemanticValue::Number(value.ior)),
+        (name("anisotropy"), anisotropy_value(&value.anisotropy)),
         (
             name("specular_weight"),
             SemanticValue::Number(value.specular_weight),
@@ -366,6 +403,40 @@ fn extension_value(value: &PbrExtensions) -> SemanticValue {
                 (
                     name("tint"),
                     SemanticValue::List(value.clearcoat.tint.map(SemanticValue::Number).to_vec()),
+                ),
+            ])),
+        ),
+        (
+            name("sheen"),
+            SemanticValue::Object(std::collections::BTreeMap::from([
+                (name("weight"), SemanticValue::Number(value.sheen.weight)),
+                (
+                    name("roughness"),
+                    SemanticValue::Number(value.sheen.roughness),
+                ),
+                (
+                    name("tint"),
+                    SemanticValue::List(value.sheen.tint.map(SemanticValue::Number).to_vec()),
+                ),
+            ])),
+        ),
+        (
+            name("subsurface"),
+            SemanticValue::Object(std::collections::BTreeMap::from([
+                (
+                    name("weight"),
+                    SemanticValue::Number(value.subsurface.weight),
+                ),
+                (
+                    name("radius"),
+                    SemanticValue::List(
+                        value.subsurface.radius.map(SemanticValue::Number).to_vec(),
+                    ),
+                ),
+                (name("scale"), SemanticValue::Number(value.subsurface.scale)),
+                (
+                    name("anisotropy"),
+                    SemanticValue::Number(value.subsurface.anisotropy),
                 ),
             ])),
         ),
@@ -496,6 +567,7 @@ pub(super) fn snapshot(
 enum Edit {
     Parameters(PbrBaseParameters),
     Extensions(PbrExtensions),
+    Anisotropy(PbrAnisotropy),
     Texture(textures::Edit),
     Definition(MaterialDefinitionEdit),
 }
@@ -509,6 +581,7 @@ fn parsed(
         request.operation.as_str(),
         OPERATION
             | EXTENSIONS_OPERATION
+            | ANISOTROPY_OPERATION
             | textures::ADD
             | textures::SET
             | textures::REMOVE
@@ -535,7 +608,11 @@ fn parsed(
     }
     if matches!(
         request.operation.as_str(),
-        OPERATION | EXTENSIONS_OPERATION | textures::ADD | definition::OPERATION
+        OPERATION
+            | EXTENSIONS_OPERATION
+            | ANISOTROPY_OPERATION
+            | textures::ADD
+            | definition::OPERATION
     ) && request.target != root_ref(asset)
     {
         return Err(error(
@@ -561,6 +638,8 @@ fn parsed(
         Edit::Parameters(parameters(request)?)
     } else if request.operation.as_str() == EXTENSIONS_OPERATION {
         Edit::Extensions(extensions(request)?)
+    } else if request.operation.as_str() == ANISOTROPY_OPERATION {
+        Edit::Anisotropy(anisotropy(request)?)
     } else if request.operation.as_str() == definition::OPERATION {
         Edit::Definition(definition::parse(material, request)?)
     } else {
@@ -573,7 +652,7 @@ fn references_after(document: &AssetDocument, edit: &Edit) -> Vec<cell_3d::asset
         unreachable!()
     };
     match edit {
-        Edit::Parameters(_) | Edit::Extensions(_) => material
+        Edit::Parameters(_) | Edit::Extensions(_) | Edit::Anisotropy(_) => material
             .textures
             .iter()
             .map(|binding| binding.texture)
@@ -626,7 +705,10 @@ pub(super) fn apply(
     revision: u64,
     request: &SemanticActionRequest,
 ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-    if !matches!(request.operation.as_str(), OPERATION | EXTENSIONS_OPERATION) {
+    if !matches!(
+        request.operation.as_str(),
+        OPERATION | EXTENSIONS_OPERATION | ANISOTROPY_OPERATION
+    ) {
         return Err(invalid(
             "texture binding actions require Project source/context dispatch",
         ));
@@ -700,10 +782,21 @@ fn reduce(
                 transmission: extensions.transmission,
                 clearcoat: extensions.clearcoat,
                 volume: extensions.volume,
+                anisotropy: extensions.anisotropy,
+                sheen: extensions.sheen,
+                subsurface: extensions.subsurface,
                 ..value
             };
             let changed = *extensions != candidate;
             *extensions = candidate;
+            changed
+        }
+        Edit::Anisotropy(value) => {
+            let MaterialModel::Pbr { extensions, .. } = &mut material.model else {
+                unreachable!()
+            };
+            let changed = extensions.anisotropy != value;
+            extensions.anisotropy = value;
             changed
         }
         Edit::Texture(edit) => edit.apply(material, asset, context)?,

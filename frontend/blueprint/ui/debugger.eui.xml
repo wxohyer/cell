@@ -1,5 +1,18 @@
 <ScrollView>
   <VBox padding="12" spacing="8">
+    <Label text="个人断点（无需运行，不修改作品）"/>
+    <Label id="debug-breakpoint-summary" text="正在读取个人配置。"/>
+    <Select id="debug-breakpoint-list"/>
+    <HBox spacing="6">
+      <Button id="debug-breakpoint-toggle" text="启用 / 禁用选中断点"/>
+      <Button id="debug-breakpoint-remove" text="移除选中断点"/>
+      <Button id="debug-breakpoint-clear" text="清空全部个人断点"/>
+    </HBox>
+    <HBox spacing="6">
+      <Button id="debug-breakpoint-previous" text="上一页"/>
+      <Button id="debug-breakpoint-next" text="下一页"/>
+      <Button id="debug-breakpoint-retry" text="重试保存"/>
+    </HBox>
     <HBox spacing="6"><Button id="debug-start-project" text="调试项目"/><Button id="debug-start-graph" text="调试当前图"/></HBox>
     <Label id="debug-run" text="运行调试"/>
     <Label text="实例 / 调用"/>
@@ -11,7 +24,7 @@
       <Button id="debug-into" text="步入"/>
       <Button id="debug-over" text="步过"/>
       <Button id="debug-out" text="步出"/>
-      <Button id="debug-breakpoint" text="切换断点"/>
+      <Button id="debug-breakpoint" text="切换暂停节点个人断点"/>
     </HBox>
     <Label id="debug-status" text="选择一个运行调用。文本默认隐藏。"/>
     <Label id="debug-stack" text="调用栈"/>

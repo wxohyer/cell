@@ -190,5 +190,15 @@ FakeHost/FakeClock 无窗口验证 FIFO、实例隔离、Yielded、公平、广�
 
 单实例断点策略安装先校验作者节点目录、可选冻结来源版本、全部受影响 VM 和总容量，
 并预先检查 generation 增长；任何失败都不会先给前面的任务安装部分策略。
-VM 的策略索引增长计入 Run live-bytes 门禁。本能力仍是单实例原子更新，
-代码来源级未来实例继承与跨实例批量安装属于后续断点服务阶段。
+VM 的策略索引增长计入 Run live-bytes 门禁。
+
+`set_debug_source_policies` 按完整 `DefinitionSourceKey` 原子替换来源策略批次，预检所有
+受影响程序、VM、代际和预算；现有及后续实例继承对应策略。空批次清除来源策略，
+显式实例覆盖保持独立，`clear_debug_policy_override` 恢复继承。目录查询分别提供
+真实冻结代码来源与作者可执行位置，个人持久化仍由应用的项目用户状态服务拥有。
+
+`debug_control_with_granularity` 与原 `debug_control` 共享租约、暂停和安装许可校验，
+可为单次真实暂停后的单步选择 Node 或 Checkpoint。GUI 使用 Node，旧接口按接受时的
+策略执行；断点重绑定不改变正在执行请求的粒度，也不制造实例覆盖。
+`arm_debug_startup` 武装启动 VM 的 Node 暂停并保留来源断点。应用接口和验收边界见
+[个人断点契约](../docs/architecture/blueprint-personal-breakpoints.md)。

@@ -372,6 +372,27 @@ impl RunSession {
         command: DebugCommand,
         host: &mut dyn HostDispatcher,
     ) -> RuntimeResult<DebugAdvanceReport> {
+        self.debug_control_request(lease, command, None, host)
+    }
+    /// Select the mode for one paused invocation request without installing an
+    /// instance override or changing source-policy inheritance. Steps require an
+    /// actual pause; use debug_pause/debug_advance to acquire one first.
+    pub fn debug_control_with_granularity(
+        &mut self,
+        lease: &DebugTaskLease,
+        command: DebugCommand,
+        granularity: DebugGranularity,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<DebugAdvanceReport> {
+        self.debug_control_request(lease, command, Some(granularity), host)
+    }
+    fn debug_control_request(
+        &mut self,
+        lease: &DebugTaskLease,
+        command: DebugCommand,
+        granularity: Option<DebugGranularity>,
+        host: &mut dyn HostDispatcher,
+    ) -> RuntimeResult<DebugAdvanceReport> {
         self.validate_debug_lease(lease)?;
         if !self.debug.permits.is_empty() || self.debug.installing.is_some() {
             return Err(RuntimeError::new(
@@ -394,12 +415,19 @@ impl RunSession {
         }
         let record = self.scheduler.tasks.get_mut(&lease.scope.task).unwrap();
         if let Some(pause) = record.vm.debug_pause() {
-            record
-                .vm
-                .debug_resume(pause.generation, command)
-                .map_err(|m| RuntimeError::new(RuntimeErrorKind::InvalidHandle, m))?;
-        } else if !matches!(command, DebugCommand::PauseNext | DebugCommand::Continue)
-            && !matches!(record.vm.state(), InvocationState::Suspended(_))
+            let generation = pause.generation;
+            match granularity {
+                Some(granularity) => {
+                    record
+                        .vm
+                        .debug_resume_with_granularity(generation, command, granularity)
+                }
+                None => record.vm.debug_resume(generation, command),
+            }
+            .map_err(|m| RuntimeError::new(RuntimeErrorKind::InvalidHandle, m))?;
+        } else if (granularity.is_some() && command != DebugCommand::Continue)
+            || (!matches!(command, DebugCommand::PauseNext | DebugCommand::Continue)
+                && !matches!(record.vm.state(), InvocationState::Suspended(_)))
         {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::NotReady,

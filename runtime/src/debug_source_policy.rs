@@ -320,6 +320,7 @@ impl RunSession {
                 ));
             }
             let mut policy = self.debug_policy(task.scope.instance)?;
+            policy.granularity = DebugGranularity::Node;
             policy.stop_on_entry = true;
             updates.insert(task.scope.instance, policy);
             tasks.push(*id);

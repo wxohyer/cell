@@ -52,6 +52,37 @@ Stroke widths and pointer hit tolerances remain screen-space interaction values.
 
 ## 当前画布组织入口
 
+`blueprint_debug` provides independent read-only breakpoint presentation. The Host binds
+`BlueprintDebugContext { project, asset, definition, graph, session_generation,
+config_generation, source }`; `source: Option<blueprint::DefinitionSourceKey>` preserves
+an exact frozen version, and `config_generation` is the personal breakpoint configuration
+lease, not an author revision. A pinned canvas needs no `BlueprintEditContext`.
+`BlueprintViews::{set_debug_context, debug_context, debug_canvas_widget, debug_node_ids,
+set_debug_markers, take_debug_request, request_toggle_selected_breakpoint}` are the
+integration entry points. Contexts and requests are re-exported from `blueprint_surface`.
+The Host synchronizes the authorized graph, context and marker projection before input;
+it refreshes configuration generations on both the main and pinned canvases without
+discarding the pinned source. Hiding a view retires its menu and debug context.
+
+`BlueprintDebugRequest { context, node, action }` uses `blueprint_editor::NodeId`
+(the canonical author `BlueprintNodeId`, not the VM `blueprint::NodeId`). Actions are
+`BlueprintDebugAction::{Toggle, SetEnabled(bool), Remove}`. The unified Input Host routes
+F9 only to the focused canvas using `debug_canvas_widget`; this frontend only enqueues
+the selected-node intent. Menus cover every visible real node, retaining event-once and
+widget getter items where available. Context/configuration changes, graph projection
+replacement and missing nodes reject delayed debug actions; each menu opening uses fresh IDs.
+Synthetic group boundary visuals never enter the real-node set.
+
+`BlueprintBreakpointMarker { node, configured, enabled, bound, current }` is a host projection only:
+red filled badges are bound, amber outlines unbound, gray crossed badges disabled, and
+gold borders indicate the current node. A pause cursor without a breakpoint uses
+`configured: false`: it draws only the gold border and the menu offers add, not remove/enable.
+Marker changes use a separate repaint generation
+and are drawn after cached node/pan meshes. Equal projections do not request another
+repaint. No breakpoint request enters author edits, document history or persistence.
+Focused regression cases live in `blueprint_debug` and the canvas test module; runtime
+binding, Native/Web interaction and new-project save/reopen acceptance belong to Host QA.
+
 函数子图以唯一的“函数入口”和“函数返回”显示接口；输入参数是入口输出，返回值是返回节点输入。
 两个节点由右侧函数声明管理，不出现在普通新增节点库中，节点 Inspector 的签名字段只读。
 函数图的新建、抽取和声明确认直接使用新结构，不提供旧函数升级按钮或转换通道。

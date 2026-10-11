@@ -1,5 +1,9 @@
 //! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
+use crate::blueprint_debug::DebugProjection;
+pub use crate::blueprint_debug::{
+    BlueprintBreakpointMarker, BlueprintDebugAction, BlueprintDebugContext, BlueprintDebugRequest,
+};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::input_intent as editor_input;
 use blueprint_editor::inspector_schema::{
@@ -56,6 +60,9 @@ fn disconnect_icon_rect(point: Vec2) -> Rect {
 
 #[derive(Default)]
 struct State {
+    debug: DebugProjection,
+    debug_menu: Option<DebugMenuLease>,
+    debug_canvas: Option<WidgetId>,
     organization_properties: Option<OrganizationPropertiesDraft>,
     organization_properties_generation: u64,
     organization_properties_lease: Option<OrganizationPropertiesLease>,
@@ -139,6 +146,30 @@ struct EventOnceMenuLease {
     item: eui::MenuItemId,
     get_value: Option<eui::MenuItemId>,
     get_text: Option<eui::MenuItemId>,
+}
+
+#[derive(Clone, Copy)]
+struct DebugMenuLease {
+    context: BlueprintDebugContext,
+    node: NodeId,
+    epoch: u64,
+    menu: WidgetId,
+    toggle_or_remove: eui::MenuItemId,
+    enabled: Option<(eui::MenuItemId, bool)>,
+    remove: bool,
+    bounds: Rect,
+    origin: Vec2,
+    scale: f32,
+}
+
+impl DebugMenuLease {
+    fn valid(self, state: &State) -> bool {
+        self.epoch == state.debug.epoch
+            && state.debug.accepts(self.context, self.node)
+            && state.document.as_ref().is_some_and(|document| {
+                crate::organization_view::node_visible(document, state.group_scope, self.node)
+            })
+    }
 }
 impl EventOnceMenuLease {
     fn valid(self, state: &State) -> bool {
@@ -494,6 +525,52 @@ pub struct BlueprintViews {
     state: Rc<RefCell<State>>,
 }
 impl BlueprintViews {
+    /// Bind a host-authorized debug source independently of author permissions.
+    pub fn set_debug_context(&self, context: Option<BlueprintDebugContext>) {
+        self.state.borrow_mut().debug.set_context(context);
+    }
+
+    pub fn debug_context(&self) -> Option<BlueprintDebugContext> {
+        self.state.borrow().debug.context
+    }
+
+    /// Actual retained canvas ID, also available on a read-only pinned view.
+    pub fn debug_canvas_widget(&self) -> Option<WidgetId> {
+        self.state.borrow().debug_canvas
+    }
+
+    /// Canonical author IDs only; collapsed-group boundary visuals have no entry.
+    pub fn debug_node_ids(&self) -> Vec<NodeId> {
+        self.state.borrow().debug.nodes.iter().copied().collect()
+    }
+
+    pub fn set_debug_markers(&self, markers: Vec<BlueprintBreakpointMarker>) {
+        self.state.borrow_mut().debug.set_markers(markers);
+    }
+
+    pub fn take_debug_request(&self) -> Option<BlueprintDebugRequest> {
+        self.state.borrow_mut().debug.take_request()
+    }
+
+    /// The Host's unified Input router must first establish canvas focus.
+    /// This queues an intent and never changes author or breakpoint authority.
+    pub fn request_toggle_selected_breakpoint(&self) -> bool {
+        let mut state = self.state.borrow_mut();
+        let (Some(context), Some(node)) = (state.debug.context, state.selected) else {
+            return false;
+        };
+        if !state.document.as_ref().is_some_and(|document| {
+            crate::organization_view::node_visible(document, state.group_scope, node)
+        }) {
+            return false;
+        }
+        state.debug.enqueue(BlueprintDebugRequest {
+            context,
+            node,
+            action: BlueprintDebugAction::Toggle,
+        })
+    }
+
     /// Read-only counters for frontend QA; author revisions never come from these values.
     pub fn canvas_cache_stats(&self, scene: &eui::UiScene) -> Option<(u64, u64, usize, usize)> {
         self.state.borrow().view_ids.iter().find_map(|id| {
@@ -730,6 +807,10 @@ impl BlueprintViews {
             })
         }) {
             s.selected_presentation = None;
+        }
+        if !same {
+            s.debug
+                .sync_nodes(document.iter().flat_map(|d| d.nodes.iter().map(|n| n.id)));
         }
         s.document = document;
         let previous = std::mem::take(&mut s.selected_nodes);
@@ -1594,7 +1675,9 @@ impl BlueprintViews {
                 view.state.borrow_mut().group_scope = scope;
                 view.sync_organization_controls();
                 let (origin, scale) = view.transform(&document);
-                view.pan += (view.bounds.min + view.bounds.max) * 0.5 - (origin + center * scale);
+                let visible_center =
+                    (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+                view.pan += visible_center - (origin + center * scale);
                 view.dirty = true;
                 focused = true;
             });
@@ -1733,7 +1816,8 @@ impl BlueprintViews {
     /// The Host calls this when hiding the logic surface, without altering author state.
     pub fn retire_event_once_menu(&self) {
         let mut state = self.state.borrow_mut();
-        if state.event_once_menu.take().is_some() {
+        let debug_menu = state.debug_menu.take().is_some();
+        if state.event_once_menu.take().is_some() || debug_menu {
             state.epoch = state.epoch.wrapping_add(1);
         }
     }
@@ -1744,6 +1828,49 @@ impl BlueprintViews {
             return true;
         }
         let mut s = self.state.borrow_mut();
+        if let Some(lease) = s.debug_menu.filter(|lease| lease.menu == action.source) {
+            let selected = match &action.value {
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::StableId(id)),
+                    ..
+                } if action.kind == UiActionKind::SelectionChanged => Some(*id),
+                _ => None,
+            };
+            let debug_action = selected.and_then(|id| {
+                if id == lease.toggle_or_remove {
+                    Some(if lease.remove {
+                        BlueprintDebugAction::Remove
+                    } else {
+                        BlueprintDebugAction::Toggle
+                    })
+                } else {
+                    lease
+                        .enabled
+                        .filter(|(item, _)| *item == id)
+                        .map(|(_, enabled)| BlueprintDebugAction::SetEnabled(enabled))
+                }
+            });
+            if let Some(debug_action) = debug_action {
+                if lease.valid(&s) {
+                    s.debug.enqueue(BlueprintDebugRequest {
+                        context: lease.context,
+                        node: lease.node,
+                        action: debug_action,
+                    });
+                }
+                s.debug_menu = None;
+                s.event_once_menu = None;
+                s.debug.epoch = s.debug.epoch.wrapping_add(1);
+                return true;
+            }
+            if action.kind == UiActionKind::Dismissed || selected.is_some() {
+                s.debug_menu = None;
+                s.debug.epoch = s.debug.epoch.wrapping_add(1);
+                if s.event_once_menu.is_none() {
+                    return true;
+                }
+            }
+        }
         if let Some(lease) = s
             .event_once_menu
             .filter(|lease| lease.menu == action.source)
@@ -2093,6 +2220,7 @@ struct View {
     kind: Kind,
     state: Rc<RefCell<State>>,
     painted: Cell<u64>,
+    painted_debug: Cell<u64>,
     dirty: bool,
     scroll: f32,
     pan: Vec2,
@@ -2148,6 +2276,9 @@ impl View {
         event_once_menu.add_item(eui::MenuItem::new("触发此事件一次"));
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
+        if matches!(kind, Kind::Canvas) {
+            state.borrow_mut().debug_canvas = Some(id);
+        }
         let graph_view_key = state.borrow().context.map(BlueprintEditContext::view_key);
         let organization_context = state.borrow().context;
         Self {
@@ -2168,6 +2299,7 @@ impl View {
             kind,
             state,
             painted: Cell::new(0),
+            painted_debug: Cell::new(0),
             dirty: true,
             scroll: 0.,
             pan: Vec2::ZERO,
@@ -2470,6 +2602,15 @@ impl View {
     }
     fn event_once_menu_valid(&self) -> bool {
         let state = self.state.borrow();
+        if let Some(lease) = state.debug_menu {
+            // A combined menu expires as one lease, including its author items.
+            return lease.menu == self.event_once_menu.id()
+                && lease.valid(&state)
+                && lease.bounds == self.bounds
+                && state.document.as_ref().is_some_and(|document| {
+                    self.transform(document) == (lease.origin, lease.scale)
+                });
+        }
         state.event_once_menu.is_some_and(|lease| {
             lease.menu == self.event_once_menu.id()
                 && lease.geometry.bounds == self.bounds
@@ -2483,6 +2624,13 @@ impl View {
         self.event_once_menu.set_visible(false);
         let mut state = self.state.borrow_mut();
         if state
+            .debug_menu
+            .is_some_and(|lease| lease.menu == self.event_once_menu.id())
+        {
+            state.debug_menu = None;
+            state.debug.epoch = state.debug.epoch.wrapping_add(1);
+        }
+        if state
             .event_once_menu
             .is_some_and(|lease| lease.menu == self.event_once_menu.id())
         {
@@ -2492,20 +2640,32 @@ impl View {
         self.dirty = true;
     }
     fn open_event_once_menu(&mut self, node: NodeId, position: Vec2) -> bool {
-        let Some(geometry) = self.state.borrow().geometry else {
-            return false;
-        };
-        let current = {
+        let (geometry, debug_context, origin, scale) = {
             let state = self.state.borrow();
-            !state.busy
-                && state.context == Some(geometry.context)
-                && geometry.widget == self.id
-                && geometry.bounds == self.bounds
-                && state.document.as_ref().is_some_and(|document| {
-                    self.transform(document) == (geometry.origin, geometry.scale)
-                })
+            let Some(document) = state.document.as_ref() else {
+                return false;
+            };
+            let Some(real_node) = document.node(node) else {
+                return false;
+            };
+            if !crate::organization_view::node_visible(document, state.group_scope, node) {
+                return false;
+            }
+            let (origin, scale) = self.transform(document);
+            let geometry = state.geometry.filter(|geometry| {
+                !state.busy
+                    && state.context == Some(geometry.context)
+                    && geometry.widget == self.id
+                    && geometry.bounds == self.bounds
+                    && (geometry.origin, geometry.scale) == (origin, scale)
+                    && (real_node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        || (real_node.template == blueprint_editor::NodeTemplate::GetBinding
+                            && state.widget_reference_context == state.context
+                            && state.widget_reference_capabilities.contains_key(&node)))
+            });
+            (geometry, state.debug.context, origin, scale)
         };
-        if !current
+        if (geometry.is_none() && debug_context.is_none())
             || self.field.is_some()
             || self.gesture.is_some()
             || self.drag.is_some()
@@ -2517,7 +2677,9 @@ impl View {
         // Fresh IDs retire delayed actions from a previous opening, even on the same node.
         self.event_once_menu = eui::ContextMenu::themed();
         self.event_once_menu.apply_theme(&self.event_once_theme);
-        let (item, get_value, get_text) = if self
+        let (item, get_value, get_text) = if geometry.is_none() {
+            (eui::MenuItemId::new_v4(), None, None)
+        } else if self
             .state
             .borrow()
             .document
@@ -2559,8 +2721,46 @@ impl View {
                 text.then_some(self.event_once_menu.add_item(text_item)),
             )
         };
+        let debug_menu = debug_context.map(|context| {
+            let state = self.state.borrow();
+            let marker = state
+                .debug
+                .markers
+                .get(&node)
+                .filter(|marker| marker.configured);
+            let toggle_or_remove =
+                self.event_once_menu
+                    .add_item(eui::MenuItem::new(if marker.is_some() {
+                        "移除断点"
+                    } else {
+                        "添加断点"
+                    }));
+            let enabled = marker.map(|marker| {
+                (
+                    self.event_once_menu
+                        .add_item(eui::MenuItem::new(if marker.enabled {
+                            "禁用断点"
+                        } else {
+                            "启用断点"
+                        })),
+                    !marker.enabled,
+                )
+            });
+            DebugMenuLease {
+                context,
+                node,
+                epoch: state.debug.epoch,
+                menu: self.event_once_menu.id(),
+                toggle_or_remove,
+                enabled,
+                remove: marker.is_some(),
+                bounds: self.bounds,
+                origin,
+                scale,
+            }
+        });
         let size = self.event_once_menu.preferred_size();
-        let origin = Vec2::new(
+        let menu_origin = Vec2::new(
             position
                 .x
                 .min(self.bounds.max.x - size.x)
@@ -2570,10 +2770,11 @@ impl View {
                 .min(self.bounds.max.y - size.y)
                 .max(self.bounds.min.y),
         );
-        self.event_once_menu.layout(origin, size);
+        self.event_once_menu.layout(menu_origin, size);
         self.event_once_menu.set_visible(true);
         let mut state = self.state.borrow_mut();
-        state.event_once_menu = Some(EventOnceMenuLease {
+        state.debug_menu = debug_menu;
+        state.event_once_menu = geometry.map(|geometry| EventOnceMenuLease {
             request: EventOnceRequest {
                 context: geometry.context,
                 node,
@@ -3966,6 +4167,8 @@ impl Widget for View {
     fn is_dirty(&self) -> bool {
         self.dirty
             || self.painted.get() != self.state.borrow().epoch
+            || (matches!(self.kind, Kind::Canvas)
+                && self.painted_debug.get() != self.state.borrow().debug.epoch)
             || (self.event_once_menu.is_visible() && !self.event_once_menu_valid())
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
@@ -4073,6 +4276,7 @@ impl Widget for View {
         self.gpu_presented.set(false);
         let s = self.state.borrow();
         self.painted.set(s.epoch);
+        self.painted_debug.set(s.debug.epoch);
         r.push_clip(self.bounds);
         if matches!(self.kind, Kind::Canvas) {
             r.draw_rect(
@@ -4198,6 +4402,57 @@ impl Widget for View {
                         self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
                     self.draw_organization_groups(r, d, origin, scale);
+                    // Dynamic debug paint never enters NodeSlice or the pan/move mesh.
+                    for marker in s.debug.markers.values() {
+                        let Some(node) = d.node(marker.node) else {
+                            continue;
+                        };
+                        if !crate::organization_view::node_visible(d, s.group_scope, node.id) {
+                            continue;
+                        }
+                        let rect = self.node_rect(node, origin, scale);
+                        if !rects_overlap(rect, self.bounds) {
+                            continue;
+                        }
+                        if marker.current {
+                            r.draw_rect(
+                                rect,
+                                None,
+                                Some(stroke(Color32::from_rgb(255, 205, 82), 3.)),
+                            );
+                        }
+                        if !marker.configured {
+                            continue;
+                        }
+                        let tint = if !marker.enabled {
+                            Color32::from_rgb(139, 148, 162)
+                        } else if !marker.bound {
+                            Color32::from_rgb(235, 166, 64)
+                        } else {
+                            Color32::from_rgb(235, 74, 87)
+                        };
+                        let radius = (6. * scale).clamp(4., 8.);
+                        let center = Vec2::new(rect.max.x - radius - 5., rect.min.y + radius + 5.);
+                        let badge = Rect::from_min_max(
+                            center - Vec2::splat(radius),
+                            center + Vec2::splat(radius),
+                        );
+                        r.draw_rect(
+                            badge,
+                            (marker.enabled && marker.bound).then_some(tint),
+                            Some(stroke(tint, 2.)),
+                        );
+                        if !marker.enabled {
+                            r.draw_rect(
+                                Rect::from_min_max(
+                                    center - Vec2::new(radius, 1.),
+                                    center + Vec2::new(radius, 1.),
+                                ),
+                                Some(tint),
+                                None,
+                            );
+                        }
+                    }
                     if s.widget_reference_label_context.is_some()
                         && s.widget_reference_label_context == s.context.or(s.author_context)
                     {
@@ -4689,9 +4944,16 @@ impl Widget for View {
                     .nodes
                     .iter()
                     .rev()
-                    .find(|node| contains(self.node_rect(node, origin, scale), position))
+                    .find(|node| {
+                        crate::organization_view::node_visible(
+                            &document,
+                            self.state.borrow().group_scope,
+                            node.id,
+                        ) && contains(self.node_rect(node, origin, scale), position)
+                    })
                     .filter(|node| {
-                        node.template == blueprint_editor::NodeTemplate::BeginPlay
+                        self.state.borrow().debug.context.is_some()
+                            || node.template == blueprint_editor::NodeTemplate::BeginPlay
                             || (node.template == blueprint_editor::NodeTemplate::GetBinding
                                 && self.state.borrow().widget_reference_context
                                     == self.state.borrow().context
@@ -5230,6 +5492,154 @@ impl Widget for View {
         ctx.request_focus();
         ctx.request_paint();
         ctx.stop_propagation();
+    }
+}
+
+#[cfg(test)]
+mod debug_projection_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    fn fixture() -> (BlueprintViews, View, NodeId, BlueprintDebugContext) {
+        let mut document = BlueprintEditor::new();
+        let node = document.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(80., 100.));
+        let views = BlueprintViews::new();
+        views.sync(Some(Arc::new(document)), Some(node), String::new());
+        views.set_edit_context(None, true, false);
+        let context = BlueprintDebugContext {
+            project: SystemIdGenerator.generate(),
+            asset: SystemIdGenerator.generate(),
+            definition: SystemIdGenerator.generate(),
+            graph: SystemIdGenerator.generate(),
+            source: None,
+            session_generation: 4,
+            config_generation: 7,
+        };
+        views.set_debug_context(Some(context));
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.layout(Vec2::ZERO, Vec2::new(800., 600.));
+        (views, view, node, context)
+    }
+
+    fn choose(views: &BlueprintViews, lease: DebugMenuLease, item: eui::MenuItemId) {
+        let mut action = UiAction::new(lease.menu, UiActionKind::SelectionChanged);
+        action.value = UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(item)),
+        };
+        views.handle_action(&action);
+    }
+
+    #[test]
+    fn readonly_canvas_enqueues_without_author_context_or_geometry() {
+        let (views, mut view, node, context) = fixture();
+        assert_eq!(views.debug_canvas_widget(), Some(view.id));
+        assert!(views.canvas_geometry().is_none());
+        assert!(views.request_toggle_selected_breakpoint());
+        assert_eq!(
+            views.take_debug_request(),
+            Some(BlueprintDebugRequest {
+                context,
+                node,
+                action: BlueprintDebugAction::Toggle,
+            })
+        );
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        assert!(lease.valid(&views.state.borrow()));
+        choose(&views, lease, lease.toggle_or_remove);
+        assert_eq!(
+            views.take_debug_request().unwrap().action,
+            BlueprintDebugAction::Toggle
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn stale_menu_and_missing_nodes_cannot_enqueue() {
+        let (views, mut view, node, context) = fixture();
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        views.set_debug_context(Some(BlueprintDebugContext {
+            config_generation: context.config_generation + 1,
+            ..context
+        }));
+        choose(&views, lease, lease.toggle_or_remove);
+        assert!(views.take_debug_request().is_none());
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        views.sync(
+            Some(Arc::new(BlueprintEditor::new())),
+            Some(node),
+            String::new(),
+        );
+        choose(&views, lease, lease.toggle_or_remove);
+        assert!(views.take_debug_request().is_none());
+        assert!(!views.request_toggle_selected_breakpoint());
+        assert!(!view.open_event_once_menu(SystemIdGenerator.generate(), Vec2::ZERO));
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn cursor_only_marker_is_not_a_disabled_breakpoint_and_preserves_author_epoch() {
+        let (views, mut view, node, _) = fixture();
+        let epoch = views.state.borrow().epoch;
+        let marker = BlueprintBreakpointMarker {
+            node,
+            configured: false,
+            enabled: false,
+            bound: false,
+            current: true,
+        };
+        views.set_debug_markers(vec![marker]);
+        let debug_epoch = views.state.borrow().debug.epoch;
+        views.set_debug_markers(vec![marker]);
+        assert_eq!(views.state.borrow().debug.epoch, debug_epoch);
+        assert_eq!(views.state.borrow().epoch, epoch);
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        assert!(!lease.remove);
+        assert!(lease.enabled.is_none());
+        views.set_debug_markers(vec![BlueprintBreakpointMarker {
+            configured: true,
+            ..marker
+        }]);
+        assert!(!view.event_once_menu_valid());
+        assert!(view.open_event_once_menu(node, Vec2::new(200., 200.)));
+        let lease = views.state.borrow().debug_menu.unwrap();
+        assert!(lease.remove);
+        let (item, enabled) = lease.enabled.unwrap();
+        assert!(enabled);
+        choose(&views, lease, item);
+        assert_eq!(
+            views.take_debug_request().unwrap().action,
+            BlueprintDebugAction::SetEnabled(true)
+        );
+    }
+
+    #[test]
+    fn focus_node_centers_below_fixed_canvas_toolbar() {
+        let (views, view, node, _) = fixture();
+        let id = view.id;
+        let mut scene = eui::UiScene::new(view);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        assert!(views.focus_node(&mut scene, node));
+        scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<View>().unwrap();
+                let state = view.state.borrow();
+                let document = state.document.as_ref().unwrap();
+                let (origin, scale) = view.transform(document);
+                let rect = view.node_rect(document.node(node).unwrap(), origin, scale);
+                let top = view.bounds.min.y + view.canvas_toolbar_offset().y;
+                let expected = (top + view.bounds.max.y) * 0.5;
+                assert!(((rect.min.y + rect.max.y) * 0.5 - expected).abs() < 0.01);
+                assert!(
+                    rect.min.y >= top,
+                    "focused node header must not hide behind the toolbar"
+                );
+            })
+            .unwrap();
     }
 }
 
@@ -7036,7 +7446,9 @@ mod tests {
         let (origin, scale) = view.transform(&graph);
         let node = graph.node(second).unwrap();
         let projected = origin + (node.position + node.size * 0.5) * scale;
-        assert!((projected - (view.bounds.min + view.bounds.max) * 0.5).length() < 0.001);
+        let visible_center =
+            (view.bounds.min + view.canvas_toolbar_offset() + view.bounds.max) * 0.5;
+        assert!((projected - visible_center).length() < 0.001);
         assert_eq!(views.take_actions(), vec![Some(second)]);
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(graph.node(first).unwrap().position, first_position);

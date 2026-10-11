@@ -1,5 +1,34 @@
 //! Private application debugger state. Runtime leases remain the only control authority.
 use super::*;
+use crate::debug_breakpoints::{
+    BreakpointConfiguration, BreakpointPage, BreakpointRecord, BreakpointTarget, MAX_PAGE_RECORDS,
+};
+
+/// A retained list is a bounded projection, never the configuration authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BreakpointListLease {
+    project: db::ProjectId,
+    session: u64,
+    generation: u64,
+}
+
+impl BreakpointListLease {
+    fn validate(
+        self,
+        project: Option<db::ProjectId>,
+        session: u64,
+        configuration: &BreakpointConfiguration,
+    ) -> Result<(), String> {
+        if project != Some(self.project)
+            || configuration.project() != self.project
+            || self.session != session
+            || self.generation != configuration.generation()
+        {
+            return Err("个人断点来源或配置已变化，请重新选择。".into());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DebugAccess {
@@ -23,13 +52,18 @@ pub(super) struct DebuggerUi {
     start_session: u64,
     targets: Vec<cell_runtime::DebugTarget>,
     selected: Option<usize>,
-    status: String,
+    pub(super) status: String,
     advancing: bool,
     pending_install: Option<cell_runtime::DebugInstallPermit>,
+    breakpoint_lease: Option<BreakpointListLease>,
+    breakpoint_page: Option<BreakpointPage>,
+    breakpoint_offset: usize,
+    selected_breakpoint: Option<BreakpointTarget>,
+    surfaced_pause: Option<cell_runtime::DebugTaskLease>,
 }
 
 use blueprint_editor_frontend::debugger::{
-    DebuggerIntent, DebuggerModel, DebuggerView, redacted_value,
+    BreakpointListModel, DebuggerIntent, DebuggerModel, DebuggerView, redacted_value,
 };
 
 fn selected_debug_status(state: &cell_runtime::DebugTargetState) -> &'static str {
@@ -75,6 +109,314 @@ impl DebuggerUi {
     }
 }
 impl CellEditor {
+    pub(super) fn report_breakpoint_error(&mut self, error: String) {
+        self.debugger_ui.status = error.clone();
+        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+        self.sync_runtime_debugger();
+    }
+
+    fn refresh_breakpoint_page(&mut self) -> bool {
+        let previous = self.debugger_ui.breakpoint_lease;
+        let Ok(configuration) = self.project_controller.breakpoint_configuration() else {
+            self.debugger_ui.breakpoint_lease = None;
+            self.debugger_ui.breakpoint_page = None;
+            self.debugger_ui.selected_breakpoint = None;
+            self.debugger_ui.breakpoint_offset = 0;
+            return previous.is_some();
+        };
+        let lease = BreakpointListLease {
+            project: configuration.project(),
+            session: self.project_controller.application_session_generation(),
+            generation: configuration.generation(),
+        };
+        let different_session =
+            previous.is_none_or(|old| old.project != lease.project || old.session != lease.session);
+        if different_session {
+            self.debugger_ui.breakpoint_offset = 0;
+            self.debugger_ui.selected_breakpoint = None;
+        }
+        let offset = self
+            .debugger_ui
+            .breakpoint_offset
+            .min(configuration.len().saturating_sub(1) / MAX_PAGE_RECORDS * MAX_PAGE_RECORDS);
+        if previous == Some(lease)
+            && self
+                .debugger_ui
+                .breakpoint_page
+                .as_ref()
+                .is_some_and(|page| page.offset == offset)
+        {
+            return false;
+        }
+        self.debugger_ui.breakpoint_offset = offset;
+        match configuration.page(lease.project, lease.generation, offset, MAX_PAGE_RECORDS) {
+            Ok(page) => {
+                if !page
+                    .records
+                    .iter()
+                    .any(|record| Some(record.target) == self.debugger_ui.selected_breakpoint)
+                {
+                    self.debugger_ui.selected_breakpoint = None;
+                }
+                self.debugger_ui.breakpoint_lease = Some(lease);
+                self.debugger_ui.breakpoint_page = Some(page);
+            }
+            Err(error) => {
+                self.debugger_ui.breakpoint_lease = None;
+                self.debugger_ui.breakpoint_page = None;
+                self.debugger_ui.status = error.to_string();
+            }
+        }
+        true
+    }
+
+    fn validate_breakpoint_list(&self) -> Result<BreakpointListLease, String> {
+        let lease = self
+            .debugger_ui
+            .breakpoint_lease
+            .ok_or("个人断点配置尚未就绪")?;
+        lease.validate(
+            self.project_controller.current_project_id(),
+            self.project_controller.application_session_generation(),
+            self.project_controller.breakpoint_configuration()?,
+        )?;
+        Ok(lease)
+    }
+
+    fn breakpoint_list_model(&self) -> BreakpointListModel {
+        let status = self.project_controller.breakpoint_persistence_status();
+        let Some(page) = &self.debugger_ui.breakpoint_page else {
+            return BreakpointListModel {
+                summary: format!(
+                    "配置状态：{:?} · {}",
+                    status.phase,
+                    status.error.as_deref().unwrap_or("等待项目个人配置")
+                ),
+                ..Default::default()
+            };
+        };
+        let live_matches = self.application_run_ui.bound_session_generation
+            == Some(status.session_generation)
+            && self
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| {
+                    live.authorized
+                        && live.run.frozen_input().project == page.project
+                        && matches!(
+                            live.run.observe().state,
+                            cell_runtime::RunState::Running | cell_runtime::RunState::Paused
+                        )
+                });
+        let bindings = self
+            .breakpoint_binding
+            .bindings
+            .as_ref()
+            .filter(|bindings| {
+                live_matches
+                    && bindings.generation == page.generation
+                    && self.breakpoint_binding.error.is_none()
+            });
+        let records = page
+            .records
+            .iter()
+            .map(|record| {
+                let binding = bindings.and_then(|bindings| {
+                    bindings
+                        .records
+                        .iter()
+                        .find(|bound| bound.target == record.target)
+                });
+                let state = if !record.enabled {
+                    "已禁用".to_owned()
+                } else if let Some(binding) = binding {
+                    format!(
+                        "已绑定 {} 个冻结版本 / 未绑定 {} 个",
+                        binding.bound_sources.len(),
+                        binding.unbound_sources.len()
+                    )
+                } else if self.breakpoint_binding.error.is_some() && live_matches {
+                    "绑定失败".into()
+                } else if live_matches {
+                    "待绑定".into()
+                } else {
+                    "离线，待运行绑定".into()
+                };
+                format!(
+                    "{} / {} / {} / {} · {}",
+                    record.target.asset,
+                    record.target.definition,
+                    record.target.graph,
+                    record.target.node,
+                    state
+                )
+            })
+            .collect();
+        let first = if page.records.is_empty() {
+            0
+        } else {
+            page.offset + 1
+        };
+        let mut summary = format!(
+            "共 {} 个 · 显示 {}–{} · 期望代际 {} · 已保存 {:?} · 保存状态 {:?}",
+            page.total,
+            first,
+            page.offset + page.records.len(),
+            page.generation,
+            status.saved_generation,
+            status.phase
+        );
+        if let Some(error) = &status.error {
+            summary.push_str(&format!("\n保存错误：{error}"));
+        }
+        if live_matches && let Some(error) = &self.breakpoint_binding.error {
+            summary.push_str(&format!("\n运行绑定错误：{error}"));
+        }
+        BreakpointListModel {
+            summary,
+            records,
+            selected: page
+                .records
+                .iter()
+                .position(|record| Some(record.target) == self.debugger_ui.selected_breakpoint),
+            available: self.validate_breakpoint_list().is_ok(),
+            has_records: page.total > 0,
+            previous: page.offset > 0,
+            next: page.next_offset.is_some(),
+            can_retry: status.error.is_some() && status.saved_generation != status.generation,
+        }
+    }
+
+    fn execute_breakpoint_intent(&mut self, intent: DebuggerIntent) -> Result<(), String> {
+        let lease = self.validate_breakpoint_list()?;
+        match intent {
+            DebuggerIntent::SelectBreakpoint(index) => {
+                self.debugger_ui.selected_breakpoint = Some(
+                    self.debugger_ui
+                        .breakpoint_page
+                        .as_ref()
+                        .and_then(|page| page.records.get(index))
+                        .ok_or("断点列表项已退休")?
+                        .target,
+                );
+            }
+            DebuggerIntent::ToggleSelectedBreakpoint | DebuggerIntent::RemoveSelectedBreakpoint => {
+                let target = self
+                    .debugger_ui
+                    .selected_breakpoint
+                    .ok_or("请先选择个人断点")?;
+                let record = self
+                    .debugger_ui
+                    .breakpoint_page
+                    .as_ref()
+                    .and_then(|page| page.records.iter().find(|record| record.target == target))
+                    .copied()
+                    .ok_or("断点列表项已退休")?;
+                if intent == DebuggerIntent::RemoveSelectedBreakpoint {
+                    self.project_controller
+                        .remove_breakpoint(lease.generation, target)?;
+                } else {
+                    self.project_controller.set_breakpoint(
+                        lease.generation,
+                        BreakpointRecord {
+                            enabled: !record.enabled,
+                            ..record
+                        },
+                    )?;
+                }
+            }
+            DebuggerIntent::ClearBreakpoints => {
+                self.project_controller
+                    .clear_breakpoints(lease.project, lease.generation)?;
+            }
+            DebuggerIntent::RetryBreakpointPersistence => {
+                self.project_controller.retry_breakpoint_persistence()?
+            }
+            DebuggerIntent::PreviousBreakpoints => {
+                self.debugger_ui.breakpoint_offset = self
+                    .debugger_ui
+                    .breakpoint_offset
+                    .saturating_sub(MAX_PAGE_RECORDS);
+            }
+            DebuggerIntent::NextBreakpoints => {
+                self.debugger_ui.breakpoint_offset = self
+                    .debugger_ui
+                    .breakpoint_page
+                    .as_ref()
+                    .and_then(|page| page.next_offset)
+                    .ok_or("没有下一页")?;
+            }
+            DebuggerIntent::ToggleBreakpoint => {
+                let proof = self.authorize_debug_access(DebugAccess::Inspect)?;
+                if self.debugger_ui.proof != Some(proof) {
+                    return Err("调试来源已变化".into());
+                }
+                let task_lease = self.debugger_ui.lease.as_ref().ok_or("请先暂停调用")?;
+                let target = {
+                    let shared = self.application_run_ui.shared.borrow();
+                    let live = shared.as_ref().ok_or("运行已退休")?;
+                    if live.run.session().debug_selection().as_ref() != Some(task_lease) {
+                        return Err("暂停位置已变化".into());
+                    }
+                    let frame = live
+                        .run
+                        .session()
+                        .debug_frames(
+                            task_lease,
+                            ::blueprint::DebugSnapshotLimits {
+                                frames: 1,
+                                values: 1,
+                                bytes: 1024,
+                            },
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let source = live
+                        .run
+                        .session()
+                        .debug_code_source(task_lease.task.instance)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("暂停调用缺少冻结代码来源")?;
+                    personal_breakpoint_target(source, &frame.pause.cursor.source)?
+                };
+                if target.project != lease.project {
+                    return Err("暂停代码属于其他项目".into());
+                }
+                let configuration = self.project_controller.breakpoint_configuration()?;
+                let mut offset = 0;
+                let existing = loop {
+                    let page = configuration
+                        .page(lease.project, lease.generation, offset, MAX_PAGE_RECORDS)
+                        .map_err(|error| error.to_string())?;
+                    if let Some(record) = page.records.iter().find(|record| record.target == target)
+                    {
+                        break Some(*record);
+                    }
+                    let Some(next) = page.next_offset else {
+                        break None;
+                    };
+                    offset = next;
+                };
+                if existing.is_some_and(|record| record.enabled) {
+                    self.project_controller
+                        .remove_breakpoint(lease.generation, target)?;
+                } else {
+                    self.project_controller.set_breakpoint(
+                        lease.generation,
+                        BreakpointRecord {
+                            target,
+                            enabled: true,
+                        },
+                    )?;
+                }
+            }
+            _ => return Err("不是个人断点操作".into()),
+        }
+        self.sync_runtime_debugger();
+        Ok(())
+    }
+
     pub(super) fn open_runtime_debugger(&mut self) -> Result<(), String> {
         if self.application_run_ui.shared.borrow().is_none() {
             self.debugger_ui.status =
@@ -153,6 +495,7 @@ impl CellEditor {
         Ok(())
     }
     fn mount_runtime_debugger(&mut self) -> Result<(), String> {
+        self.refresh_breakpoint_page();
         let (root, view) = DebuggerView::new(&self.declarative.theme());
         let mut result = Ok(());
         self.declarative
@@ -179,6 +522,13 @@ impl CellEditor {
         Ok(())
     }
     fn sync_runtime_debugger(&mut self) {
+        // Retire widget IDs only for a changed list lease/page, not every frame.
+        if self.refresh_breakpoint_page() && self.debugger_ui.view.is_some() {
+            if let Err(error) = self.mount_runtime_debugger() {
+                self.debugger_ui.status = error;
+            }
+        }
+        self.poll_runtime_breakpoint_binding();
         let mut stack = String::from("调用栈（参数 / 局部变量 / 返回 / 临时值）\n");
         let mut variables = String::from("实例变量\n");
         let inspect_current = self.authorize_debug_access(DebugAccess::Inspect).ok()
@@ -288,6 +638,14 @@ impl CellEditor {
                 .lease
                 .as_ref()
                 .is_some_and(|l| l.core_pause_generation.is_some()),
+            breakpoints: self.breakpoint_list_model(),
+            can_toggle_cursor_breakpoint: inspect_current
+                && self
+                    .debugger_ui
+                    .lease
+                    .as_ref()
+                    .is_some_and(|lease| lease.core_pause_generation.is_some())
+                && self.validate_breakpoint_list().is_ok(),
         };
         if let Some(view) = &self.debugger_ui.view {
             view.sync(&mut self.declarative, &model);
@@ -310,6 +668,23 @@ impl CellEditor {
         true
     }
     fn execute_debugger_intent(&mut self, intent: DebuggerIntent) -> Result<(), String> {
+        if matches!(
+            intent,
+            DebuggerIntent::SelectBreakpoint(_)
+                | DebuggerIntent::ToggleSelectedBreakpoint
+                | DebuggerIntent::RemoveSelectedBreakpoint
+                | DebuggerIntent::ClearBreakpoints
+                | DebuggerIntent::PreviousBreakpoints
+                | DebuggerIntent::NextBreakpoints
+                | DebuggerIntent::RetryBreakpointPersistence
+                | DebuggerIntent::ToggleBreakpoint
+        ) {
+            return self.execute_breakpoint_intent(intent);
+        }
+        if intent == DebuggerIntent::Refresh && self.application_run_ui.shared.borrow().is_none() {
+            self.sync_runtime_debugger();
+            return Ok(());
+        }
         if matches!(
             intent,
             DebuggerIntent::StartProject | DebuggerIntent::StartGraph
@@ -367,38 +742,6 @@ impl CellEditor {
             DebuggerIntent::Pause => {
                 self.debug_pause_task(proof, task)?;
             }
-            DebuggerIntent::ToggleBreakpoint => {
-                let (mut policy, source) = {
-                    let shared = self.application_run_ui.shared.borrow();
-                    let live = shared.as_ref().ok_or("运行已退休")?;
-                    let lease = self.debugger_ui.lease.as_ref().ok_or("请先暂停调用")?;
-                    let frame = live
-                        .run
-                        .session()
-                        .debug_frames(
-                            lease,
-                            ::blueprint::DebugSnapshotLimits {
-                                frames: 1,
-                                values: 1,
-                                bytes: 1024,
-                            },
-                        )
-                        .map_err(|e| e.to_string())?;
-                    (
-                        live.run
-                            .session()
-                            .debug_policy(task.instance)
-                            .map_err(|e| e.to_string())?,
-                        frame.pause.cursor.source,
-                    )
-                };
-                if let Some(index) = policy.breakpoints.iter().position(|point| point == &source) {
-                    policy.breakpoints.remove(index);
-                } else {
-                    policy.breakpoints.push(source);
-                }
-                self.debug_set_policy_with_proof(proof, task.instance, policy)?;
-            }
             _ => {
                 let lease = self.debugger_ui.lease.clone().ok_or("请先暂停调用")?;
                 let command = match intent {
@@ -408,7 +751,12 @@ impl CellEditor {
                     DebuggerIntent::Out => ::blueprint::DebugCommand::StepOut,
                     _ => unreachable!(),
                 };
-                self.debug_control_with_lease(proof, &lease, command)?;
+                let granularity = matches!(
+                    intent,
+                    DebuggerIntent::Into | DebuggerIntent::Over | DebuggerIntent::Out
+                )
+                .then_some(::blueprint::DebugGranularity::Node);
+                self.debug_control_with_lease_request(proof, &lease, command, granularity)?;
             }
         }
         self.debugger_ui.status = "调试控制已接受；作品和主入口未改变。".into();
@@ -446,8 +794,74 @@ impl CellEditor {
         Ok(())
     }
     pub(super) fn poll_runtime_debugger(&mut self) -> bool {
+        // Observe ordinary-run hits before the no-view fast path. This never drives the VM.
+        let selection = self
+            .application_run_ui
+            .shared
+            .borrow()
+            .as_ref()
+            .and_then(|live| live.run.session().debug_selection());
+        let new_pause = selection
+            .as_ref()
+            .filter(|lease| lease.core_pause_generation.is_some())
+            .filter(|lease| {
+                self.debugger_ui.surfaced_pause.as_ref().is_none_or(|old| {
+                    old.scope != lease.scope
+                        || old.core_pause_generation != lease.core_pause_generation
+                })
+            });
+        if let Some(lease) = new_pause.cloned() {
+            if let Ok(proof) = self.authorize_debug_access(DebugAccess::Inspect) {
+                if lease.scope.run == proof.run {
+                    // Remember the actual pause, not query/policy generations: rebinding
+                    // the same pause must not steal focus for a second time.
+                    self.debugger_ui.surfaced_pause = Some(lease.clone());
+                    self.debugger_ui.proof = Some(proof);
+                    self.debugger_ui.lease = Some(lease.clone());
+                    self.debugger_ui.advancing = false;
+                    if let Err(error) = self.refresh_runtime_debugger(true) {
+                        self.report_breakpoint_error(error);
+                    }
+                    self.show_runtime_debugger_panel();
+                    if let Err(error) = self.focus_debugger_pause(&lease) {
+                        self.report_breakpoint_error(error);
+                    }
+                    return true;
+                }
+            }
+        }
         if self.debugger_ui.view.is_none() && !self.debugger_ui.needs_frame() {
+            let selected = self
+                .tool_view_owner("debugger")
+                .is_some_and(|(_, host, key)| {
+                    self.declarative
+                        .runtime()
+                        .scene()
+                        .with_widget(host, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui_components::SideBarHost>()
+                                .is_some_and(|host| host.active_key() == Some(key.as_str()))
+                        })
+                        .unwrap_or(false)
+                });
+            if selected {
+                if let Err(error) = self.open_runtime_debugger() {
+                    self.debugger_ui.status = error;
+                }
+                return self.debugger_ui.view.is_some();
+            }
             return false;
+        }
+        // A policy rebind/query can retire a lease without creating a new VM
+        // pause. Refresh controls, but do not navigate or reopen a closed modal.
+        if self.debugger_ui.view.is_some()
+            && selection != self.debugger_ui.lease
+            && self.application_run_ui.shared.borrow().is_some()
+        {
+            if let Err(error) = self.refresh_runtime_debugger(false) {
+                self.report_breakpoint_error(error);
+            }
         }
         if self.debugger_ui.view.is_some()
             && (self.debugger_ui.start_graph != self.project_controller.blueprint_edit_context()
@@ -465,6 +879,7 @@ impl CellEditor {
                     self.sync_runtime_debugger();
                 }
             }
+            self.sync_runtime_debugger();
             return self.debugger_ui.needs_frame();
         }
         let result = (|| -> Result<(), String> {
@@ -546,7 +961,31 @@ impl CellEditor {
             self.debugger_ui.status = error;
             self.sync_runtime_debugger();
         }
+        if self.debugger_ui.view.is_some() {
+            self.sync_runtime_debugger();
+        }
         self.debugger_ui.needs_frame()
+    }
+
+    fn show_runtime_debugger_panel(&mut self) {
+        if let Some((region, host, container)) = self.tool_view_owner("debugger") {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(host, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui_components::SideBarHost>()
+                        .expect("debugger view host")
+                        .set_active_key(&container);
+                });
+            self.with_workbench_mut(|workbench| {
+                workbench.set_region_visible(region, true);
+                if workbench.has_exclusive_body() {
+                    workbench.set_exclusive_auxiliary_region(Some(region));
+                }
+            });
+        }
     }
 }
 
@@ -582,8 +1021,17 @@ impl CellEditor {
         lease: &cell_runtime::DebugTaskLease,
         command: ::blueprint::DebugCommand,
     ) -> Result<Option<cell_runtime::DebugTaskLease>, String> {
+        self.debug_control_with_lease_request(proof, lease, command, None)
+    }
+    fn debug_control_with_lease_request(
+        &mut self,
+        proof: DebugHostProof,
+        lease: &cell_runtime::DebugTaskLease,
+        command: ::blueprint::DebugCommand,
+        granularity: Option<::blueprint::DebugGranularity>,
+    ) -> Result<Option<cell_runtime::DebugTaskLease>, String> {
         if self.authorize_debug_access(DebugAccess::Control)? != proof
-            || lease.host_generation != proof.host_generation
+            || (lease.host_generation != proof.host_generation && lease.host_generation != 0)
             || lease.scope.run != proof.run
         {
             return Err("调试授权租约已过期".into());
@@ -594,16 +1042,66 @@ impl CellEditor {
         let report = {
             let mut shared = self.application_run_ui.shared.borrow_mut();
             let live = shared.as_mut().ok_or("运行已退休")?;
-            live.run
-                .session_mut()
-                .debug_control(lease, command, &mut live.host)
-                .map_err(|e| e.to_string())?
+            // Ordinary hits precede an explicit debugger Host claim. Adopt only
+            // the exact current pause on a user control action, never while polling.
+            let adopted;
+            let lease = if lease.host_generation == 0 && proof.host_generation != 0 {
+                if live.run.session().debug_selection().as_ref() != Some(lease)
+                    || lease.core_pause_generation.is_none()
+                {
+                    return Err("调试暂停租约已过期".into());
+                }
+                adopted = live
+                    .run
+                    .session_mut()
+                    .debug_pause(lease.task, proof.host_generation)
+                    .map_err(|error| error.to_string())?;
+                &adopted
+            } else {
+                lease
+            };
+            match granularity {
+                Some(granularity) => live.run.session_mut().debug_control_with_granularity(
+                    lease,
+                    command,
+                    granularity,
+                    &mut live.host,
+                ),
+                None => live
+                    .run
+                    .session_mut()
+                    .debug_control(lease, command, &mut live.host),
+            }
+            .map_err(|e| e.to_string())?
         };
         self.debugger_ui.proof = Some(proof);
         self.accept_debug_report(report)?;
         Ok(self.debugger_ui.lease.clone())
     }
 }
+
+fn personal_breakpoint_target(
+    source: ::blueprint::DefinitionSourceKey,
+    location: &::blueprint::SourceLocation,
+) -> Result<BreakpointTarget, String> {
+    if location.owner.project != source.resource.project
+        || location.owner.resource != source.resource.resource
+        || location.owner.definition != source.definition
+    {
+        return Err("暂停节点与冻结代码身份不一致".into());
+    }
+    Ok(BreakpointTarget {
+        project: db::ProjectId::from_raw(source.resource.project),
+        asset: db::AssetId::from_raw(source.resource.resource),
+        definition: source.definition,
+        graph: location.graph,
+        node: location.node.ok_or("暂停位置不是真实作者节点")?,
+    })
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "debugger_breakpoints_tests.rs"]
+mod breakpoint_tests;
 
 impl CellEditor {
     pub(super) fn debug_set_policy_with_proof(

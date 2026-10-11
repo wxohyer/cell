@@ -334,10 +334,12 @@ impl ProgramInvocation {
         let request = policy
             .stop_on_entry
             .then_some(crate::DebugCommand::PauseNext);
+        let request_granularity = request.map(|_| policy.granularity);
         self.debug = Some(crate::debug::InvocationDebug {
             policy,
             generation: 0,
             request,
+            request_granularity,
             origin: None,
             origin_cursor: None,
             bound,
@@ -386,11 +388,13 @@ impl ProgramInvocation {
             };
             debug.pause = Some(pause);
             debug.request = None;
+            debug.request_granularity = None;
             return Ok(());
         }
         let debug = self.debug.as_mut().unwrap();
         debug.origin_cursor = None;
         debug.request = Some(crate::DebugCommand::PauseNext);
+        debug.request_granularity = Some(debug.policy.granularity);
         Ok(())
     }
     pub fn debug_pause(&self) -> Option<&crate::DebugPause> {
@@ -403,6 +407,24 @@ impl ProgramInvocation {
         &mut self,
         expected_pause: u64,
         command: crate::DebugCommand,
+    ) -> Result<(), String> {
+        self.debug_resume_request(expected_pause, command, None)
+    }
+    /// Resume with a mode belonging only to this request. This does not replace
+    /// the breakpoint policy or change the default for later debugger clients.
+    pub fn debug_resume_with_granularity(
+        &mut self,
+        expected_pause: u64,
+        command: crate::DebugCommand,
+        granularity: crate::DebugGranularity,
+    ) -> Result<(), String> {
+        self.debug_resume_request(expected_pause, command, Some(granularity))
+    }
+    fn debug_resume_request(
+        &mut self,
+        expected_pause: u64,
+        command: crate::DebugCommand,
+        granularity: Option<crate::DebugGranularity>,
     ) -> Result<(), String> {
         if self.is_terminal() {
             return Err("debug invocation retired".into());
@@ -432,6 +454,7 @@ impl ProgramInvocation {
         debug.origin = Some((cursor.frame, self.frames.len()));
         debug.origin_cursor = Some(cursor.clone());
         debug.request = Some(command);
+        debug.request_granularity = Some(granularity.unwrap_or(debug.policy.granularity));
         debug.install = None;
         debug.pause = None;
         if matches!(self.state, InvocationState::DebugPaused(_)) {
@@ -625,7 +648,7 @@ impl ProgramInvocation {
                 | crate::DebugPhase::CallReturn => true,
                 crate::DebugPhase::AfterEffect | crate::DebugPhase::AwaitInstall => false,
             };
-        let requested = if debug.policy.granularity == crate::DebugGranularity::Node {
+        let requested = if debug.request_granularity == Some(crate::DebugGranularity::Node) {
             match debug.request {
                 Some(crate::DebugCommand::PauseNext | crate::DebugCommand::StepInto) => {
                     node_boundary
@@ -701,6 +724,7 @@ impl ProgramInvocation {
         };
         self.last_source = Some(pause.cursor.source.clone());
         debug.request = None;
+        debug.request_granularity = None;
         debug.pause = Some(pause.clone());
         self.state = InvocationState::DebugPaused(pause);
         Ok(true)
@@ -914,6 +938,7 @@ impl ProgramInvocation {
             debug.pause = None;
             debug.install = None;
             debug.request = None;
+            debug.request_granularity = None;
         }
     }
     fn invalidate(&mut self) {

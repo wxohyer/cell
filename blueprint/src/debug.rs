@@ -202,6 +202,9 @@ pub(crate) struct InvocationDebug {
     pub policy: DebugPolicy,
     pub generation: u64,
     pub request: Option<DebugCommand>,
+    /// Captured for the accepted request; breakpoint policy replacement cannot
+    /// change a step already in flight. Each new request selects its own mode.
+    pub request_granularity: Option<DebugGranularity>,
     pub origin: Option<(FrameId, usize)>,
     pub origin_cursor: Option<DebugCursor>,
     pub bound: std::collections::HashSet<SourceLocation>,

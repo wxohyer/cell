@@ -155,7 +155,13 @@ Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debu
 
 `DebugGranularity::Node` 以作者节点访问为单步单位，步过会跳过当前节点的依赖和调用内部，
 内部已有断点仍可中断；步入直接进入真实子帧，步出停在调用者返回位置。
-`Checkpoint` 保留底层效果阶段协议，仍为现有低层入口默认值；画布调试入口后续显式选用 Node。
+`Checkpoint` 保留底层效果阶段协议，仍为低层策略默认值；画布调试入口显式选用 Node。
 `AwaitInstall` 和真实等待不能被节点粒度跳过，继续仍服从原安装许可与票据协议。
 同帧、同节点、同 ordinal 的断点只命中一次，循环新访问和递归新 Frame 可再次命中。
 访问记录随帧退出清理；断点索引按容量高水位计入调用预算，反复启停不重复计费。
+
+`debug_resume_with_granularity(expected_pause, command, granularity)` 为一次恢复请求明确指定
+粒度。旧 `debug_resume` 在接受请求时捕获当前策略粒度；已接受请求跨 CPU slice 和策略更新
+保持自己的粒度，下一请求重新选择。清除断点不改变正在执行的 Node 单步，GUI 请求也不把
+后续 Agent 请求永久变为 Node。源码视图与个人配置接入见
+[个人断点契约](../docs/architecture/blueprint-personal-breakpoints.md)。

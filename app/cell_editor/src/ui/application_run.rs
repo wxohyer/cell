@@ -587,6 +587,7 @@ impl CellEditor {
             crate::application_run_control::RunPurpose::EventOnce(_)
         );
         self.application_run_ui.event_once_started = None;
+        self.application_run_ui.event_once_paused = None;
         let restore_test_focus = self
             .application_run_ui
             .view
@@ -1286,6 +1287,7 @@ impl CellEditor {
         let mut surface_id = None;
         let label = if quiet_once {
             self.application_run_ui.event_once_started = Some(web_time::Instant::now());
+            self.application_run_ui.event_once_paused = None;
             self.application_run_ui.event_once_steps = 0;
             format!("触发事件一次 · {source_name}")
         } else {

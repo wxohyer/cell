@@ -1,5 +1,146 @@
 use super::*;
 use crate::*;
+fn request_granularity_call_fixture() -> (ProgramInvocation, FakeHost, DebugPause) {
+    let (program, entry) = calls_fixture();
+    let call = program
+        .debug_sites()
+        .into_iter()
+        .find(|site| site.runtime_node == "call")
+        .unwrap()
+        .source;
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        breakpoints: vec![call],
+        granularity: DebugGranularity::Node,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let pause = debug_pause(&mut vm, &mut host);
+    assert_eq!(pause.cursor.runtime_node, "call");
+    assert_eq!(pause.cursor.phase, DebugPhase::BeforeNode);
+    (vm, host, pause)
+}
+
+#[test]
+fn breakpoint_clear_preserves_explicit_node_step_and_checkpoint_remains_selectable() {
+    for granularity in [DebugGranularity::Node, DebugGranularity::Checkpoint] {
+        let (mut vm, mut host, pause) = request_granularity_call_fixture();
+        // The exact default policy installed when a source batch loses its last key.
+        vm.set_debug_policy(Default::default()).unwrap();
+        vm.debug_resume_with_granularity(pause.generation, DebugCommand::StepInto, granularity)
+            .unwrap();
+        let next = debug_pause(&mut vm, &mut host);
+        if granularity == DebugGranularity::Node {
+            assert_eq!(next.cursor.runtime_node, "child");
+            assert_ne!(next.cursor.frame, pause.cursor.frame);
+        } else {
+            assert_eq!(next.cursor.runtime_node, "call");
+            assert_eq!(next.cursor.ordinal, pause.cursor.ordinal);
+            assert_eq!(next.cursor.phase, DebugPhase::BeforeEffect);
+        }
+    }
+}
+
+#[test]
+fn breakpoint_rebind_during_cpu_slices_keeps_the_accepted_request_granularity() {
+    for explicit in [false, true] {
+        let (mut vm, mut host, pause) = request_granularity_call_fixture();
+        if explicit {
+            vm.debug_resume_with_granularity(
+                pause.generation,
+                DebugCommand::StepOver,
+                DebugGranularity::Node,
+            )
+            .unwrap();
+        } else {
+            // The legacy entry point also captures the effective policy at acceptance.
+            vm.debug_resume(pause.generation, DebugCommand::StepOver)
+                .unwrap();
+        }
+        vm.step(&mut host, 1);
+        assert!(
+            vm.debug_pause().is_none(),
+            "one instruction cannot finish the nested call"
+        );
+        let steps = vm.steps_used();
+        vm.set_debug_policy(Default::default()).unwrap();
+        assert_eq!(vm.steps_used(), steps);
+        let next = debug_pause(&mut vm, &mut host);
+        assert_eq!(next.cursor.runtime_node, "end");
+        assert_eq!(next.cursor.frame, pause.cursor.frame);
+        assert_eq!(next.cursor.phase, DebugPhase::BeforeNode);
+    }
+}
+
+#[test]
+fn breakpoint_request_granularity_does_not_stick_to_later_agent_requests() {
+    let (program, entry) = calls_fixture();
+    let mut vm = ProgramInvocation::new(
+        Arc::new(program),
+        entry,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    vm.set_debug_policy(DebugPolicy {
+        stop_on_entry: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut host = FakeHost::default();
+    let begin = debug_pause(&mut vm, &mut host);
+    vm.debug_resume_with_granularity(
+        begin.generation,
+        DebugCommand::StepOver,
+        DebugGranularity::Node,
+    )
+    .unwrap();
+    let call = debug_pause(&mut vm, &mut host);
+    assert_eq!(call.cursor.runtime_node, "call");
+    // Failed requests cannot alter the paused lease or its future default mode.
+    assert!(
+        vm.debug_resume_with_granularity(
+            call.generation + 1,
+            DebugCommand::StepInto,
+            DebugGranularity::Node
+        )
+        .is_err()
+    );
+    assert_eq!(vm.debug_pause(), Some(&call));
+    vm.debug_resume(call.generation, DebugCommand::StepInto)
+        .unwrap();
+    let effect = debug_pause(&mut vm, &mut host);
+    assert_eq!(effect.cursor.runtime_node, "call");
+    assert_eq!(effect.cursor.phase, DebugPhase::BeforeEffect);
+}
+
+#[test]
+fn breakpoint_explicit_checkpoint_overrides_node_default_for_only_one_request() {
+    let (mut vm, mut host, call) = request_granularity_call_fixture();
+    vm.debug_resume_with_granularity(
+        call.generation,
+        DebugCommand::StepInto,
+        DebugGranularity::Checkpoint,
+    )
+    .unwrap();
+    let effect = debug_pause(&mut vm, &mut host);
+    assert_eq!(effect.cursor.phase, DebugPhase::BeforeEffect);
+    // The unchanged Node policy still governs a subsequent legacy request.
+    vm.debug_resume(effect.generation, DebugCommand::StepInto)
+        .unwrap();
+    let child = debug_pause(&mut vm, &mut host);
+    assert_eq!(child.cursor.runtime_node, "child");
+}
+
 fn mark_sources(program: &mut CompiledProgram) {
     let mut ids = cell_id::SystemIdGenerator;
     for (graph_id, graph) in &program.graphs {

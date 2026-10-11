@@ -23,6 +23,7 @@ mod basic_edit;
 mod behavior_reuse;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
+mod blueprint_breakpoints;
 #[path = "ui/blueprint_functions.rs"]
 mod blueprint_functions;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -234,6 +235,7 @@ pub struct CellEditor {
     project_settings: project_settings::ProjectSettingsUi,
     debugger_ui: debugger::DebuggerUi,
     breakpoint_binding: breakpoint_binding::BindingState,
+    breakpoint_canvas: blueprint_breakpoints::BreakpointCanvasUi,
     behavior_reuse: behavior_reuse::BehaviorReuseUi,
     blueprint_variables: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
     blueprint_functions: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
@@ -568,6 +570,7 @@ impl CellEditor {
             project_settings: Default::default(),
             debugger_ui: Default::default(),
             breakpoint_binding: Default::default(),
+            breakpoint_canvas: Default::default(),
             behavior_reuse: Default::default(),
             blueprint_variables: None,
             blueprint_functions: None,
@@ -3094,7 +3097,8 @@ impl EuiApplication for CellEditor {
         // A host notification does not advance the independent simulation clock.
         let prepared = self.service_application_run_preparation();
         let breakpoints_changed = self.poll_runtime_breakpoint_binding();
-        project_changed || prepared || breakpoints_changed
+        let breakpoint_canvas_changed = self.poll_blueprint_breakpoints();
+        project_changed || prepared || breakpoints_changed || breakpoint_canvas_changed
     }
     fn init() -> Self {
         Self::new()
@@ -3320,6 +3324,7 @@ impl EuiApplication for CellEditor {
         self.poll_project_settings();
         self.poll_runtime_breakpoint_binding();
         self.poll_runtime_debugger();
+        self.poll_blueprint_breakpoints();
         self.prepare_ui_test_geometry(size);
         self.refresh_ui_test_layer_context();
         self.poll_shared_event_navigation();

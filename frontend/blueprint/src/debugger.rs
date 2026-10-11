@@ -17,6 +17,24 @@ pub enum DebuggerIntent {
     Over,
     Out,
     ToggleBreakpoint,
+    SelectBreakpoint(usize),
+    ToggleSelectedBreakpoint,
+    RemoveSelectedBreakpoint,
+    ClearBreakpoints,
+    PreviousBreakpoints,
+    NextBreakpoints,
+    RetryBreakpointPersistence,
+}
+#[derive(Default)]
+pub struct BreakpointListModel {
+    pub summary: String,
+    pub records: Vec<String>,
+    pub selected: Option<usize>,
+    pub available: bool,
+    pub has_records: bool,
+    pub previous: bool,
+    pub next: bool,
+    pub can_retry: bool,
 }
 pub struct DebuggerModel {
     pub run: String,
@@ -28,6 +46,8 @@ pub struct DebuggerModel {
     pub can_control: bool,
     pub paused: bool,
     pub can_continue: bool,
+    pub breakpoints: BreakpointListModel,
+    pub can_toggle_cursor_breakpoint: bool,
 }
 pub struct DebuggerView {
     template: TemplateInstance,
@@ -45,6 +65,19 @@ impl DebuggerView {
         self.template.output_mut()
     }
     pub fn intent(&self, action: &UiAction) -> Option<DebuggerIntent> {
+        if Some(action.source) == self.template.id("debug-breakpoint-list")
+            && action.kind == UiActionKind::SelectionChanged
+        {
+            if let UiActionValue::Selection {
+                key: Some(eui::UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            {
+                return key.parse().ok().map(DebuggerIntent::SelectBreakpoint);
+            }
+            // Clearing a widget selection is never a request to clear configuration.
+            return None;
+        }
         if Some(action.source) == self.template.id("debug-target")
             && action.kind == UiActionKind::SelectionChanged
         {
@@ -69,6 +102,24 @@ impl DebuggerView {
             ("debug-over", DebuggerIntent::Over),
             ("debug-out", DebuggerIntent::Out),
             ("debug-breakpoint", DebuggerIntent::ToggleBreakpoint),
+            (
+                "debug-breakpoint-toggle",
+                DebuggerIntent::ToggleSelectedBreakpoint,
+            ),
+            (
+                "debug-breakpoint-remove",
+                DebuggerIntent::RemoveSelectedBreakpoint,
+            ),
+            ("debug-breakpoint-clear", DebuggerIntent::ClearBreakpoints),
+            (
+                "debug-breakpoint-previous",
+                DebuggerIntent::PreviousBreakpoints,
+            ),
+            ("debug-breakpoint-next", DebuggerIntent::NextBreakpoints),
+            (
+                "debug-breakpoint-retry",
+                DebuggerIntent::RetryBreakpointPersistence,
+            ),
         ]
         .into_iter()
         .find(|(id, _)| self.template.id(id) == Some(action.source))
@@ -81,6 +132,7 @@ impl DebuggerView {
             ("debug-status", &model.status),
             ("debug-stack", &model.stack),
             ("debug-values", &model.variables),
+            ("debug-breakpoint-summary", &model.breakpoints.summary),
         ] {
             scene.with_widget_mut_preserving_structure(self.template.id(id).unwrap(), |w| {
                 w.as_any_mut()
@@ -102,6 +154,52 @@ impl DebuggerView {
             }
             select.set_selected(model.selected);
         });
+        scene.with_widget_mut(self.template.id("debug-breakpoint-list").unwrap(), |w| {
+            let select = w.as_any_mut().downcast_mut::<Select>().unwrap();
+            let options: Vec<SelectOption> = model
+                .breakpoints
+                .records
+                .iter()
+                .enumerate()
+                .map(|(index, text)| SelectOption::new(index.to_string(), text))
+                .collect();
+            if select.options() != options.as_slice() {
+                select.set_option_items(options);
+            }
+            select.set_selected(model.breakpoints.selected);
+        });
+        for (id, enabled) in [
+            (
+                "debug-breakpoint-toggle",
+                model.breakpoints.available && model.breakpoints.selected.is_some(),
+            ),
+            (
+                "debug-breakpoint-remove",
+                model.breakpoints.available && model.breakpoints.selected.is_some(),
+            ),
+            (
+                "debug-breakpoint-clear",
+                model.breakpoints.available && model.breakpoints.has_records,
+            ),
+            (
+                "debug-breakpoint-previous",
+                model.breakpoints.available && model.breakpoints.previous,
+            ),
+            (
+                "debug-breakpoint-next",
+                model.breakpoints.available && model.breakpoints.next,
+            ),
+            (
+                "debug-breakpoint-retry",
+                model.breakpoints.available && model.breakpoints.can_retry,
+            ),
+        ] {
+            scene.with_widget_mut(self.template.id(id).unwrap(), |w| {
+                let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
+                button.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                button.set_enabled(enabled);
+            });
+        }
         for id in [
             "debug-start-project",
             "debug-start-graph",
@@ -120,11 +218,13 @@ impl DebuggerView {
                     matches!(
                         id,
                         "debug-refresh" | "debug-start-project" | "debug-start-graph"
-                    ) || model.can_control
-                        && model.selected.is_some()
-                        && (id == "debug-pause"
-                            || id == "debug-continue" && model.can_continue
-                            || model.paused),
+                    ) || id == "debug-breakpoint" && model.can_toggle_cursor_breakpoint
+                        || id != "debug-breakpoint"
+                            && model.can_control
+                            && model.selected.is_some()
+                            && (id == "debug-pause"
+                                || id == "debug-continue" && model.can_continue
+                                || model.paused),
                 );
             });
         }
@@ -178,6 +278,12 @@ mod retained_tests {
             "debug-over",
             "debug-out",
             "debug-breakpoint",
+            "debug-breakpoint-toggle",
+            "debug-breakpoint-remove",
+            "debug-breakpoint-clear",
+            "debug-breakpoint-previous",
+            "debug-breakpoint-next",
+            "debug-breakpoint-retry",
         ] {
             let action = UiAction::new(old.template.id(name).unwrap(), UiActionKind::Activated);
             assert!(old.intent(&action).is_some());
@@ -193,5 +299,16 @@ mod retained_tests {
         };
         assert_eq!(old.intent(&action), Some(DebuggerIntent::Select(0)));
         assert_eq!(new.intent(&action), None);
+        action.source = old.template.id("debug-breakpoint-list").unwrap();
+        assert_eq!(
+            old.intent(&action),
+            Some(DebuggerIntent::SelectBreakpoint(0))
+        );
+        assert_eq!(new.intent(&action), None);
+        action.value = UiActionValue::Selection {
+            index: 0,
+            key: None,
+        };
+        assert_eq!(old.intent(&action), None);
     }
 }

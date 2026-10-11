@@ -3854,6 +3854,141 @@ fn debug_policy_preflight_failure_does_not_arm_an_earlier_vm() {
     assert_eq!(session.variable(instance, var).unwrap(), Value::Int(2));
 }
 
+fn finish_request_granularity_step(
+    session: &mut RunSession,
+    host: &mut dyn HostDispatcher,
+    mut report: DebugAdvanceReport,
+) -> DebugAdvanceReport {
+    for _ in 0..64 {
+        let Some(lease) = report.lease.as_ref() else {
+            return report;
+        };
+        if lease.core_pause_generation.is_some() {
+            return report;
+        }
+        assert!(report.install.is_none());
+        report = session.debug_advance(lease, host).unwrap();
+    }
+    panic!("debug request did not finish within the fixture budget");
+}
+
+#[test]
+fn breakpoint_last_source_removed_node_request_and_legacy_checkpoint_diverge_correctly() {
+    for explicit_node in [false, true] {
+        let mut ids = SequenceIdGenerator::new(99_100_000);
+        let (program, variable, key, site) = debug_source_counter(&mut ids);
+        let source = program.definition_source.unwrap();
+        let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+        let mut host = NullHost;
+        session
+            .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+            .unwrap();
+        let handle = instance(&mut session, &mut host, OwnerKind::Ui, program);
+        session.start(handle, key, Default::default()).unwrap();
+        let old = await_source_breakpoint(&mut session, &mut host);
+        session.set_debug_source_policies(Vec::new()).unwrap();
+        let fresh = session.debug_selection().unwrap();
+        assert_eq!(fresh.core_pause_generation, old.core_pause_generation);
+        assert_eq!(
+            session.debug_policy(handle).unwrap().granularity,
+            DebugGranularity::Checkpoint
+        );
+        assert!(
+            session
+                .debug_control_with_granularity(
+                    &old,
+                    DebugCommand::StepOver,
+                    DebugGranularity::Node,
+                    &mut host
+                )
+                .is_err()
+        );
+        assert_eq!(session.debug_selection(), Some(fresh.clone()));
+        let report = if explicit_node {
+            session
+                .debug_control_with_granularity(
+                    &fresh,
+                    DebugCommand::StepOver,
+                    DebugGranularity::Node,
+                    &mut host,
+                )
+                .unwrap()
+        } else {
+            session
+                .debug_control(&fresh, DebugCommand::StepOver, &mut host)
+                .unwrap()
+        };
+        let report = finish_request_granularity_step(&mut session, &mut host, report);
+        if explicit_node {
+            assert!(matches!(report.state, DebugTargetState::Completed));
+        } else {
+            let lease = report.lease.unwrap();
+            let snapshot = session.debug_frames(&lease, Default::default()).unwrap();
+            assert_eq!(snapshot.pause.cursor.source, site);
+            assert_eq!(snapshot.pause.cursor.phase, DebugPhase::AfterEffect);
+        }
+        assert!(session.debug.policies.is_empty());
+        assert!(session.debug.source_policies.is_empty());
+        assert_eq!(session.variable(handle, variable).unwrap(), Value::Int(1));
+    }
+}
+
+#[test]
+fn breakpoint_node_request_leaves_existing_and_future_source_inheritance_intact() {
+    let mut ids = SequenceIdGenerator::new(99_110_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    let existing = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.start(existing, key, Default::default()).unwrap();
+    await_source_breakpoint(&mut session, &mut host);
+    session.set_debug_source_policies(Vec::new()).unwrap();
+    let lease = session.debug_selection().unwrap();
+    let report = session
+        .debug_control_with_granularity(
+            &lease,
+            DebugCommand::StepOver,
+            DebugGranularity::Node,
+            &mut host,
+        )
+        .unwrap();
+    let report = finish_request_granularity_step(&mut session, &mut host, report);
+    assert!(matches!(report.state, DebugTargetState::Completed));
+    assert!(session.debug.policies.is_empty());
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    // Completion of an explicitly stepped task keeps Run paused; resume the
+    // lifecycle before mounting the future instance. This does not tick a VM.
+    session.resume().unwrap();
+    let future = instance(&mut session, &mut host, OwnerKind::Ui, program);
+    session.start(existing, key, Default::default()).unwrap();
+    session.start(future, key, Default::default()).unwrap();
+    let mut hits = Vec::new();
+    for _ in 0..2 {
+        let lease = await_source_breakpoint(&mut session, &mut host);
+        let snapshot = session.debug_frames(&lease, Default::default()).unwrap();
+        assert_eq!(snapshot.pause.reason, DebugPauseReason::Breakpoint);
+        assert_eq!(snapshot.pause.cursor.source, site);
+        hits.push(lease.scope.instance);
+        session
+            .debug_control(&lease, DebugCommand::Continue, &mut host)
+            .unwrap();
+    }
+    hits.sort();
+    let mut expected = vec![existing, future];
+    expected.sort();
+    assert_eq!(hits, expected);
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(existing, variable).unwrap(), Value::Int(2));
+    assert_eq!(session.variable(future, variable).unwrap(), Value::Int(1));
+    assert!(session.debug.policies.is_empty());
+}
+
 fn debug_source_counter(
     ids: &mut SequenceIdGenerator,
 ) -> (Arc<CompiledProgram>, VariableId, EntryKey, SourceLocation) {

@@ -5,6 +5,7 @@ use crate::blueprint_runtime::BlueprintRunTarget;
 
 impl CellEditor {
     pub(super) fn process_blueprint_navigation(&mut self, input: &InputFrame) {
+        self.process_blueprint_breakpoint_shortcut(input);
         self.blueprint_views.begin_navigation_frame();
         if !self.editor_area_visible()
             || self

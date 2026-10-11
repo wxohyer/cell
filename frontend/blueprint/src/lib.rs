@@ -7,6 +7,7 @@ use editor_ui_shared::{
 
 pub mod author_members;
 pub mod blueprint_actions;
+pub mod blueprint_debug;
 pub mod blueprint_messages;
 pub mod blueprint_paint;
 pub mod blueprint_palette;

@@ -25,6 +25,142 @@ pub(super) struct Navigation {
         GraphTarget,
     )>,
     selecting: Option<Level>,
+    debugger_pause: Option<PauseNavigation>,
+}
+struct PauseNavigation {
+    proof: super::debugger::DebugHostProof,
+    lease: cell_runtime::DebugTaskLease,
+    close: Option<WidgetId>,
+    author_context: Option<crate::blueprint_actions::BlueprintEditContext>,
+    node: blueprint_editor::NodeId,
+    pending_focus: bool,
+    views: crate::blueprint_surface::BlueprintViews,
+}
+
+fn author_matches_pause(
+    context: crate::blueprint_actions::BlueprintEditContext,
+    source: ::blueprint::DefinitionSourceKey,
+    graph: blueprint_editor::GraphId,
+) -> bool {
+    context.project.into_raw() == source.resource.project
+        && context.asset.into_raw() == source.resource.resource
+        && context.graph
+            == (GraphTarget::Definition {
+                definition: source.definition,
+                graph,
+            })
+        && matches!(source.resource.version,
+            ::blueprint::ResourceVersion::Author { project_revision, document_revision, .. }
+                if context.project_revision.value() == project_revision
+                    && context.document_revision == document_revision)
+}
+
+fn validate_pause_identity(
+    proof: super::debugger::DebugHostProof,
+    lease: &cell_runtime::DebugTaskLease,
+    current: Option<&cell_runtime::DebugTaskLease>,
+) -> Result<(), String> {
+    if lease.scope.run != proof.run
+        || current != Some(lease)
+        || lease.core_pause_generation.is_none()
+    {
+        return Err("暂停导航租约已退休，或调用尚未到达真实暂停位置".into());
+    }
+    lease.scope.validate()?;
+    if lease.task.instance != lease.scope.instance || lease.task.task != lease.scope.task {
+        return Err("暂停导航的任务与调用身份不匹配".into());
+    }
+    Ok(())
+}
+
+/// Select the code body by its full frozen resource key, never the endpoint or
+/// an author read. Author versions include the exact unsaved byte fingerprint.
+fn frozen_pause_definition(
+    input: &crate::run_compile::PreparedRunInput,
+    source: ::blueprint::DefinitionSourceKey,
+    location: &::blueprint::SourceLocation,
+    runtime_node: &::blueprint::NodeId,
+) -> Result<BlueprintDefinition, String> {
+    if source.resource.project != input.frozen.project.into_raw()
+        || location.owner.project != source.resource.project
+        || location.owner.resource != source.resource.resource
+        || location.owner.definition != source.definition
+    {
+        return Err("暂停位置不属于此冻结代码来源".into());
+    }
+    if !input.programs.values().any(|program| {
+        program.definition_source == Some(source)
+            && program.debug_sites().iter().any(|site| {
+                site.definition_source == Some(source)
+                    && site.source == *location
+                    && site.runtime_node == *runtime_node
+            })
+    }) {
+        return Err("暂停位置没有对应的完整冻结作者调试位置".into());
+    }
+    let asset = input
+        .frozen
+        .assets
+        .iter()
+        .find_map(|(key, asset)| {
+            (key.asset.into_raw() == source.resource.resource
+                && crate::run_compile::frozen_reference(&input.frozen, key.asset, key.pinned).ok()
+                    == Some(source.resource))
+            .then_some(asset)
+        })
+        .ok_or("暂停代码的确切冻结字节不存在")?;
+    if db::BlobId::for_bytes(&asset.bytes) != asset.fingerprint {
+        return Err("冻结代码字节与来源指纹不匹配".into());
+    }
+    let definition = match &asset.kind {
+        db::AssetKind::Blueprint => blueprint_editor::decode_program(&asset.bytes)
+            .map_err(|e| e.to_string())?
+            .attachment
+            .inline_definition()
+            .cloned(),
+        db::AssetKind::Custom(kind) if kind == "blueprint_library" => Some(
+            blueprint_editor::library_document::decode_library(&asset.bytes)
+                .map_err(|e| e.to_string())?
+                .definition,
+        ),
+        db::AssetKind::Custom(kind) if kind == "ui" => ui_editor::UiProjectAdapter::new()
+            .decode_layout(&asset.bytes)
+            .map_err(|e| e.to_string())?
+            .attachment
+            .as_ref()
+            .and_then(|a| a.inline_definition())
+            .cloned(),
+        db::AssetKind::Scene => scene_editor::SceneProjectAdapter::new()
+            .decode(&asset.bytes)
+            .map_err(|e| e.to_string())?
+            .attachment
+            .as_ref()
+            .and_then(|a| a.inline_definition())
+            .cloned(),
+        db::AssetKind::Prefab => scene_editor::PrefabProjectAdapter::new()
+            .decode(&asset.bytes)
+            .map_err(|e| e.to_string())?
+            .scene
+            .attachment
+            .as_ref()
+            .and_then(|a| a.inline_definition())
+            .cloned(),
+        _ => None,
+    }
+    .ok_or("冻结代码来源不包含独立或内嵌作者定义")?;
+    if definition.id != source.definition
+        || !definition.graphs.iter().any(|graph| {
+            graph.id == location.graph
+                && graph
+                    .data
+                    .nodes
+                    .iter()
+                    .any(|node| Some(node.id) == location.node)
+        })
+    {
+        return Err("冻结作者定义、图或节点身份与暂停位置不匹配".into());
+    }
+    Ok(definition)
 }
 pub(super) struct Loaded {
     level: Level,
@@ -54,6 +190,282 @@ where
         .map_err(|error| error.to_string())
 }
 impl CellEditor {
+    pub(super) fn debug_author_canvas_visible(&self) -> bool {
+        self.editor_area_visible()
+            && self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(self.ids.workbench, |widget| {
+                    !widget
+                        .as_any()
+                        .downcast_ref::<Workbench>()
+                        .unwrap()
+                        .has_exclusive_body()
+                })
+                .unwrap_or(false)
+    }
+    /// Runtime hits always show the actual frozen code, including unsaved author
+    /// versions. No Project Command, asynchronous author read or Run control occurs.
+    pub(super) fn focus_debugger_pause(
+        &mut self,
+        lease: &cell_runtime::DebugTaskLease,
+    ) -> Result<(), String> {
+        use blueprint_editor_frontend::blueprint_debug::BlueprintDebugContext;
+        let proof = self.authorize_debug_access(super::debugger::DebugAccess::Inspect)?;
+        let (source, endpoint, location, definition) = {
+            let shared = self.application_run_ui.shared.borrow();
+            let live = shared.as_ref().ok_or("调试运行已退休")?;
+            let session = live.run.session();
+            validate_pause_identity(proof, lease, session.debug_selection().as_ref())?;
+            let target = session
+                .debug_targets(session.limits().tasks)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|target| target.task == lease.task && target.scope == lease.scope)
+                .ok_or("暂停调用已退休")?;
+            if !matches!(target.state, cell_runtime::DebugTargetState::Paused) {
+                return Err("调用尚未在真实代码位置暂停".into());
+            }
+            let cursor = target.cursor.ok_or("暂停调用没有代码位置")?;
+            if cursor.scope != lease.scope {
+                return Err("暂停游标属于其他调用".into());
+            }
+            let source = target.code_source.ok_or("暂停调用没有冻结代码来源")?;
+            let definition = frozen_pause_definition(
+                live.run.prepared_input(),
+                source,
+                &cursor.source,
+                &cursor.runtime_node,
+            )?;
+            (source, target.endpoint_source, cursor.source, definition)
+        };
+        let config_generation = self
+            .project_controller
+            .breakpoint_configuration()?
+            .generation();
+        let modal = self.shared_event_modal().ok_or("冻结代码视图容器不存在")?;
+        let graph = definition
+            .graphs
+            .iter()
+            .find(|g| g.id == location.graph)
+            .ok_or("冻结代码图不存在")?;
+        let editor = blueprint_editor::BlueprintEditor::from_graph_data(&graph.data)
+            .map_err(|e| e.to_string())?;
+        let node = location.node.ok_or("暂停位置没有作者节点")?;
+        // Do not force a modal into every step when the visible author's exact
+        // version already matches this frozen code. Other versions stay read-only.
+        if let Some(context) = self
+            .project_controller
+            .blueprint_edit_context()
+            .filter(|context| {
+                author_matches_pause(*context, source, location.graph)
+                    && self.debug_author_canvas_visible()
+                    && self
+                        .blueprint_views
+                        .canvas_geometry()
+                        .is_some_and(|geometry| geometry.context == *context)
+            })
+        {
+            self.blueprint_views
+                .set_debug_context(Some(BlueprintDebugContext {
+                    project: context.project,
+                    asset: context.asset,
+                    definition: source.definition,
+                    graph: location.graph,
+                    session_generation: proof.session_generation,
+                    config_generation,
+                    source: Some(source),
+                }));
+            if let Some(previous) = self.blueprint_navigation.debugger_pause.take() {
+                if previous.close.is_some() && self.shared_event_navigation.close == previous.close
+                {
+                    previous.views.set_debug_context(None);
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(modal, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::Modal>()
+                                .unwrap()
+                                .set_visible(false);
+                        });
+                    self.shared_event_navigation.views = None;
+                    self.shared_event_navigation.close = None;
+                }
+            }
+            self.blueprint_navigation.debugger_pause = Some(PauseNavigation {
+                proof,
+                lease: lease.clone(),
+                close: None,
+                author_context: Some(context),
+                node,
+                pending_focus: true,
+                views: self.blueprint_views.clone(),
+            });
+            self.poll_debugger_pause_navigation();
+            return Ok(());
+        }
+        let (canvas, document) =
+            blueprint_editor_frontend::document::BlueprintDocument::new_with_theme(
+                &self.declarative.theme(),
+            );
+        document.views.sync(
+            Some(std::sync::Arc::new(editor)),
+            None,
+            "运行冻结代码 · 只读".into(),
+        );
+        document.views.set_edit_context(None, true, false);
+        document
+            .views
+            .set_debug_context(Some(BlueprintDebugContext {
+                project: db::ProjectId::from_raw(source.resource.project),
+                asset: db::AssetId::from_raw(source.resource.resource),
+                definition: source.definition,
+                graph: location.graph,
+                session_generation: proof.session_generation,
+                config_generation,
+                source: Some(source),
+            }));
+        let close = eui::Button::new("关闭冻结代码，返回调试控制");
+        let close_id = close.id();
+        let mut body = eui::VBox::new();
+        let version = match source.resource.version {
+            ::blueprint::ResourceVersion::Author {
+                project_revision,
+                document_revision,
+                ..
+            } => {
+                format!("作者版本 P{project_revision} / D{document_revision}")
+            }
+            ::blueprint::ResourceVersion::Published { revision } => {
+                format!("已发布版本 {revision}")
+            }
+        };
+        let graph_name: String = graph
+            .name
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(48)
+            .collect();
+        let endpoint_label = endpoint
+            .map(|endpoint| endpoint.resource.to_string())
+            .unwrap_or_else(|| "无".into());
+        body.add_child(Box::new(eui::Label::new(format!(
+            "运行冻结代码 · {graph_name} · 只读\n代码 {} · {version}\n宿主端点 {endpoint_label}\n关闭此视图后可继续或单步，运行保持暂停。",
+            source.resource.resource,
+        ))));
+        body.add_child(canvas);
+        body.add_child(Box::new(close));
+        // Retire competing delayed navigation deliveries before installing this
+        // independent runtime view. Dropped reads contain no author writes.
+        self.shared_event_navigation = Default::default();
+        self.blueprint_navigation.serial = self.blueprint_navigation.serial.wrapping_add(1);
+        self.blueprint_navigation.origin = None;
+        self.blueprint_navigation.read_source = None;
+        self.blueprint_navigation.selecting = None;
+        if let Some(previous) = self.blueprint_navigation.debugger_pause.take() {
+            if previous.author_context.is_none() {
+                previous.views.set_debug_context(None);
+                previous.views.set_debug_markers(Vec::new());
+            }
+        }
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(modal, |widget| {
+                let modal = widget.as_any_mut().downcast_mut::<eui::Modal>().unwrap();
+                let mut size = eui::SizeBox::new();
+                size.set_width(Some(900.));
+                size.set_height(Some(620.));
+                size.set_child(Box::new(body));
+                modal.set_content(Box::new(size));
+                modal.set_visible(true);
+            });
+        self.shared_event_navigation.close = Some(close_id);
+        self.shared_event_navigation.views = Some(document.views.clone());
+        self.blueprint_navigation.debugger_pause = Some(PauseNavigation {
+            proof,
+            lease: lease.clone(),
+            close: Some(close_id),
+            author_context: None,
+            node,
+            pending_focus: true,
+            views: document.views,
+        });
+        self.poll_debugger_pause_navigation();
+        Ok(())
+    }
+
+    /// Call before processing modal breakpoint requests. Layout-delayed focus
+    /// must revalidate the complete pause lease, not merely a node or Run ID.
+    pub(super) fn poll_debugger_pause_navigation(&mut self) {
+        let Some(mut navigation) = self.blueprint_navigation.debugger_pause.take() else {
+            return;
+        };
+        let owns_modal =
+            navigation.close.is_some() && self.shared_event_navigation.close == navigation.close;
+        let visible = self.shared_event_modal().is_some_and(|id| {
+            self.declarative.runtime().scene().with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Modal>()
+                    .is_some_and(eui::Modal::is_visible)
+            }) == Some(true)
+        });
+        let valid_surface = if let Some(context) = navigation.author_context {
+            self.project_controller.blueprint_edit_context() == Some(context)
+                && self.debug_author_canvas_visible()
+        } else {
+            owns_modal && visible
+        };
+        let valid = valid_surface
+            && self
+                .authorize_debug_access(super::debugger::DebugAccess::Inspect)
+                .ok()
+                == Some(navigation.proof)
+            && self
+                .application_run_ui
+                .shared
+                .borrow()
+                .as_ref()
+                .is_some_and(|live| {
+                    validate_pause_identity(
+                        navigation.proof,
+                        &navigation.lease,
+                        live.run.session().debug_selection().as_ref(),
+                    )
+                    .is_ok()
+                });
+        if !valid {
+            if navigation.author_context.is_none() {
+                navigation.views.set_debug_context(None);
+                navigation.views.set_debug_markers(Vec::new());
+            }
+            if owns_modal {
+                if let Some(id) = self.shared_event_modal() {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(id, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::Modal>()
+                                .unwrap()
+                                .set_visible(false);
+                        });
+                }
+                self.shared_event_navigation.views = None;
+                self.shared_event_navigation.close = None;
+            }
+            return;
+        }
+        if navigation.pending_focus {
+            navigation.pending_focus = !navigation
+                .views
+                .focus_node(self.declarative.runtime_mut().scene_mut(), navigation.node);
+        }
+        self.blueprint_navigation.debugger_pause = Some(navigation);
+    }
+
     pub(super) fn advance_blueprint_navigation(&mut self) {
         let Some(level) = self.blueprint_navigation.selecting.clone() else {
             return;
@@ -662,3 +1074,7 @@ impl CellEditor {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "blueprint_navigation_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "debug_breakpoint_navigation_tests.rs"]
+mod debug_breakpoint_navigation_tests;

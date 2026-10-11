@@ -83,15 +83,14 @@ pub(crate) struct RuntimeDebug {
     pub permits: BTreeMap<DebugPermitId, InstallRecord>,
     pub installing: Option<InstallRecord>,
     pub policies: BTreeMap<InstanceHandle, DebugPolicy>,
+    pub source_policies: BTreeMap<DefinitionSourceKey, DebugPolicy>,
 }
 impl RunSession {
     /// The Kernel remains the single policy source; UI adapters change only desired fields.
     pub fn debug_policy(&self, instance: InstanceHandle) -> RuntimeResult<DebugPolicy> {
-        self.instance(instance)?;
+        let record = self.instance(instance)?;
         Ok(self
-            .debug
-            .policies
-            .get(&instance)
+            .effective_debug_policy(instance, &record.program)
             .cloned()
             .unwrap_or_default())
     }
@@ -100,123 +99,31 @@ impl RunSession {
         instance: InstanceHandle,
         policy: DebugPolicy,
     ) -> RuntimeResult<()> {
-        if self.debug.installing.is_some() || !self.debug.permits.is_empty() {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::NotReady,
-                "pending exact installation must finish before updating debug policy",
-            ));
-        }
-        let record = self.instance(instance)?;
-        if policy.breakpoints.len() > 1024
-            || policy.breakpoints.iter().any(|source| {
-                source.owner != record.program.owner
-                    || !record.program.graphs.contains_key(&source.graph)
-            })
-        {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::InvalidHandle,
-                "breakpoint must use the selected instance's exact frozen code source",
-            ));
-        }
-        record
-            .program
-            .validate_debug_policy(&policy)
-            .map_err(|message| RuntimeError::new(RuntimeErrorKind::InvalidHandle, message))?;
-        let generation = self.debug.generation.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
-        })?;
-        let old = self
-            .debug
-            .policies
-            .get(&instance)
-            .map_or(0, |old| old.breakpoints.len());
-        let total = self
-            .debug
-            .policies
-            .values()
-            .map(|p| p.breakpoints.len())
-            .sum::<usize>()
-            .saturating_sub(old)
-            .saturating_add(policy.breakpoints.len());
-        if total > 4096
-            || self.live_bytes().saturating_add(
-                policy.breakpoints.len().saturating_sub(old)
-                    * std::mem::size_of::<SourceLocation>(),
-            ) > self.limits.live_bytes
-        {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::Budget,
-                "debug policy registry exceeds run capacity",
-            ));
-        }
-        // Preflight every affected VM before changing the first one.
-        let mut vm_growth = 0usize;
-        for (id, task) in &self.scheduler.tasks {
-            if task.scope.instance == instance
-                && !self.public.requests.get(id).is_some_and(|request| {
-                    request.lease.kind() != blueprint_definition::InterfaceKind::Task
-                })
-            {
-                vm_growth = vm_growth.saturating_add(
-                    task.vm
-                        .debug_policy_growth(&policy)
-                        .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?,
-                );
-            }
-        }
-        if self.live_bytes().saturating_add(vm_growth).saturating_add(
-            policy.breakpoints.len().saturating_sub(old) * std::mem::size_of::<SourceLocation>(),
-        ) > self.limits.live_bytes
-        {
-            return Err(RuntimeError::new(
-                RuntimeErrorKind::Budget,
-                "debug policy VM indexes exceed run capacity",
-            ));
-        }
-        for (id, task) in &mut self.scheduler.tasks {
-            if task.scope.instance == instance
-                && !self.public.requests.get(id).is_some_and(|request| {
-                    request.lease.kind() != blueprint_definition::InterfaceKind::Task
-                })
-            {
-                task.vm
-                    .set_debug_policy(policy.clone())
-                    .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
-            }
-        }
-        self.debug.policies.insert(instance, policy);
-        self.debug.generation = generation;
-        if let Some(selected) = &mut self.debug.selected {
-            if let Some(task) = self.scheduler.tasks.get(&selected.scope.task) {
-                selected.core_pause = task.vm.debug_pause().map(|pause| pause.generation);
-            }
-        }
-        Ok(())
+        self.instance(instance)?;
+        let mut overrides = self.debug.policies.clone();
+        overrides.insert(instance, policy);
+        self.replace_debug_policy_registry(self.debug.source_policies.clone(), overrides)
     }
     pub(crate) fn configure_task_debug(
         &self,
         instance: InstanceHandle,
         vm: &mut ProgramInvocation,
     ) -> RuntimeResult<()> {
-        if let Some(policy) = self.debug.policies.get(&instance) {
+        let record = self.instance(instance)?;
+        if let Some(policy) = self.effective_debug_policy(instance, &record.program) {
             vm.set_debug_policy(policy.clone())
                 .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?;
         }
         Ok(())
     }
     pub(crate) fn debug_bytes(&self) -> usize {
-        self.debug
-            .policies
-            .values()
-            .map(|policy| {
-                std::mem::size_of::<DebugPolicy>()
-                    + policy.breakpoints.len() * std::mem::size_of::<SourceLocation>()
-            })
-            .sum::<usize>()
-            + (self.debug.permits.len()
-                + usize::from(self.debug.installing.is_some())
-                + usize::from(self.debug.stepping.is_some()))
-                * std::mem::size_of::<InstallRecord>()
+        crate::debug_source_policy::registry_bytes(
+            &self.debug.source_policies,
+            &self.debug.policies,
+        ) + (self.debug.permits.len()
+            + usize::from(self.debug.installing.is_some())
+            + usize::from(self.debug.stepping.is_some()))
+            * std::mem::size_of::<InstallRecord>()
     }
     pub fn debug_targets(&self, limit: usize) -> RuntimeResult<Vec<DebugTarget>> {
         if limit == 0 || limit > self.limits.tasks {

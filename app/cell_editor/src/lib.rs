@@ -19,6 +19,7 @@ mod audio_preview;
 pub mod automation;
 mod blueprint_navigation_view;
 mod command;
+mod debug_breakpoints;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;

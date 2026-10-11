@@ -6,6 +6,9 @@ fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
     matches!(
         intent,
         crate::automation::ViewIntent::PreviewObserve { .. }
+            | crate::automation::ViewIntent::Breakpoints {
+                control: crate::automation::BreakpointIntent::List { .. }
+            }
             | crate::automation::ViewIntent::RuntimePoll { .. }
             | crate::automation::ViewIntent::ProjectPoll { .. }
             | crate::automation::ViewIntent::Runtime {
@@ -162,6 +165,7 @@ impl CellEditor {
             "session_generation":self.project_controller.automation_generation(),
             "active_view":active,"pending":self.project_controller.has_pending_operation(),
             "write_enabled":self.project_controller.has_project_write_access() && std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value=="1"),
+            "personal_breakpoint_write_enabled":self.project_controller.current_project_id().is_some() && std::env::var("CELL_EDITOR_AUTOMATION_WRITE").is_ok_and(|value| value=="1"),
             "observation_kind":"workbench_view_state",
             "author_state_source":"document.query",
         })
@@ -296,6 +300,9 @@ impl CellEditor {
     ) -> crate::automation::Reply {
         use crate::automation::{BridgeError, EditorMode, ViewIntent};
         match &intent {
+            ViewIntent::Breakpoints { control } => {
+                return self.automation_breakpoint_intent(control.clone());
+            }
             ViewIntent::Runtime { operation, control } => {
                 return self.automation_runtime_intent(operation.clone(), control.clone());
             }
@@ -322,7 +329,8 @@ impl CellEditor {
             ));
         }
         match intent {
-            ViewIntent::Project { .. }
+            ViewIntent::Breakpoints { .. }
+            | ViewIntent::Project { .. }
             | ViewIntent::ProjectPoll { .. }
             | ViewIntent::Runtime { .. }
             | ViewIntent::RuntimePoll { .. } => {
@@ -472,6 +480,10 @@ fn authorize_host_operation(
     writes_granted: bool,
     project_writable: bool,
 ) -> bool {
+    if let Some(readonly) = crate::automation::breakpoint_protocol::operation_readonly(operation) {
+        // Personal configuration is not author content, and does not require a writer lease.
+        return project_scope.is_some() && requirements.is_empty() && (readonly || writes_granted);
+    }
     if matches!(operation, "project.create" | "project.open") {
         // Provider lifecycle access is independent of the currently open project's
         // writer lease. Its own terminal receipt must survive opening read-only.
@@ -590,6 +602,66 @@ mod delegation_tests {
         AuthorizationRequirement {
             capability: capability.parse().unwrap(),
             scope: scope.parse().unwrap(),
+        }
+    }
+
+    #[test]
+    fn personal_breakpoint_permissions_are_independent_of_author_and_live_run_writes() {
+        let scope: ScopePath = "project/p1".parse().unwrap();
+        for (operation, _, _, readonly) in crate::automation::breakpoint_protocol::inputs() {
+            for project_writable in [false, true] {
+                for writes_granted in [false, true] {
+                    assert_eq!(
+                        authorize_host_operation(
+                            operation,
+                            &[],
+                            Some(&scope),
+                            writes_granted,
+                            project_writable
+                        ),
+                        readonly || writes_granted,
+                        "{operation}: writes={writes_granted}, author={project_writable}"
+                    );
+                    assert!(!authorize_host_operation(
+                        operation,
+                        &[],
+                        None,
+                        writes_granted,
+                        project_writable
+                    ));
+                    assert!(!authorize_host_operation(
+                        operation,
+                        &[requirement("project.domain.edit", "project/p1")],
+                        Some(&scope),
+                        writes_granted,
+                        project_writable,
+                    ));
+                    assert!(!authorize_host_operation(
+                        operation,
+                        &[requirement("asset.view", "project/p2")],
+                        Some(&scope),
+                        writes_granted,
+                        project_writable,
+                    ));
+                }
+            }
+        }
+        assert!(!authorize_host_operation(
+            "project.debug.breakpoints.unknown",
+            &[],
+            Some(&scope),
+            true,
+            true
+        ));
+        // Personal preference access must not broaden existing live or author operation grants.
+        for operation in ["run.debug.breakpoints", "command.apply"] {
+            assert!(!authorize_host_operation(
+                operation,
+                &[],
+                Some(&scope),
+                true,
+                false
+            ));
         }
     }
 

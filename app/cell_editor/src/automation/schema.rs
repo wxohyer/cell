@@ -478,6 +478,11 @@ pub fn bundle() -> Value {
     bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["project_lifecycle"] = json!({"tools":super::lifecycle_protocol::inputs().into_iter().map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["runtime"] = super::runtime_schema::bundle();
+    bundle["project_breakpoints"] = json!({
+        "tools":super::breakpoint_protocol::inputs().into_iter().map(|(name,description,schema,_)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>(),
+        "reply_contract":"accepted acknowledges the Controller configuration only. persistence reports Controller phase, generation, saved_generation, writer_generation and error separately. Runtime binding reports preserve desired_config_generation and reported_config_generation; matching generations do not acknowledge installation. page_records.record_index references records in this response.",
+        "pagination":"Start at offset 0; pass the returned config_generation as expected_config_generation on every continuation page. Session generation and project are always required."
+    });
     bundle["m7_authoring"] = m7_inventory();
     bundle["blueprint_program"] = program_inventory();
     bundle["behavior_operation_schema"] =

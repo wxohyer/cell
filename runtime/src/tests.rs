@@ -3853,3 +3853,500 @@ fn debug_policy_preflight_failure_does_not_arm_an_earlier_vm() {
     assert_ne!(session.observe().state, RunState::Paused);
     assert_eq!(session.variable(instance, var).unwrap(), Value::Int(2));
 }
+
+fn debug_source_counter(
+    ids: &mut SequenceIdGenerator,
+) -> (Arc<CompiledProgram>, VariableId, EntryKey, SourceLocation) {
+    let (program, variable, _, key) = counter(ids);
+    let mut program = program.as_ref().clone();
+    program.definition_source = Some(DefinitionSourceKey {
+        resource: FrozenResourceRef {
+            project: program.owner.project,
+            resource: program.owner.resource,
+            kind: ResourceKind::Blueprint,
+            version: ResourceVersion::Published {
+                revision: ids.generate::<OwnerId>().into_raw(),
+            },
+        },
+        definition: program.owner.definition,
+    });
+    let graph = program.entries[&key].graph;
+    let site = SourceLocation {
+        owner: program.owner,
+        graph,
+        node: Some(ids.generate()),
+        pin: None,
+        port: None,
+    };
+    program
+        .sources
+        .nodes
+        .insert((graph, "set".into()), site.clone());
+    program.sources.nodes.insert(
+        (graph, "begin".into()),
+        SourceLocation {
+            node: Some(ids.generate()),
+            ..site.clone()
+        },
+    );
+    (Arc::new(program), variable, key, site)
+}
+
+fn debug_source_policy(program: &CompiledProgram, site: &SourceLocation) -> DebugPolicy {
+    DebugPolicy {
+        source: program.definition_source,
+        breakpoints: vec![site.clone()],
+        granularity: DebugGranularity::Node,
+        stop_on_entry: false,
+    }
+}
+
+fn await_source_breakpoint(
+    session: &mut RunSession,
+    host: &mut dyn HostDispatcher,
+) -> DebugTaskLease {
+    for _ in 0..64 {
+        session.tick(Duration::ZERO, host).unwrap();
+        if let Some(lease) = session.debug_selection() {
+            return lease;
+        }
+    }
+    panic!("expected an actual source breakpoint");
+}
+
+#[test]
+fn debug_source_batch_hits_all_existing_instances_and_exposes_code_sites() {
+    let mut ids = SequenceIdGenerator::new(99_010_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    let b = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.start(a, key, Default::default()).unwrap();
+    session.start(b, key, Default::default()).unwrap();
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    assert_eq!(session.debug_code_sources(), vec![source]);
+    assert_eq!(session.debug_code_source(a).unwrap(), Some(source));
+    assert!(
+        session
+            .debug_sites(b)
+            .unwrap()
+            .iter()
+            .any(|s| { s.source == site && s.definition_source == Some(source) })
+    );
+    let mut hit = Vec::new();
+    for _ in 0..2 {
+        let lease = await_source_breakpoint(&mut session, &mut host);
+        let pause = session.scheduler.tasks[&lease.scope.task]
+            .vm
+            .debug_pause()
+            .unwrap();
+        assert_eq!(pause.reason, DebugPauseReason::Breakpoint);
+        assert_eq!(pause.cursor.source, site);
+        hit.push(lease.scope.instance);
+        session
+            .debug_control(&lease, DebugCommand::Continue, &mut host)
+            .unwrap();
+    }
+    hit.sort();
+    let mut expected = vec![a, b];
+    expected.sort();
+    assert_eq!(hit, expected);
+    drain(&mut session, &mut host);
+    assert_eq!(session.variable(a, variable).unwrap(), Value::Int(1));
+    assert_eq!(session.variable(b, variable).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn debug_source_batch_is_inherited_by_all_registration_paths_before_first_task() {
+    let mut ids = SequenceIdGenerator::new(99_020_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let endpoint = FrozenResourceRef {
+        resource: ids.generate::<OwnerId>().into_raw(),
+        kind: ResourceKind::Ui,
+        ..source.resource
+    };
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    session
+        .freeze_resources(vec![source.resource, endpoint])
+        .unwrap();
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    let b_owner = session.create_owner(OwnerKind::Ui, None).unwrap();
+    let b = session
+        .register_instance_with_bindings(
+            b_owner,
+            program.clone(),
+            Default::default(),
+            Default::default(),
+            &host,
+        )
+        .unwrap();
+    session.mount_owner(b_owner, &mut host).unwrap();
+    let c_owner = session.create_owner(OwnerKind::Ui, None).unwrap();
+    let c = session
+        .register_instance_plan(
+            c_owner,
+            program,
+            InstanceBindingPlan {
+                binding_owner: BindingOwner {
+                    project: endpoint.project,
+                    asset: endpoint.resource,
+                    slot: ids.generate(),
+                },
+                endpoint_source: endpoint,
+                definition_source: source,
+                bindings: Default::default(),
+                initial_values: Default::default(),
+                variable_bindings: Default::default(),
+                imports: Default::default(),
+            },
+            &host,
+        )
+        .unwrap();
+    session.mount_owner(c_owner, &mut host).unwrap();
+    assert_eq!(session.instance(c).unwrap().source_resource, Some(endpoint));
+    assert_eq!(session.debug_code_source(c).unwrap(), Some(source));
+    for handle in [a, b, c] {
+        assert_eq!(
+            session.debug_policy(handle).unwrap().breakpoints,
+            vec![site.clone()]
+        );
+        session.start(handle, key, Default::default()).unwrap();
+    }
+    let mut hits = std::collections::BTreeSet::new();
+    for _ in 0..3 {
+        let lease = await_source_breakpoint(&mut session, &mut host);
+        assert!(hits.insert(lease.scope.instance));
+        session
+            .debug_control(&lease, DebugCommand::Continue, &mut host)
+            .unwrap();
+    }
+    assert_eq!(hits, [a, b, c].into());
+    drain(&mut session, &mut host);
+    for handle in [a, b, c] {
+        assert_eq!(session.variable(handle, variable).unwrap(), Value::Int(1));
+    }
+}
+
+#[test]
+fn debug_source_batch_never_matches_another_version_or_raw_program() {
+    let mut ids = SequenceIdGenerator::new(99_030_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut other = program.as_ref().clone();
+    other.definition_source.as_mut().unwrap().resource.version = ResourceVersion::Published {
+        revision: ids.generate::<OwnerId>().into_raw(),
+    };
+    let mut raw = program.as_ref().clone();
+    raw.definition_source = None;
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(other));
+    let b = instance(&mut session, &mut host, OwnerKind::Ui, Arc::new(raw));
+    assert_eq!(session.debug_code_source(b).unwrap(), None);
+    for handle in [a, b] {
+        assert!(session.debug_policy(handle).unwrap().breakpoints.is_empty());
+        assert!(
+            session
+                .set_debug_policy(handle, debug_source_policy(&program, &site))
+                .is_err()
+        );
+        session.start(handle, key, Default::default()).unwrap();
+    }
+    drain(&mut session, &mut host);
+    assert_ne!(session.observe().state, RunState::Paused);
+    for handle in [a, b] {
+        assert_eq!(session.variable(handle, variable).unwrap(), Value::Int(1));
+    }
+}
+
+#[test]
+fn debug_source_batch_late_vm_preflight_failure_changes_no_instance_or_generation() {
+    let mut ids = SequenceIdGenerator::new(99_040_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    let b = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.start(a, key, Default::default()).unwrap();
+    session.start(b, key, Default::default()).unwrap();
+    let last = *session.scheduler.tasks.keys().last().unwrap();
+    let task = session.scheduler.tasks.get_mut(&last).unwrap();
+    task.vm = ProgramInvocation::new_synchronous(
+        program.clone(),
+        key,
+        task.scope,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let generation = session.debug.generation;
+    assert!(
+        session
+            .set_debug_source_policies(vec![(
+                program.definition_source.unwrap(),
+                debug_source_policy(&program, &site)
+            ),])
+            .is_err()
+    );
+    assert_eq!(session.debug.generation, generation);
+    assert!(session.debug.source_policies.is_empty());
+    assert!(session.debug.policies.is_empty());
+    assert!(session.debug_policy(a).unwrap().breakpoints.is_empty());
+    assert!(session.debug_policy(b).unwrap().breakpoints.is_empty());
+    drain(&mut session, &mut host);
+    assert_ne!(session.observe().state, RunState::Paused);
+    assert_eq!(session.variable(a, variable).unwrap(), Value::Int(1));
+    assert_eq!(session.variable(b, variable).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn debug_source_batch_replacement_failure_keeps_previous_batch_and_pause_lease() {
+    let mut ids = SequenceIdGenerator::new(99_050_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let handle = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    let policy = debug_source_policy(&program, &site);
+    session
+        .set_debug_source_policies(vec![(source, policy.clone())])
+        .unwrap();
+    session.start(handle, key, Default::default()).unwrap();
+    let lease = await_source_breakpoint(&mut session, &mut host);
+    let before_steps = session.scheduler.tasks[&lease.scope.task].vm.steps_used();
+    let mut invalid = policy.clone();
+    invalid.breakpoints[0].node = Some(ids.generate());
+    assert!(
+        session
+            .set_debug_source_policies(vec![(source, invalid)])
+            .is_err()
+    );
+    assert_eq!(session.debug_selection(), Some(lease.clone()));
+    session.debug_frames(&lease, Default::default()).unwrap();
+    assert_eq!(
+        session.debug_policy(handle).unwrap().breakpoints,
+        policy.breakpoints
+    );
+    assert!(
+        session
+            .set_debug_source_policies(vec![(source, policy.clone()), (source, policy)])
+            .is_err()
+    );
+    assert_eq!(session.debug_selection(), Some(lease.clone()));
+
+    session.set_debug_source_policies(Vec::new()).unwrap();
+    assert!(session.debug.source_policies.is_empty());
+    assert!(session.debug_policy(handle).unwrap().breakpoints.is_empty());
+    assert_eq!(session.observe().state, RunState::Paused);
+    assert!(session.debug_frames(&lease, Default::default()).is_err());
+    let fresh = session.debug_selection().unwrap();
+    assert_ne!(fresh.pause_generation, lease.pause_generation);
+    assert_eq!(fresh.core_pause_generation, lease.core_pause_generation);
+    session.debug_frames(&fresh, Default::default()).unwrap();
+    assert_eq!(
+        session.scheduler.tasks[&lease.scope.task].vm.steps_used(),
+        before_steps
+    );
+    session
+        .debug_control(&fresh, DebugCommand::Continue, &mut host)
+        .unwrap();
+    drain(&mut session, &mut host);
+    // Clearing also affects a later task and an instance created after replacement.
+    let future = instance(&mut session, &mut host, OwnerKind::Ui, program);
+    session.start(handle, key, Default::default()).unwrap();
+    session.start(future, key, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_ne!(session.observe().state, RunState::Paused);
+    assert_eq!(session.variable(handle, variable).unwrap(), Value::Int(2));
+    assert_eq!(session.variable(future, variable).unwrap(), Value::Int(1));
+}
+
+#[test]
+fn debug_source_batch_preserves_explicit_overrides_and_can_restore_inheritance() {
+    let mut ids = SequenceIdGenerator::new(99_060_000);
+    let (program, _, _, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let handle = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session
+        .set_debug_policy(handle, DebugPolicy::default())
+        .unwrap();
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    assert!(session.debug_policy(handle).unwrap().breakpoints.is_empty());
+    session.clear_debug_policy_override(handle).unwrap();
+    assert_eq!(
+        session.debug_policy(handle).unwrap().breakpoints,
+        vec![site.clone()]
+    );
+    session
+        .set_debug_policy(handle, debug_source_policy(&program, &site))
+        .unwrap();
+    session.set_debug_source_policies(Vec::new()).unwrap();
+    assert_eq!(
+        session.debug_policy(handle).unwrap().breakpoints,
+        vec![site]
+    );
+    session.clear_debug_policy_override(handle).unwrap();
+    assert!(session.debug_policy(handle).unwrap().breakpoints.is_empty());
+}
+
+#[test]
+fn debug_source_budget_and_future_site_failure_publish_nothing() {
+    let mut ids = SequenceIdGenerator::new(99_070_000);
+    let (program, _, _, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let handle = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.limits.live_bytes = session.live_bytes();
+    let generation = session.debug.generation;
+    let error = session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap_err();
+    assert_eq!(error.kind, RuntimeErrorKind::Budget);
+    assert_eq!(session.debug.generation, generation);
+    assert!(session.debug.source_policies.is_empty());
+    assert!(session.debug_policy(handle).unwrap().breakpoints.is_empty());
+
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut invalid = debug_source_policy(&program, &site);
+    invalid.breakpoints[0].node = Some(ids.generate());
+    // No program exists yet, so site validation is deferred to registration.
+    session
+        .set_debug_source_policies(vec![(source, invalid)])
+        .unwrap();
+    let owner = session.create_owner(OwnerKind::Ui, None).unwrap();
+    assert!(
+        session
+            .register_instance(owner, program, Default::default(), &host)
+            .is_err()
+    );
+    assert!(session.instances.is_empty());
+}
+
+#[test]
+fn debug_startup_arm_preserves_node_breakpoints_without_pinning_an_override() {
+    let mut ids = SequenceIdGenerator::new(99_080_000);
+    let (program, variable, key, site) = debug_source_counter(&mut ids);
+    let source = program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    session
+        .set_debug_source_policies(vec![(source, debug_source_policy(&program, &site))])
+        .unwrap();
+    let handle = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.start(handle, key, Default::default()).unwrap();
+    session.arm_debug_startup().unwrap();
+    assert!(session.debug.policies.is_empty());
+    let policy = session.debug_policy(handle).unwrap();
+    assert_eq!(policy.granularity, DebugGranularity::Node);
+    assert_eq!(policy.breakpoints, vec![site.clone()]);
+    let lease = await_source_breakpoint(&mut session, &mut host);
+    let pause = session.scheduler.tasks[&lease.scope.task]
+        .vm
+        .debug_pause()
+        .unwrap();
+    assert_eq!(pause.reason, DebugPauseReason::Requested);
+    assert_eq!(pause.cursor.runtime_node, "begin");
+    session
+        .debug_control(&lease, DebugCommand::Continue, &mut host)
+        .unwrap();
+    let lease = await_source_breakpoint(&mut session, &mut host);
+    assert_eq!(
+        session.scheduler.tasks[&lease.scope.task]
+            .vm
+            .debug_pause()
+            .unwrap()
+            .cursor
+            .source,
+        site
+    );
+    session.set_debug_source_policies(Vec::new()).unwrap();
+    let fresh = session.debug_selection().unwrap();
+    session
+        .debug_control(&fresh, DebugCommand::Continue, &mut host)
+        .unwrap();
+    drain(&mut session, &mut host);
+    session.start(handle, key, Default::default()).unwrap();
+    drain(&mut session, &mut host);
+    assert_ne!(session.observe().state, RunState::Paused);
+    assert_eq!(session.variable(handle, variable).unwrap(), Value::Int(2));
+}
+
+#[test]
+fn debug_source_batch_cannot_change_during_exact_installation() {
+    let (mut session, _, _, _, lease, _permit) = debug_install_fixture();
+    assert!(session.set_debug_source_policies(Vec::new()).is_err());
+    assert_eq!(session.debug_selection(), Some(lease));
+    assert!(session.debug.source_policies.is_empty());
+}
+
+#[test]
+fn debug_source_multi_key_failure_preserves_all_previous_policies_and_queued_vms() {
+    let mut ids = SequenceIdGenerator::new(99_090_000);
+    let (a_program, a_variable, a_key, a_site) = debug_source_counter(&mut ids);
+    let (b_program, b_variable, b_key, b_site) = debug_source_counter(&mut ids);
+    let a_source = a_program.definition_source.unwrap();
+    let b_source = b_program.definition_source.unwrap();
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let a = instance(&mut session, &mut host, OwnerKind::Ui, a_program.clone());
+    let b = instance(&mut session, &mut host, OwnerKind::Ui, b_program.clone());
+    session
+        .set_debug_source_policies(vec![
+            (a_source, debug_source_policy(&a_program, &a_site)),
+            (b_source, debug_source_policy(&b_program, &b_site)),
+        ])
+        .unwrap();
+    session.start(a, a_key, Default::default()).unwrap();
+    session.start(b, b_key, Default::default()).unwrap();
+    let generation = session.debug.generation;
+    let mut invalid = debug_source_policy(&b_program, &b_site);
+    invalid.breakpoints[0].node = Some(ids.generate());
+    assert!(
+        session
+            .set_debug_source_policies(vec![
+                (a_source, DebugPolicy::default()),
+                (b_source, invalid),
+            ])
+            .is_err()
+    );
+    assert_eq!(session.debug.generation, generation);
+    assert_eq!(session.debug.source_policies.len(), 2);
+    assert_eq!(session.debug_policy(a).unwrap().breakpoints, vec![a_site]);
+    assert_eq!(session.debug_policy(b).unwrap().breakpoints, vec![b_site]);
+    // A mismatched tuple key cannot be normalized into another frozen version.
+    assert!(
+        session
+            .set_debug_source_policies(vec![(
+                a_source,
+                DebugPolicy {
+                    source: Some(b_source),
+                    ..Default::default()
+                }
+            ),])
+            .is_err()
+    );
+    assert_eq!(session.debug.generation, generation);
+    // Clearing must disarm existing queued VMs, not only future invocations.
+    session.set_debug_source_policies(Vec::new()).unwrap();
+    drain(&mut session, &mut host);
+    assert_ne!(session.observe().state, RunState::Paused);
+    assert_eq!(session.variable(a, a_variable).unwrap(), Value::Int(1));
+    assert_eq!(session.variable(b, b_variable).unwrap(), Value::Int(1));
+}

@@ -425,6 +425,7 @@ impl RunSession {
         for value in instance.variables.values() {
             self.validate_value_references(value)?;
         }
+        self.preflight_inherited_debug_policy(&instance.program)?;
         if self
             .live_bytes()
             .checked_add(instance.variable_bytes)

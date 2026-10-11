@@ -720,11 +720,34 @@ impl CellEditor {
         session.authorize_asset_views(input.frozen.project, &assets, input.frozen.project_revision)
     }
     pub(super) fn install_deferred_application_run(&mut self) {
-        if self
-            .application_run_ui
-            .deferred_start_input
-            .as_ref()
-            .is_none_or(|ready| web_time::Instant::now() < ready.retry_at)
+        let Some(ready) = self.application_run_ui.deferred_start_input.as_ref() else {
+            return;
+        };
+        let Some(pending) = self.application_run_ui.preparing.as_ref() else {
+            self.application_run_ui.deferred_start_input = None;
+            return;
+        };
+        if pending.sequence != ready.sequence {
+            self.application_run_ui.deferred_start_input = None;
+            return;
+        }
+        // Cancellation and session retirement must discard compiled input even
+        // while personal preferences are loading or an author retry is delayed.
+        if pending.token.is_cancelled()
+            || pending.sequence != self.application_run_ui.next_sequence
+            || pending.session_generation
+                != self.project_controller.application_session_generation()
+            || Some(pending.project) != self.project_controller.current_project_id()
+        {
+            self.stop_application_run();
+            return;
+        }
+        // Keep the existing compiled input and author retry budget intact. The
+        // breakpoint task's Host completion waker resumes the preparation lane;
+        // no frame, recompilation or global author-busy state is required.
+        // A load error ends this wait; installation reports configuration().
+        if self.project_controller.breakpoint_load_pending()
+            || web_time::Instant::now() < ready.retry_at
         {
             return;
         }
@@ -1151,6 +1174,10 @@ impl CellEditor {
         generation: u64,
         debug_on_start: bool,
     ) -> Result<(), String> {
+        let breakpoint_bindings = crate::debug_breakpoints::binding::bind_configuration(
+            self.project_controller.breakpoint_configuration()?,
+            &input,
+        )?;
         let mut scene_presentation =
             crate::runtime_scene_surface::RuntimeScenePresentation::default();
         if input.entry == crate::run_compile::RunEntryKind::Scene {
@@ -1197,7 +1224,16 @@ impl CellEditor {
             self.application_run_ui.purpose,
             crate::application_run_control::RunPurpose::EventOnce(_)
         );
-        let mut run = crate::application_run::ApplicationRun::start(input.clone(), &mut host)?;
+        let mut run = crate::application_run::ApplicationRun::start_with_debug_policies(
+            input.clone(),
+            &mut host,
+            breakpoint_bindings.policies.clone(),
+        )?;
+        self.breakpoint_binding.installed(
+            run.observe().run,
+            self.project_controller.application_session_generation(),
+            breakpoint_bindings,
+        );
         let debug_lease = if debug_on_start {
             match run.debug_on_start(self.application_run_ui.next_sequence, &mut host) {
                 Ok(lease) => {

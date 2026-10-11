@@ -7,6 +7,9 @@ mod application_run_preparation_tests;
 #[path = "ui/application_run_tests.rs"]
 mod application_run_tests;
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "ui/automation_breakpoints.rs"]
+mod automation_breakpoints;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/automation_debug.rs"]
 mod automation_debug;
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +43,11 @@ mod blueprint_sidebar_tests;
 mod blueprint_tests;
 #[path = "ui/blueprint_variables.rs"]
 mod blueprint_variables;
+#[path = "ui/breakpoint_binding.rs"]
+mod breakpoint_binding;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/breakpoint_binding_tests.rs"]
+mod breakpoint_binding_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/camera_controller_tests.rs"]
 mod camera_controller_tests;
@@ -225,6 +233,7 @@ pub struct CellEditor {
     application_run_ui: crate::application_run_control::ApplicationRunUi,
     project_settings: project_settings::ProjectSettingsUi,
     debugger_ui: debugger::DebuggerUi,
+    breakpoint_binding: breakpoint_binding::BindingState,
     behavior_reuse: behavior_reuse::BehaviorReuseUi,
     blueprint_variables: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
     blueprint_functions: Option<blueprint_editor_frontend::author_members::BlueprintAuthorForm>,
@@ -558,6 +567,7 @@ impl CellEditor {
             application_run_ui: Default::default(),
             project_settings: Default::default(),
             debugger_ui: Default::default(),
+            breakpoint_binding: Default::default(),
             behavior_reuse: Default::default(),
             blueprint_variables: None,
             blueprint_functions: None,
@@ -3083,7 +3093,8 @@ impl EuiApplication for CellEditor {
         // Resource receipts must be consumed even when the window has no visible frames.
         // A host notification does not advance the independent simulation clock.
         let prepared = self.service_application_run_preparation();
-        project_changed || prepared
+        let breakpoints_changed = self.poll_runtime_breakpoint_binding();
+        project_changed || prepared || breakpoints_changed
     }
     fn init() -> Self {
         Self::new()
@@ -3307,6 +3318,7 @@ impl EuiApplication for CellEditor {
         self.tick_audio_preview();
         self.publish_audio_device_warnings();
         self.poll_project_settings();
+        self.poll_runtime_breakpoint_binding();
         self.poll_runtime_debugger();
         self.prepare_ui_test_geometry(size);
         self.refresh_ui_test_layer_context();

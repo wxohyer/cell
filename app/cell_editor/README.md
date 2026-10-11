@@ -11,6 +11,8 @@
 控制器整合测试在 `src/project_controller/tests/`，Workbench 整合测试在
 `src/ui/tests.rs` 与同目录的专题测试文件中。测试入口不进入生产调用链。
 蓝图作者读取的来源校验、有界重试与缓存租约见[读取租约契约](docs/blueprint-read-leases.md)。
+个人断点的用户状态、写入回执、离线 Agent 入口与冻结代码绑定见
+[个人断点配置契约](../../docs/architecture/blueprint-personal-breakpoints.md)。
 当前 Cell 自有文件与协议采用 `cell-baseline-1`，各格式版本统一为 1，generation 必填。
 旧项目和旧作者文件已退出支持范围，必须重新创建；不提供旧 decoder、版本转换、迁移或升级菜单。
 稳定 ID、Revision、Undo/Redo、权限、精确资源引用与当前事务恢复保持原语义。

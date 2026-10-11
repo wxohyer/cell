@@ -339,6 +339,7 @@ impl RunSession {
                 .fold(0usize, usize::saturating_add);
         record.source_resource = Some(plan.endpoint_source);
         record.binding_plan = Some(plan);
+        self.preflight_inherited_debug_policy(&record.program)?;
         if self
             .live_bytes()
             .saturating_add(record.variable_bytes)

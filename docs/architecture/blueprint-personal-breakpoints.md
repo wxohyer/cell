@@ -1,0 +1,77 @@
+# 蓝图个人断点配置与冻结运行绑定
+
+本契约对应[调试实施记录](../development/blueprint-debugging-implementation-2026-10-11.md)的 P2。
+画布 F9、节点菜单、断点列表和命中导航属于 P3，不能从本层实现推断这些交互已经验收。
+
+## 所有权与身份
+
+断点是项目范围的个人调试配置，不是作品正文。它不写入 `.bp`、Library、UI 或 Scene，
+不产生 Project Command，不改变作品 dirty、Revision、作者游标或 Undo/Redo。
+`debug_breakpoints.rs` 保存唯一配置模型，Controller、GUI 和 Agent 复用其修改入口。
+
+每条记录保存完整 Project、代码 Asset、Definition、Graph、作者 Node 身份及 enabled。
+Shared 行为使用 Library 的代码身份，不以宿主 Blueprint/UI/Scene 资源替代。
+配置不保存 Run、Instance、暂停租约或资源版本；运行实例句柄不能进入持久配置。
+
+set/remove/clear 使用显式 generation，重复操作保持幂等。禁用保留记录且仍占预算。
+每项目最多 4096 条，每代码资源与 Definition 最多 1024 条，JSON 总量最多 1 MiB；
+条数上限不承诺一定能装入字节上限。分页最多 256 条、128 KiB，同次分页固定 generation。
+
+## 用户状态与项目生命周期
+
+用户状态键为 `cell-baseline-1.blueprint-breakpoints.v1`，通过
+`ProjectStoreProvider::read_user_state` 和现有 `ProjectUserStateWriter` 保存。
+App 不创建第二个文件通道，也不按 Native/Web 分叉配置规则。
+编码仅接受当前格式与 schema version 1；测试项目按当前格式新建，不提供旧数据迁移。
+
+加载绑定 Project、项目会话 generation 和单调 serial。同项目重开也会退役旧加载结果。
+只有明确读取到不存在的配置才建立空模型；加载未完成、失败或损坏时拒绝修改，
+不得以空配置覆盖原数据。读取任务接入现有 Host completion waker；隐藏窗口下仍可消费结果。
+
+写入复用 Controller 的有序、可合并 writer 和项目关闭、切换、退出 flush。
+模型 generation 与实际 writer generation 分开保存，只有匹配最新写入的完成回执才能
+推进 saved generation。旧回执不能确认新配置已保存；退休项目的失败仍会报告。
+
+状态区分 Closed、Loading、Ready、Dirty、Saving 和 Error。修改返回成功只表示内存配置
+已接受，不表示持久化成功。写入失败保留内存配置，允许显式重试；失败加载不能通过
+重试写入绕过。编解码往返测试和真实 provider 保存关闭重开是不同证据。
+
+## 冻结运行绑定
+
+应用准备器从已经授权、不可变的 `PreparedRunInput` 读取程序和 `debug_sites()`，
+将稳定作者身份解析为完整 `DefinitionSourceKey`，包括确切冻结资源版本。
+不同版本分别匹配可执行节点，不从另一版本、Pin、辅助节点或宿主资源补造位置。
+删除节点、未纳入本次运行的代码或本版本不可执行的位置保留为未绑定配置。
+相同冻结代码键出现冲突的可执行目录时拒绝绑定，不猜测其中一个目录。
+
+`ApplicationRun::start_with_debug_policies` 在 Owner、实例和启动任务创建前安装完整策略批次。
+准备器等待个人配置加载时保留已编译输入，不重编译、不消耗作者冲突重试预算，
+也不令所有作品编辑进入 busy。取消和项目会话退休仍优先丢弃该输入。
+
+`RunSession::set_debug_source_policies` 完整替换来源策略，空批次清除来源断点。
+先预检程序位置、全部受影响 VM、内存与数量预算和暂停代际，成功后统一安装。
+匹配该完整代码键的现有实例和后续三种正式注册路径均继承策略，首个任务不能漏装。
+来源 registry 与展开后的实例断点受 Runtime 总量限制，超限原子拒绝，不能静默截断。
+
+实例显式覆盖与来源策略分开；`clear_debug_policy_override` 恢复继承。
+启动暂停只武装现有启动 VM，不清除作者断点，也不留下阻断后续来源更新的隐式覆盖。
+既有跨实例同步公开调用调试限制保持不变，恢复该调用链属于 P5。
+
+运行中只在 Run、会话或配置 generation 变化时重新解析与安装，不每帧扫描作者图。
+布局变化不触发重绑定，当前 Run 始终使用自己的冻结代码。安装失败保留最后一次成功策略
+并报告错误，不将 desired generation 当成已应用 generation，也不推进 VM 来读取调试状态。
+
+## 离线 Agent 入口
+
+- `project.debug.breakpoints.list`：项目与会话校验、有界分页；续页带原配置 generation。
+- `project.debug.breakpoints.set`：完整节点身份、明确 enabled 和 expected generation。
+- `project.debug.breakpoints.remove`：按完整身份幂等删除。
+- `project.debug.breakpoints.clear`：清除当前项目配置，不等于清除 Runtime 的显式实例覆盖。
+
+这些工具不要求 live Run。修改需要独立的 `CELL_EDITOR_AUTOMATION_WRITE=1` Host 授权，
+个人偏好不要求作品写租约；这不会放宽 `command.apply` 或 `run.debug.*` 的权限。
+普通 `editor.view_intent` 不能绕过正式入口。请求绑定 Host 项目和会话，拒绝旧会话重放。
+操作回执、存储回执和运行绑定报告分别返回，不把一次 accepted 回复当成三者均成功。
+
+Native 当前通过本地自动化入口访问；共享实现保留 wasm 编译路径。
+浏览器实际存储、输入和 GUI 操作仍需要单独验收，不由 wasm 编译结果代替。

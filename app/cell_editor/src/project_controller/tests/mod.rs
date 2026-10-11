@@ -614,7 +614,7 @@ fn browser_state_controller(
     .unwrap();
     register_session_adapters(session.as_ref()).unwrap();
     let project = session.manifest().project_id;
-    let controller = ProjectController {
+    let mut controller = ProjectController {
         package_export: None,
         resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
             Default::default(),
@@ -639,6 +639,7 @@ fn browser_state_controller(
         material_previews: MaterialPreviewState::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(debounce),
+        debug_breakpoints: Default::default(),
         browser_state_warnings: VecDeque::new(),
         browser_state_poll_pending: false,
         restored_browser_state: None,
@@ -658,6 +659,7 @@ fn browser_state_controller(
         ui_author: UiControllerState::default(),
         blueprint_author: BlueprintControllerState::default(),
     };
+    controller.bind_breakpoint_session();
     (temporary, project, provider, controller)
 }
 
@@ -1030,6 +1032,28 @@ fn browser_state_failure_is_visible_without_project_conflict() {
     assert!(warning.status.contains("状态保存失败"));
     assert!(!warning.model_changed);
     assert_eq!(controller.model.state, ProjectExplorerState::Ready);
+    // Consuming the browser write failure also starts the independently bound
+    // breakpoint load. Its successful receipt is not a project outcome, but it
+    // must be consumed before asserting that every background lane is idle.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while controller.breakpoint_load_pending() {
+        let completion = controller.poll_async();
+        assert!(
+            completion.is_none(),
+            "unexpected background outcome: {completion:?}"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "breakpoint load did not settle: {:?}",
+            controller.breakpoint_persistence_status(),
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        controller.breakpoint_persistence_status().phase,
+        BreakpointPersistencePhase::Ready,
+    );
+    assert_eq!(controller.model.state, ProjectExplorerState::Ready);
     assert!(!controller.needs_background_poll());
 }
 
@@ -1212,6 +1236,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         material_previews: MaterialPreviewState::default(),
         model_previews: ModelPreviewState::default(),
         browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+        debug_breakpoints: Default::default(),
         browser_state_warnings: VecDeque::new(),
         browser_state_poll_pending: false,
         restored_browser_state: None,
@@ -1231,6 +1256,7 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         ui_author: UiControllerState::default(),
         blueprint_author: BlueprintControllerState::default(),
     };
+    controller.bind_breakpoint_session();
     controller.activate_editor("editor-blueprint");
     assert_eq!(controller.active_editor, EditorKind::Blueprint);
     controller.activate_editor("editor-ui");

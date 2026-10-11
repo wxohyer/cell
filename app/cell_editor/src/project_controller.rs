@@ -31,9 +31,11 @@ use session_recovery_host::SessionRecoveryHost;
 mod author_graph;
 mod behavior_author;
 mod blueprint_author;
+mod debug_breakpoints;
 mod declarations;
 pub(crate) use blueprint_author::{BehaviorSourceContext, BlueprintAuthorSnapshot};
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
+pub(crate) use debug_breakpoints::BreakpointPersistencePhase;
 pub(crate) use declarations::DeclarationLease;
 mod ui_author;
 pub use ui_author::UiAuthorSnapshot;
@@ -125,6 +127,7 @@ pub struct ProjectController {
     material_previews: MaterialPreviewState,
     model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
+    debug_breakpoints: debug_breakpoints::BreakpointControllerState,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,
     restored_browser_state: Option<ProjectBrowserState>,
@@ -470,6 +473,7 @@ impl ProjectController {
                 material_previews: MaterialPreviewState::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+                debug_breakpoints: Default::default(),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
                 restored_browser_state: None,
@@ -521,6 +525,7 @@ impl ProjectController {
                 material_previews: MaterialPreviewState::default(),
                 model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+                debug_breakpoints: Default::default(),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
                 restored_browser_state: None,
@@ -828,6 +833,7 @@ impl ProjectController {
             || self.ui_author.refresh_requested
             || self.blueprint_refresh_needed()
             || !self.browser_state_writer.is_idle()
+            || self.breakpoint_background_pending()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
     }
@@ -1829,6 +1835,7 @@ impl ProjectController {
             let _ = session;
         }
         self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
+        self.bind_breakpoint_session();
         self.model = ProjectExplorerModel::default();
         self.restored_browser_state = None;
         self.restored_scene_tool_state = None;
@@ -3691,6 +3698,7 @@ impl ProjectController {
                 self.session_recovery
                     .activate(self.session.as_ref().expect("installed session"));
                 self.session_binding_generation = self.session_binding_generation.wrapping_add(1);
+                self.bind_breakpoint_session();
                 #[cfg(feature = "memory-authoring-test")]
                 if let Err(error) = self.activate_production_authoring() {
                     return scene_port_outcome(error);
@@ -4322,6 +4330,10 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
+        self.collect_browser_state_completions();
+        // Personal-state readiness is observed through its status and Host wake,
+        // never through the project/author command completion channel.
+        self.poll_breakpoint_configuration();
         #[cfg(feature = "memory-authoring-test")]
         if let Some(outcome) = self.poll_scene_snapshot_validation() {
             return Some(outcome);
@@ -4457,6 +4469,9 @@ impl ProjectController {
 
     fn collect_browser_state_completions(&mut self) {
         while let Some(completion) = self.browser_state_writer.poll_completed() {
+            if self.consume_breakpoint_write_completion(&completion) {
+                continue;
+            }
             if let Err(error) = completion.result {
                 let warning = if completion.key.state_key == SCENE_TOOL_STATE_KEY {
                     scene_tool_write_warning(error)

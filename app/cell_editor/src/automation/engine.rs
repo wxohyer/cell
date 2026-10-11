@@ -1,4 +1,6 @@
 use super::{RuntimeAccess, RuntimeIntent, native::Server, protocol::*};
+#[path = "breakpoint_engine.rs"]
+mod breakpoint_engine;
 #[path = "import_engine.rs"]
 mod import_engine;
 #[path = "lifecycle_engine.rs"]
@@ -728,6 +730,9 @@ impl Automation {
         }
         match envelope.request {
             Request::Attach => unreachable!(),
+            Request::Breakpoints { intent } => {
+                self.dispatch_breakpoints(intent, request_id, ctx, _view)
+            }
             Request::Runtime { intent } => self.start_runtime(intent, request_id, ctx),
             Request::Import3dPrepare {
                 path,
@@ -782,6 +787,7 @@ impl Automation {
                 if matches!(
                     intent,
                     ViewIntent::PreviewObserve { .. }
+                        | ViewIntent::Breakpoints { .. }
                         | ViewIntent::PreviewPerform { .. }
                         | ViewIntent::Runtime { .. }
                         | ViewIntent::RuntimePoll { .. }
@@ -913,7 +919,8 @@ impl Automation {
             .clone()
             .ok_or_else(|| BridgeError::new("not_found", "editor has no open project"))?;
         let asset = match &intent {
-            ViewIntent::Runtime { .. }
+            ViewIntent::Breakpoints { .. }
+            | ViewIntent::Runtime { .. }
             | ViewIntent::RuntimePoll { .. }
             | ViewIntent::Project { .. }
             | ViewIntent::ProjectPoll { .. } => {
@@ -1230,6 +1237,11 @@ fn host_capabilities(ctx: &HostContext<'_>) -> Value {
         super::lifecycle_protocol::inputs()
             .into_iter()
             .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            .chain(
+                super::breakpoint_protocol::inputs()
+                    .into_iter()
+                    .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            )
             .chain(
                 super::runtime_schema::inputs()
                     .into_iter()

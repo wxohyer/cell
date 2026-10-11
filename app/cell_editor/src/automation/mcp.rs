@@ -183,6 +183,11 @@ pub fn tools() -> Value {
             true
         )
     ]);
+    for (name, description, input, readonly) in super::breakpoint_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     for (name, description, input) in super::import_protocol::inputs() {
         let mut entry = tool(name, description, json!({}), &[], false);
         entry["inputSchema"] = input;
@@ -287,6 +292,12 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     }
     if name.starts_with("resource.import3d.") {
         return request(&instance, super::import_protocol::tool_request(name, args)?);
+    }
+    if name.starts_with("project.debug.breakpoints.") {
+        return request(
+            &instance,
+            super::breakpoint_protocol::tool_request(name, args)?,
+        );
     }
     if matches!(name, "project.create" | "project.open") {
         return request(

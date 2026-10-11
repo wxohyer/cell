@@ -1,0 +1,607 @@
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Result<T = ()> = std::result::Result<T, LibraryValidationError>;
+
+fn reject(code: LibraryErrorCode, path: &str, message: &str) -> LibraryValidationError {
+    LibraryValidationError::new(code, path, message)
+}
+
+pub(super) fn validate_key(key: &str, path: &str) -> Result {
+    if key.len() > 64
+        || !key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        || !key
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-".contains(&c))
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidIdentity,
+            path,
+            "expected stable ASCII key [a-z][a-z0-9_-]{0,63}",
+        ));
+    }
+    Ok(())
+}
+
+fn library_id(id: &str, path: &str) -> Result {
+    if id.len() > 128
+        || !id.contains('.')
+        || id.split('.').any(|part| validate_key(part, path).is_err())
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidIdentity,
+            path,
+            "expected dotted stable library namespace, at most 128 bytes",
+        ));
+    }
+    Ok(())
+}
+
+fn version(value: &str, path: &str) -> Result {
+    let parts: Vec<_> = value.split('.').collect();
+    if value.len() > 64
+        || parts.len() != 3
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || (part.len() > 1 && part.starts_with('0'))
+                || !part.bytes().all(|c| c.is_ascii_digit())
+                || part.parse::<u64>().is_err()
+        })
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidIdentity,
+            path,
+            "expected exact major.minor.patch without leading zeros",
+        ));
+    }
+    Ok(())
+}
+
+fn digest(value: &str, path: &str) -> Result {
+    let Some(hex) = value.strip_prefix("sha256:") else {
+        return Err(reject(
+            LibraryErrorCode::InvalidIdentity,
+            path,
+            "expected sha256 digest",
+        ));
+    };
+    if hex.len() != 64
+        || !hex
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return Err(reject(
+            LibraryErrorCode::InvalidIdentity,
+            path,
+            "expected 64 lowercase hexadecimal digest digits",
+        ));
+    }
+    Ok(())
+}
+
+fn label(value: &str, path: &str) -> Result {
+    if value.trim().is_empty() || value.len() > 1024 {
+        return Err(reject(
+            LibraryErrorCode::InvalidValue,
+            path,
+            "label must be nonempty and at most 1024 UTF-8 bytes",
+        ));
+    }
+    Ok(())
+}
+
+struct Budget {
+    fields: usize,
+    text: usize,
+    limits: LibraryValidationLimits,
+}
+
+impl Budget {
+    fn text(&mut self, text: &str, path: &str) -> Result {
+        self.text = self.text.checked_add(text.len()).ok_or_else(|| {
+            reject(
+                LibraryErrorCode::BudgetExceeded,
+                path,
+                "text budget overflow",
+            )
+        })?;
+        if self.text > self.limits.text_bytes {
+            return Err(reject(
+                LibraryErrorCode::BudgetExceeded,
+                path,
+                "library text budget exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    fn field(&mut self, path: &str) -> Result {
+        self.fields = self.fields.checked_add(1).ok_or_else(|| {
+            reject(
+                LibraryErrorCode::BudgetExceeded,
+                path,
+                "field budget overflow",
+            )
+        })?;
+        if self.fields > self.limits.total_fields {
+            return Err(reject(
+                LibraryErrorCode::BudgetExceeded,
+                path,
+                "library field budget exceeded",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl ScalarConstraints {
+    pub fn validate_for(&self, ty: ScalarType) -> Result {
+        match self {
+            Self::None => Ok(()),
+            Self::Integer { min, max } if ty == ScalarType::Integer => {
+                if min.zip(*max).is_some_and(|(min, max)| min > max) {
+                    Err(reject(
+                        LibraryErrorCode::InvalidValue,
+                        "constraints",
+                        "minimum exceeds maximum",
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+            Self::Number { min, max } if ty == ScalarType::Number => {
+                if min.into_iter().chain(max).any(|v| !v.is_finite())
+                    || min.zip(*max).is_some_and(|(min, max)| min > max)
+                {
+                    Err(reject(
+                        LibraryErrorCode::InvalidValue,
+                        "constraints",
+                        "numeric bounds must be finite and ordered",
+                    ))
+                } else {
+                    Ok(())
+                }
+            }
+            Self::String { .. } if ty == ScalarType::String => Ok(()),
+            _ => Err(reject(
+                LibraryErrorCode::InvalidType,
+                "constraints",
+                "constraints do not match declared scalar type",
+            )),
+        }
+    }
+
+    /// Shared descriptor-bound validation for defaults, inputs and complete outputs.
+    /// Returns the canonical scalar; it performs no implicit type coercion.
+    pub fn validate_value(&self, ty: ScalarType, value: &ScalarValue) -> Result<ScalarValue> {
+        self.validate_for(ty)?;
+        if ty != value.value_type() {
+            return Err(reject(
+                LibraryErrorCode::InvalidType,
+                "value",
+                "value does not match declared scalar type",
+            ));
+        }
+        let value = value.normalized()?;
+        let valid = match (self, &value) {
+            (Self::Integer { min, max }, ScalarValue::Integer(v)) => {
+                min.is_none_or(|min| *v >= min) && max.is_none_or(|max| *v <= max)
+            }
+            (Self::Number { min, max }, ScalarValue::Number(v)) => {
+                min.is_none_or(|min| *v >= min) && max.is_none_or(|max| *v <= max)
+            }
+            (Self::String { max_bytes }, ScalarValue::String(v)) => v.len() <= *max_bytes as usize,
+            (Self::None, _) => true,
+            _ => false,
+        };
+        if !valid {
+            return Err(reject(
+                LibraryErrorCode::InvalidValue,
+                "value",
+                "value violates declared constraints",
+            ));
+        }
+        Ok(value)
+    }
+}
+
+impl CallableSpec {
+    pub fn is_pure(&self) -> bool {
+        self.effect != CallableEffect::Write
+    }
+    pub fn can_suspend(&self) -> bool {
+        self.call_kind == CallableKind::Task
+    }
+    pub fn has_execution_pins(&self) -> bool {
+        self.can_suspend() || !self.is_pure()
+    }
+
+    fn validate(&self, library: &str, budget: &mut Budget) -> Result {
+        let path = format!("functions.{}", self.id);
+        validate_key(&self.id, &path)?;
+        version(&self.version, &format!("{path}.version"))?;
+        label(&self.name, &format!("{path}.name"))?;
+        label(&self.category, &format!("{path}.category"))?;
+        for text in [
+            &self.id,
+            &self.version,
+            &self.name,
+            &self.category,
+            &self.description,
+        ] {
+            budget.text(text, &path)?;
+        }
+        let query_function =
+            self.effect == CallableEffect::Query && self.call_kind == CallableKind::Function;
+        if (self.query_epoch == QueryEpoch::HostEpoch) != query_function {
+            return Err(reject(
+                LibraryErrorCode::InvalidSemantics,
+                &path,
+                "only Query Function requires host_epoch; other calls require none",
+            ));
+        }
+        if self.effect == CallableEffect::Compute
+            && self.call_kind == CallableKind::Function
+            && self.determinism != CallableDeterminism::InputDeterministic
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidSemantics,
+                &path,
+                "compute Function must be input_deterministic in scalar v1",
+            ));
+        }
+        if self.effect == CallableEffect::Compute
+            && self.call_kind == CallableKind::Function
+            && !self.capabilities.is_empty()
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidSemantics,
+                &path,
+                "compute Function cannot request host capabilities",
+            ));
+        }
+        if self.effect != CallableEffect::Compute
+            && self.determinism != CallableDeterminism::Unspecified
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidSemantics,
+                &path,
+                "host query and write calls cannot promise input determinism",
+            ));
+        }
+        if self.effect != CallableEffect::Compute && self.capabilities.is_empty() {
+            return Err(reject(
+                LibraryErrorCode::InvalidSemantics,
+                &path,
+                "host query and write calls require explicit capabilities",
+            ));
+        }
+        if self.capabilities.len() > budget.limits.capabilities_per_callable
+            || self.errors.len() > budget.limits.errors_per_callable
+        {
+            return Err(reject(
+                LibraryErrorCode::BudgetExceeded,
+                &path,
+                "callable capability or error count exceeded",
+            ));
+        }
+        let mut capabilities = BTreeSet::new();
+        for capability in &self.capabilities {
+            library_id(capability, &format!("{path}.capabilities"))?;
+            budget.text(capability, &path)?;
+            if !capabilities.insert(capability) {
+                return Err(reject(
+                    LibraryErrorCode::DuplicateIdentity,
+                    &path,
+                    "duplicate capability",
+                ));
+            }
+        }
+        let mut errors = BTreeSet::new();
+        let prefix = format!("{library}.");
+        for error in &self.errors {
+            let Some(key) = error.code.strip_prefix(&prefix) else {
+                return Err(reject(
+                    LibraryErrorCode::InvalidIdentity,
+                    &path,
+                    "business error must use the library namespace",
+                ));
+            };
+            validate_key(key, &format!("{path}.errors"))?;
+            label(&error.name, &format!("{path}.errors.name"))?;
+            if error.retryable {
+                return Err(reject(
+                    LibraryErrorCode::InvalidSemantics,
+                    &path,
+                    "scalar v1 does not enable retries",
+                ));
+            }
+            for text in [&error.code, &error.name, &error.description] {
+                budget.text(text, &path)?;
+            }
+            if !errors.insert(&error.code) {
+                return Err(reject(
+                    LibraryErrorCode::DuplicateIdentity,
+                    &path,
+                    "duplicate business error code",
+                ));
+            }
+        }
+        for count in [self.inputs.len(), self.parameters.len(), self.outputs.len()] {
+            if count > budget.limits.fields_per_group {
+                return Err(reject(
+                    LibraryErrorCode::BudgetExceeded,
+                    &path,
+                    "callable field group budget exceeded",
+                ));
+            }
+        }
+        let mut keys = BTreeSet::new();
+        for field in self.inputs.iter().chain(&self.outputs) {
+            if !keys.insert(&field.key) {
+                return Err(reject(
+                    LibraryErrorCode::DuplicateIdentity,
+                    &path,
+                    "stable field keys must be unique across inputs, parameters and outputs",
+                ));
+            }
+            validate_field(
+                &field.key,
+                &field.name,
+                field.value_type,
+                field.default.as_ref(),
+                &field.constraints,
+                budget,
+                &path,
+            )?;
+        }
+        for field in &self.parameters {
+            if !keys.insert(&field.key) {
+                return Err(reject(
+                    LibraryErrorCode::DuplicateIdentity,
+                    &path,
+                    "stable field keys must be unique across inputs, parameters and outputs",
+                ));
+            }
+            validate_field(
+                &field.key,
+                &field.name,
+                field.value_type,
+                field.default.as_ref(),
+                &field.constraints,
+                budget,
+                &path,
+            )?;
+        }
+        if self.outputs.iter().any(|field| field.default.is_some()) {
+            return Err(reject(
+                LibraryErrorCode::InvalidSemantics,
+                &path,
+                "output ports cannot declare defaults",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn validate_field(
+    key: &str,
+    name: &str,
+    ty: ScalarType,
+    default: Option<&ScalarValue>,
+    constraints: &ScalarConstraints,
+    budget: &mut Budget,
+    parent: &str,
+) -> Result {
+    let path = format!("{parent}.fields.{key}");
+    validate_key(key, &path)?;
+    label(name, &path)?;
+    budget.field(&path)?;
+    budget.text(key, &path)?;
+    budget.text(name, &path)?;
+    constraints.validate_for(ty).map_err(|mut error| {
+        error.path = path.clone();
+        error
+    })?;
+    if let Some(value) = default {
+        constraints.validate_value(ty, value).map_err(|mut error| {
+            error.path = path.clone();
+            error
+        })?;
+        if let ScalarValue::String(value) = value {
+            if value.len() > budget.limits.default_string_bytes {
+                return Err(reject(
+                    LibraryErrorCode::BudgetExceeded,
+                    &path,
+                    "default UTF-8 string budget exceeded",
+                ));
+            }
+            budget.text(value, &path)?;
+        }
+    }
+    Ok(())
+}
+
+impl LibrarySpec {
+    pub fn identity(&self) -> LibraryIdentity {
+        LibraryIdentity {
+            id: self.id.clone(),
+            namespace: self.namespace,
+            version: self.version.clone(),
+        }
+    }
+
+    pub fn validate(&self, limits: LibraryValidationLimits) -> Result {
+        if self.format_generation != crate::FORMAT_GENERATION
+            || self.schema_id != FUNCTION_LIBRARY_SCHEMA_ID
+            || self.schema_version != FUNCTION_LIBRARY_SCHEMA_VERSION
+        {
+            return Err(reject(
+                LibraryErrorCode::UnsupportedSchema,
+                "schema",
+                "unsupported function library format identity/version",
+            ));
+        }
+        library_id(&self.id, "id")?;
+        version(&self.version, "version")?;
+        label(&self.name, "name")?;
+        if self.functions.len() > limits.functions {
+            return Err(reject(
+                LibraryErrorCode::BudgetExceeded,
+                "functions",
+                "library function count exceeded",
+            ));
+        }
+        let mut budget = Budget {
+            fields: 0,
+            text: 0,
+            limits,
+        };
+        for text in [
+            &self.format_generation,
+            &self.schema_id,
+            &self.id,
+            &self.version,
+            &self.name,
+            &self.description,
+        ] {
+            budget.text(text, "library")?;
+        }
+        let mut ids = BTreeSet::new();
+        for function in &self.functions {
+            if !ids.insert(&function.id) {
+                return Err(reject(
+                    LibraryErrorCode::DuplicateIdentity,
+                    "functions",
+                    "duplicate function ID",
+                ));
+            }
+            function.validate(&self.id, &mut budget)?;
+        }
+        Ok(())
+    }
+}
+
+/// Catalogs may hold multiple releases, but a library's namespace is immutable
+/// and the same namespace cannot be republished under another logical library ID.
+pub fn validate_catalog_identities(libraries: &[LibraryIdentity]) -> Result {
+    let mut ids = BTreeMap::new();
+    let mut namespaces = BTreeMap::new();
+    let mut releases = BTreeSet::new();
+    for library in libraries {
+        library_id(&library.id, "library.id")?;
+        version(&library.version, "library.version")?;
+        if ids
+            .insert(&library.id, library.namespace)
+            .is_some_and(|old| old != library.namespace)
+            || namespaces
+                .insert(library.namespace, &library.id)
+                .is_some_and(|old| old != &library.id)
+        {
+            return Err(reject(
+                LibraryErrorCode::IdentityMismatch,
+                "library.namespace",
+                "library ID and namespace must retain a one-to-one relationship",
+            ));
+        }
+        if !releases.insert((&library.id, &library.version)) {
+            return Err(reject(
+                LibraryErrorCode::DuplicateIdentity,
+                "library.version",
+                "duplicate library release",
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl ExactCallableRef {
+    /// Checks reference shape, not the content hash or authenticity of the source.
+    pub fn validate(&self) -> Result {
+        library_id(&self.identity.library.id, "identity.library.id")?;
+        version(&self.identity.library.version, "identity.library.version")?;
+        validate_key(&self.identity.function_id, "identity.function_id")?;
+        version(&self.identity.contract_version, "identity.contract_version")?;
+        digest(&self.identity.contract_digest, "identity.contract_digest")?;
+        match &self.implementation {
+            ImplementationRef::Builtin {
+                implementation_release,
+                targets,
+            } => {
+                if implementation_release.is_empty()
+                    || implementation_release.len() > 128
+                    || !implementation_release
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+                    || targets.is_empty()
+                    || targets.len() > 2
+                    || targets.iter().collect::<BTreeSet<_>>().len() != targets.len()
+                {
+                    return Err(reject(
+                        LibraryErrorCode::InvalidImplementation,
+                        "implementation",
+                        "builtin release and distinct supported targets are required",
+                    ));
+                }
+            }
+            ImplementationRef::Wasm {
+                package_digest,
+                module_digest,
+                abi_version,
+                profile,
+                ..
+            } => {
+                digest(package_digest, "implementation.package_digest")?;
+                digest(module_digest, "implementation.module_digest")?;
+                if *abi_version != 1 || profile != SCALAR_WASM_PROFILE {
+                    return Err(reject(
+                        LibraryErrorCode::InvalidImplementation,
+                        "implementation",
+                        "unsupported scalar WASM ABI/profile",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `verified_contract_digest` must be computed from the real authorized spec
+    /// by the resolver. This pure layer deliberately contains no hashing or I/O.
+    pub fn validate_against_library(
+        &self,
+        library: &LibrarySpec,
+        verified_contract_digest: &str,
+        limits: LibraryValidationLimits,
+    ) -> Result {
+        self.validate()?;
+        library.validate(limits)?;
+        digest(verified_contract_digest, "verified_contract_digest")?;
+        let function = library
+            .functions
+            .iter()
+            .find(|function| function.id == self.identity.function_id);
+        if library.identity() != self.identity.library
+            || function.is_none_or(|function| function.version != self.identity.contract_version)
+            || self.identity.contract_digest != verified_contract_digest
+        {
+            return Err(reject(
+                LibraryErrorCode::IdentityMismatch,
+                "identity",
+                "resolved library/function/contract does not match exact reference",
+            ));
+        }
+        let function = function.expect("checked function presence");
+        if matches!(self.implementation, ImplementationRef::Wasm { .. })
+            && (function.call_kind != CallableKind::Task
+                || function.effect != CallableEffect::Compute
+                || !function.capabilities.is_empty())
+        {
+            return Err(reject(
+                LibraryErrorCode::InvalidImplementation,
+                "implementation",
+                "scalar WASM profile supports compute Task without host capabilities only",
+            ));
+        }
+        Ok(())
+    }
+}

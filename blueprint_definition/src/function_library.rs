@@ -1,0 +1,392 @@
+//! Static scalar function-library contracts. No author-document or runtime state.
+//!
+//! These declarations describe registered Rust functions and packaged WASM tasks.
+//! Validation is required after deserialization; the caller must bound encoded input
+//! before parsing. Exact implementation references live outside the package whose
+//! bytes they identify, avoiding self-referential package digests.
+
+use crate::{FieldId, PortId};
+use cell_id::{CellId, NamespacedIdGenerator};
+use serde::{Deserialize, Serialize};
+
+mod integer_serde;
+#[macro_use]
+mod strict_serde;
+mod validation;
+pub use validation::validate_catalog_identities;
+
+pub const FUNCTION_LIBRARY_SCHEMA_ID: &str = "cell.blueprint_function_library";
+pub const FUNCTION_LIBRARY_SCHEMA_VERSION: u32 = 1;
+pub const SCALAR_WASM_PROFILE: &str = "cell.scalar.v1";
+
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibrarySpec {
+    pub format_generation: String,
+    pub schema_id: String,
+    pub schema_version: u32,
+    pub id: String,
+    pub namespace: CellId,
+    pub version: String,
+    pub name: String,
+    pub description: String,
+    pub functions: Vec<CallableSpec>,
+}
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallableSpec {
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub effect: CallableEffect,
+    pub call_kind: CallableKind,
+    pub determinism: CallableDeterminism,
+    pub query_epoch: QueryEpoch,
+    pub state_model: CallableStateModel,
+    pub inputs: Vec<CallablePortSpec>,
+    pub parameters: Vec<CallableParameterSpec>,
+    pub outputs: Vec<CallablePortSpec>,
+    pub capabilities: Vec<String>,
+    pub errors: Vec<CallableErrorSpec>,
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum CallableEffect {
+    Compute => "compute",
+    Query => "query",
+    Write => "write",
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum CallableKind {
+    Function => "function",
+    Task => "task",
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum CallableDeterminism {
+    InputDeterministic => "input_deterministic",
+    Unspecified => "unspecified",
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum QueryEpoch {
+    None => "none",
+    HostEpoch => "host_epoch",
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum CallableStateModel {
+    Invocation => "invocation",
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum ScalarType {
+    Boolean => "boolean",
+    Integer => "integer",
+    Number => "number",
+    String => "string",
+}
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ScalarValue {
+    Boolean(bool),
+    Integer(#[serde(with = "integer_serde")] i64),
+    Number(f64),
+    String(String),
+}
+
+impl ScalarValue {
+    pub fn value_type(&self) -> ScalarType {
+        match self {
+            Self::Boolean(_) => ScalarType::Boolean,
+            Self::Integer(_) => ScalarType::Integer,
+            Self::Number(_) => ScalarType::Number,
+            Self::String(_) => ScalarType::String,
+        }
+    }
+
+    /// Both native and guest adapters apply this before business code or range checks.
+    pub fn normalized(&self) -> Result<Self, LibraryValidationError> {
+        match self {
+            Self::Number(value) if !value.is_finite() => Err(LibraryValidationError::new(
+                LibraryErrorCode::InvalidValue,
+                "value",
+                "number must be finite",
+            )),
+            Self::Number(value) if *value == 0.0 => Ok(Self::Number(0.0)),
+            _ => Ok(self.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScalarConstraints {
+    #[default]
+    None,
+    Integer {
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "integer_serde::optional"
+        )]
+        min: Option<i64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "integer_serde::optional"
+        )]
+        max: Option<i64>,
+    },
+    Number {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max: Option<f64>,
+    },
+    String {
+        max_bytes: u32,
+    },
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallablePortSpec {
+    pub key: String,
+    pub name: String,
+    pub value_type: ScalarType,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_default"
+    )]
+    pub default: Option<ScalarValue>,
+    pub constraints: ScalarConstraints,
+}
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallableParameterSpec {
+    pub key: String,
+    pub name: String,
+    pub value_type: ScalarType,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "non_null_default"
+    )]
+    pub default: Option<ScalarValue>,
+    pub constraints: ScalarConstraints,
+}
+}
+
+fn non_null_default<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ScalarValue>, D::Error> {
+    ScalarValue::deserialize(deserializer).map(Some)
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallableErrorSpec {
+    pub code: String,
+    pub name: String,
+    pub description: String,
+    pub retryable: bool,
+}
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CallablePortRole {
+    Input,
+    Output,
+}
+
+/// Versioned, length-delimited namespace input; presentation and release versions
+/// intentionally do not participate. The role is never supplied as arbitrary text.
+fn identity_bytes(function: &str, role: &str, key: &str) -> Vec<u8> {
+    let mut bytes = b"cell.blueprint.function-field.v1\0".to_vec();
+    for part in [function, role, key] {
+        bytes.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        bytes.extend_from_slice(part.as_bytes());
+    }
+    bytes
+}
+
+pub fn derive_port_id(
+    namespace: CellId,
+    function: &str,
+    role: CallablePortRole,
+    key: &str,
+) -> Result<PortId, LibraryValidationError> {
+    validation::validate_key(function, "function_id")?;
+    validation::validate_key(key, "port_key")?;
+    let role = match role {
+        CallablePortRole::Input => "input",
+        CallablePortRole::Output => "output",
+    };
+    Ok(NamespacedIdGenerator::new(namespace).derive(identity_bytes(function, role, key)))
+}
+
+pub fn derive_parameter_id(
+    namespace: CellId,
+    function: &str,
+    key: &str,
+) -> Result<FieldId, LibraryValidationError> {
+    validation::validate_key(function, "function_id")?;
+    validation::validate_key(key, "parameter_key")?;
+    Ok(NamespacedIdGenerator::new(namespace).derive(identity_bytes(function, "parameter", key)))
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LibraryIdentity {
+    pub id: String,
+    pub namespace: CellId,
+    pub version: String,
+}
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallableIdentity {
+    pub library: LibraryIdentity,
+    pub function_id: String,
+    pub contract_version: String,
+    /// Canonical `sha256:` plus 64 lowercase hexadecimal digits. The authorized
+    /// resolver must also verify the actual versioned contract projection bytes.
+    pub contract_digest: String,
+}
+}
+
+strict_string_enum! {
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum LibraryTarget {
+    Native => "native",
+    Web => "web",
+}
+}
+
+strict_tagged_enum! {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub enum ImplementationRef {
+    Builtin => "builtin" {
+        implementation_release: String,
+        targets: Vec<LibraryTarget>,
+    },
+    Wasm => "wasm" {
+        package_digest: String,
+        module_digest: String,
+        entry_key: u32,
+        abi_version: u32,
+        profile: String,
+    },
+}
+}
+
+strict_map_struct! {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExactCallableRef {
+    pub identity: CallableIdentity,
+    pub implementation: ImplementationRef,
+}
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LibraryValidationLimits {
+    pub functions: usize,
+    pub fields_per_group: usize,
+    pub total_fields: usize,
+    pub text_bytes: usize,
+    pub default_string_bytes: usize,
+    pub capabilities_per_callable: usize,
+    pub errors_per_callable: usize,
+}
+
+impl Default for LibraryValidationLimits {
+    fn default() -> Self {
+        Self {
+            functions: 256,
+            fields_per_group: 256,
+            total_fields: 4096,
+            text_bytes: 1024 * 1024,
+            default_string_bytes: 64 * 1024,
+            capabilities_per_callable: 64,
+            errors_per_callable: 64,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LibraryErrorCode {
+    UnsupportedSchema,
+    InvalidIdentity,
+    DuplicateIdentity,
+    InvalidSemantics,
+    InvalidType,
+    InvalidValue,
+    InvalidImplementation,
+    IdentityMismatch,
+    BudgetExceeded,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LibraryValidationError {
+    pub code: LibraryErrorCode,
+    pub path: String,
+    pub message: String,
+}
+
+impl LibraryValidationError {
+    fn new(code: LibraryErrorCode, path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            path: path.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for LibraryValidationError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.path, self.message)
+    }
+}
+
+impl std::error::Error for LibraryValidationError {}
+
+#[cfg(test)]
+mod tests;

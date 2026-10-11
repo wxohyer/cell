@@ -461,6 +461,7 @@ version = "0.1.0"
 dependencies = [
  "cell_id",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

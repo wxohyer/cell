@@ -5,6 +5,7 @@ mod behavior;
 mod categories;
 mod controlled_types;
 mod data;
+pub mod function_library;
 mod host_operation;
 mod presentation;
 mod public_interface;

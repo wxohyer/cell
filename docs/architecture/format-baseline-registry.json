@@ -982,6 +982,20 @@
         "app/cell_editor/src/recipe_render_job_cli.rs"
       ],
       "decode_policy": "bounded_encode_only_derived_render_result; fresh_readonly_source_guard; success_manifest_published_after_image_png_or_linear_exr"
+    },
+    {
+      "schema_id": "cell.blueprint_function_library",
+      "schema_version": 1,
+      "owner": "blueprint_definition/src/function_library.rs",
+      "type": "LibrarySpec",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_constant": "FUNCTION_LIBRARY_SCHEMA_VERSION",
+      "identity_constant": "FUNCTION_LIBRARY_SCHEMA_ID",
+      "codec_sources": [
+        "blueprint_definition/src/function_library.rs"
+      ]
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -1377,6 +1391,11 @@
       "owner": "app/cell_editor/src/recipe_render_job_cli.rs",
       "format": "cell.render_recipe_render_report",
       "policy": "bounded_derived_render_report_encode_only; shared_job_completed_spp_and_fresh_original_session_verified_before_no_overwrite_manifest; no_project_authority"
+    },
+    {
+      "owner": "blueprint_definition/src/function_library.rs",
+      "format": "cell.blueprint_function_library",
+      "policy": "static_exchange_decode_then_validate_no_author_document_write"
     }
   ],
   "serialization_boundary_audit": [

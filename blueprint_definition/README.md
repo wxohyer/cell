@@ -41,3 +41,20 @@ Scene/Prefab Library 可声明 targeted `audio.ended`；抽象绑定必须要求
 Task、公开 setter、Signal 订阅及其他等待仍被拒绝，UI/Scene/Prefab 生命周期安装也不开放。
 纯定义校验不解析存储或运行句柄；正式 Domain relation 与 Runtime 继续核验确切来源、
 签名、冻结版本和实例代际。当前格式没有增加新节点模板或兼容迁移。
+## 函数库静态契约
+
+`function_library` 提供内置 Rust 与外部 WASM 函数共用的标量描述、精确实现引用、
+稳定 PortId/FieldId 派生和预算校验。独立描述使用
+`cell.blueprint_function_library` schema 1 与显式 `cell-baseline-1`；现有作者信封不因此升版。
+反序列化后必须调用 `LibrarySpec::validate`，调用者还须在解析前限制字节量。
+验证精确引用的形状不等于验证内容摘要或授予执行权限。
+
+M0 只提供静态合同，不代表节点面板、运行调用或外部包导入已接入。
+细节见[统一设计](../docs/architecture/blueprint-function-library-design.md)。
+可运行的静态检查入口：
+
+```bash
+cargo run --locked -p blueprint_definition --example function_library_contract -- blueprint_definition/fixtures/function_library/scalar-library.json
+```
+
+该命令从仓库根目录运行，打印已验证的函数信息与稳定端口身份，不执行业务函数或 WASM。

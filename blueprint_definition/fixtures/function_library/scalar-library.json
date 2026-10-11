@@ -1,0 +1,58 @@
+{
+  "format_generation": "cell-baseline-1",
+  "schema_id": "cell.blueprint_function_library",
+  "schema_version": 1,
+  "id": "org.example.math",
+  "namespace": "8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",
+  "version": "1.0.0",
+  "name": "示例数学库",
+  "description": "M0 标量契约互操作向量",
+  "functions": [
+    {
+      "id": "lerp",
+      "version": "1.0.0",
+      "name": "线性插值",
+      "category": "数学/插值",
+      "description": "允许 t 超出 0 到 1",
+      "effect": "compute",
+      "call_kind": "function",
+      "determinism": "input_deterministic",
+      "query_epoch": "none",
+      "state_model": "invocation",
+      "inputs": [
+        {
+          "key": "a",
+          "name": "起点",
+          "value_type": "number",
+          "default": {"kind": "number", "value": 0.0},
+          "constraints": {"kind": "none"}
+        },
+        {
+          "key": "b",
+          "name": "终点",
+          "value_type": "number",
+          "default": {"kind": "number", "value": 1.0},
+          "constraints": {"kind": "none"}
+        },
+        {
+          "key": "t",
+          "name": "比例",
+          "value_type": "number",
+          "default": {"kind": "number", "value": 0.5},
+          "constraints": {"kind": "none"}
+        }
+      ],
+      "parameters": [],
+      "outputs": [
+        {
+          "key": "result",
+          "name": "结果",
+          "value_type": "number",
+          "constraints": {"kind": "none"}
+        }
+      ],
+      "capabilities": [],
+      "errors": []
+    }
+  ]
+}

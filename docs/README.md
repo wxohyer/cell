@@ -29,6 +29,7 @@
 - [模块边界](architecture/module-boundaries.md)
 - [依赖规则](architecture/dependencies.md)
 - [运行时控制系统](architecture/runtime-control.md)
+- [蓝图函数库统一设计（已批准，内置 Rust 与外部 WASM）](architecture/blueprint-function-library-design.md)
 - [资源内嵌蓝图与应用运行会话设计（已批准）](architecture/embedded-blueprint-runtime-design-2026-09-29.md)
 - [蓝图执行准备、共享索引与应用调试投影](architecture/blueprint-execution-kernel.md)
 - [蓝图调试 P6 固定版本验收](development/blueprint-debugging-p6-acceptance-2026-10-12.md)
@@ -68,6 +69,8 @@
 
 - [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
 - [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)
+- [蓝图函数库实施里程碑（实施中）](development/blueprint-function-library-milestones.md)
+- [蓝图函数库阶段进展](development/blueprint-function-library-progress.md)
 - [光追升级实施记录](development/path-tracing-implementation-progress-2026-10-05.md)
 - [光追升级编码实施计划（实施中，2026-10-05）](development/path-tracing-implementation-plan-2026-10-05.md)
 - [场景参数化 Mesh 与 Curve 实施计划（待评审）](development/scene-parametric-modeling-implementation-plan-2026-10-03.md)

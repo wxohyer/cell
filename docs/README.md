@@ -87,6 +87,7 @@
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
 - [完整应用与真实 Web 光追验收收尾（2026-10-11）](development/evidence/full-acceptance-closure-2026-10-11/README.md)
 - [Web resize／首次管线准备验收（2026-10-12）](development/evidence/web-resize-cold-closure-2026-10-12/README.md)
+- [Web三材质首用与Preparing取消／切换验收（2026-10-12）](development/evidence/web-material-lifecycle-2026-10-12/README.md)
 - [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)
 - [编辑器平移惯性与缓动](development/editor-pan-inertia.md)
 - [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)

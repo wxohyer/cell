@@ -1,0 +1,266 @@
+{
+  "same_key_to_cloth": {
+    "before": {
+      "time": 78442.79999999702,
+      "events": [
+        {
+          "stage": "pipeline-async-start",
+          "time": 78431.5,
+          "entry": "trace_main"
+        }
+      ],
+      "readbacks": 0,
+      "traceDispatches": 0
+    },
+    "switched": {
+      "time": 78448.29999999702,
+      "events": [
+        {
+          "stage": "pipeline-async-start",
+          "time": 78431.5,
+          "entry": "trace_main"
+        }
+      ]
+    },
+    "events": [
+      {
+        "stage": "pipeline-async-start",
+        "time": 78431.5,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 78498.69999999553,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-start",
+        "time": 78745.19999999553,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 78754.69999999553,
+        "entry": "trace_main"
+      }
+    ],
+    "pipelines": [
+      {
+        "label": "raytrace trace",
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_ADVANCED_SURFACE": 1
+        },
+        "source_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      {
+        "label": "raytrace trace",
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_ADVANCED_SURFACE": 1
+        },
+        "source_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      }
+    ],
+    "latest": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "readbacks": 2,
+    "errors": [],
+    "losses": [],
+    "sampling_first_dispatch_time": 78806.69999999553,
+    "first_raytrace_buffer_time": 78772.60000000149,
+    "interpretation": "UI switched while first Promise pending; destination qualified after first unwanted settle; second same-key construction legal; not same-Promise join evidence",
+    "raw_equals_first_cloth": true,
+    "trace_dispatch_count": 256,
+    "observed_trace_buffer_count": 532,
+    "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-material-lifecycle-closure-01/same-key-switch-cloth64-01.json",
+    "source_sha256": "e3a12aee79bc803e59d5ff687eeaae3e25d3ac85165a40d444272f3b2e153791"
+  },
+  "distinct_key_to_sss": {
+    "before": {
+      "time": 68507,
+      "events": [
+        {
+          "stage": "pipeline-async-start",
+          "time": 68496.19999999553,
+          "entry": "trace_main"
+        }
+      ],
+      "readbacks": 0,
+      "traceDispatches": 0
+    },
+    "switched": {
+      "time": 68514.5,
+      "events": [
+        {
+          "stage": "pipeline-async-start",
+          "time": 68496.19999999553,
+          "entry": "trace_main"
+        }
+      ]
+    },
+    "events": [
+      {
+        "stage": "pipeline-async-start",
+        "time": 68496.19999999553,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 68560.09999999404,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-start",
+        "time": 68806.89999999851,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 68843,
+        "entry": "trace_main"
+      }
+    ],
+    "pipelines": [
+      {
+        "label": "raytrace trace",
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_ADVANCED_SURFACE": 1
+        },
+        "source_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      },
+      {
+        "label": "raytrace trace",
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_SOLID_TRANSPORT": 1,
+          "CELL_ADVANCED_SURFACE": 0
+        },
+        "source_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93"
+      }
+    ],
+    "latest": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "readbacks": 64,
+    "errors": [],
+    "losses": [],
+    "sampling_first_dispatch_time": 68908.59999999404,
+    "first_raytrace_buffer_time": 68873.79999999702,
+    "interpretation": "UI switched while opaque Promise pending; native distinct-key start occurs after opaque settlement; no forced timing/promise delay",
+    "raw_equals_first_sss": true,
+    "trace_dispatch_count": 256,
+    "observed_trace_buffer_count": 713,
+    "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-material-lifecycle-closure-01/distinct-key-switch-sss64-01.json",
+    "source_sha256": "90e78ec1ae0af0ed3197672275fab3a75418b8e0633a563bb342be8ae1de852f"
+  },
+  "return_uncancelled_aniso": {
+    "before": {
+      "pipelines": 2,
+      "readbacks": 64
+    },
+    "events": [
+      {
+        "stage": "pipeline-async-start",
+        "time": 68496.19999999553,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 68560.09999999404,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-start",
+        "time": 68806.89999999851,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 68843,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-start",
+        "time": 217374.19999999553,
+        "entry": "trace_main"
+      },
+      {
+        "stage": "pipeline-async-resolved",
+        "time": 217384.29999999702,
+        "entry": "trace_main"
+      }
+    ],
+    "pipelines": [
+      {
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_ADVANCED_SURFACE": 1
+        }
+      },
+      {
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_SOLID_TRANSPORT": 1,
+          "CELL_ADVANCED_SURFACE": 0
+        }
+      },
+      {
+        "entry": "trace_main",
+        "constants": {
+          "CELL_THIN_TRANSPORT": 0,
+          "CELL_COAT_TRANSPORT": 0,
+          "CELL_ADVANCED_SURFACE": 1
+        }
+      }
+    ],
+    "latest": {
+      "minSpp": 64,
+      "maxSpp": 64,
+      "invalid": 0,
+      "mask": 0,
+      "epoch": 1,
+      "mixedEpoch": false,
+      "finite": true,
+      "nonnegative": true,
+      "byteLength": 1310720
+    },
+    "readbacks": 66,
+    "errors": [],
+    "losses": [],
+    "trace_dispatch_count": null,
+    "observed_trace_buffer_count": null,
+    "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/web-material-lifecycle-closure-01/distinct-key-return-aniso64-01.json",
+    "source_sha256": "7ea7bdbf1cf22099a59c9e86a8ed006d0ce5386904bdf45d1bec7352d5543bb3"
+  }
+}

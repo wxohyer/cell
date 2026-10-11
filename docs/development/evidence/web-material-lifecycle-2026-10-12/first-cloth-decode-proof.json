@@ -1,0 +1,12 @@
+{
+  "raw_sha256": "1110ffdfae97e7a22963e1bd1f0cd361e6c7c8176fdd74414d7370b357e06195",
+  "linear_sha256": "c095edbf8a323c50980fda69c972bbc4bb098ba0acbd82291ebadc1c2ed9af00",
+  "pixels": 16384,
+  "min_spp": 64,
+  "max_spp": 64,
+  "epoch": 1,
+  "invalid": 0,
+  "fault_mask": 0,
+  "source_orientation": "same formal TraceImage order; primary ray negates screen.y; no flip",
+  "display_scope": "diagnostic PNG derived from actual production GPU readback using unchanged NarkowiczFit/sRGB/exposure0, not a new app export path"
+}

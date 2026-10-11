@@ -62,6 +62,25 @@ CDP pre-defer矩阵24帧都nonuniform，不能把工具capture黑认定为普通
 历史2026-10-11结果保持其原范围；旧名为black的PNG实际捕获时已经恢复，不作为黑帧
 同步快照，新批次明确补充这个用途澄清。
 
+## 三材质首用与Preparing生命周期（2026-10-12）
+
+`d93a9f02`后的纯验收批次在三个独立新profile分别完成Aniso／Cloth／SSS first64，正确
+source／key、完整Pixel80／invalidfault0与SSS原quality门通过。Aniso和Cloth在同域同
+Compact4编译key，SSS为不同Solid key；canonical Aniso／Cloth没有独立图片误差阈值，
+不套SSS门或把旧受控plane数值目标搬给cube。
+
+真实GUI Preparing取消输入早于Native Promise resolve，旧结果排空后与返回仍无采样；
+明确再次点击才重新开始。两类准备切换的目的新构造实际在旧settle之后，所以不宣称
+实测same-Promise join或liveFIFO入队；源规则、UIclick、新请求和native编译时刻分开。
+未手动取消文档返回后合法重请求，与已取消返回保持取消区分。普通无observerGUI也复演
+取消／返回／两材质切换及最后64，partial60/64文件保留不授passed。
+
+准确证据见[本轮生命周期验收](evidence/web-material-lifecycle-2026-10-12/README.md)。
+0Trace buffer／dispatch／readback不能证明physical pipeline内存退款，后端Drop no-op；
+Cell对象／预算顺序与driver物理内存分开。没有生产源码或lock变更，不为验收重复跑full901，
+旧Native／数学／质量结果保持其原stage，不伪装本轮重跑。范围仍限当前Chrome／M4／
+原Compact4配方；新profile不证明OSdriver缓存全清，没有新增作者参数写入或图片门。
+
 ## 2026-09-14 启动故障
 
 服务和静态文件请求正常，失败发生在浏览器 WebGPU 着色器校验：UI fusion 分支内的 `fwidth` 不满足一致控制流约束，导致 UI 管线和后续命令缓冲无效。此前 CPU 提交成功就标记 ready，掩盖了异步 GPU 错误。

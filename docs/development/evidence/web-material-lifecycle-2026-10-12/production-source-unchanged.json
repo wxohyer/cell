@@ -1,0 +1,17 @@
+{
+  "baseline": "d93a9f02305d45d4519fd7fade138703fbfc95d0",
+  "all_listed_files_exact": true,
+  "files": {
+    "Cargo.toml": "4fa43d8d77128db80b795b49796d297d8de8ba0d68a5fc122d1c5c1533f9be1c",
+    "Cargo.lock": "add482f5ebb7b8dfbe9fe492164032781089f5a99a0cbed1cb48389b33f76883",
+    "render/Cargo.toml": "9104843c7cc85791e1743ddd04438f751d90ce5c2b45bbb4577ddea4b1b550f4",
+    "render/src/pathtrace/pipelines.rs": "1775edde365329da21c2280fea16b19e5e453b3520ea9101badacbb5fddd05e5",
+    "render/src/pathtrace/tracer.rs": "1578d07b8300599b7c91937f35e3137ad56a15832960adb66e0c890262cb4bc0",
+    "render/src/core/shared_gpu_pool.rs": "fa915b6f74886fc476bc5058f16e6aa3bf9472b9334d1f34e52c3870401450d3",
+    "frontend/asset_preview/src/trace_recipe_preview.rs": "18c621a5e9e827c0a5ca4069966318a89a435de3b695fa7b1b97d35e3d9f91de",
+    "frontend/asset_preview/src/render_recipe_document.rs": "45a30d6ecebf42cd28aa71632ad8561ca743afbe38236816561157f4caf6aa3f",
+    "eui_winit/src/lib.rs": "cd9f698b2525c63380c1828eda5e43ff509c49247c645f1ed55dd9617e31e95a",
+    "vendor/wgpu/src/api/device.rs": "3a01176131c0c7f3b678c82f37a2ce2b7e40f59c6328a8eb17c64f54e4468d49",
+    "vendor/wgpu/src/backend/webgpu.rs": "3442f34e44344bd063de22496d99b941683c4d1b467210ea2e4ac20c60fa1b79"
+  }
+}

@@ -1,0 +1,610 @@
+{
+  "head": "d93a9f02305d45d4519fd7fade138703fbfc95d0",
+  "fixture": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell",
+  "recipes": [
+    {
+      "name": "AnisotropicMetal",
+      "material": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell/Content/AnisotropicMetal.cellmaterial",
+      "material_sha256": "36248653e85951fb39fae3bd28ebab72b02afc5d0db462fed155f59b0b812070",
+      "pbr": {
+        "base_color": [
+          0.8,
+          0.8,
+          0.8,
+          1.0
+        ],
+        "metallic": 1.0,
+        "roughness": 0.4,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "normal_scale": 1.0,
+        "occlusion_strength": 1.0,
+        "extensions": {
+          "ior": 1.5,
+          "specular_weight": 1.0,
+          "specular_color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": {
+            "profile": "solid",
+            "factor": 0.0
+          },
+          "clearcoat": {
+            "weight": 0.0,
+            "roughness": 0.25,
+            "ior": 1.4,
+            "tint": [
+              0.7,
+              0.8,
+              0.9
+            ]
+          },
+          "volume": {
+            "attenuation_color": [
+              0.6,
+              0.7,
+              0.8
+            ],
+            "attenuation_distance": 2.0
+          },
+          "anisotropy": {
+            "strength": 0.75,
+            "rotation": 0.6
+          },
+          "sheen": {
+            "weight": 0.0,
+            "roughness": 0.5,
+            "tint": [
+              0.3,
+              0.5,
+              0.8
+            ]
+          },
+          "subsurface": {
+            "weight": 0.0,
+            "radius": [
+              1.0,
+              2.0,
+              3.0
+            ],
+            "scale": 1.0,
+            "anisotropy": 0.3
+          }
+        }
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell/Content/AnisotropicMetal.cellrenderrecipe",
+      "recipe_sha256": "87e365c2236d450f715fb938196d21e1cff7f75c23ddbc8f936b9e605dd93172",
+      "source": {
+        "kind": "model",
+        "model": {
+          "asset": "asset:248eed09-9bf4-58ee-9d98-9c0922c5339b",
+          "revision": "revision:6647aedd-1ec6-5a10-8d62-ba3539177e1c"
+        }
+      },
+      "environment": {
+        "kind": "texture",
+        "texture": {
+          "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+          "revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e"
+        },
+        "mapping": "equirectangular-linear-rec709-radiance-v1"
+      },
+      "settings": {
+        "camera": {
+          "origin_f64_bits": [
+            "0000000000000000",
+            "0000000000000000",
+            "0000000000000000"
+          ],
+          "position": [
+            3.0,
+            2.0,
+            4.0
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "projection": {
+            "kind": "orthographic",
+            "half_height": 1.8
+          },
+          "fov_y_degrees": 45.0,
+          "aspect_ratio": null,
+          "near": 0.01,
+          "far": 100.0
+        },
+        "trace": {
+          "mask_filter": "mip-threshold-v1",
+          "normal_filter": "renormalize-v1",
+          "sampling": "sobol4-shuffled-scrambled-v1",
+          "shadow_catcher": null,
+          "grounded_background": null,
+          "seed": 0,
+          "max_bounces": 32,
+          "diffuse_bounces": 32,
+          "glossy_bounces": 32,
+          "roulette_start": 32,
+          "environment_rotation_radians": 0.0,
+          "environment_intensity": 1.0,
+          "diagnostic": "beauty",
+          "background": "environment"
+        },
+        "output": {
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "size": [
+            128,
+            128
+          ],
+          "samples_per_pixel": 64,
+          "batch_pixels": 4096,
+          "exposure_ev": 0.0,
+          "denoise": "off"
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "lighting": {
+          "kind": "none"
+        }
+      },
+      "expected_prepared_profile": "cell-anisotropic-metal-directional-energy-v1",
+      "expected_specialization": {
+        "solid": false,
+        "thin": false,
+        "coat": false,
+        "controlled_r1": false,
+        "rough_lambert": false,
+        "rough_pbr": false,
+        "advanced_surface": true
+      },
+      "pipeline_keys": [
+        {
+          "abi": "Compact4",
+          "key_index": 10,
+          "family_byte31": 0,
+          "advanced_byte30": 1,
+          "representation_hex": "63656c6c2e7061746874726163652e706970656c696e652e7632000000000100",
+          "digest_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93",
+          "source_name": "INTEGRATOR_SOURCE",
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_ADVANCED_SURFACE": 1
+          },
+          "expected_by_static_source_audit_not_fresh_runtime_capture": true
+        },
+        {
+          "abi": "Extended8",
+          "key_index": 13,
+          "family_byte31": 3,
+          "advanced_byte30": 1,
+          "representation_hex": "63656c6c2e7061746874726163652e706970656c696e652e7632000000000103",
+          "digest_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119",
+          "source_name": "EXTENDED_INTEGRATOR_SOURCE",
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_ADVANCED_SURFACE": 1
+          },
+          "expected_by_static_source_audit_not_fresh_runtime_capture": true
+        }
+      ],
+      "production_frontend_abi": "Compact4"
+    },
+    {
+      "name": "ClothSheen",
+      "material": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell/Content/ClothSheen.cellmaterial",
+      "material_sha256": "27eae0cc0f25202dc7ed9d22e7f3ef6cd2bf40e3f3426bd55f0c62103bbe3b01",
+      "pbr": {
+        "base_color": [
+          0.2,
+          0.35,
+          0.6,
+          1.0
+        ],
+        "metallic": 0.0,
+        "roughness": 0.5,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "normal_scale": 1.0,
+        "occlusion_strength": 1.0,
+        "extensions": {
+          "ior": 1.5,
+          "specular_weight": 1.0,
+          "specular_color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": {
+            "profile": "solid",
+            "factor": 0.0
+          },
+          "clearcoat": {
+            "weight": 0.0,
+            "roughness": 0.25,
+            "ior": 1.4,
+            "tint": [
+              0.7,
+              0.8,
+              0.9
+            ]
+          },
+          "volume": {
+            "attenuation_color": [
+              0.6,
+              0.7,
+              0.8
+            ],
+            "attenuation_distance": 2.0
+          },
+          "anisotropy": {
+            "strength": 0.0,
+            "rotation": 0.4
+          },
+          "sheen": {
+            "weight": 0.6,
+            "roughness": 0.65,
+            "tint": [
+              0.3,
+              0.5,
+              0.8
+            ]
+          },
+          "subsurface": {
+            "weight": 0.0,
+            "radius": [
+              1.0,
+              2.0,
+              3.0
+            ],
+            "scale": 1.0,
+            "anisotropy": 0.3
+          }
+        }
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell/Content/ClothSheen.cellrenderrecipe",
+      "recipe_sha256": "d18616fe73578ec4347e0a68238544d738bc7d77f95a30bd8054316292785343",
+      "source": {
+        "kind": "model",
+        "model": {
+          "asset": "asset:ec58749e-9b23-5b75-a4ec-b75b572ba1e7",
+          "revision": "revision:b0518aea-6fa0-5043-a86c-691cf16009ad"
+        }
+      },
+      "environment": {
+        "kind": "texture",
+        "texture": {
+          "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+          "revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e"
+        },
+        "mapping": "equirectangular-linear-rec709-radiance-v1"
+      },
+      "settings": {
+        "camera": {
+          "origin_f64_bits": [
+            "0000000000000000",
+            "0000000000000000",
+            "0000000000000000"
+          ],
+          "position": [
+            3.0,
+            2.0,
+            4.0
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "projection": {
+            "kind": "orthographic",
+            "half_height": 1.8
+          },
+          "fov_y_degrees": 45.0,
+          "aspect_ratio": null,
+          "near": 0.01,
+          "far": 100.0
+        },
+        "trace": {
+          "mask_filter": "mip-threshold-v1",
+          "normal_filter": "renormalize-v1",
+          "sampling": "sobol4-shuffled-scrambled-v1",
+          "shadow_catcher": null,
+          "grounded_background": null,
+          "seed": 0,
+          "max_bounces": 32,
+          "diffuse_bounces": 32,
+          "glossy_bounces": 32,
+          "roulette_start": 32,
+          "environment_rotation_radians": 0.0,
+          "environment_intensity": 1.0,
+          "diagnostic": "beauty",
+          "background": "environment"
+        },
+        "output": {
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "size": [
+            128,
+            128
+          ],
+          "samples_per_pixel": 64,
+          "batch_pixels": 4096,
+          "exposure_ev": 0.0,
+          "denoise": "off"
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "lighting": {
+          "kind": "none"
+        }
+      },
+      "expected_prepared_profile": "cell-pathtrace-material32-microfiber-ltc-volume32-directional-layer-v1",
+      "expected_specialization": {
+        "solid": false,
+        "thin": false,
+        "coat": false,
+        "controlled_r1": false,
+        "rough_lambert": false,
+        "rough_pbr": false,
+        "advanced_surface": true
+      },
+      "pipeline_keys": [
+        {
+          "abi": "Compact4",
+          "key_index": 10,
+          "family_byte31": 0,
+          "advanced_byte30": 1,
+          "representation_hex": "63656c6c2e7061746874726163652e706970656c696e652e7632000000000100",
+          "digest_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93",
+          "source_name": "INTEGRATOR_SOURCE",
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_ADVANCED_SURFACE": 1
+          },
+          "expected_by_static_source_audit_not_fresh_runtime_capture": true
+        },
+        {
+          "abi": "Extended8",
+          "key_index": 13,
+          "family_byte31": 3,
+          "advanced_byte30": 1,
+          "representation_hex": "63656c6c2e7061746874726163652e706970656c696e652e7632000000000103",
+          "digest_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119",
+          "source_name": "EXTENDED_INTEGRATOR_SOURCE",
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_ADVANCED_SURFACE": 1
+          },
+          "expected_by_static_source_audit_not_fresh_runtime_capture": true
+        }
+      ],
+      "production_frontend_abi": "Compact4"
+    },
+    {
+      "name": "Subsurface",
+      "material": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell/Content/Subsurface.cellmaterial",
+      "material_sha256": "c026c22ff70344a2f48b4d4b0911fc7534750680fcbeb62d7399e484b02dc994",
+      "pbr": {
+        "base_color": [
+          0.8,
+          0.6,
+          0.3,
+          1.0
+        ],
+        "metallic": 0.0,
+        "roughness": 0.5,
+        "emissive": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "normal_scale": 1.0,
+        "occlusion_strength": 1.0,
+        "extensions": {
+          "ior": 1.0,
+          "specular_weight": 1.0,
+          "specular_color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "transmission": {
+            "profile": "solid",
+            "factor": 0.0
+          },
+          "clearcoat": {
+            "weight": 0.0,
+            "roughness": 0.25,
+            "ior": 1.4,
+            "tint": [
+              0.7,
+              0.8,
+              0.9
+            ]
+          },
+          "anisotropy": {
+            "strength": 0.0,
+            "rotation": 0.4
+          },
+          "sheen": {
+            "weight": 0.0,
+            "roughness": 0.5,
+            "tint": [
+              0.3,
+              0.5,
+              0.8
+            ]
+          },
+          "subsurface": {
+            "weight": 1.0,
+            "radius": [
+              1.0,
+              2.0,
+              3.0
+            ],
+            "scale": 1.25,
+            "anisotropy": 0.3
+          }
+        }
+      },
+      "recipe": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell/Content/Subsurface.cellrenderrecipe",
+      "recipe_sha256": "e22fed24f0fb6425d9491f1c6e6be00bc08e9fb893f1ec94e6b8d23d44c100af",
+      "source": {
+        "kind": "model",
+        "model": {
+          "asset": "asset:0bfc226a-bb3a-5bbf-b807-590d68aadeba",
+          "revision": "revision:097f8997-02c5-5c63-bd07-189bdc6d079a"
+        }
+      },
+      "environment": {
+        "kind": "texture",
+        "texture": {
+          "asset": "asset:66bfef27-2acd-5c02-8610-cd3aa6f7b1ba",
+          "revision": "revision:e13da47f-953d-5da5-801e-d35cffbd937e"
+        },
+        "mapping": "equirectangular-linear-rec709-radiance-v1"
+      },
+      "settings": {
+        "camera": {
+          "origin_f64_bits": [
+            "0000000000000000",
+            "0000000000000000",
+            "0000000000000000"
+          ],
+          "position": [
+            3.0,
+            2.0,
+            4.0
+          ],
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "projection": {
+            "kind": "orthographic",
+            "half_height": 1.8
+          },
+          "fov_y_degrees": 45.0,
+          "aspect_ratio": null,
+          "near": 0.01,
+          "far": 100.0
+        },
+        "trace": {
+          "mask_filter": "mip-threshold-v1",
+          "normal_filter": "renormalize-v1",
+          "sampling": "sobol4-shuffled-scrambled-v1",
+          "shadow_catcher": null,
+          "grounded_background": null,
+          "seed": 0,
+          "max_bounces": 32,
+          "diffuse_bounces": 32,
+          "glossy_bounces": 32,
+          "roulette_start": 32,
+          "environment_rotation_radians": 0.0,
+          "environment_intensity": 1.0,
+          "diagnostic": "beauty",
+          "background": "environment"
+        },
+        "output": {
+          "display_profile": "narkowicz-fit-srgb-v1",
+          "size": [
+            128,
+            128
+          ],
+          "samples_per_pixel": 64,
+          "batch_pixels": 4096,
+          "exposure_ev": 0.0,
+          "denoise": "off"
+        },
+        "stage": {
+          "kind": "none"
+        },
+        "lighting": {
+          "kind": "none"
+        }
+      },
+      "expected_prepared_profile": "cell-pathtrace-material32-subsurface-homogeneous-random-walk-v1",
+      "expected_specialization": {
+        "solid": true,
+        "thin": false,
+        "coat": false,
+        "controlled_r1": false,
+        "rough_lambert": false,
+        "rough_pbr": false,
+        "advanced_surface": false
+      },
+      "pipeline_keys": [
+        {
+          "abi": "Compact4",
+          "key_index": 8,
+          "family_byte31": 9,
+          "advanced_byte30": 0,
+          "representation_hex": "63656c6c2e7061746874726163652e706970656c696e652e7632000000000009",
+          "digest_sha256": "2588986c6b68d26d3eff8abb80697f40e3c3daa441442f3f84c8f81691d43b93",
+          "source_name": "INTEGRATOR_SOURCE",
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_ADVANCED_SURFACE": 0,
+            "CELL_SOLID_TRANSPORT": 1
+          },
+          "expected_by_static_source_audit_not_fresh_runtime_capture": true
+        },
+        {
+          "abi": "Extended8",
+          "key_index": 9,
+          "family_byte31": 10,
+          "advanced_byte30": 0,
+          "representation_hex": "63656c6c2e7061746874726163652e706970656c696e652e763200000000000a",
+          "digest_sha256": "01b9da547ef29b4c601063dae9c05dfab5ee0571b8fc44bb2c52089f292e5119",
+          "source_name": "EXTENDED_INTEGRATOR_SOURCE",
+          "entry": "trace_main",
+          "constants": {
+            "CELL_THIN_TRANSPORT": 0,
+            "CELL_COAT_TRANSPORT": 0,
+            "CELL_ADVANCED_SURFACE": 0,
+            "CELL_SOLID_TRANSPORT": 1
+          },
+          "expected_by_static_source_audit_not_fresh_runtime_capture": true
+        }
+      ],
+      "production_frontend_abi": "Compact4"
+    }
+  ],
+  "abi_derived_from_frontend": "frontend/asset_preview/src/trace_recipe_preview.rs prepare_web_pipeline always Compact4"
+}

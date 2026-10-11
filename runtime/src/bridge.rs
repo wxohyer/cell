@@ -367,6 +367,64 @@ impl Host for RuntimeHost<'_> {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    fn library_function(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.library_preflight(scope, call, binding)?;
+        if binding.is_task() {
+            return Err(library_protocol(
+                "task binding cannot use synchronous dispatch",
+            ));
+        }
+        let args = binding.validate_inputs(arguments, self.session.execution_limits.value_bytes)?;
+        let policy = crate::LibraryHostPolicy {
+            allow_lifecycle_effects: self.session.cleanup_owner.is_none()
+                && !self.session.public.requests.values().any(|request| {
+                    request.target_scope.invocation == scope.invocation
+                        && request.lease.is_function()
+                }),
+        };
+        let result = self
+            .dispatcher
+            .library_function(scope, call, binding, args, policy);
+        // A failed write may already have made an effect: invalidate even on Err.
+        if binding.is_write() {
+            if let Some(instance) = self.session.instances.get_mut(&scope.instance.instance) {
+                instance.state_epoch = instance
+                    .state_epoch
+                    .checked_add(1)
+                    .ok_or_else(|| library_protocol("host state epoch exhausted"))?;
+            }
+        }
+        binding.validate_outputs(result?, self.session.execution_limits.value_bytes)
+    }
+    fn begin_library_task(
+        &mut self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        self.library_preflight(scope, call, binding)?;
+        if !binding.is_task() || self.session.cleanup_owner.is_some() {
+            return Err(library_protocol(
+                "library task is not allowed in this synchronous context",
+            ));
+        }
+        let args = binding.validate_inputs(arguments, self.session.execution_limits.value_bytes)?;
+        let ticket = self
+            .dispatcher
+            .begin_library_task(scope, call, binding, args)?;
+        if ticket.instance != scope.instance {
+            self.dispatcher.cancel_task(scope, ticket);
+            return Err(library_protocol("library task returned foreign ticket"));
+        }
+        Ok(ticket)
+    }
     fn operation_spec(&self, op: HostOperation) -> Option<HostOperationSpec> {
         self.dispatcher.operation_spec(op)
     }
@@ -496,5 +554,43 @@ impl Host for RuntimeHost<'_> {
             return;
         }
         self.dispatcher.cancel_task(scope, ticket);
+    }
+}
+
+fn library_protocol(message: &str) -> LibraryCallError {
+    LibraryCallError::new(
+        LibraryCallErrorKind::Protocol,
+        "cell.library.protocol",
+        message,
+    )
+}
+impl RuntimeHost<'_> {
+    fn library_preflight(
+        &self,
+        scope: &InvocationScope,
+        call: &EffectCallId,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        self.scope(scope).map_err(|m| library_protocol(&m))?;
+        if call.invocation != scope.invocation {
+            return Err(library_protocol(
+                "library call belongs to another invocation",
+            ));
+        }
+        let instance = self
+            .session
+            .instance(scope.instance)
+            .map_err(|e| library_protocol(&e.to_string()))?;
+        if !instance
+            .program
+            .required_library_calls
+            .iter()
+            .any(|registered| registered.as_ref() == binding)
+        {
+            return Err(library_protocol(
+                "library call is absent from frozen program",
+            ));
+        }
+        self.dispatcher.authorize_library_call(scope, binding)
     }
 }

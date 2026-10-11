@@ -4537,3 +4537,6 @@ mod debug_calls_p5;
 
 #[path = "tests/debug_execution_p6.rs"]
 mod debug_execution_p6;
+
+#[path = "library_tests.rs"]
+mod library_tests;

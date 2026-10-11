@@ -160,6 +160,8 @@
 - [Cell Project](../project/README.md)
 - [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)
+- [蓝图函数库 SDK](../blueprint_function/README.md)
+- [蓝图函数标签宏](../blueprint_function_macros/README.md)
 - [Database](../db/README.md)
 - [Blueprint Editor](../editor/blueprint/README.md)
 - [UI Editor 作者模型](../editor/ui/README.md)

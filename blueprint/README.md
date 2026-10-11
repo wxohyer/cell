@@ -172,6 +172,26 @@ local_epoch、清本 Frame数据缓存；返回/取消回收局部map，累计�
 真正 StopWorld、active_sync、私有变量授权与生命周期租约由 Runtime/App 拥有；
 Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debugger 保留兼容语义。
 
+## 内置标量函数库运行协议
+
+`library::CompiledLibraryCall` 由已验证的函数库描述、精确实现引用和参数覆盖构造，签名、
+效果与稳定 PortId 映射为只读值。`CompiledProgram.required_library_calls` 拥有共享绑定；
+`NodeKind::LibraryFunction/LibraryTask` 必须引用其中实际注册的 Arc，不能复制一份签名假冒注册。
+同一实现可以注册不同参数覆盖的调用绑定。库输入要求精确运行类型，需要转换时使用明确的 Cast 节点。
+
+Function 通过 `Host::library_function` 调用真实适配器。compute/query 按数据需求求值，
+一次返回的所有结果共同缓存；write 经执行流调用一次，输出读取不重放效果，并遵守 Host 安全点。
+Query 仍使用 Host epoch，不能仅关闭单节点缓存规避父表达式或 Pure 图函数中的旧状态。
+调用结果完整检查类型、约束、有限数值和预算后才发布，Number 负零在函数边界归一为正零。
+
+Task 通过 `begin_library_task` 和既有 HostTask ticket 等待；恢复执行引脚为 `completed`。
+`ResumePayload::LibraryTask` 保留结构化 `LibraryCallError`；`ProgramInvocation::library_error`
+保留错误 code、kind、字段、冻结函数身份与实际调用源位置。业务失败终止当前 invocation，
+没有隐式失败引脚或默认成功结果。纯函数不能写或等待，任何同步 Function 不能挂起 LibraryTask。
+
+本层仅提供运行协议，作者格式和 LibraryCall 编辑节点另行接入。Task 的受控完成测试不代表
+Native 后台执行器、WASM 或浏览器 Worker 已实现。旧 Executor 对新库节点明确拒绝。
+
 验证仍使用 locked/offline 的 blueprint 包测试与 wasm 检查；Core 编译/回归不能代替 GUI 验收。
 
 ## 作者节点调试边界

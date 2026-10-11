@@ -1,0 +1,303 @@
+//! Compile real consumers against a locked SDK build with this test's features.
+//! Cargo's artifact stream identifies the rlib; directory timestamps do not.
+
+#![cfg(all(feature = "macros", not(target_arch = "wasm32")))]
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn sdk_artifact(root: &Path, sdk_directory: &Path) -> PathBuf {
+    let manifest = sdk_directory.join("Cargo.toml").canonicalize().unwrap();
+    let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    cargo
+        .current_dir(sdk_directory)
+        .arg("build")
+        .arg("--locked")
+        .arg("--offline")
+        .arg("--manifest-path")
+        .arg(&manifest)
+        .arg("--package")
+        .arg("cell_blueprint_function")
+        .arg("--target-dir")
+        .arg(root.join("cargo-target"))
+        .arg("--message-format=json-render-diagnostics")
+        .arg("--features")
+        .arg("macros");
+    // Use a separate target directory to avoid holding the outer cargo test's
+    // artifact lock. The SDK manifest remains in its real workspace, so this
+    // build uses the repository lockfile and cannot resolve an alternate graph.
+    if !cfg!(feature = "default") {
+        cargo.arg("--no-default-features");
+    }
+    let output = cargo
+        .output()
+        .expect("Cargo must be available for compile-contract tests");
+    fs::write(root.join("sdk-build.stdout.jsonl"), &output.stdout).unwrap();
+    fs::write(root.join("sdk-build.stderr.log"), &output.stderr).unwrap();
+    assert!(
+        output.status.success(),
+        "locked SDK fixture build failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout),
+    );
+    let expected_features: Vec<&str> = if cfg!(feature = "default") {
+        vec!["default", "macros"]
+    } else {
+        vec!["macros"]
+    };
+    let mut artifacts = Vec::new();
+    for line in output
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let record: serde_json::Value =
+            serde_json::from_slice(line).expect("Cargo must emit JSON messages");
+        if record["reason"] != "compiler-artifact"
+            || record["target"]["name"] != "cell_blueprint_function"
+        {
+            continue;
+        }
+        let artifact_manifest =
+            Path::new(record["manifest_path"].as_str().expect("artifact manifest"))
+                .canonicalize()
+                .unwrap();
+        assert_eq!(
+            artifact_manifest, manifest,
+            "artifact must come from the current SDK source"
+        );
+        let mut features: Vec<&str> = record["features"]
+            .as_array()
+            .expect("artifact features")
+            .iter()
+            .map(|feature| feature.as_str().expect("feature name"))
+            .collect();
+        features.sort_unstable();
+        assert_eq!(
+            features, expected_features,
+            "artifact features must match this test binary"
+        );
+        for filename in record["filenames"].as_array().expect("artifact files") {
+            let path = PathBuf::from(filename.as_str().expect("artifact path"));
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "rlib")
+            {
+                artifacts.push(path);
+            }
+        }
+    }
+    assert_eq!(
+        artifacts.len(),
+        1,
+        "expected one exact SDK rlib from Cargo's artifact stream"
+    );
+    artifacts.pop().unwrap()
+}
+
+fn compile(
+    directory: &Path,
+    dependencies: &Path,
+    sdk: &Path,
+    name: &str,
+    source: &str,
+) -> std::process::Output {
+    let source_path = directory.join(format!("{name}.rs"));
+    fs::write(&source_path, source).unwrap();
+    Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg("--edition=2024")
+        .arg("--crate-type=lib")
+        .arg("--emit=metadata")
+        .arg("--crate-name")
+        .arg(name)
+        .arg("--extern")
+        .arg(format!("renamed_sdk={}", sdk.display()))
+        .arg("-L")
+        .arg(format!("dependency={}", dependencies.display()))
+        .arg(&source_path)
+        .arg("-o")
+        .arg(directory.join(format!("{name}.rmeta")))
+        .env("CARGO_MANIFEST_DIR", directory)
+        .env("CARGO_PKG_NAME", "cell-function-macro-contract-probe")
+        .output()
+        .expect("rustc must be available for compile-contract tests")
+}
+
+#[test]
+fn real_macro_consumers_accept_aliases_and_reject_contract_violations() {
+    let executable = std::env::current_exe().unwrap();
+    let profile_directory = executable
+        .parent()
+        .and_then(Path::parent)
+        .expect("Cargo integration tests run in the target profile's deps directory");
+    let root = std::env::var_os("CELL_FUNCTION_MACRO_TEST_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| profile_directory.join("cell-function-macro-compile"));
+    fs::create_dir_all(&root).unwrap();
+    let sdk_path = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sdk = sdk_artifact(&root, sdk_path);
+    let dependencies = sdk.parent().unwrap().join("deps");
+    // Cargo's reported rlib may itself live in deps rather than the profile
+    // directory, depending on the target and Cargo version.
+    let dependencies = if sdk
+        .parent()
+        .unwrap()
+        .file_name()
+        .is_some_and(|name| name == "deps")
+    {
+        sdk.parent().unwrap().to_owned()
+    } else {
+        dependencies
+    };
+    let directory = root.join(std::process::id().to_string());
+    fs::create_dir_all(&directory).unwrap();
+    // proc-macro-crate must discover a renamed dependency, as it would in a
+    // normal consumer. rustc uses the matching --extern alias above.
+    fs::write(directory.join("Cargo.toml"), format!(
+        "[package]\nname = \"cell-function-macro-contract-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\nrenamed_sdk = {{ package = \"cell_blueprint_function\", path = {:?} }}\n",
+        sdk_path.to_str().unwrap(),
+    )).unwrap();
+
+    let good = r#"
+use renamed_sdk::{blueprint_function, blueprint_library, NodeResult, QueryContext, EffectContext, ScalarValue};
+type Scalar = f64;
+type Answer = NodeResult<(Scalar, i64)>;
+#[blueprint_function(id="pair",version="1.0.0",pure,call="function",deterministic,
+    inputs(value(id="value",default=0.5,min=0.0,max=1.0)),outputs(result(id="result"),count(id="count")))]
+#[cfg_attr(all(), inline)]
+pub fn pair(value: Scalar) -> Answer { Ok((value, 1)) }
+#[blueprint_function(id="read",version="1.0.0",pure,call="function",reads="host",
+    capabilities("ui.get_value"),outputs(result(id="result")))]
+pub fn read(ctx: &QueryContext<'_>) -> NodeResult<f64> {
+    <f64 as renamed_sdk::BlueprintScalar>::from_value(&ctx.get_bound_value()?)
+}
+#[blueprint_function(id="write",version="1.0.0",impure,call="function",reads="host",
+    capabilities("ui.set_value"),inputs(value(id="value")))]
+pub fn write(ctx: &mut EffectContext<'_>, value: f64) -> NodeResult<()> {
+    ctx.set_bound_value(ScalarValue::Number(value))
+}
+type Text = String;
+#[blueprint_function(id="greet",version="1.0.0",pure,call="function",deterministic,
+    inputs(text(id="text",default="Cell",max_bytes=16)),
+    parameters(repeat(id="repeat",default=2,min=1,max=3)),outputs(result(id="result")),
+    errors(invalid(id="invalid",name="Invalid input",description="The caller supplied invalid input.")))]
+pub fn greet(text: Text, repeat: i64) -> Text { format!("{text}-{repeat}") }
+#[blueprint_function(id="hygiene",version="1.0.0",pure,call="function",deterministic,
+    inputs(value(id="value")),outputs(result(id="result")))]
+pub fn __cell_inputs(value: i64) -> i64 { value }
+#[blueprint_function(id="disabled",version="1.0.0",pure,call="function",deterministic,
+    inputs(value(id="value")),outputs(result(id="result")))]
+#[cfg_attr(all(), inline, cfg(any()))]
+fn disabled(value: MissingType) -> MissingType { value }
+blueprint_library! {
+    id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",
+    functions:[pair,read,write,greet,__cell_inputs],
+}
+fn original_still_callable() { assert_eq!(pair(0.5).unwrap(),(0.5,1)); }
+"#;
+    let output = compile(&directory, &dependencies, &sdk, "valid_aliases", good);
+    assert!(
+        output.status.success(),
+        "positive consumer failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let cases = [
+        (
+            "missing_purity",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",call="function")] fn x(){}"#,
+            "pure or impure",
+        ),
+        (
+            "missing_call",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,deterministic)] fn x(){}"#,
+            "missing required `call`",
+        ),
+        (
+            "missing_determinism",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function")] fn x(){}"#,
+            "declare deterministic",
+        ),
+        (
+            "duplicate_ports",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="same")),outputs(result(id="same")))] fn x(x:i64)->i64{x}"#,
+            "duplicate option `same`",
+        ),
+        (
+            "unsupported_alias",
+            r#"type Alias=u64; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x")),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
+            "BlueprintScalar",
+        ),
+        (
+            "wrong_default",
+            r#"type Alias=f64; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=true)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
+            "mismatched types",
+        ),
+        (
+            "wrong_bound",
+            r#"type Alias=String; #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",min=0)),outputs(result(id="result")))] fn x(x:Alias)->Alias{x}"#,
+            "numeric bounds do not match",
+        ),
+        (
+            "wrong_string_bound",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",max_bytes=8)),outputs(result(id="result")))] fn x(x:i64)->i64{x}"#,
+            "max_bytes requires a string",
+        ),
+        (
+            "alias_tuple_arity",
+            r#"type Pair=(f64,i64); #[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,outputs(result(id="result")))] fn x()->Pair{(0.0,1)}"#,
+            "Blueprint output count",
+        ),
+        (
+            "wrong_context",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",reads="host",capabilities("ui.get_value"))] fn x(ctx:&mut renamed_sdk::EffectContext<'_>){}"#,
+            "only the first declared host-context",
+        ),
+        (
+            "ordinary_reference",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x")),outputs(result(id="result")))] fn x(x:&i64)->i64{*x}"#,
+            "borrowed",
+        ),
+        (
+            "return_reference",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,outputs(result(id="result")))] fn x()->&'static str{"x"}"#,
+            "owned scalar",
+        ),
+        (
+            "unregistered_error",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,outputs(result(id="result")))] fn x()->Result<i64,std::io::Error>{Ok(1)}"#,
+            "BlueprintOutputs",
+        ),
+        (
+            "generic_function",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x")),outputs(result(id="result")))] fn x<T>(x:T)->T{x}"#,
+            "nongeneric",
+        ),
+        (
+            "default_expression",
+            r#"#[renamed_sdk::blueprint_function(id="x",version="1.0.0",pure,call="function",deterministic,inputs(x(id="x",default=1+1)),outputs(result(id="result")))] fn x(x:i64)->i64{x}"#,
+            "scalar literals",
+        ),
+        (
+            "duplicate_functions",
+            r#"
+#[renamed_sdk::blueprint_function(id="same",version="1.0.0",pure,call="function",deterministic)] fn a(){}
+#[renamed_sdk::blueprint_function(id="same",version="1.0.0",pure,call="function",deterministic)] fn b(){}
+renamed_sdk::blueprint_library!{id:"org.example.math",namespace:"8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",version:"1.0.0",functions:[a,b]}
+"#,
+            "duplicate exported Blueprint function ID",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let output = compile(&directory, &dependencies, &sdk, name, source);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            errors.contains(expected),
+            "{name}: expected `{expected}`, got:\n{errors}"
+        );
+    }
+}

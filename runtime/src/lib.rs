@@ -40,7 +40,7 @@ mod observation;
 pub use observation::{OwnerObservation, PublicInterfaceObservation};
 mod host;
 mod session;
-pub use host::{HostDispatcher, NullHost};
+pub use host::{HostDispatcher, LibraryHostPolicy, NullHost};
 pub use session::{RunObservation, RunSession, RunState, TickReport};
 
 mod bridge;

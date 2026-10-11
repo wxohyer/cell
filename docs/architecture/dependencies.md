@@ -114,6 +114,15 @@ Mac Host 继承 workspace 的 `libc`，以目录 FD/no-follow 读取授权包；
 
 ## Cell Editor 蓝图运行接入
 
+函数库 SDK `cell_blueprint_function` 依赖纯 `blueprint_definition` 与 `cell_id`，复用声明和身份规则；
+默认 macros feature 重导出 `cell_blueprint_function_macros`。宏包只依赖编译期 Rust 语法工具，
+不依赖 VM、Project 或 UI。共享宏工具和 JCS 编码版本集中在 workspace.dependencies。
+SDK 使用正式 JCS 编码与 SHA-256 构造契约摘要；不以宿主 JSON 输出顺序代替规范编码。
+
+`blueprint` 只定义库调用协议，`cell_runtime` 通过正式 HostDispatcher 执行；它们的生产依赖
+不指向具体 SDK 函数库。`cell_runtime → cell_blueprint_function` 仅为 dev 边，用真实 Rust
+算法验证 RunSession/RuntimeHost 的授权、epoch、错误和效果次数，不作为生产函数注册入口。
+
 `cell_editor → blueprint` 由正式应用组合根持有当前授权蓝图编译后的执行状态，沿用
 运行时的步数、深度和内存预算及非阻塞 Delay。运行目标绑定项目、资源和修订；
 作者修改继续通过 `editor → cell_project` 的领域 Adapter、事务和共享历史发布，

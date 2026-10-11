@@ -1,7 +1,7 @@
 # 蓝图函数库 M0 契约 v1
 
-> 状态：M0 实施契约，2026-10-11。纯描述 DTO 与校验按本规范实现；宏、WASM 加载器、
-> Wire codec、打包器和双宿主探针尚未实现，本文不构成平台支持或性能验收。
+> 状态：M0 标量契约，2026-10-11；M1 已实现纯描述、SDK、标签宏与受控运行调用。
+> WASM 加载器、guest Wire codec、打包器和双宿主探针仍属 M2；实际验收见阶段进展。
 > 总体边界见[统一设计](blueprint-function-library-design.md)，阶段见[实施里程碑](../development/blueprint-function-library-milestones.md)。
 
 本契约固定标量函数库的作者声明、静态描述和后续执行适配边界。M0 不修改现有作品格式，
@@ -77,7 +77,8 @@ validator 拥有；[标量目录 fixture](../../blueprint_definition/fixtures/fu
 
 ## 2 SDK 标签语法与归一化
 
-下列是 M1 要实现的语法，不是当前可用宏。逗号分隔允许末尾逗号，顺序不影响语义；重复字段、
+下列语法已由 M1 宏实现，当前用法见[宏说明](../../blueprint_function_macros/README.md)。
+逗号分隔允许末尾逗号，顺序不影响语义；重复字段、
 重复标签和未知选项报错。业务参数必须一一列入 inputs 或 parameters；Context 不计入业务参数。
 
 ```text

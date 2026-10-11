@@ -4222,6 +4222,16 @@
       "families": [
         "cell.render_recipe_render_report"
       ]
+    },
+    {
+      "owner": "blueprint_function/src/canonical.rs",
+      "function": "canonical_contract_bytes",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "validated_function_contract_projection",
+      "families": [
+        "cell.blueprint_function_library"
+      ]
     }
   ]
 }

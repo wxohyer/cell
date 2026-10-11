@@ -41,7 +41,38 @@
 已用 `git show HEAD:<path>` 与原登记逐项复核，本阶段未修改该源码或重写这些既有登记。
 新函数库格式仍纳入同一个机器登记，不豁免检查或降低全局规则。
 
+M0 提交：`74a3d22f`，建立蓝图函数库标量契约与验证基线。
+
 ## M1 内置 SDK 与调用机制
 
-下一阶段接入标签宏、显式库注册与真正 Rust 函数调用。先验证 SDK 与 ProgramInvocation/Runtime
-调用路径，M1A 再接作者节点、GUI 与持久化，避免在运行机制尚未验证时先改作品格式。
+已完成 SDK、标签宏、精确注册、LibraryFunction/LibraryTask 运行协议和 RuntimeHost 接入。
+SDK 通过受限类型 trait 支持类型别名，输入/属性/完整输出、Host 传输和调用次数共用预算；
+Query 必须跟踪 epoch，write 按执行到达一次生效。错误保留 code、field、实现和真实节点来源。
+完成门先验证 Task 全部输出，错误候选只接纳一次；暂停不推进 VM，停止后拒绝迟到结果。
+
+实际运行 `tagged_library` 示例的结果：普通 Rust 与已注册插值均得到 `15`；tuple 得到 `30` 和
+`当前值：15`；中文输入得到 `你好，蓝图开发者！`；受控写入将值改为 `42`，writes 为 1、epoch 为 2；
+负数输入返回声明过的 `org.example.sdk_demo.negative`，没有默认成功结果。
+
+| 验证 | 结果 |
+| --- | --- |
+| SDK 全部测试 | 18 项通过，包括 12 项真实调用、5 项 JCS/摘要与 1 项宏编译 harness |
+| 宏包 | 8 项通过 |
+| 宏真实消费者 | 1 个成功、16 个拒绝用例；SDK 重命名、类型别名、cfg 与符号卫生通过；改用锁定 Cargo artifact 事件确定 rlib 后再次通过 |
+| blueprint / cell_runtime / blueprint_editor | 369 项通过，含调用方回归、真实 SDK 经 RunSession 调用、多输出、epoch、失败、取消和完成门 |
+| SDK / blueprint / cell_runtime wasm32 check | 通过 |
+| 文档、依赖、格式登记、fmt、diff 检查 | 通过 |
+| 作者 GUI / 保存重开 / 后台 guest | 未在 M1 提供，分别在 M1A 与 M2/M2A 验收 |
+
+证据在 `/Volumes/App/codex/cell/blueprint-function-library/m1/`，主要为 `sdk-full-tests.log`、
+`macros-test.log`、`macro-compile-final.log`、`caller-tests.log`、`tagged-library-run.log` 与 `wasm-check.log`。
+构建缓存与新增依赖下载统一使用任务的 `build/`、`cargo-home/`；原锁定依赖没有升级。
+
+随新增 JCS 投影登记，逐行核对并修正了 M0 发现的既有自动化序列化登记位置/次数，
+没有改自动化执行行为或放宽检查；全库格式门禁已恢复通过。Query/Effect 当前为作用域绑定标量，
+跨 Owner/global 写入的失效广播须随相关 Host 能力接入，不能套用本阶段的单实例 epoch。
+
+## M1A 作者与编辑器接入
+
+下一阶段让同一契约进入正式节点创建、Inspector、图编译、GUI 和无窗口 Command，
+同步完成格式升版、Undo/Redo、保存冷重开与两端实际运行。

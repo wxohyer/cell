@@ -524,6 +524,7 @@ impl RunSession {
                 let mut error = RuntimeError::new(RuntimeErrorKind::Protocol, message.clone());
                 error.scope = Some(Box::new(task.scope));
                 error.source = task.vm.source_location().map(Box::new);
+                error.library_error = task.vm.library_error().cloned().map(Box::new);
                 self.diagnose(error.clone());
                 self.scheduler.tasks.insert(id, task);
                 self.retain_debug_task_failure(id, &message);
@@ -732,6 +733,7 @@ impl RunSession {
                 let mut error = RuntimeError::new(RuntimeErrorKind::Host, message.clone());
                 error.scope = Some(Box::new(task.scope));
                 error.source = task.vm.source_location().map(Box::new);
+                error.library_error = task.vm.library_error().cloned().map(Box::new);
                 self.diagnose(error);
                 {
                     let mut bridge = crate::bridge::RuntimeHost {

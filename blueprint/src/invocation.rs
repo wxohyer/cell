@@ -224,6 +224,8 @@ pub struct ProgramInvocation {
     suspended_outputs: BTreeMap<String, ValueType>,
     suspended_host_outputs: Option<Vec<HostParameter>>,
     last_source: Option<SourceLocation>,
+    library_error: Option<crate::LibraryCallError>,
+    suspended_library: Option<Arc<crate::CompiledLibraryCall>>,
     synchronous: bool,
     public_synchronous: bool,
     emitted_messages: usize,
@@ -327,6 +329,8 @@ impl ProgramInvocation {
             suspended_outputs: BTreeMap::new(),
             suspended_host_outputs: None,
             last_source: None,
+            library_error: None,
+            suspended_library: None,
             synchronous: false,
             public_synchronous: false,
             emitted_messages: 0,
@@ -882,6 +886,22 @@ impl ProgramInvocation {
                 | InvocationState::Faulted(_)
         )
     }
+    pub fn suspended_library_call(&self) -> Option<&crate::CompiledLibraryCall> {
+        self.suspended_library.as_deref()
+    }
+    pub fn library_error(&self) -> Option<&crate::LibraryCallError> {
+        self.library_error.as_ref()
+    }
+    fn record_library_error(
+        &mut self,
+        call: &crate::CompiledLibraryCall,
+        error: crate::LibraryCallError,
+    ) -> String {
+        let error = error.attributed(call, self.last_source.clone());
+        let message = error.to_string();
+        self.library_error = Some(error);
+        message
+    }
     pub fn source_location(&self) -> Option<SourceLocation> {
         self.last_source.clone()
     }
@@ -905,6 +925,25 @@ impl ProgramInvocation {
         }
     }
     pub fn resume(&mut self, payload: ResumePayload) -> Result<(), String> {
+        let payload = if let ResumePayload::LibraryTask { ticket, result } = payload {
+            if !matches!(self.state, InvocationState::Suspended(Suspension::HostTask { ticket: expected }) if expected == ticket)
+            {
+                return Err("library resume ticket does not match suspended invocation".into());
+            }
+            let call = self
+                .suspended_library
+                .clone()
+                .ok_or("library result targets a non-library task")?;
+            match result {
+                Ok(values) => ResumePayload::HostTask {
+                    ticket,
+                    result: Ok(values),
+                },
+                Err(error) => return Err(self.record_library_error(&call, error)),
+            }
+        } else {
+            payload
+        };
         let values = match (&self.state, payload) {
             (InvocationState::Suspended(Suspension::Delay(_)), ResumePayload::DelayElapsed) => {
                 HostValues::new()
@@ -946,6 +985,19 @@ impl ProgramInvocation {
                 },
             ) if *ticket == actual => {
                 let values = result?;
+                let values = if let Some(call) = self.suspended_library.clone() {
+                    let named = library_named_values(values)
+                        .map_err(|error| self.record_library_error(&call, error))?;
+                    let checked = call
+                        .validate_outputs(named, self.limits.value_bytes)
+                        .map_err(|error| self.record_library_error(&call, error))?;
+                    checked
+                        .into_iter()
+                        .map(|(id, value)| (id.to_string(), value))
+                        .collect()
+                } else {
+                    values
+                };
                 if self
                     .suspended_node
                     .as_ref()
@@ -1022,6 +1074,7 @@ impl ProgramInvocation {
         }
         self.suspended_outputs.clear();
         self.suspended_host_outputs = None;
+        self.suspended_library = None;
         self.invalidate();
         self.host_epoch = None;
         self.state = InvocationState::Ready;
@@ -1593,6 +1646,107 @@ impl ProgramInvocation {
                 }
                 return Ok(());
             }
+            NodeKind::LibraryFunction { call: binding }
+            | NodeKind::LibraryTask { call: binding } => {
+                if binding.is_task() && self.frames[index].function {
+                    return Err(self.record_library_error(
+                        binding,
+                        crate::LibraryCallError::new(
+                            crate::LibraryCallErrorKind::Protocol,
+                            "cell.library.wait_in_function",
+                            "function cannot suspend on LibraryTask",
+                        ),
+                    ));
+                }
+                let args = library_named_values(evaluation.inputs.clone().into_iter().collect())
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                let args = binding
+                    .validate_inputs(args, self.limits.value_bytes)
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                self.budget.retain(binding.parameter_bytes()).map_err(|m| {
+                    self.record_library_error(
+                        binding,
+                        crate::LibraryCallError::new(
+                            crate::LibraryCallErrorKind::Budget,
+                            "cell.library.parameter_budget",
+                            m,
+                        ),
+                    )
+                })?;
+                for value in args.values() {
+                    self.budget.retain(value_bytes(value)).map_err(|m| {
+                        self.record_library_error(
+                            binding,
+                            crate::LibraryCallError::new(
+                                crate::LibraryCallErrorKind::Budget,
+                                "cell.library.input_budget",
+                                m,
+                            ),
+                        )
+                    })?;
+                }
+                if binding.is_task() {
+                    host.invocation_retained_bytes(&self.scope, self.retained_bytes());
+                    let ticket = host
+                        .begin_library_task(&self.scope, &call, binding, args)
+                        .map_err(|e| self.record_library_error(binding, e))?;
+                    if ticket.instance != self.scope.instance {
+                        host.cancel_task(&self.scope, ticket);
+                        return Err(self.record_library_error(
+                            binding,
+                            crate::LibraryCallError::new(
+                                crate::LibraryCallErrorKind::Protocol,
+                                "cell.library.ticket",
+                                "library task returned a foreign instance",
+                            ),
+                        ));
+                    }
+                    self.frames[index].next = node.execution_outputs.get("completed").cloned();
+                    self.suspended_node = Some(node.id.clone());
+                    self.suspended_outputs = binding.output_types();
+                    self.suspended_host_outputs = Some(
+                        binding
+                            .outputs()
+                            .iter()
+                            .map(|(id, p)| HostParameter {
+                                name: id.to_string(),
+                                ty: crate::runtime_scalar_type(p.value_type),
+                                object_kind: None,
+                            })
+                            .collect(),
+                    );
+                    self.suspended_library = Some(binding.clone());
+                    self.state = InvocationState::Suspended(Suspension::HostTask { ticket });
+                    self.capture_debug_wait(host, &call)?;
+                    return Ok(());
+                }
+                let outputs = host
+                    .library_function(&self.scope, &call, binding, args)
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                let outputs = binding
+                    .validate_outputs(outputs, self.limits.value_bytes)
+                    .map_err(|e| self.record_library_error(binding, e))?;
+                for value in outputs.values() {
+                    self.budget
+                        .retain(value_bytes(value).saturating_add(node.id.len()))
+                        .map_err(|m| {
+                            self.record_library_error(
+                                binding,
+                                crate::LibraryCallError::new(
+                                    crate::LibraryCallErrorKind::Budget,
+                                    "cell.library.output_budget",
+                                    m,
+                                ),
+                            )
+                        })?;
+                }
+                output_precharged = true;
+                changed = binding.is_write();
+                values = outputs
+                    .into_iter()
+                    .map(|(id, v)| (id.to_string(), v))
+                    .collect();
+            }
             NodeKind::HostQuery {
                 operation, outputs, ..
             }
@@ -1976,8 +2130,9 @@ impl ProgramInvocation {
             self.invalidate();
             self.host_epoch = Some(host.state_epoch(&self.scope));
         }
-        let host_boundary =
-            matches!(node.kind, NodeKind::HostCommand { .. }) && host.safe_point_required();
+        let host_boundary = (matches!(node.kind, NodeKind::HostCommand { .. })
+            || matches!(&node.kind, NodeKind::LibraryFunction { call } if call.is_write()))
+            && host.safe_point_required();
         let debug_after = if node.kind.is_effect() {
             Some((
                 self.frames[index].id,
@@ -2241,6 +2396,7 @@ fn requires_asynchronous_execution(kind: &NodeKind) -> bool {
             | NodeKind::Delay
             | NodeKind::WaitEvent { .. }
             | NodeKind::HostTask { .. }
+            | NodeKind::LibraryTask { .. }
             | NodeKind::CallTask { .. }
             | NodeKind::PublicCall { .. }
             | NodeKind::SubscribePublicSignal { .. }
@@ -2339,3 +2495,18 @@ pub fn validate_public_value(value: &Value) -> Result<(), String> {
 #[cfg(test)]
 #[path = "invocation/prepared_tests.rs"]
 mod prepared_tests;
+
+fn library_named_values(values: HostValues) -> Result<NamedValues, crate::LibraryCallError> {
+    values
+        .into_iter()
+        .map(|(key, value)| {
+            key.parse().map(|id| (id, value)).map_err(|_| {
+                crate::LibraryCallError::new(
+                    crate::LibraryCallErrorKind::Protocol,
+                    "cell.library.port",
+                    "library value key is not a stable PortId",
+                )
+            })
+        })
+        .collect()
+}

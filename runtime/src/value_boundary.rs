@@ -71,6 +71,9 @@ impl RunSession {
         match payload {
             ResumePayload::HostTask {
                 result: Ok(values), ..
+            }
+            | ResumePayload::LibraryTask {
+                result: Ok(values), ..
             } => {
                 for value in values.values() {
                     self.validate_value_references(value)?;

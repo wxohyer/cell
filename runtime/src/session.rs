@@ -470,6 +470,14 @@ impl RunSession {
         self.query_epoch = epoch;
         Ok(())
     }
+    /// Host adapters call this after externally changing state exposed by library
+    /// queries, before the next VM slice. Library writes invalidate automatically.
+    pub fn notify_library_query_changed(&mut self) -> RuntimeResult<()> {
+        self.query_epoch = self.query_epoch.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "runtime query epoch exhausted")
+        })?;
+        Ok(())
+    }
     pub fn emit(
         &mut self,
         instance: InstanceHandle,
@@ -607,6 +615,9 @@ impl RunSession {
                 }
                 Some(ResumePayload::HostTask {
                     result: Ok(values), ..
+                })
+                | Some(ResumePayload::LibraryTask {
+                    result: Ok(values), ..
                 }) => values
                     .iter()
                     .map(|(key, value)| {
@@ -618,6 +629,9 @@ impl RunSession {
                     result: Err(message),
                     ..
                 }) => message.len(),
+                Some(ResumePayload::LibraryTask {
+                    result: Err(error), ..
+                }) => error.retained_bytes(),
                 _ => 0,
             })
             .fold(0usize, usize::saturating_add);
@@ -643,7 +657,14 @@ impl RunSession {
             .saturating_add(
                 self.diagnostics
                     .iter()
-                    .map(|error| error.message.len())
+                    .map(|error| {
+                        error.message.len().saturating_add(
+                            error
+                                .library_error
+                                .as_ref()
+                                .map_or(0, LibraryCallError::retained_bytes),
+                        )
+                    })
                     .fold(0usize, usize::saturating_add),
             )
             .saturating_add(ready_bytes)
@@ -702,6 +723,16 @@ impl RunSession {
     }
 
     pub(crate) fn diagnose(&mut self, mut error: RuntimeError) {
+        if let Some(library) = &mut error.library_error {
+            let mut end = library
+                .message
+                .len()
+                .min(self.limits.diagnostic_message_bytes);
+            while !library.message.is_char_boundary(end) {
+                end -= 1;
+            }
+            library.message.truncate(end);
+        }
         if error.message.len() > self.limits.diagnostic_message_bytes {
             let mut end = self.limits.diagnostic_message_bytes;
             while !error.message.is_char_boundary(end) {

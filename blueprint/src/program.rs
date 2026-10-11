@@ -226,6 +226,7 @@ pub struct CompiledProgram {
     pub public_events: std::collections::BTreeSet<EventId>,
     pub startup: Vec<EntryKey>,
     pub required_specs: Vec<HostOperationSpec>,
+    pub required_library_calls: Vec<Arc<crate::CompiledLibraryCall>>,
     pub variable_bindings: BTreeMap<VariableId, blueprint_definition::BindingId>,
     pub bindings: BTreeMap<blueprint_definition::BindingId, CompiledBinding>,
 }
@@ -492,6 +493,46 @@ impl CompiledProgram {
     pub fn validate(&self) -> Result<(), String> {
         crate::validate_type_table(&self.types)?;
         self.validate_function_purities()?;
+        if self.required_library_calls.len() > 256
+            || self
+                .required_library_calls
+                .iter()
+                .map(|c| c.retained_bytes())
+                .fold(0usize, usize::saturating_add)
+                > 4 * 1024 * 1024
+        {
+            return Err("compiled library bindings exceed budget".into());
+        }
+        for graph in self.graphs.values() {
+            for node in graph.nodes.values() {
+                if let crate::NodeKind::LibraryFunction { call }
+                | crate::NodeKind::LibraryTask { call } = &node.kind
+                {
+                    if !self
+                        .required_library_calls
+                        .iter()
+                        .any(|registered| Arc::ptr_eq(registered, call))
+                        || call.is_task()
+                            != matches!(node.kind, crate::NodeKind::LibraryTask { .. })
+                        || node.input_types.iter().collect::<BTreeMap<_, _>>()
+                            != call.input_types().iter().collect::<BTreeMap<_, _>>()
+                        || node.output_types.iter().collect::<BTreeMap<_, _>>()
+                            != call.output_types().iter().collect::<BTreeMap<_, _>>()
+                    {
+                        return Err("library node differs from frozen binding".into());
+                    }
+                    for (pin, (source, output)) in &node.inputs {
+                        if graph
+                            .nodes
+                            .get(source)
+                            .is_none_or(|n| n.output_type(output) != node.input_type(pin))
+                        {
+                            return Err("library input requires exact type; use an explicit conversion node".into());
+                        }
+                    }
+                }
+            }
+        }
         if !self.required_bindings.is_empty() && self.definition_source.is_none() {
             return Err("static binding code requires exact definition source".into());
         }
@@ -1038,6 +1079,7 @@ impl CompiledProgram {
             public_events: std::collections::BTreeSet::new(),
             startup: Vec::new(),
             required_specs: Vec::new(),
+            required_library_calls: Vec::new(),
             variable_bindings: BTreeMap::new(),
             bindings: BTreeMap::new(),
         }
@@ -1097,6 +1139,10 @@ pub struct StepResult {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum ResumePayload {
+    LibraryTask {
+        ticket: HostTaskHandle,
+        result: Result<HostValues, crate::LibraryCallError>,
+    },
     DelayElapsed,
     Event {
         event: EventId,
@@ -1324,6 +1370,24 @@ pub trait Host {
         _values: NamedValues,
     ) -> Result<(), String> {
         Err("event dispatcher unavailable".into())
+    }
+    fn library_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _arguments: NamedValues,
+    ) -> Result<NamedValues, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::unavailable())
+    }
+    fn begin_library_task(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &crate::CompiledLibraryCall,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, crate::LibraryCallError> {
+        Err(crate::LibraryCallError::unavailable())
     }
     fn operation_spec(&self, operation: HostOperation) -> Option<HostOperationSpec>;
     fn state_epoch(&self, scope: &InvocationScope) -> u64;

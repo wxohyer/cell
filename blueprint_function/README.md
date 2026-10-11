@@ -1,0 +1,63 @@
+# cell_blueprint_function
+
+标量 Rust 蓝图函数 SDK。普通 Rust 函数经标签生成静态 CallableSpec 和真实调用包装，显式库表
+注册为不可变 NativeLibrary。SDK 使用 `blueprint_definition::function_library` 的唯一合同，
+不拥有编辑器、作品保存、权限权威或第二套 VM。
+
+当前代码提供内置 Function 的直接调用能力；编辑器节点、运行时接入和外部 WASM 分别验收，
+不能因 SDK 示例运行就视为完成 GUI 或外部插件支持。架构与阶段见
+[统一设计](../docs/architecture/blueprint-function-library-design.md)、
+[M0 标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)。
+
+## 开发接口
+
+默认 `macros` feature 重导出 `blueprint_function` 与 `blueprint_library`。禁用该 feature 可直接
+使用 SDK 适配与注册 API。宏保留原函数；生成 `__cell_blueprint_<函数名>` 的静态注册工厂。
+库宏生成 `blueprint_library(implementation_release, targets)`，应用组合根提供确切发行标识与
+支持平台。发行标识、库版本和合同摘要全部进入精确绑定，不能按同名替换实现。
+
+`BlueprintScalar` 是 sealed 类型合同，目前只有 bool/i64/f64/String；类型别名沿用实际类型，
+用户不能通过自定义 trait 实现导出任意 Rust 布局。`BlueprintOutputs` 支持单标量、零输出 `()`、
+1 至 8 项标量 tuple，以及 `NodeResult<T>`；未注册的其他错误类型没有隐式 Display 转换。
+f64 在输入输出边界检查有限性并归一负零，i64 保留完整范围。
+
+`NativeLibrary::new` 验证描述、wrapper 类别、唯一身份和平台发行，冻结规范合同摘要。
+`invoke_exact` 先检查完整引用与当前平台，再填充合法默认值、验证全部输入与属性，调用 Rust
+包装器，最后校验完整输出集合与预算。未知键、错类型、越界和非法上游值不会回退默认值。
+Function 同步入口明确拒绝 Task，Task 元数据可用于后续后台执行器，不能直接在 UI 线程运行。
+
+## 宿主上下文与错误
+
+Query/Effect 的宿主须先解析真实目标和 invocation scope，再提供 `BoundScalarQuery` 或
+`BoundScalarEffect`。接口只有 `get_bound_value` / `set_bound_value` 和 `state_epoch`，不接收
+以 String/i64 假冒的对象句柄。宿主可以覆盖 read/write capability 名称，以映射现有正式 Host 操作；
+默认分别为 `cell.bound_scalar.read`、`cell.bound_scalar.write`。
+
+注册函数的全部能力必须被本次 scope 授权；Context 内每次 get/set 还检查该具体操作确实在函数
+声明内。Query 调用前后 epoch 不同会拒绝结果。VM 缓存仍须把宿主变更的 epoch 传播到完整数据
+依赖闭包；SDK 本身不缓存结果。宿主负责真实目标身份、生命周期和权限，SDK 不自行授予权限。
+同次调用的输入、属性、Host 读写传输和最终输出共用累计字节预算；set 在产生宿主效果前预留额度，
+get 在把结果交给函数前计费，Host 调用次数也共享上限。默认单值 64 KiB、累计 256 KiB、
+错误 4 KiB、Host 调用 64 次，宿主可收紧。Host 自身须约束取得查询结果前的分配与读取成本。
+
+业务失败使用 `NodeError::business`，code 必须列在该函数声明的错误目录中。SDK 保留 code、
+message、field，检查文本预算与字段归属；未知业务码变为受控的 undeclared_error。
+失败不产生默认成功输出，效果已经发生时不声称回滚。原生 Function 必须是可信、短时且有界的代码；
+本 SDK 不对任意原生 Rust 代码提供抢占或客体隔离。
+
+## 摘要与验证
+
+`canonical_contract_bytes` 按契约固定投影剔除展示元数据、规范排序稳定集合、归一标量，
+使用 RFC 8785 JCS 编码。`contract_digest` 为域前缀 `cell.callable-contract.v1\0` 与规范字节
+的 SHA-256。实现地址不进入合同摘要，由 ExactCallableRef 单独锁定。
+
+```bash
+cargo test --locked -p cell_blueprint_function
+cargo run --locked -p cell_blueprint_function --example tagged_library
+cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
+```
+
+[tagged_library 示例](examples/tagged_library.rs)实际执行插值、多输出、中文输入、受控 Query/Effect
+与已声明失败，并比较普通 Rust 调用与已注册调用的结果。测试分别覆盖纯标量/多输出、完整输入输出、默认值、受控 Host Query/Effect、
+错误、预算、精确绑定、JCS 黄金向量，以及宏正反编译案例。运行日志和专用构建缓存放
+`/Volumes/App/codex/cell/blueprint-function-library/`；上述命令是验证入口，不代表所有平台已经通过。

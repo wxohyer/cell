@@ -250,7 +250,13 @@
       "cell_3d",
       "cell_id",
       "db"
-    ]
+    ],
+    "cell_blueprint_function": [
+      "blueprint_definition",
+      "cell_id",
+      "cell_blueprint_function_macros"
+    ],
+    "cell_blueprint_function_macros": []
   },
   "exceptions": [
     {
@@ -315,6 +321,13 @@
       "kind": "dev",
       "target": null,
       "reason": "ProjectSession save and reopen integration tests"
+    },
+    {
+      "source": "cell_runtime",
+      "destination": "cell_blueprint_function",
+      "kind": "dev",
+      "target": null,
+      "reason": "RunSession regressions invoke actual SDK-registered Rust functions through the production RuntimeHost bridge; runtime production does not depend on SDK implementations."
     }
   ],
   "edge_reasons": {

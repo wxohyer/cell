@@ -155,6 +155,7 @@ impl RunSession {
                             vm.cancel(&mut bridge);
                             let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
                             error.source = source.map(Box::new);
+                            error.library_error = vm.library_error().cloned().map(Box::new);
                             return Err(error);
                         }
                         Ok(())

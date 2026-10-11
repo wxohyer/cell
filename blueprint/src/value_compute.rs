@@ -271,6 +271,8 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
         | NodeKind::HostQuery { .. }
         | NodeKind::HostCommand { .. }
         | NodeKind::HostTask { .. }
+        | NodeKind::LibraryFunction { .. }
+        | NodeKind::LibraryTask { .. }
         | NodeKind::EmitEvent { .. }
         | NodeKind::WaitEvent { .. }
         | NodeKind::Yield

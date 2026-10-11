@@ -1867,3 +1867,6 @@ mod collection_tests;
 
 #[path = "invocation_local_tests.rs"]
 mod local_tests;
+
+#[path = "invocation_library_tests.rs"]
+mod library_tests;

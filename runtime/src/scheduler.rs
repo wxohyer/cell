@@ -365,6 +365,65 @@ impl RunSession {
         ticket: HostTaskHandle,
         result: Result<HostValues, String>,
     ) -> RuntimeResult<()> {
+        self.complete_task(ticket, result, None, false)
+    }
+    /// Typed library completion uses the same ticket, budget and FIFO admission gate.
+    pub fn complete_library_task(
+        &mut self,
+        ticket: HostTaskHandle,
+        result: Result<HostValues, LibraryCallError>,
+    ) -> RuntimeResult<()> {
+        let task = self
+            .scheduler
+            .host_tickets
+            .get(&ticket)
+            .and_then(|id| self.scheduler.tasks.get(id))
+            .ok_or_else(|| {
+                RuntimeError::new(
+                    RuntimeErrorKind::InvalidHandle,
+                    "late, consumed or foreign library ticket",
+                )
+            })?;
+        let binding = task.vm.suspended_library_call().ok_or_else(|| {
+            RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "library result targets a non-library task",
+            )
+        })?;
+        let result = result
+            .and_then(|values| {
+                let named = values
+                    .into_iter()
+                    .map(|(key, value)| {
+                        key.parse().map(|id| (id, value)).map_err(|_| {
+                            LibraryCallError::new(
+                                LibraryCallErrorKind::Protocol,
+                                "cell.library.port",
+                                "completion key is not a stable PortId",
+                            )
+                        })
+                    })
+                    .collect::<Result<NamedValues, _>>()?;
+                Ok(binding
+                    .validate_outputs(named, self.execution_limits.value_bytes)?
+                    .into_iter()
+                    .map(|(id, value)| (id.to_string(), value))
+                    .collect())
+            })
+            .map_err(|error| error.attributed(binding, task.vm.source_location()));
+        let (result, error) = match result {
+            Ok(values) => (Ok(values), None),
+            Err(error) => (Err(error.to_string()), Some(error)),
+        };
+        self.complete_task(ticket, result, error, true)
+    }
+    fn complete_task(
+        &mut self,
+        ticket: HostTaskHandle,
+        result: Result<HostValues, String>,
+        library_error: Option<LibraryCallError>,
+        library: bool,
+    ) -> RuntimeResult<()> {
         self.instance(ticket.instance)?;
         let bytes = match &result {
             Ok(values) => values.iter().try_fold(0usize, |n, (key, value)| {
@@ -375,7 +434,12 @@ impl RunSession {
                     })
             })?,
             Err(message) => message.len(),
-        };
+        }
+        .saturating_add(
+            library_error
+                .as_ref()
+                .map_or(0, LibraryCallError::retained_bytes),
+        );
         if bytes > self.limits.event_bytes
             || self
                 .live_bytes()
@@ -398,6 +462,18 @@ impl RunSession {
                 "late, consumed or foreign host ticket",
             )
         })?;
+        if self
+            .scheduler
+            .tasks
+            .get(&task)
+            .is_some_and(|task| task.vm.suspended_library_call().is_some())
+            != library
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Protocol,
+                "completion protocol differs from suspended call",
+            ));
+        }
         if self.scheduler.ready_count() >= self.limits.ready_items {
             return Err(RuntimeError::new(
                 RuntimeErrorKind::Budget,
@@ -422,7 +498,17 @@ impl RunSession {
             owner,
             ReadyWork {
                 task,
-                resume: Some(ResumePayload::HostTask { ticket, result }),
+                resume: Some(if library {
+                    ResumePayload::LibraryTask {
+                        ticket,
+                        result: match result {
+                            Ok(values) => Ok(values),
+                            Err(_) => Err(library_error.expect("typed error retained")),
+                        },
+                    }
+                } else {
+                    ResumePayload::HostTask { ticket, result }
+                }),
             },
         );
         Ok(())
@@ -641,6 +727,10 @@ impl RunSession {
                                 error.scope = Some(Box::new(task.scope));
                                 error.source = task.vm.source_location().map(Box::new);
                                 self.retain_debug_task_failure(work.task, &message);
+                                error.library_error = task.vm.library_error().cloned().map(Box::new);
+                                if error.library_error.is_some() {
+                                    error.kind = RuntimeErrorKind::Host;
+                                }
                                 self.diagnose(error);
                                 self.cancel_runtime_task(work.task, host);
                                 report.faults += 1;
@@ -815,6 +905,7 @@ impl RunSession {
                     let mut error = RuntimeError::new(RuntimeErrorKind::Host, message);
                     error.scope = Some(Box::new(task.scope));
                     error.source = task.vm.source_location().map(Box::new);
+                    error.library_error = task.vm.library_error().cloned().map(Box::new);
                     self.diagnose(error);
                     {
                         let mut bridge = RuntimeHost {

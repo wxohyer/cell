@@ -1,0 +1,69 @@
+# cell_blueprint_function_macros
+
+标量蓝图函数库的编译期标签与显式库导出。应用通过
+[`cell_blueprint_function`](../blueprint_function/README.md) 使用重导出的宏；本包不注册项目、
+不解析运行期 JSON 为函数、不持有全局注册表，也不依赖 Editor/VM/UI。
+
+## 函数与库
+
+```rust,ignore
+use cell_blueprint_function::{blueprint_function, blueprint_library};
+
+#[blueprint_function(
+    id = "lerp", version = "1.0.0", name = "线性插值", category = "数学/插值",
+    pure, call = "function", deterministic,
+    inputs(a(id = "a"), b(id = "b"), t(id = "t", default = 0.5)),
+    outputs(result(id = "result"))
+)]
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+
+blueprint_library! {
+    id: "org.example.math",
+    namespace: "8e5b814c-0e90-47a2-ae2a-d0f4c40564c2",
+    version: "1.0.0",
+    functions: [lerp],
+}
+```
+
+库宏在当前 Rust 模块生成 `blueprint_library(implementation_release, targets)` 工厂；同一
+模块只声明一份库。调用方传入精确实现发布与目标平台，得到 SDK 验证后的 NativeLibrary。
+namespace 由真实库新建时生成，示例值不能复制到独立发布库。
+
+原函数保留原签名和普通 Rust 调用语义。宏另生成 `__cell_blueprint_<name>` typed adapter 与
+隐藏 ID 常量；库宏列出原始定义的 Rust 路径，通过这些编译期符号汇总。重导出函数后改变 Rust
+别名不会同时重导出适配符号，库列表应引用实际定义路径。没有运行时源码扫描或函数名查找。
+
+输入参数的实际类型使用 sealed BlueprintScalar；返回值使用 BlueprintOutputs，因此 Rust
+类型别名不会绕过类型白名单。返回 tuple 支持 SDK 的 1～8 个标量成员，并按 outputs 槽位
+绑定稳定 key；输出槽数通过关联常量在编译期检查。NodeResult 的业务错误由 SDK 接纳规则验证。
+
+`pure + reads=host` 要求第一个参数为 `&QueryContext`，`impure + reads=host` 要求
+`&mut EffectContext`；普通引用禁止。Context 的真实作用域、能力和目标由受信宿主适配。
+标签不会自动证明 Rust 函数体的传递副作用。compute Function 必须 deterministic，宿主查询
+需要完整 Host epoch；`call=task` 只生成可供后续后端使用的 compute 描述，同步 Native 调用拒绝它。
+WASM 静态 section、打包与 Task 执行属于 M2，当前宏没有宣称完成 guest 支持。
+
+SDK 依赖更名通过 proc-macro-crate 解析；cfg 及 cfg_attr 中的条件存在规则同步到生成项。
+库仍引用被 cfg 删除的函数会正常报编译错误，不静默删除公开导出。
+
+## 文件与验证
+
+- `args.rs`：标签语法、显式列表、字面量与声明冲突；
+- `signature.rs`：自由函数形状、参数覆盖、Context 和条件编译；
+- `expand.rs`：typed 元数据与 invoker、库工厂、SDK 依赖路径；
+- `tests.rs`：parser/签名/条件展开回归；SDK 集成测试编译真正正反例。
+
+真实编译测试只在 Native 运行。它使用当前 SDK manifest、仓库 lock 和与测试二进制相同的
+default/macros feature 组合，以 `--locked --offline` 构建独立缓存，再从 Cargo 的 artifact JSON
+核对源码路径、feature 和 rlib。测试不按文件时间猜测 rlib；生成物默认位于当前 target profile
+内的 `cell-function-macro-compile/`，可通过 `CELL_FUNCTION_MACRO_TEST_ROOT` 显式指定。
+嵌套 Cargo 使用该目录下固定 `cargo-target/`，不会竞争外层测试的 target 锁。
+
+```bash
+cargo test --locked -p cell_blueprint_function_macros
+cargo test --locked -p cell_blueprint_function
+cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
+```
+
+契约详见 [M0 规范](../docs/architecture/blueprint-function-library-contract-v1.md)。宏/SDK 测试通过
+不代表蓝图 VM、GUI、保存重开或外部 WASM 已验收。

@@ -96,6 +96,12 @@ pub enum NodeKind {
         binding: BindingId,
         ty: ValueType,
     },
+    LibraryFunction {
+        call: std::sync::Arc<crate::CompiledLibraryCall>,
+    },
+    LibraryTask {
+        call: std::sync::Arc<crate::CompiledLibraryCall>,
+    },
     HostQuery {
         operation: HostOperation,
         inputs: BTreeMap<String, ValueType>,
@@ -334,6 +340,11 @@ impl Node {
             NodeKind::SelfValue | NodeKind::OwnerValue => {
                 output_types.insert("out".into(), ValueType::Handle);
                 vec!["out".into()]
+            }
+            NodeKind::LibraryFunction { call } | NodeKind::LibraryTask { call } => {
+                input_types.extend(call.input_types());
+                output_types.extend(call.output_types());
+                call.output_types().into_keys().collect()
             }
             NodeKind::HostQuery {
                 inputs, outputs, ..
@@ -623,6 +634,9 @@ impl Graph {
 impl NodeKind {
     /// Internal Branch/Return/SetLocal are control and frame state, not external effects.
     pub fn has_external_effect(&self) -> bool {
+        if let Self::LibraryFunction { call } | Self::LibraryTask { call } = self {
+            return call.is_write();
+        }
         matches!(
             self,
             Self::SetVariable { .. }
@@ -637,6 +651,9 @@ impl NodeKind {
     }
 
     pub fn can_suspend(&self) -> bool {
+        if matches!(self, Self::LibraryTask { .. }) {
+            return true;
+        }
         matches!(
             self,
             Self::Delay
@@ -653,6 +670,12 @@ impl NodeKind {
     }
 
     pub fn has_execution_input(&self) -> bool {
+        if let Self::LibraryFunction { call } = self {
+            return call.is_write();
+        }
+        if matches!(self, Self::LibraryTask { .. }) {
+            return true;
+        }
         matches!(
             self,
             Self::Branch
@@ -680,6 +703,8 @@ impl NodeKind {
 
     pub fn has_execution_output(&self, pin: &str) -> bool {
         match self {
+            Self::LibraryFunction { call } => call.is_write() && pin == "then",
+            Self::LibraryTask { .. } => pin == "completed",
             Self::BeginPlay | Self::ConsoleLog { .. } | Self::PrintString => pin == "then",
             Self::Branch => matches!(pin, "true" | "false"),
             Self::Delay

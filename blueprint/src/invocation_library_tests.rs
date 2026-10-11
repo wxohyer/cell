@@ -1,0 +1,471 @@
+use super::*;
+use crate::{CompiledLibraryCall, LibraryCallError, LibraryCallErrorKind};
+use blueprint_definition::function_library::*;
+
+fn binding(effect: CallableEffect, kind: CallableKind) -> Arc<CompiledLibraryCall> {
+    binding_with_input_key(effect, kind, "input")
+}
+fn binding_with_input_key(
+    effect: CallableEffect,
+    kind: CallableKind,
+    input_key: &str,
+) -> Arc<CompiledLibraryCall> {
+    let field = |key: &str| CallablePortSpec {
+        key: key.into(),
+        name: key.into(),
+        value_type: ScalarType::Integer,
+        default: None,
+        constraints: ScalarConstraints::None,
+    };
+    let lib = LibrarySpec {
+        format_generation: blueprint_definition::FORMAT_GENERATION.into(),
+        schema_id: FUNCTION_LIBRARY_SCHEMA_ID.into(),
+        schema_version: 1,
+        id: "test.library".into(),
+        namespace: cell_id::SystemIdGenerator.next_raw(),
+        version: "1.0.0".into(),
+        name: "test".into(),
+        description: String::new(),
+        functions: vec![CallableSpec {
+            id: "calculate".into(),
+            version: "1.0.0".into(),
+            name: "calculate".into(),
+            category: "test".into(),
+            description: String::new(),
+            effect,
+            call_kind: kind,
+            determinism: if effect == CallableEffect::Compute {
+                CallableDeterminism::InputDeterministic
+            } else {
+                CallableDeterminism::Unspecified
+            },
+            query_epoch: if effect == CallableEffect::Query && kind == CallableKind::Function {
+                QueryEpoch::HostEpoch
+            } else {
+                QueryEpoch::None
+            },
+            state_model: CallableStateModel::Invocation,
+            inputs: vec![field(input_key)],
+            parameters: vec![],
+            outputs: vec![field("first"), field("second")],
+            capabilities: if effect == CallableEffect::Compute {
+                vec![]
+            } else {
+                vec!["test.value".into()]
+            },
+            errors: vec![CallableErrorSpec {
+                code: "test.library.rejected".into(),
+                name: "rejected".into(),
+                description: String::new(),
+                retryable: false,
+            }],
+        }],
+    };
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let reference = ExactCallableRef {
+        identity: CallableIdentity {
+            library: lib.identity(),
+            function_id: "calculate".into(),
+            contract_version: "1.0.0".into(),
+            contract_digest: digest.clone(),
+        },
+        implementation: ImplementationRef::Builtin {
+            implementation_release: "test-1".into(),
+            targets: vec![LibraryTarget::Native],
+        },
+    };
+    Arc::new(CompiledLibraryCall::new(reference, &lib, &digest, Default::default()).unwrap())
+}
+fn port(call: &CompiledLibraryCall, key: &str) -> String {
+    call.inputs()
+        .iter()
+        .chain(call.outputs())
+        .find(|(_, p)| p.key == key)
+        .unwrap()
+        .0
+        .to_string()
+}
+fn calculate(value: i64) -> (i64, i64) {
+    (value + 1, value * 2)
+}
+#[derive(Default)]
+struct LibraryHost {
+    calls: usize,
+    tasks: usize,
+    epoch: u64,
+    corrupt: bool,
+    fail: bool,
+    boundary: bool,
+    cancelled: usize,
+}
+impl Host for LibraryHost {
+    fn variable_get(&mut self, _: &InvocationScope, _: VariableId) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    fn variable_set(&mut self, _: &InvocationScope, _: VariableId, _: Value) -> Result<(), String> {
+        Err("unused".into())
+    }
+    fn self_value(&mut self, _: &InvocationScope) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    fn state_epoch(&self, _: &InvocationScope) -> u64 {
+        self.epoch
+    }
+    fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
+        None
+    }
+    fn query(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        Err("unused".into())
+    }
+    fn command(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        Err("unused".into())
+    }
+    fn begin_task(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostTaskHandle, String> {
+        Err("unused".into())
+    }
+    fn cancel_task(&mut self, _: &InvocationScope, _: HostTaskHandle) {
+        self.cancelled += 1;
+    }
+    fn safe_point_required(&self) -> bool {
+        self.boundary && self.calls > 0
+    }
+    fn library_function(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        binding: &CompiledLibraryCall,
+        args: NamedValues,
+    ) -> Result<NamedValues, LibraryCallError> {
+        self.calls += 1;
+        if self.fail {
+            return Err(LibraryCallError::new(
+                LibraryCallErrorKind::Business,
+                "test.library.rejected",
+                "algorithm rejected input",
+            ));
+        }
+        let Value::Int(input) = args.values().next().unwrap() else {
+            panic!()
+        };
+        let (first, second) = calculate(*input + self.epoch as i64);
+        let mut output = NamedValues::new();
+        for (id, p) in binding.outputs() {
+            output.insert(
+                *id,
+                Value::Int(if p.key == "first" { first } else { second }),
+            );
+        }
+        if self.corrupt {
+            output.pop_first();
+        }
+        if binding.is_write() {
+            self.epoch += 1;
+        }
+        Ok(output)
+    }
+    fn begin_library_task(
+        &mut self,
+        scope: &InvocationScope,
+        _: &EffectCallId,
+        _: &CompiledLibraryCall,
+        _: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        self.tasks += 1;
+        Ok(HostTaskHandle {
+            instance: scope.instance,
+            task: cell_id::SystemIdGenerator.generate(),
+            generation: 1,
+        })
+    }
+}
+fn fixture(call: Arc<CompiledLibraryCall>) -> (CompiledProgram, EntryKey, PortId) {
+    let mut graph = Graph::new();
+    graph.add_node(Node::new("start", NodeKind::BeginPlay));
+    graph.add_node(Node::new(
+        "call",
+        if call.is_task() {
+            NodeKind::LibraryTask { call: call.clone() }
+        } else {
+            NodeKind::LibraryFunction { call: call.clone() }
+        },
+    ));
+    constant(&mut graph, "input", Value::Int(5));
+    graph
+        .connect("input", "out", "call", &port(&call, "input"))
+        .unwrap();
+    graph.add_node(Node::new("sum", NodeKind::Add));
+    graph
+        .connect("call", &port(&call, "first"), "sum", "lhs")
+        .unwrap();
+    graph
+        .connect("call", &port(&call, "second"), "sum", "rhs")
+        .unwrap();
+    let result: PortId = cell_id::SystemIdGenerator.generate();
+    graph.add_node(Node::new(
+        "return",
+        NodeKind::Return {
+            outputs: BTreeMap::from([(result.to_string(), ValueType::Int)]),
+        },
+    ));
+    graph
+        .connect("sum", "sum", "return", &result.to_string())
+        .unwrap();
+    if call.is_task() || call.is_write() {
+        graph.connect_execution("start", "then", "call").unwrap();
+        graph
+            .connect_execution(
+                "call",
+                if call.is_task() { "completed" } else { "then" },
+                "return",
+            )
+            .unwrap();
+    } else {
+        graph.connect_execution("start", "then", "return").unwrap();
+    }
+    let (mut program, key) = program(
+        graph,
+        "start",
+        vec![EntryPort {
+            id: result,
+            name: "result".into(),
+            ty: ValueType::Int,
+        }],
+    );
+    let graph = program.entries[&key].graph;
+    program.sources.nodes.insert(
+        (graph, "call".into()),
+        SourceLocation {
+            owner: program.owner,
+            graph,
+            node: Some(cell_id::SystemIdGenerator.generate()),
+            pin: None,
+            port: None,
+        },
+    );
+    program.required_library_calls.push(call);
+    (program, key, result)
+}
+fn vm(program: CompiledProgram, key: EntryKey) -> ProgramInvocation {
+    ProgramInvocation::new(
+        Arc::new(program),
+        key,
+        scope(),
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn library_compute_runs_real_algorithm_and_shares_both_outputs_once() {
+    let (p, key, result) = fixture(binding(CallableEffect::Compute, CallableKind::Function));
+    let mut host = LibraryHost::default();
+    assert_eq!(
+        complete(&mut vm(p, key), &mut host, 1),
+        InvocationState::Completed(BTreeMap::from([(result, Value::Int(16))]))
+    );
+    assert_eq!(host.calls, 1);
+}
+#[test]
+fn library_write_outputs_do_not_repeat_effect_and_obey_safe_point() {
+    let (p, key, result) = fixture(binding(CallableEffect::Write, CallableKind::Function));
+    let mut vm = vm(p, key);
+    let mut host = LibraryHost {
+        boundary: true,
+        ..Default::default()
+    };
+    assert_eq!(vm.step(&mut host, 100).state, InvocationState::Yielded);
+    assert_eq!(host.calls, 1);
+    host.boundary = false;
+    assert_eq!(
+        complete(&mut vm, &mut host, 1),
+        InvocationState::Completed(BTreeMap::from([(result, Value::Int(16))]))
+    );
+    assert_eq!(host.calls, 1);
+}
+#[test]
+fn library_missing_binding_wrong_kind_and_implicit_cast_are_rejected_before_calls() {
+    let (mut p, key, _) = fixture(binding(CallableEffect::Compute, CallableKind::Function));
+    p.required_library_calls.clear();
+    assert!(
+        ProgramInvocation::new(
+            Arc::new(p),
+            key,
+            scope(),
+            Default::default(),
+            Default::default()
+        )
+        .is_err()
+    );
+    let (mut p, key, _) = fixture(binding(CallableEffect::Compute, CallableKind::Function));
+    let graph = Arc::make_mut(p.graphs.values_mut().next().unwrap());
+    graph.nodes.insert(
+        "input".into(),
+        Node::new(
+            "input",
+            NodeKind::Const {
+                value: Value::Float(5.0),
+            },
+        ),
+    );
+    assert!(
+        ProgramInvocation::new(
+            Arc::new(p),
+            key,
+            scope(),
+            Default::default(),
+            Default::default()
+        )
+        .is_err()
+    );
+}
+#[test]
+fn library_business_error_retains_code_and_frozen_identity_without_default_result() {
+    let (p, key, _) = fixture(binding(CallableEffect::Compute, CallableKind::Function));
+    let mut vm = vm(p, key);
+    let mut host = LibraryHost {
+        fail: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        complete(&mut vm, &mut host, 10),
+        InvocationState::Faulted(_)
+    ));
+    let error = vm.library_error().unwrap();
+    assert_eq!(error.kind, LibraryCallErrorKind::Business);
+    assert_eq!(error.code, "test.library.rejected");
+    assert!(error.source.as_ref().unwrap().node.is_some());
+    assert_eq!(
+        error.reference.as_ref().unwrap().identity.function_id,
+        "calculate"
+    );
+}
+#[test]
+fn library_partial_output_never_completes() {
+    let (p, key, _) = fixture(binding(CallableEffect::Compute, CallableKind::Function));
+    let mut vm = vm(p, key);
+    let mut host = LibraryHost {
+        corrupt: true,
+        ..Default::default()
+    };
+    assert!(matches!(
+        complete(&mut vm, &mut host, 10),
+        InvocationState::Faulted(_)
+    ));
+    assert_eq!(
+        vm.library_error().unwrap().kind,
+        LibraryCallErrorKind::Output
+    );
+}
+#[test]
+fn library_task_uses_original_ticket_and_complete_result_schema() {
+    let call = binding(CallableEffect::Compute, CallableKind::Task);
+    let (p, key, result) = fixture(call.clone());
+    let mut vm = vm(p, key);
+    let mut host = LibraryHost::default();
+    let InvocationState::Suspended(Suspension::HostTask { ticket }) =
+        complete(&mut vm, &mut host, 10)
+    else {
+        panic!()
+    };
+    assert_eq!(host.tasks, 1);
+    let mut wrong = ticket;
+    wrong.generation += 1;
+    assert!(
+        vm.resume(ResumePayload::LibraryTask {
+            ticket: wrong,
+            result: Ok(Default::default())
+        })
+        .is_err()
+    );
+    let (first, second) = calculate(5);
+    vm.resume(ResumePayload::LibraryTask {
+        ticket,
+        result: Ok(BTreeMap::from([
+            (port(&call, "first"), Value::Int(first)),
+            (port(&call, "second"), Value::Int(second)),
+        ])),
+    })
+    .unwrap();
+    assert_eq!(
+        complete(&mut vm, &mut host, 10),
+        InvocationState::Completed(BTreeMap::from([(result, Value::Int(16))]))
+    );
+    assert!(
+        vm.resume(ResumePayload::LibraryTask {
+            ticket,
+            result: Ok(Default::default())
+        })
+        .is_err()
+    );
+}
+#[test]
+fn library_cancel_retires_waiting_guest_via_host() {
+    let (p, key, _) = fixture(binding(CallableEffect::Compute, CallableKind::Task));
+    let mut vm = vm(p, key);
+    let mut host = LibraryHost::default();
+    complete(&mut vm, &mut host, 10);
+    vm.cancel(&mut host);
+    assert_eq!(host.cancelled, 1);
+    assert_eq!(vm.state(), &InvocationState::Cancelled);
+}
+#[test]
+fn pure_function_and_synchronous_function_reject_library_effect_or_wait_before_host() {
+    let (mut p, key, _) = fixture(binding(CallableEffect::Write, CallableKind::Function));
+    let export = cell_id::SystemIdGenerator.generate();
+    let entry = p.entries.remove(&key).unwrap();
+    p.entries.insert(EntryKey::Function(export), entry);
+    p.function_purities.insert(export, FunctionPurity::Pure);
+    assert!(p.validate().is_err());
+    let (mut p, key, _) = fixture(binding(CallableEffect::Compute, CallableKind::Task));
+    let export = cell_id::SystemIdGenerator.generate();
+    let entry = p.entries.remove(&key).unwrap();
+    p.entries.insert(EntryKey::Function(export), entry);
+    p.function_purities.insert(export, FunctionPurity::Impure);
+    let mut vm = vm(p, EntryKey::Function(export));
+    let mut host = LibraryHost::default();
+    assert!(matches!(
+        complete(&mut vm, &mut host, 10),
+        InvocationState::Faulted(_)
+    ));
+    assert_eq!(host.tasks, 0);
+}
+
+#[test]
+fn business_error_field_is_validated_before_diagnostic_truncation() {
+    let key = "a".repeat(64);
+    let binding = binding_with_input_key(CallableEffect::Compute, CallableKind::Function, &key);
+    let mut error = LibraryCallError::new(
+        LibraryCallErrorKind::Business,
+        "test.library.rejected",
+        "rejected",
+    );
+    error.field = Some(key.clone());
+    assert_eq!(
+        error.clone().attributed(&binding, None).kind,
+        LibraryCallErrorKind::Business
+    );
+    error.field = Some(format!("{key}x"));
+    let error = error.attributed(&binding, None);
+    assert_eq!(error.kind, LibraryCallErrorKind::Protocol);
+    assert_eq!(error.code, "cell.library.undeclared_error");
+    assert_eq!(error.field, None);
+}

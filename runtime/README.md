@@ -4,6 +4,27 @@
 可恢复 Task、Delay/WaitEvent/HostTask、公平时间片与主动停止。不包含 Project writer、
 Widget、编辑器或 GPU。派生程序和执行协议来自 blueprint，作者符号来自 blueprint_definition。
 
+## 内置标量函数库接入
+
+RuntimeHost 将 `library_function` / `begin_library_task` 绑定到当前实例的冻结程序，检查 scope、
+调用身份和库参数，再委托正式 HostDispatcher。`authorize_library_call` 对非空 capability 默认拒绝；
+可信适配器按当前 scope 和确切发布实现授权，并使用 SDK 的同源签名与调用 wrapper。
+Query 宿主外部状态改变后，在下一 VM slice 前调用 `notify_library_query_changed`；write 无论成功
+还是返回业务失败均推进实例 epoch，因为失败不能证明先前业务效果没有发生。
+
+`LibraryHostPolicy` 由 Runtime 推导，普通标量 write 可以在同步公开函数中调用；Host Context
+必须使用 `lifecycle_effects_allowed()` 拒绝该上下文禁止的结构效果。它不授予作品写权限，
+不能通过库 wrapper 绕过现有 Host 的对象身份、权限和安全点。M1 SDK 示范仅支持受控标量状态。
+
+`complete_library_task` 复用原 ticket、完成 FIFO 和容量门禁。在消费 ticket 前核验完整输出的
+稳定 PortId、类型、约束和预算；非法输出转结构化失败候选，一次接纳后终止当前 invocation。
+队列满不消费 ticket，不重跑算法，后端保留同一有界结果重试交付。暂停时仅入队，不推进 VM；
+停止/Owner 关闭清除候选，重复或迟到完成不能恢复旧调用。RuntimeError.library_error 保留稳定
+业务错误分类、code、冻结实现和实际 SourceLocation，不依赖解析错误字符串。
+
+真实 SDK 的 compute/query/write 经 RunSession/RuntimeHost 的测试与 Task 受控回执测试分开。
+本阶段没有 Native 后台库执行器、外部 WASM/Worker、作者节点或导入 GUI；这些仍需后续集成验收。
+
 ## 启动与所有权
 
 `RunSession::new(RunLimits, ExecutionLimits)` 创建新 RunId。解析器先以 `freeze_resources`

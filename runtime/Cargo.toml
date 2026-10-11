@@ -9,5 +9,8 @@ blueprint = { workspace = true }
 blueprint_definition = { workspace = true }
 cell_id = { workspace = true }
 
+[dev-dependencies]
+cell_blueprint_function = { workspace = true }
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

@@ -1,0 +1,26 @@
+//! Scalar Rust function-library SDK. Registration and invocation share the pure
+//! function-library contract; this crate owns neither projects nor a VM.
+
+extern crate self as cell_blueprint_function;
+
+mod canonical;
+mod error;
+mod native;
+mod scalar;
+
+pub mod definition {
+    pub use blueprint_definition::function_library::*;
+}
+pub use canonical::{canonical_contract_bytes, contract_digest};
+pub use cell_id::CellId;
+pub use definition::*;
+pub use error::{NodeError, NodeErrorKind, NodeResult};
+pub use native::{
+    BoundScalarEffect, BoundScalarQuery, CallArguments, EffectContext, InvocationLimits,
+    NativeCallContext, NativeCallable, NativeInvoker, NativeLibrary, OwnedOutputs, PreparedInputs,
+    QueryContext,
+};
+pub use scalar::{BlueprintOutputs, BlueprintScalar};
+
+#[cfg(feature = "macros")]
+pub use cell_blueprint_function_macros::{blueprint_function, blueprint_library};

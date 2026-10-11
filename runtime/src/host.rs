@@ -1,4 +1,15 @@
 use blueprint::*;
+/// Runtime-derived constraints for each scoped library call. A context adapter
+/// must reject structural/lifecycle operations when the policy forbids them.
+#[derive(Clone, Copy, Debug)]
+pub struct LibraryHostPolicy {
+    pub(crate) allow_lifecycle_effects: bool,
+}
+impl LibraryHostPolicy {
+    pub fn lifecycle_effects_allowed(self) -> bool {
+        self.allow_lifecycle_effects
+    }
+}
 /// Platform adapters have no author-write API. Static mounting happens before Ready.
 pub trait HostDispatcher {
     /// Temporarily authorize only this exact VM invocation's effects during StopWorld.
@@ -48,6 +59,42 @@ pub trait HostDispatcher {
     /// A queued lifecycle effect must be installed outside the VM borrow before continuation.
     fn safe_point_required(&self) -> bool {
         false
+    }
+    /// Validate actual registered implementation and its capability grant. Query
+    /// implementations must participate in RunSession::notify_library_query_changed.
+    fn authorize_library_call(
+        &self,
+        _scope: &InvocationScope,
+        binding: &CompiledLibraryCall,
+    ) -> Result<(), LibraryCallError> {
+        if binding.spec().capabilities.is_empty() {
+            Ok(())
+        } else {
+            Err(LibraryCallError::new(
+                LibraryCallErrorKind::Permission,
+                "cell.library.capability",
+                "library capability grant is unavailable",
+            ))
+        }
+    }
+    fn library_function(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _arguments: NamedValues,
+        _policy: LibraryHostPolicy,
+    ) -> Result<NamedValues, LibraryCallError> {
+        Err(LibraryCallError::unavailable())
+    }
+    fn begin_library_task(
+        &mut self,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _arguments: NamedValues,
+    ) -> Result<HostTaskHandle, LibraryCallError> {
+        Err(LibraryCallError::unavailable())
     }
     fn operation_spec(&self, _operation: HostOperation) -> Option<HostOperationSpec> {
         None

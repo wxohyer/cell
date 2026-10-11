@@ -1,0 +1,23 @@
+{
+  "error": "GPU error: Error while parsing WGSL: :3041:21 warning: code is unreachable\n    out.failure_mask|=THIN_PATH_QUERY;return out;\n                    ^^\n\n:3853:69 error: value nan cannot be represented as 'f32'\n if pair.fault!=0u || all(pair.h==vec3<f32>(0.0)) {return vec2<f32>(bitcast<f32>(0x7fc00000u));}\n                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^\n\n\n - While calling [Device \"render.bootstrap.device\"].CreateShaderModule([ShaderModuleDescriptor \"\"raytrace integrator\"\"]).\n",
+  "backend_attributes": {
+    "data-eui-backend": "BrowserWebGpu",
+    "data-eui-surface-format": "Bgra8Unorm",
+    "data-eui-alpha-mode": "Opaque",
+    "data-eui-draw-calls": "16",
+    "data-eui-vertices": "8336",
+    "data-eui-indices": "12576",
+    "data-eui-resource-cpu-prepared": "0",
+    "data-eui-resource-dynamic-upload-reserved": "0",
+    "data-eui-resource-upload-staging": "0",
+    "data-eui-resource-upload-payload": "0",
+    "data-eui-logical-size": "1710x896",
+    "data-eui-physical-size": "3420x1792",
+    "data-eui-user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
+  },
+  "observer_errors": [
+    "Error while parsing WGSL: :3041:21 warning: code is unreachable\n    out.failure_mask|=THIN_PATH_QUERY;return out;\n                    ^^\n\n:3853:69 error: value nan cannot be represented as 'f32'\n if pair.fault!=0u || all(pair.h==vec3<f32>(0.0)) {return vec2<f32>(bitcast<f32>(0x7fc00000u));}\n                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^\n\n\n - While calling [Device \"render.bootstrap.device\"].CreateShaderModule([ShaderModuleDescriptor \"\"raytrace integrator\"\"]).\n",
+    "[Invalid ShaderModule \"raytrace integrator\"] is invalid due to a previous error.\n - While validating compute stage ([Invalid ShaderModule \"raytrace integrator\"], entryPoint: \"trace_main\").\n - While calling [Device \"render.bootstrap.device\"].CreateComputePipeline([ComputePipelineDescriptor \"\"raytrace trace\"\"]).\n"
+  ],
+  "full_source_preserved_at": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-failure-trace-source-0.wgsl"
+}

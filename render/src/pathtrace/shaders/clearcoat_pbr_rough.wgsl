@@ -125,8 +125,9 @@ fn evaluate_rough_pbr_coat(state:RoughPbrPrepared,wi:vec3<f32>)->RoughPbrEvaluat
  var value=vec3<f32>(0.0);var diffuse_value=vec3<f32>(0.0);var conditionals=vec4<f32>(0.0);
  if state.allow_glossy {
   let layer=rough_pbr_coat_value_pdf(state.coat,wi);
-  if !all((bitcast<vec2<u32>>(layer)&vec2<u32>(0x7f800000u))!=vec2<u32>(0x7f800000u)) || any(layer<vec2<f32>(0.0)) {out.failure=COAT_NUMERIC;return out;}
-  out.coat_value=layer.x;conditionals.x=layer.y;
+  if layer.failure!=0u {out.failure=COAT_NUMERIC;return out;}
+  if !all((bitcast<vec2<u32>>(layer.value)&vec2<u32>(0x7f800000u))!=vec2<u32>(0x7f800000u)) || any(layer.value<vec2<f32>(0.0)) {out.failure=COAT_NUMERIC;return out;}
+  out.coat_value=layer.value.x;conditionals.x=layer.value.y;
  }
  if state.allow_diffuse && base.coupling.y>0.0 {
   var ti=dielectric_transmittance(base.coupling.z,s.dielectric_f90,base.coupling.w,incoming.moments.xy,incoming.loss.xy);
@@ -273,9 +274,12 @@ fn rough_pbr_exact_coat_fresnel(cosine:f32)->f32 {
 }
 // Geometry was already checked by incoming support; retain the same conditional
 // VNDF/normal-conditioned/uniform proposal as the historical coat sampler.
-fn rough_pbr_coat_value_pdf(coat:RoughLambertPrepared,wi:vec3<f32>)->vec2<f32> {
+// Faults are explicit finite payloads; neither shader constants nor runtime NaN
+// carry control flow. This private result does not change any storage ABI.
+struct RoughPbrCoatValuePdf {value:vec2<f32>,failure:u32}
+fn rough_pbr_coat_value_pdf(coat:RoughLambertPrepared,wi:vec3<f32>)->RoughPbrCoatValuePdf {
  let pair=rough_pair_q46_halfvector(coat.wo,wi);
- if pair.fault!=0u || all(pair.h==vec3<f32>(0.0)) {return vec2<f32>(bitcast<f32>(0x7fc00000u));}
+ if pair.fault!=0u || all(pair.h==vec3<f32>(0.0)) {return RoughPbrCoatValuePdf(vec2<f32>(0.0),COAT_NUMERIC);}
  let local_h=transpose(basis(coat.normal))*pair.h;
  let alpha=coat.params.roughness*coat.params.roughness;let a2=alpha*alpha;
  let den=local_h.x*local_h.x+local_h.y*local_h.y+a2*local_h.z*local_h.z;
@@ -287,5 +291,7 @@ fn rough_pbr_coat_value_pdf(coat:RoughLambertPrepared,wi:vec3<f32>)->vec2<f32> {
  var pdf=D/(2.0*ro);
  if coat.proposal_kind==1u {pdf=(D*(1.0+a2))*0.25;}
  else if coat.proposal_kind==2u {pdf=1.0/(2.0*PI);}
- return vec2<f32>(coat.params.weight*(rough_pbr_exact_coat_fresnel(c)*D/(ro*ri)),pdf);
+ let value=vec2<f32>(coat.params.weight*(rough_pbr_exact_coat_fresnel(c)*D/(ro*ri)),pdf);
+ if !all((bitcast<vec2<u32>>(value)&vec2<u32>(0x7f800000u))!=vec2<u32>(0x7f800000u)) || any(value<vec2<f32>(0.0)) {return RoughPbrCoatValuePdf(vec2<f32>(0.0),COAT_NUMERIC);}
+ return RoughPbrCoatValuePdf(value,0u);
 }

@@ -1,0 +1,177 @@
+{
+  "baseline": "02e70ec2952ec09717bcaa6570eca6faa5a02091",
+  "branch": "raytrace",
+  "stage": "host-final-after-host-web-two-fixes",
+  "lib": {
+    "total": 931,
+    "passed": 901,
+    "failed": 0,
+    "ignored": 30,
+    "measured": 0,
+    "filtered_out": 0,
+    "seconds": 678.65,
+    "exit_code": 0
+  },
+  "bins": {
+    "exit_code": 0,
+    "targets": [
+      {
+        "name": "cell_editor_bridge",
+        "source": "src/bin/cell_editor_bridge.rs",
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "name": "cell_editor_desktop",
+        "source": "src/main.rs",
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      },
+      {
+        "name": "cell_render_recipe",
+        "source": "src/bin/cell_render_recipe.rs",
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0
+      }
+    ],
+    "features": [
+      "pathtrace"
+    ],
+    "build_seconds": 64.0,
+    "feature_gated_targets_not_enabled": [
+      {
+        "name": "cell_3d_acceptance",
+        "required_features": [
+          "three-d-acceptance"
+        ]
+      },
+      {
+        "name": "cell_audio_demo",
+        "required_features": [
+          "audio-demo"
+        ]
+      },
+      {
+        "name": "cell_image_browser_acceptance",
+        "required_features": [
+          "image-browser-acceptance"
+        ]
+      }
+    ],
+    "build_duration_text": "1m 04s"
+  },
+  "original_matrices": {
+    "immediate_drag_starts_from_body_and_value_across_frame_batches": {
+      "passed": 16,
+      "total": 16,
+      "test_result": "ok"
+    },
+    "immediate_press_drag_full_host_event_matrix_commits_once": {
+      "passed": 16,
+      "total": 16,
+      "failures": [],
+      "test_result": "ok"
+    }
+  },
+  "external_integration_targets": [],
+  "external_tests_directory_exists": false,
+  "agent_source_changes": [],
+  "previous_lib_run": {
+    "summary_path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/final-summary.json",
+    "lib": {
+      "total": 931,
+      "passed": 901,
+      "failed": 0,
+      "ignored": 30,
+      "measured": 0,
+      "filtered_out": 0,
+      "seconds": 464.34,
+      "exit_code": 0
+    }
+  },
+  "environment_recovery_only": [
+    "git lfs checkout docs/development/evidence/subsurface-scattering-2026-10-11/cell-cycles-matrix.png docs/development/evidence/subsurface-scattering-2026-10-11/raster-comparison.png"
+  ],
+  "source_hashes": {
+    "file_count": 54,
+    "rearchived_before_after_match": true,
+    "actual_original_before_has_only_test_method_delta": true,
+    "production_source_unchanged_since_run_start": true,
+    "test_only_delta": {
+      "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/lib.rs",
+      "start_line": 3034,
+      "before_sha256": "42d04895ca5e7a4b0912368c37e91805f462cf5261015a4056ad0a3f0aabc57d",
+      "after_sha256": "84587dac8290fa7201da5ae54a9400dcf80fe0a298e927846f5f7a00c0074096",
+      "scope": "cfg(all(test, not(target_arch = wasm32))) mod tests::CompletionApp::process_frame",
+      "verification": "Removing only this exact added three-line method reproduces the original pre-run source SHA256; production source is unchanged.",
+      "app_dependency_compile_excludes_module": true
+    },
+    "host_sources": [
+      {
+        "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/README.md",
+        "sha256": "cd29263ada59f5f3a9003547361065fc59b06626d5b5c24a1a7bdefdb218a36c"
+      },
+      {
+        "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/lib.rs",
+        "sha256": "84587dac8290fa7201da5ae54a9400dcf80fe0a298e927846f5f7a00c0074096"
+      },
+      {
+        "path": "/Volumes/App/worktrees/ca75/Cell/eui_winit/src/ui_preparation_retry_gpu_tests.rs",
+        "sha256": "2eb78dce33d6c20ad3381c4deb14ae4412c5fc301422e3c8ae3693a722086050"
+      }
+    ],
+    "clearcoat_pbr_rough": {
+      "path": "/Volumes/App/worktrees/ca75/Cell/render/src/pathtrace/shaders/clearcoat_pbr_rough.wgsl",
+      "sha256": "64871b9a8713521b1e6967bd9f28df4548b64b5b4d75f02b023cf3d2796cf406"
+    }
+  },
+  "files": {
+    "lib_command": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-lib-command.txt",
+      "sha256": "1141ab57bfd1e008bf34ff8768254099e2339f3f992f67c5b8fe1fddb8d51824"
+    },
+    "lib_log": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/full-suite-host-final-01.log",
+      "sha256": "49943a063e54e5b62500463000abdf331fc658c5811617682fe082125a910455"
+    },
+    "bins_command": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-bins-command.txt",
+      "sha256": "01cec1678c186767a9daf379906e0fadf5d3f3c49a6b9b687d750d37101552c1"
+    },
+    "bins_log": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/bins-suite-host-final-01.log",
+      "sha256": "da2023ecc0b3701a4e0613cbb44f903e5764728c3d9aa4f920e38758bbbb880a"
+    },
+    "sourcehash_before_original": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-sourcehash-before-original.json",
+      "sha256": "6cb202a74972e8febd0f02092b88037418b8ab4f902f0194f8647f370b98fb46"
+    },
+    "sourcehash_before_rearchived": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-sourcehash-before.json",
+      "sha256": "6e9b80633c8ad7e741989d321d53c7b360fa2ef42f5c7e7a8a79da094ba6adf1"
+    },
+    "sourcehash_after": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-sourcehash-after.json",
+      "sha256": "6e9b80633c8ad7e741989d321d53c7b360fa2ef42f5c7e7a8a79da094ba6adf1"
+    },
+    "test_only_delta": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-test-only-delta.json",
+      "sha256": "fc47618d25314a89a5a68a3c6d7b51abc90657be5b2399e6c9c1a4196674ef5e"
+    },
+    "test_only_patch": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-test-only-completion-app.patch",
+      "sha256": "cd63c1d298d535f414c4b3ab85c001455b0ab0f34d468283ec5e1f3e0752e8ce"
+    },
+    "environment": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/environment-host-final.log",
+      "sha256": "236e538bef4851a0fa6a813532385c4d739c73b3d8b83ae8153a55ab8a41be4f"
+    },
+    "previous_summary": {
+      "path": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/final-summary.json",
+      "sha256": "d35d26f66042f6e274dec9bed46e0d0fa99dc0db4a17a675632349a8adced029"
+    }
+  }
+}

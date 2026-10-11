@@ -13,6 +13,35 @@ NO_COLOR=true trunk serve --address 127.0.0.1 --port 8080
 访问 `http://127.0.0.1:8080/`。Trunk 配置锁定依赖并监听共享模块；修改 render 着色器或 eui_winit 会重新构建。
 需要示例工程时增加 `--features scene-demo`，访问 `http://127.0.0.1:8080/?cell-scene-demo=create`；每次带此参数都会创建新示例工程。
 
+## 光追与真实浏览器验收
+
+正式光追是可选 `pathtrace` feature；普通 Web 启动不自动包含它。验收构建应沿正式
+`app/cell_editor`／Trunk 入口，保持锁定 Cargo 依赖；本机受控 dist、Cargo cache、日志、
+截图和 QA 下载统一放在 `/Volumes/App/codex` 的本任务子目录，避免把运行生成物加入源码。
+
+Web 与 Native 都在初始化后安装窗口所属 `HostWaker`，完成通知通过 `ApplicationWork`
+在应用安全点消费。GPU queue 退休、已编码、已提交与完整配方采样完成是不同状态；Host
+满 in-flight 槽时先延迟 producer 编码，等待完成通知重排，最终提交仍执行资源准入校验。
+详见 [EUI Host 合同](../../eui_winit/README.md#后台控制与退出)。
+
+浏览器验收按本次授权范围实际确认正式配方、光栅画面、采样到达目标、保存既有作品和
+IndexedDB 项目关闭重开；Native 或 wasm 编译不能授予这些结果。Web 的正式保存走共享 ProjectSession，
+资源包下载提供作者资源对照，不能将下载按钮点击或渲染截图当作作者持久化证明。
+
+当前公开 Web 接口尚没有完整 Trace 验收报告和 PNG／linear 图下载出口。只读诊断观察
+生产 GPU readback 可以独立检查逐像素计数／invalid／fault 和原质量门，但从 raw 导出的
+PNG 必须注明诊断来源，不能冒充应用新增正式导出功能。移除观察器后的界面运行也应单列。
+
+2026-10-11 的真实 Chrome 155 验收发现 constant NaN 的 WGSL 创建失败、Host 已编码批次
+在提交槽满时被放弃，以及 Web 缺应用完成唤醒；本轮修复和各层准确状态见
+[完整验收收尾证据](evidence/full-acceptance-closure-2026-10-11/README.md)。该批次当前的
+观察轮三材质 Raster／Trace64 与 SSS 原质量门通过，保存既有作品、销毁页面后同项目
+重开及正式导出包完整比较通过，删除观察器后同一项目的三配方再次完成64/64。
+本轮没有新参数编辑／Apply，也没有新增正式导出能力。范围限定Chrome155.0.8059.39／
+macOS AppleM4及这三个保存配方；6条warn、一次输入后恢复的resize黑画面和早期中间构建
+GPU process lost原证据保留，原因未确定，不宣称driver恢复修复或cold-cache／全部浏览器
+覆盖。旧启动故障与旧线上发布记录保留其原日期和范围。
+
 ## 2026-09-14 启动故障
 
 服务和静态文件请求正常，失败发生在浏览器 WebGPU 着色器校验：UI fusion 分支内的 `fwidth` 不满足一致控制流约束，导致 UI 管线和后续命令缓冲无效。此前 CPU 提交成功就标记 ready，掩盖了异步 GPU 错误。

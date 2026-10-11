@@ -1,0 +1,138 @@
+{
+  "files": {
+    "web-sss-quality-observed.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-sss-quality-01.json",
+      "sha256": "ac3abae978b083265781701cb3c1197c6e15c8f0714d6e573b3a15c039e0e9de"
+    },
+    "web-sss-readback-proof.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-sss-decoded-01/decode-proof.json",
+      "sha256": "32e99ebe87cf0ea1a2d4e28fb1f8f6ba9b10d01f693b9c1d9e016286809ee615"
+    },
+    "native-shader-checks.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/native-shader-checks-01.json",
+      "sha256": "c521417556823f67e67969493d6b90555f04fd336936f5edc6ff5126f6019e55"
+    },
+    "nan-fix-source-receipt.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-nan-fix-audit/source-receipt.json",
+      "sha256": "ed238c3e6707422882821f39ddb40833a34e06ac35f59d6dc4efb8f97999f9e7"
+    },
+    "app-shader-stage-summary.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/final-summary.json",
+      "sha256": "d35d26f66042f6e274dec9bed46e0d0fa99dc0db4a17a675632349a8adced029"
+    },
+    "web-project-save-reopen-proof.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-package-save-reopen-proof-01.json",
+      "sha256": "30ca07a5b16b54e2496c933cf940f2bff908443e89f4f5e40706a11b5220432a"
+    },
+    "web-project-baseline-check.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-package-baseline-check-01.json",
+      "sha256": "de32a3fee82f707b4be446152e6c2905cffc9afad186a7e538296e4f6c160461"
+    },
+    "web-project-reopen-check.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-package-reopen-check-01.json",
+      "sha256": "814e1ca219dfcdc3ebf33c00683396464486491d59049ec3784e0d832fa0519e"
+    },
+    "web-project-reopen.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-reopen-project-identity-01.png",
+      "sha256": "afe1fb918a926fdb5fb85590938adbf258fe8b081765487f0ac2e121528a68e1"
+    },
+    "web-aniso-raster-observed.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-aniso-raster-01.png",
+      "sha256": "f0da1db4f04cc108823b47116663ee9ca417a079833555f49509c6476039378b"
+    },
+    "web-aniso-trace-observed.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-aniso-trace-64-01.png",
+      "sha256": "80b7602f5663f2ee1600aae6c0139e2e570280ed0d792197f7367f389f0dc902"
+    },
+    "web-cloth-raster-observed.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-cloth-raster-01.png",
+      "sha256": "819ee0aee213e1e73d4d6ea6a34b369d6f9e53b19522ed2410ac75b0aeda9ac3"
+    },
+    "web-cloth-trace-observed.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-cloth-trace-64-01.png",
+      "sha256": "425bb0fc73912d0488ac1f074f2bc9f752fffc5876a0d5bb448478ba09dbecbf"
+    },
+    "web-sss-raster-observed.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-sss-raster-01.png",
+      "sha256": "f7f41936ee3b87d35256b146020415c48897f95652fc352d2e653ea261deee26"
+    },
+    "web-sss-trace-observed.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-sss-trace-64-01.png",
+      "sha256": "4c7d51fea9274b03899377d6d319cf13018034bdc920aace4b6f529b1c003485"
+    },
+    "web-final-browser-receipt.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-final-browser-receipt-01.json",
+      "sha256": "192fc00e219a8b1b1fad37fb03e253dbe305277ef7ebc37b969ee3640fa11122"
+    },
+    "web-final-state.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-unobserved-final-state-01.json",
+      "sha256": "577e5b773ecd79037f80a19af122dd9749fba0e65ce54a8f00e1b7e166456ec8"
+    },
+    "web-final-console.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-unobserved-final-console-01.json",
+      "sha256": "b2b91a22426b0f19ea0bd8c7ba96b4ba2760c2ab5e98e8dd4350f042a3055672"
+    },
+    "web-sss-final-64spp.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-sss-unobserved-reopen-64-01.png",
+      "sha256": "f8bc7269fa3a489ba24b1a675606036c25506cb110c4d79ed806844b4b8b26fa"
+    },
+    "web-aniso-final-64spp.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-aniso-unobserved-reopen-64-01.png",
+      "sha256": "bfc31070d38ccf657506444cc06f081ad4f28eb699b51db1d1e7852e82ce5dc2"
+    },
+    "web-cloth-final-64spp.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-cloth-unobserved-reopen-64-final.png",
+      "sha256": "753d7db3d00a4160cf7782f930980a1ff4df9810b26cc36b1f5a14f97668670d"
+    },
+    "web-cloth-resize-64spp.png": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/web-cloth-resize-unobserved-64-01.png",
+      "sha256": "1af4572ebef86c7915f005ff167bf9824dcceba38d732788a4bf3011c4ff92ee"
+    },
+    "app-host-final-summary.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-summary.json",
+      "sha256": "2371303f99e00761ba22fd3723c3a6e0762689bda1ad6dbd945e3548e41ba741"
+    },
+    "app-host-sourcehash-before.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-sourcehash-before.json",
+      "sha256": "6e9b80633c8ad7e741989d321d53c7b360fa2ef42f5c7e7a8a79da094ba6adf1"
+    },
+    "app-host-sourcehash-after.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-sourcehash-after.json",
+      "sha256": "6e9b80633c8ad7e741989d321d53c7b360fa2ef42f5c7e7a8a79da094ba6adf1"
+    },
+    "app-host-test-only-delta.json": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/app-tests/host-final-test-only-delta.json",
+      "sha256": "fc47618d25314a89a5a68a3c6d7b51abc90657be5b2399e6c9c1a4196674ef5e"
+    },
+    "host-final-unit.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/eui-host-lib-wake-final-02.log",
+      "sha256": "3c00959cdbcef6fb70493bfa30914621fd60767e0ae9184c5ecaec3bf68ac22e"
+    },
+    "host-final-admission-gpu.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/host-admission-gpu-wake-final-02.log",
+      "sha256": "186152cc19a7f32a0fbec6c92c475bdaf1863821fa3b6783b5539b97f57b3c4a"
+    },
+    "host-final-existing-retry-gpu.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/host-existing-retry-gpu-final-01.log",
+      "sha256": "6366f630d0a9d537db404821b1891dff7bebc23768ee099f360bc100285ea871"
+    },
+    "fmt-final.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/fmt-wake-final-01.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "docs-root-final.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/docs-final-01.log",
+      "sha256": "0c8cf174e429b721c86f72414d48fdc67e66a25956a3efa3805f3fb2926d8ebe"
+    },
+    "dependencies-final.log": {
+      "source": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01/dependencies-final-01.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "web-sss-observation-summary.json": {
+      "source": "derived from Q/web-sss-complete-01.json, subsequent completion cross-reference only",
+      "sha256": "0cd6a09e2425a336b94d1e37cb7e18576311fed073c4cea60da50903c2a8aff2"
+    }
+  },
+  "derived_from_production_observation": true,
+  "large_artifacts_root": "/Volumes/App/codex/Cell-raytrace-qa/rt6/full-acceptance-closure-01"
+}

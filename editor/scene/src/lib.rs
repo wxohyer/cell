@@ -36,16 +36,18 @@ pub use static_import::StaticGltfImport;
 mod asset_resource_snapshot;
 pub use asset_resource_snapshot::{AssetResourceSnapshot, TextureSnapshotDemand};
 mod author_material_resource_snapshot;
-pub use author_material_resource_snapshot::{AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey};
-mod material_source_proof;
+pub use author_material_resource_snapshot::{
+    AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey,
+};
 mod author_material_anchor;
+mod material_source_proof;
 pub use author_material_anchor::{AuthorMaterialAnchor, AuthorMaterialRootKey};
 mod material_draft_resources;
+pub use editor_resources::{PreparedResources, resource_cache};
 pub use material_draft_resources::{
     MaterialDraftDependencies, MaterialDraftDependencyStats, MaterialDraftTextureReaders,
     MaterialDraftTextureSource,
 };
-pub use editor_resources::{PreparedResources, resource_cache};
 mod resource_snapshot;
 mod scene_read_port;
 pub use resource_snapshot::{

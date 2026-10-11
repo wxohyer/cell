@@ -34,6 +34,14 @@ CPU界面改动已消费但GPU preparation因既有在途帧造成槽拒绝／Bu
 真实GPU交错、像素与调度回归见
 [UI preparation恢复](../docs/development/evidence/pathtrace-ui-preparation-retry-2026-10-07/README.md)。
 
+Surface 帧在调用应用 GPU producer 前检查真实 tracked submission 槽。UI preparation 已占满槽时，
+Host 保留延期需求并等待既有提交退休，不先创建会被丢弃的 producer 编码批次。Web 沿现有合并的
+queue completion 唤醒，Native 沿既有非阻塞 poll；此延期不增加 continuous redraw。后续唯一共享
+upload pump 仍保留呈现槽，最终 `submit_tracked` 继续执行正式准入。该前置检查是 Host 线程上的
+预算观察，不是跨线程独占 reservation；生产者不能自行 pump／submit 来消耗最后一个呈现槽。
+CPU ledger 回归与显式 ignored 的真实 GPU encoder／callback 回归位于
+[src/lib.rs](src/lib.rs) 和 [ui-preparation retry GPU tests](src/ui_preparation_retry_gpu_tests.rs)。
+
 可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
 网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
 
@@ -218,6 +226,11 @@ EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标
 `EuiApplication::set_host_waker` 接收属于当前窗口的窄唤醒器，后台生产者只发送通知。
 `service_host_work` 在 Host 安全点消费应用结果；即使窗口被遮挡，控制结果仍可交接。
 只有投影变更才申请普通输入 / 布局与重绘，后台查询不启动持续 GPU 绘制。
+
+Desktop 与 Web 都在初始化完成后安装窗口所属的 `HostWaker`，通过同一 `ApplicationWork` 用户事件
+进入应用安全点。光追批次、GPU 公平准入与后台准备完成通知也走这个入口；queue 已完成并不
+代表应用已消费其回执。Web 使用正式 `EventLoopProxy` 发送通知，回调不直接借用应用或执行编辑逻辑。
+已消费或其它窗口的通知不申请新帧，不把单纯 pending 转成 continuous redraw。
 
 `can_close_host_window` 默认允许退出。应用可在已接受作者任务尚未完成时拒绝关闭并显示原因；
 Native 主窗口、辅助窗口及 macOS 菜单的正常退出均经过该门禁。

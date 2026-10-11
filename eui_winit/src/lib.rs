@@ -108,7 +108,6 @@ impl NativeMenuGroup {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
 enum HostUserEvent {
     #[cfg(target_os = "macos")]
@@ -121,7 +120,6 @@ enum HostUserEvent {
 /// Background producers only wake the owning Host; application work runs at its safe point.
 pub type HostWaker = Arc<dyn Fn() + Send + Sync + 'static>;
 
-#[cfg(not(target_arch = "wasm32"))]
 fn application_waker(
     proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
     id: winit::window::WindowId,
@@ -129,6 +127,14 @@ fn application_waker(
     Arc::new(move || {
         let _ = proxy.send_event(HostUserEvent::ApplicationWork(id));
     })
+}
+
+fn application_work_requires_frame<U: EuiApplication>(
+    app: &mut U,
+    owner: winit::window::WindowId,
+    notified: winit::window::WindowId,
+) -> bool {
+    owner == notified && app.service_host_work()
 }
 
 /// How the platform title bar composes with the EUI content surface.
@@ -676,7 +682,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
-            if window_id == window.id() && state.app.service_host_work() {
+            if application_work_requires_frame(&mut state.app, window.id(), window_id) {
                 state.advance_frame();
                 window.request_redraw();
             }
@@ -953,7 +959,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         }
         Event::UserEvent(HostUserEvent::ApplicationWork(window_id)) => {
             if let Some(host) = windows.get_mut(&window_id)
-                && host.state.app.service_host_work() {
+                && application_work_requires_frame(&mut host.state.app, host.state.window.id(), window_id) {
                     host.state.advance_frame();
                     host.state.window.request_redraw();
                 }
@@ -1349,9 +1355,10 @@ mod web {
         scheduler: FrameScheduler,
         initializing: bool,
         pinch: Option<WebPinchInput>,
+        proxy: winit::event_loop::EventLoopProxy<HostUserEvent>,
     }
 
-    impl<U: EuiApplication> ApplicationHandler for WebHost<U> {
+    impl<U: EuiApplication> ApplicationHandler<HostUserEvent> for WebHost<U> {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             if let Some(state) = self.state.borrow_mut().as_mut() {
                 if request_redraw_on_resume(self.scheduler.set_suspended(false), || {
@@ -1394,6 +1401,7 @@ mod web {
 
             let slot = Rc::clone(&self.state);
             let clear_color = self.spec.clear_color;
+            let wake = application_waker(self.proxy.clone(), window.id());
             set_startup_status("Initializing graphics · selecting browser GPU backend…");
             wasm_bindgen_futures::spawn_local(async move {
                 match HostState::<U>::new(
@@ -1404,6 +1412,10 @@ mod web {
                 .await
                 {
                     Ok(mut state) => {
+                        // Completion-only producers need the same owner-scoped
+                        // Host notification as Native; queue retirement alone
+                        // cannot advance a sleeping application batch.
+                        state.app.set_host_waker(wake);
                         let size = browser_canvas_physical_size(&window, window.scale_factor())
                             .unwrap_or_else(|| window.inner_size());
                         let _ = window.request_inner_size(size);
@@ -1427,6 +1439,22 @@ mod web {
                     }
                 }
             });
+        }
+
+        fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: HostUserEvent) {
+            let mut slot = self.state.borrow_mut();
+            let Some(state) = slot.as_mut() else {
+                return;
+            };
+            match event {
+                HostUserEvent::ApplicationWork(window_id) => {
+                    if application_work_requires_frame(&mut state.app, state.window.id(), window_id)
+                    {
+                        state.advance_frame();
+                        state.window.request_redraw();
+                    }
+                }
+            }
         }
 
         fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
@@ -1804,13 +1832,15 @@ mod web {
 
     pub(super) fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         console_log::init_with_level(log::Level::Info).ok();
-        let event_loop = EventLoop::new()?;
+        let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
+        let proxy = event_loop.create_proxy();
         event_loop.spawn_app(WebHost::<U> {
             spec,
             state: Rc::new(RefCell::new(None)),
             scheduler: FrameScheduler::default(),
             initializing: false,
             pinch: None,
+            proxy,
         });
         Ok(())
     }
@@ -2448,7 +2478,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     .context
                     .device_resources()
                     .has_pending_frames())
-            || (self.resource_upload_waiting_for_slot
+            || ((self.resource_upload_waiting_for_slot || self.gpu_submission_deferred)
                 && self
                     .bootstrap
                     .context
@@ -2504,6 +2534,21 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 .expect("host scheduler share never exceeds the configured allowance");
         }
         let context = &self.bootstrap.context;
+        // UI preparation can fill the tracked slots before this render call.
+        // A producer's encoded completion guard is terminally abandoned if the
+        // Host later discards that encoder. Defer before invoking any producer;
+        // new_frame() only creates pins and does not admit a submission slot.
+        if let Err(error) = host_surface_frame_admission(context.device_resources().budget()) {
+            self.gpu_submission_deferred = matches!(
+                error,
+                render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
+                    | render::core::resource_budget::ResourceBudgetError::Busy
+            ) && context.device_resources().has_pending_frames();
+            log::debug!(target: "cell_host_trace", "window={:?} producer frame deferred before encode: {error}", self.window.id());
+            #[cfg(target_arch = "wasm32")]
+            self.arm_resource_completion_wake();
+            return Err(HostRenderError::Resources(error));
+        }
         let surface = context.surface().expect("EUI host requires a surface");
         let output = match surface.get_current_texture() {
             CurrentSurfaceTexture::Success(texture)
@@ -2635,16 +2680,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     | render::core::resource_budget::ResourceBudgetError::Busy
             ) && context.device_resources().has_pending_frames();
             #[cfg(target_arch = "wasm32")]
-            if self.gpu_submission_deferred {
-                // A dirty Web host may otherwise be asleep when the browser retires the queue.
-                // Wake only this failed frame, not every successful tracked submission.
-                let window = Arc::downgrade(&self.window);
-                context.queue().on_submitted_work_done(move || {
-                    if let Some(window) = window.upgrade() {
-                        window.request_redraw();
-                    }
-                });
-            }
+            self.arm_resource_completion_wake();
             return Err(HostRenderError::Resources(error));
         }
         // Include the coherent UI submission itself in the retirement boundary.
@@ -2684,6 +2720,24 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.app.observe_host_frame(stats);
         Ok(stats)
     }
+}
+
+/// Host-thread preflight before producers append to the shared encoder. The
+/// single later scheduler pump separately preserves a presentation slot; this
+/// observation does not replace submit_tracked's final checked admission.
+fn host_surface_frame_admission(
+    budget: &render::core::resource_budget::DeviceBudget,
+) -> Result<(), render::core::resource_budget::ResourceBudgetError> {
+    use render::core::resource_budget::ResourceBudgetError;
+    if !budget.is_valid() {
+        return Err(ResourceBudgetError::DeviceLost);
+    }
+    if budget.submitted_frame_count() >= budget.limits().max_inflight_frames {
+        return Err(ResourceBudgetError::LimitExceeded(
+            "submitted frame count exceeded",
+        ));
+    }
+    Ok(())
 }
 
 fn host_has_upload_and_present_slots(submitted: usize, limit: usize) -> bool {
@@ -2938,6 +2992,134 @@ mod tests {
         ));
         assert!(resource_completion_redraw(true, false, &mut pending));
         assert!(!resource_completion_redraw(true, false, &mut pending));
+    }
+
+    #[test]
+    fn application_event_proxy_meets_portable_host_waker_bounds() {
+        fn require_send_sync<T: Send + Sync>() {}
+        require_send_sync::<winit::event_loop::EventLoopProxy<super::HostUserEvent>>();
+        require_send_sync::<super::HostWaker>();
+    }
+
+    #[test]
+    fn completion_notification_retires_owner_work_once_without_continuous_redraw() {
+        use super::{EuiApplication, HostUserEvent, HostWaker, application_work_requires_frame};
+        use render::core::gpu_work::{GpuWorkClient, GpuWorkPriority, GpuWorkScheduler};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        struct CompletionApp {
+            scheduler: Arc<GpuWorkScheduler>,
+            client: GpuWorkClient,
+            completed: Arc<AtomicBool>,
+            service_calls: usize,
+        }
+        impl EuiApplication for CompletionApp {
+            fn init() -> Self {
+                let scheduler = Arc::new(GpuWorkScheduler::default());
+                Self {
+                    client: scheduler.register(GpuWorkPriority::Interactive),
+                    scheduler,
+                    completed: Arc::new(AtomicBool::new(false)),
+                    service_calls: 0,
+                }
+            }
+            fn runtime(&self) -> &eui::UiRuntime {
+                panic!("completion servicing does not access UI/input")
+            }
+            fn runtime_mut(&mut self) -> &mut eui::UiRuntime {
+                panic!("completion servicing does not access UI/input")
+            }
+            fn process_frame(&mut self, _: eui::UiFrame, _: math::Vec2) -> super::FrameOutput {
+                panic!("completion servicing does not process UI frames")
+            }
+            fn set_host_waker(&mut self, wake: HostWaker) {
+                self.client.set_waker(Some(wake));
+            }
+            fn service_host_work(&mut self) -> bool {
+                self.service_calls += 1;
+                self.completed.swap(false, Ordering::AcqRel)
+            }
+        }
+        let mut app = CompletionApp::init();
+        let owner = winit::window::WindowId::from(181);
+        let other = winit::window::WindowId::from(182);
+        let (send, receive) = std::sync::mpsc::channel();
+        app.set_host_waker(Arc::new(move || {
+            send.send(HostUserEvent::ApplicationWork(owner)).unwrap();
+        }));
+        let predecessor = app.scheduler.register(GpuWorkPriority::Interactive);
+        let permit = predecessor.try_acquire().unwrap();
+        assert!(app.client.try_acquire().is_none());
+        assert!(receive.try_recv().is_err());
+        let completed = app.completed.clone();
+        // A producer callback publishes its result before the fair permit is
+        // released. It sends only an event; the App is serviced at the Host.
+        let completion = move || {
+            completed.store(true, Ordering::Release);
+            drop(permit);
+        };
+        completion();
+        assert_eq!(app.service_calls, 0);
+        let notified = match receive.try_recv().unwrap() {
+            HostUserEvent::ApplicationWork(id) => id,
+            #[cfg(target_os = "macos")]
+            _ => panic!("unexpected platform event"),
+        };
+        assert!(!application_work_requires_frame(&mut app, other, notified));
+        assert_eq!(app.service_calls, 0);
+        assert!(app.completed.load(Ordering::Acquire));
+        assert!(application_work_requires_frame(&mut app, owner, notified));
+        assert_eq!(app.service_calls, 1);
+        assert!(!application_work_requires_frame(&mut app, owner, notified));
+        assert!(!app.needs_continuous_redraw());
+        assert!(app.client.try_acquire().is_some());
+        assert!(receive.try_recv().is_err());
+    }
+
+    #[test]
+    fn surface_admission_rejects_full_ledger_before_producers_and_recovers_after_retirement() {
+        use render::core::resource_budget::{
+            DeviceBudget, DeviceBudgetLimits, FramePins, ResourceBudgetError,
+        };
+        let budget = DeviceBudget::new(179, DeviceBudgetLimits::default());
+        let mut receipts = Vec::new();
+        for _ in 0..budget.limits().max_inflight_frames {
+            receipts.push(FramePins::new(&budget).unwrap().submit().unwrap());
+        }
+        // Opening pins is possible while full. It cannot be used as evidence
+        // that calling a producer or constructing a sample batch is safe.
+        assert!(FramePins::new(&budget).is_ok());
+        let mut producer_calls = 0;
+        if super::host_surface_frame_admission(&budget).is_ok() {
+            producer_calls += 1;
+        }
+        assert_eq!(producer_calls, 0);
+        assert_eq!(
+            super::host_surface_frame_admission(&budget),
+            Err(ResourceBudgetError::LimitExceeded(
+                "submitted frame count exceeded"
+            ))
+        );
+        assert!(receipts.pop().unwrap().complete());
+        super::host_surface_frame_admission(&budget).unwrap();
+        assert!(!super::host_has_upload_and_present_slots(
+            budget.submitted_frame_count(),
+            budget.limits().max_inflight_frames
+        ));
+        // With just one slot free the later shared upload pump stays disabled,
+        // leaving that slot for the coherent producer/UI submission.
+        let frame = FramePins::new(&budget).unwrap().submit().unwrap();
+        assert!(frame.complete());
+        for receipt in receipts {
+            assert!(receipt.complete());
+        }
+        budget.invalidate();
+        assert_eq!(
+            super::host_surface_frame_admission(&budget),
+            Err(ResourceBudgetError::DeviceLost)
+        );
     }
 
     #[test]

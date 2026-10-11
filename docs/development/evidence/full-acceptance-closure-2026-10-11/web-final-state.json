@@ -1,0 +1,26 @@
+{
+  "attributes": {
+    "data-eui-alpha-mode": "Opaque",
+    "data-eui-backend": "BrowserWebGpu",
+    "data-eui-draw-calls": "17",
+    "data-eui-indices": "12984",
+    "data-eui-logical-size": "1710x952",
+    "data-eui-physical-size": "3420x1904",
+    "data-eui-ready": "true",
+    "data-eui-resource-cpu-prepared": "0",
+    "data-eui-resource-dynamic-upload-reserved": "48",
+    "data-eui-resource-upload-payload": "0",
+    "data-eui-resource-upload-staging": "0",
+    "data-eui-surface-format": "Bgra8Unorm",
+    "data-eui-user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+    "data-eui-vertices": "8592"
+  },
+  "bodyText": "",
+  "devicePixelRatio": 2,
+  "inner": [
+    1710,
+    952
+  ],
+  "observerPresent": false,
+  "startupProbePresent": false
+}

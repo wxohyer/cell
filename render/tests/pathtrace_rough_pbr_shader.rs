@@ -61,6 +61,27 @@ fn rough_pbr_probe(@builtin(global_invocation_id) id:vec3<u32>) {
  rough_probe[output+14u]=bitcast<vec4<u32>>(evaluated.incoming_energy.moments);
  rough_probe[output+15u]=bitcast<vec4<u32>>(prepared.base.outgoing_loss);
  rough_probe[output+16u]=bitcast<vec4<u32>>(evaluated.incoming_energy.loss);
+ }
+// Defined finite inputs exercise the typed helper and its actual consumer.
+@compute @workgroup_size(64)
+fn rough_pbr_fault_probe(@builtin(global_invocation_id) id:vec3<u32>) {
+ let count=rough_probe[0u].x;if id.x>=count {return;}
+ let output=1u+12u*count+17u*id.x;
+ let n=vec3<f32>(0.0,0.0,1.0);
+ let s=Surface(vec3<f32>(0.0),n,n,vec3<f32>(0.3),vec3<f32>(0.0),0.0,0.5,vec3<f32>(0.04),1.0,vec4<f32>(0.0),vec2<f32>(0.0),0u,vec4<f32>(0.0));
+ var prepared=prepare_rough_pbr_coat(s,n,CoatScalar(0.6,0.5,1.5,vec3<f32>(0.7)),false,true);
+ let admitted_failure=prepared.failure;
+ if id.x==1u {prepared.coat.wo=vec3<f32>(0.0);}
+ else if id.x==2u {prepared.coat.wo=-n;}
+ else if id.x==3u {prepared.coat.params.weight=-0.5;}
+ else if id.x==4u {prepared.coat.wo=2.0*n;}
+ let pair=rough_pair_q46_halfvector(prepared.coat.wo,n);
+ let layer=rough_pbr_coat_value_pdf(prepared.coat,n);
+ let evaluated=evaluate_rough_pbr_coat(prepared,n);
+ rough_probe[output]=vec4<u32>(bitcast<vec2<u32>>(layer.value),layer.failure,admitted_failure);
+ rough_probe[output+1u]=vec4<u32>(evaluated.failure,bitcast<u32>(evaluated.bsdf.pdf),0u,0u);
+ rough_probe[output+2u]=vec4<u32>(bitcast<u32>(evaluated.bsdf.value.x),bitcast<u32>(evaluated.bsdf.value.y),bitcast<u32>(evaluated.bsdf.value.z),0u);
+ rough_probe[output+3u]=vec4<u32>(pair.fault,select(0u,1u,all(pair.h==vec3<f32>(0.0))),0u,0u);
 }
 "#;
 
@@ -87,11 +108,7 @@ fn rough_pbr_resolves_both_actual_abi_sources() {
 #[test]
 #[ignore = "actual helper GPU capture; fresh output and preregistered oracle required"]
 fn rough_pbr_actual_gpu_capture() {
-    use std::{
-        path::PathBuf,
-        sync::{Arc, Mutex},
-    };
-    use wgpu::util::DeviceExt;
+    use std::path::PathBuf;
     let output = PathBuf::from(std::env::var_os("CELL_ROUGH_PBR_OUTPUT").unwrap());
     assert!(output.starts_with("/Volumes/App/codex"));
     std::fs::create_dir(&output).expect("fresh evidence directory");
@@ -107,6 +124,19 @@ fn rough_pbr_actual_gpu_capture() {
         0x50420001
     );
     assert_eq!(bytes.len(), 16 + count as usize * 29 * 16);
+    capture_gpu_helper(&output, &bytes, count, "rough_pbr_probe");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn capture_gpu_helper(
+    output: &std::path::Path,
+    bytes: &[u8],
+    count: u32,
+    entry: &str,
+) -> Vec<(TraceAbi, Vec<u8>)> {
+    use std::sync::{Arc, Mutex};
+    use wgpu::util::DeviceExt;
+    let mut captures = Vec::new();
     let binary = std::env::current_exe().unwrap();
     let binary_before = std::fs::read(&binary).unwrap();
     for (abi, slots) in [(TraceAbi::Compact4, 4), (TraceAbi::Extended8, 8)] {
@@ -230,7 +260,6 @@ fn rough_pbr_actual_gpu_capture() {
             bind_group_layouts: &[Some(&empty), Some(&group)],
             immediate_size: 0,
         });
-        let entry = "rough_pbr_probe";
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: None,
             layout: Some(&layout),
@@ -319,6 +348,7 @@ fn rough_pbr_actual_gpu_capture() {
             .unwrap();
         let mapped = readback.slice(..).get_mapped_range().unwrap();
         std::fs::write(path.join("output.bin"), &mapped).unwrap();
+        captures.push((abi, mapped.to_vec()));
         drop(mapped);
         readback.unmap();
         let internal = pollster::block_on(i.pop());
@@ -338,4 +368,102 @@ fn rough_pbr_actual_gpu_capture() {
         assert!(uncaptured.lock().unwrap().is_empty());
     }
     assert_eq!(binary_before, std::fs::read(binary).unwrap());
+    captures
+}
+
+#[test]
+fn rough_pbr_fault_payload_has_a_typed_finite_result() {
+    for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+        let text = source(abi);
+        assert!(
+            !text.contains("0x7fc00000u"),
+            "faults must not use a NaN sentinel"
+        );
+        let module = wgpu::naga::front::wgsl::parse_str(&text).unwrap();
+        assert!(
+            module
+                .types
+                .iter()
+                .any(|(_, ty)| ty.name.as_deref() == Some("RoughPbrCoatValuePdf"))
+        );
+        let helper = module
+            .functions
+            .iter()
+            .find(|(_, f)| f.name.as_deref() == Some("rough_pbr_coat_value_pdf"))
+            .unwrap()
+            .1;
+        let result_type = helper.result.as_ref().unwrap().ty;
+        assert_eq!(
+            module.types[result_type].name.as_deref(),
+            Some("RoughPbrCoatValuePdf")
+        );
+        for (_, expression) in module.global_expressions.iter() {
+            match expression {
+                wgpu::naga::Expression::Literal(wgpu::naga::Literal::F32(value)) => {
+                    assert!(value.is_finite())
+                }
+                wgpu::naga::Expression::Literal(wgpu::naga::Literal::F64(value)) => {
+                    assert!(value.is_finite())
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "actual typed helper and consumer fault regression; fresh output required"]
+fn rough_pbr_actual_gpu_fault_payloads_are_finite_and_propagate() {
+    let output = std::path::PathBuf::from(std::env::var_os("CELL_ROUGH_PBR_FAULT_OUTPUT").unwrap());
+    assert!(output.starts_with("/Volumes/App/codex"));
+    std::fs::create_dir(&output).expect("fresh fault evidence directory");
+    let count = 5u32;
+    let mut rows = vec![[0u32; 4]; 1 + count as usize * 29];
+    rows[0] = [count, 12, 17, 0x50420001];
+    let bytes = bytemuck::cast_slice(&rows);
+    std::fs::write(output.join("input.bin"), bytes).unwrap();
+    let captures = capture_gpu_helper(&output, bytes, count, "rough_pbr_fault_probe");
+    assert_eq!(captures.len(), 2);
+    for (abi, captured) in &captures {
+        let words: Vec<u32> = captured
+            .chunks_exact(4)
+            .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+            .collect();
+        for case in 0..count as usize {
+            let start = (1 + 12 * count as usize + 17 * case) * 4;
+            let layer = &words[start..start + 4];
+            assert_eq!(
+                layer[3], 0,
+                "{abi:?} base preparation failed in case {case}"
+            );
+            assert!(f32::from_bits(layer[0]).is_finite() && f32::from_bits(layer[1]).is_finite());
+            if case == 0 {
+                assert_eq!(layer[2], 0);
+                assert!(f32::from_bits(layer[0]) > 0. && f32::from_bits(layer[1]) > 0.);
+                assert_eq!(words[start + 4], 0);
+                assert!(f32::from_bits(words[start + 5]).is_finite());
+            } else {
+                assert_eq!(&layer[..3], &[0, 0, 2], "{abi:?} helper fault case {case}");
+                assert_eq!(
+                    words[start + 4],
+                    2,
+                    "{abi:?} consumer must report COAT_NUMERIC case {case}"
+                );
+                assert_eq!(words[start + 5], 0);
+                assert_eq!(&words[start + 8..start + 11], &[0, 0, 0]);
+            }
+            if case == 1 || case == 4 {
+                assert_ne!(words[start + 12], 0);
+            }
+            if case == 2 {
+                assert_eq!(words[start + 12], 0);
+                assert_eq!(words[start + 13], 1);
+            }
+        }
+    }
+    assert_eq!(
+        captures[0].1, captures[1].1,
+        "fault payloads differ between exact ABI routes"
+    );
 }

@@ -1,0 +1,86 @@
+Window: "Cell Editor", App: Cell Advanced Materials QA 1.
+0 standard window Cell Editor, Secondary Actions: Raise
+	1 container
+		2 tab group (settable) Activity Bar, Value: project
+		3 tab group (settable) Subsurface.cellrenderrecipe
+			4 tab (settable, boolean) Subsurface.cellrenderrecipe, Value: on
+			5 text (settable) 光追 · 采样完成 · 工作 epoch 1 · 64/64 SPP
+前台候选 1 / epoch 1 · 批次请求 4096 / 公平上限 4096 / 最近实际 4096 像素 · 降噪 Off
+			6 button 重新读取
+			7 button 光栅
+			8 button 光追 · 当前
+			9 button 暂停
+			10 button 取消
+		11 tab group (settable) 属性
+			12 tab (settable, boolean) 属性, Value: on
+			13 tab group (settable) 渲染配方
+				14 text (settable) 参数来自当前配方
+光栅预览显示模型、相机与环境；光追模式执行采样与追踪参数，当前降噪仅支持 Off
+				15 text (settable) 模型来源
+				16 pop up button (settable) SubsurfaceCube
+				17 text (settable) 环境来源
+				18 pop up button (settable) NeutralDirectionalEnvironment
+				19 text (settable) 相机投影
+				20 pop up button (settable) 正交
+				21 text (settable) 展示台
+				22 pop up button (settable) 无
+				23 text (settable) 灯组
+				24 pop up button (settable) 无
+				25 text (settable) 固定相机
+				26 checkbox (settable, boolean) 使用远裁面, Value: on
+				27 checkbox (settable, boolean) 固定宽高比, Value: off
+				28 text (settable) 相机原点 X
+				29 stepper (settable) 0
+				30 text (settable) 相机原点 Y
+				31 stepper (settable) 0
+				32 text (settable) 相机原点 Z
+				33 stepper (settable) 0
+				34 text (settable) 位置 X
+				35 stepper (settable) 3
+				36 text (settable) 位置 Y
+				37 stepper (settable) 2
+				38 text (settable) 位置 Z
+		39 tab group (settable) PROJECT
+			40 tab (settable, boolean) PROJECT, Value: on
+			41 tab (settable, boolean) 调试, Value: off
+			42 tab (settable, boolean) 输出, Value: off
+			43 container Project Browser
+				44 container (settable) Breadcrumb, Value: AdvancedMaterials
+					45 button AdvancedMaterials, Help: Current location
+				46 outline
+					47 row (selected) AdvancedMaterials, Secondary Actions: Pick
+						48 row (selectable) Assets, Secondary Actions: Pick
+						49 row (selectable) Blueprints, Secondary Actions: Pick
+						50 row (selectable) Documents, Secondary Actions: Pick
+						51 row (selectable) Prefabs, Secondary Actions: Pick
+						52 row (selectable) Scenes, Secondary Actions: Pick
+						53 row (selectable) UI, Secondary Actions: Pick
+				54 list Asset View
+					55 container (selectable) Assets, Help: Folder · Clean, Secondary Actions: Pick
+					56 container (selectable) Blueprints, Help: Folder · Clean, Secondary Actions: Pick
+					57 container (selectable) Documents, Help: Folder · Clean, Secondary Actions: Pick
+					58 container (selectable) Prefabs, Help: Folder · Clean, Secondary Actions: Pick
+					59 container (selectable) Scenes, Help: Folder · Clean, Secondary Actions: Pick
+					60 container (selectable) UI, Help: Folder · Clean, Secondary Actions: Pick
+					61 container (selectable) AnisotropicMetal, Help: Material · Clean · Material, Secondary Actions: Pick
+					62 container (selectable) AnisotropicMetal.cellrenderrecipe, Help: Custom("cell.render_recipe") · Clean · Custom, Secondary Actions: Pick
+					63 container (selectable) AnisotropicMetalCube, Help: Model · Clean · Model, Secondary Actions: Pick
+					64 container (selectable) ClothSheen, Help: Material · Clean · Material, Secondary Actions: Pick
+					65 container (selectable) ClothSheen.cellrenderrecipe, Help: Custom("cell.render_recipe") · Clean · Custom, Secondary Actions: Pick
+					66 container (selectable) ClothSheenCube, Help: Model · Clean · Model, Secondary Actions: Pick
+					67 container (selectable) NeutralDirectionalEnvironment, Help: Texture · Clean · Texture, Secondary Actions: Pick
+					68 container (selectable) Subsurface, Help: Material · Clean · Material, Secondary Actions: Pick
+					69 container (selected) Subsurface.cellrenderrecipe, Help: Custom("cell.render_recipe") · Clean · Custom, Secondary Actions: Pick
+					70 container (selectable) SubsurfaceCube, Help: Model · Clean · Model, Secondary Actions: Pick
+	71 close button
+	72 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
+	73 minimize button
+74 menu bar
+	75 Cell Advanced Materials QA 1
+	76 文件
+	77 编辑
+	78 运行
+	79 视图
+	80 帮助
+
+The focused UI element is 8 button 光追 · 当前

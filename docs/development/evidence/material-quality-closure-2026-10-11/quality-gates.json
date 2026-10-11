@@ -1,0 +1,12 @@
+{
+  "registered_before_new_render_and_independent_reference": true,
+  "source_project_revision": 27,
+  "source_snapshot": "/Volumes/App/codex/Cell-raytrace-qa/rt6/advanced-materials-integration-01/native-project/enabled-checkpoint-01/AdvancedMaterialsEnabled.cell",
+  "native_acceptance": {"size": [128,128], "spp": 64, "seed": 0, "max_bounces": 32, "denoise": "off", "illumination": "unchanged original 32x16 half-float environment small bright window"},
+  "roi_definition": "centre rays hitting original closed cube [-1,1]^3, eroded by 2 Chebyshev pixels to exclude silhouette AA; calculated from original camera only, before new image comparison",
+  "quality_thresholds": {"new_display_rgb_roi_mse_divided_by_original_64_mse_max": 0.25, "independent_linear_roi_mean_rgb_max_abs_difference": 0.015},
+  "display_transform": "Cell original narkowicz-fit-srgb-v1 applied to independent linear reference; straight RGB, exposure 0; no Blender AgX",
+  "reference": {"engine": "Blender 5.2.0 LTS Cycles CPU", "threads": 2, "spp": 4096, "intermediate_spp_for_convergence": 2048, "denoise": false},
+  "other_gates": "all existing numeric/job/mean/ABI/raw/source/invalid/error-scope gates retained",
+  "pass_status": "not executed"
+}

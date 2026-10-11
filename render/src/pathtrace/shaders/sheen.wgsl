@@ -20,7 +20,7 @@ fn sheen_probabilities(s:Surface,state:BsdfState,c:vec3<f32>,allow_diffuse:bool)
     return vec4<f32>(bins)*(1.0/16777216.0);
 }
 fn evaluate_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
-    if !any(s.sheen.xyz>vec3<f32>(0.0)) {return evaluate_base_prepared_bsdf(s,state,wo,wi,allow_diffuse,allow_glossy);}
+    if !CELL_ADVANCED_SURFACE || !any(s.sheen.xyz>vec3<f32>(0.0)) {return evaluate_base_prepared_bsdf(s,state,wo,wi,allow_diffuse,allow_glossy);}
     let mu=dot(s.normal,wo);let ni=dot(s.normal,wi);
     if mu<=0.0 || ni<=0.0 || dot(s.geometric,wi)<=0.0 {return Bsdf(vec3<f32>(0.0),0.0);}
     let c=sheen_coefficients(mu,s.sheen.w);let scale=sheen_base_scale(s.sheen.xyz,c);
@@ -35,7 +35,7 @@ fn evaluate_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,al
     return Bsdf(value,base.pdf+probability.w*pdf);
 }
 fn sample_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool,lobe:f32,u:vec2<f32>)->BsdfSample {
-    if !any(s.sheen.xyz>vec3<f32>(0.0)) {return sample_base_prepared_bsdf(s,state,wo,allow_diffuse,allow_glossy,lobe,u);}
+    if !CELL_ADVANCED_SURFACE || !any(s.sheen.xyz>vec3<f32>(0.0)) {return sample_base_prepared_bsdf(s,state,wo,allow_diffuse,allow_glossy,lobe,u);}
     let c=sheen_coefficients(dot(s.normal,wo),s.sheen.w);
     let probability=sheen_probabilities(s,state,c,allow_diffuse);
     if all(probability==vec4<f32>(0.0)) {return BsdfSample(s.normal,vec3<f32>(0.0),0.0,false,false);}

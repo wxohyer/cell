@@ -1,0 +1,21 @@
+{
+  "schema": "subsurface-nee-physical-gates-v1",
+  "baseline_commit": "3df964ac",
+  "absolute_mean_gate": 0.015,
+  "width": 32,
+  "height": 32,
+  "spp": 256,
+  "seed": 83991,
+  "sampling": "Sobol4",
+  "roi": [8, 8, 24, 24],
+  "white_furnace": {"albedo": 1, "radius": 4, "expected": [1,1,1], "g": [-0.7,0,0.7]},
+  "beer": {"thickness": 2, "radius_rgb": [0.6,1.2,2.4], "expected": "exp(-2/radius)", "partial_weight": 0.5},
+  "point_single_collision": {"albedo": 0.01, "radius": 2, "position": [4,0,0], "intensity": 1000, "independent_reference": "f64 axial quadrature of camera Tr * sigma_s * (1/4pi) * shadow Tr * intensity/r^2", "maximum_higher_order_bound": "(1000/9)*(0.01^2)/(1-0.01) < 0.015", "support_min": 0.005},
+  "area_and_mesh": {"plane": "x=4", "extent_yz": [-1,1], "radiance": 100, "support_min": 0.0005, "pair_mean_gate": 0.015},
+  "opaque_blocker_max": 1e-7,
+  "depth_two_or_three_no_remaining_boundary_and_endpoint_support_max": 1e-7,
+  "depth_four_remaining_boundary_and_endpoint_support_min": 0.0005,
+  "nested": "half-scale inner cube; equal index 1 and nonmatching index 1.5",
+  "gpu_gates": ["finite", "nonnegative", "invalid_samples=0", "all sample counts=256", "completed_spp=256", "empty validation/oom/internal/uncaptured errors", "two ABI raw pixel equality"],
+  "native_note": "The Native 128x128 64 SPP fixture and its quality gate remain unchanged; this separate mathematical test uses 256 SPP."
+}

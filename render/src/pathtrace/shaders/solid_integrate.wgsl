@@ -91,6 +91,7 @@ fn solid_triangle_hit(ray:Ray,index:u32,maximum:f32,double_sided:u32,allow_zero:
 fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
  var window=ray_interval_none();var ray=initial;var throughput=vec3<f32>(1.0);var radiance=vec3<f32>(0.0);
  var previous_pdf=0.0;var previous_delta=false;var diffuse_depth=0u;var glossy_depth=0u;
+ var volume_anchor=false;var anchor_position=vec3<f32>(0.0);var anchor_direction=vec3<f32>(0.0);
  var medium_count=0u;var owners:array<u32,8>;var indices:array<f32,8>;var sigma:array<vec3<f32>,8>;
  var albedo=vec4<f32>(0.0);var normal=vec4<f32>(0.0);
  for(var depth=0u;depth<p.settings.y;depth++) {
@@ -114,15 +115,33 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
     if flight.collision {
      if depth+1u>=p.settings.y || diffuse_depth>=p.settings.z {break;}
      diffuse_depth++;
+     let position=ray.origin+ray.direction*flight.distance;
+     let light_randoms=sample_group(key,SAMPLE_BEAUTY,group,p.sampling.x);
+     let direct=sample_light(position,light_randoms);
+     if direct.pdf>0.0 && any(direct.radiance>vec3<f32>(0.0)) {
+      let phase=subsurface_phase_pdf(ray.direction,direct.direction,medium_material.coat_factors.x);
+      let boundary_budget=min(p.settings.y-depth-2u,p.settings.w-glossy_depth);
+      let connection=subsurface_connection(position,direct.direction,direct.distance,subsurface_light_index(light_randoms),
+       medium_count,owners,indices,sigma,boundary_budget,sample_seed(key,SAMPLE_SHADOW_ALPHA,depth));
+      if connection.fault!=0u {return thin_failure_sample(albedo,normal,connection.fault);}
+      var weight=1.0;if direct.delta==0u {weight=power_heuristic(direct.pdf,phase);}
+      let physical=thin_nee_physical(throughput,vec3<f32>(phase),direct.radiance,connection.attenuation,1.0,direct.pdf);
+      if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
+      let sum=thin_radiance_add(radiance,physical.value,weight);
+      if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
+     }
      let phase_randoms=sample_group(key,SAMPLE_BEAUTY,group+1u,p.sampling.x);
      let direction=subsurface_phase(ray.direction,medium_material.coat_factors.x,phase_randoms.xy);
-     let position=ray.origin+ray.direction*flight.distance;
+     // Conditional direction MIS uses the same HG/light PDFs on both sides.
+     // Free-flight/closure/RR probabilities stay in the continuation weights;
+     // mixing those probabilities into just one MIS side would be biased.
+     previous_pdf=subsurface_phase_pdf(ray.direction,direction,medium_material.coat_factors.x);
+     previous_delta=false;volume_anchor=true;anchor_position=position;anchor_direction=direction;
      // No boundary offset or owner mutation for a true interior event.
      ray=point_ray(position,direction,sample_seed(key,SAMPLE_CONTINUATION_ALPHA,depth));
      // A very short free flight may round back onto the exact owner boundary.
      // Preserve known owner-side classification without excluding any face.
      window=RayInterval(0.0,owners[medium_count-1u],NONE,0.0);
-     previous_delta=true;previous_pdf=0.0;
      if depth+1u>=p.misc.x {
       let probability=clamp(max(max(throughput.x,throughput.y),throughput.z)*indices[medium_count-1u]*indices[medium_count-1u],0.05,0.95);
       if sample_1d(key,SAMPLE_BEAUTY,4u*(group+2u),p.sampling.x)>=probability {break;}throughput/=probability;
@@ -142,7 +161,9 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
   if hit.kind==2u {
    let light=load_light(hit.light);
    if dot(cross(light.p1.xyz,light.p2.xyz),-ray.direction)>0.0 {
-    var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}
+    var weight=1.0;if depth>0u && !previous_delta {var endpoint_ray=ray;var endpoint_hit=hit;
+     if volume_anchor {endpoint_ray.origin=anchor_position;endpoint_hit.distance=length(ray.origin+ray.direction*hit.distance-anchor_position);}
+     weight=power_heuristic(previous_pdf,emissive_pdf(endpoint_hit,endpoint_ray));}
     let physical=thin_endpoint_physical(throughput,light.emission.xyz);if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
     let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
    }break;
@@ -150,7 +171,9 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
   var s=surface(hit,ray);let wo=-ray.direction;
   if depth==0u {albedo=vec4<f32>(s.base,1.0);normal=vec4<f32>(s.normal,0.0);}
   if any(s.emission>vec3<f32>(0.0)) {
-   var weight=1.0;if depth>0u && !previous_delta {weight=power_heuristic(previous_pdf,emissive_pdf(hit,ray));}
+   var weight=1.0;if depth>0u && !previous_delta {var endpoint_ray=ray;var endpoint_hit=hit;
+     if volume_anchor {endpoint_ray.origin=anchor_position;endpoint_hit.distance=length(ray.origin+ray.direction*hit.distance-anchor_position);}
+     weight=power_heuristic(previous_pdf,emissive_pdf(endpoint_hit,endpoint_ray));}
    let physical=thin_endpoint_physical(throughput,s.emission);if physical.failure_mask!=0u {return thin_failure_sample(albedo,normal,physical.failure_mask);}
    let sum=thin_radiance_add(radiance,physical.value,weight);if sum.failure_mask!=0u {return thin_failure_sample(albedo,normal,sum.failure_mask);}radiance=sum.value;
   }
@@ -240,7 +263,11 @@ fn integrate_solid(initial:Ray,key:SampleKey)->ThinPathSample {
     owners[medium_count]=hit.instance;indices[medium_count]=target_index;sigma[medium_count]=target_sigma;medium_count++;
    } else {medium_count--;}
   }
-  previous_pdf=sampled.pdf;previous_delta=sampled.delta || subsurface;
+  // A matched-index boundary is a straight delta connection, not a new
+  // scattering anchor. Preserve both direction and HG PDF through it.
+  let preserve_anchor=volume_anchor && glass && transmitted && eta==1.0;
+  if preserve_anchor {sampled.direction=anchor_direction;}
+  else {volume_anchor=false;previous_pdf=sampled.pdf;previous_delta=sampled.delta || subsurface;}
   if !all(throughput<vec3<f32>(1e25)) || any(throughput<vec3<f32>(0.0)) {return thin_failure_sample(albedo,normal,THIN_PATH_NUMERIC);}
   if all(throughput==vec3<f32>(0.0)) {break;}
   if depth+1u>=p.misc.x {

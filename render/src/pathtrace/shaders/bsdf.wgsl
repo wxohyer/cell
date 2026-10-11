@@ -127,7 +127,7 @@ fn sample_ms_cosine(alpha:f32,log_norm:f32,u:f32)->f32 {
     return sqrt(max(1.0-remapped,0.0));
 }
 fn prepare_bsdf(s:Surface,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->BsdfState {
-    if s.anisotropy.x>0.0 {return prepare_anisotropic_bsdf(s,wo,allow_glossy);}
+    if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {return prepare_anisotropic_bsdf(s,wo,allow_glossy);}
     return prepare_bsdf_at_cosine(s,clamp(dot(s.normal,wo),0.0,1.0),allow_diffuse,allow_glossy);
 }
 // Layer adapters may already own an independently normalized geometric cosine.
@@ -173,7 +173,7 @@ fn prepare_bsdf_at_cosine_model(s:Surface,mu:f32,allow_diffuse:bool,allow_glossy
     return BsdfState(f0,f90.x,ms,diffuse,e,loss,vec4<f32>(to,ta,dominant,dominant_ms),quantized_lobe_probabilities(weights),ms_log,is_delta);
 }
 fn evaluate_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
-    if s.anisotropy.x>0.0 {return evaluate_anisotropic_bsdf(s,state,wo,wi,allow_glossy);}
+    if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {return evaluate_anisotropic_bsdf(s,state,wo,wi,allow_glossy);}
     let nov=dot(s.normal,wo);let nol=dot(s.normal,wi);
     if nov<=0.0 || nol<=0.0 || dot(s.geometric,wi)<=0.0 {return Bsdf(vec3<f32>(0.0),0.0);}
     var incoming:vec4<f32>;var incoming_loss:vec4<f32>;
@@ -210,7 +210,7 @@ fn sample_visible_ggx(wo:vec3<f32>,alpha:f32,u:vec2<f32>)->vec3<f32> {
 }
 fn sample_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool,lobe:f32,u:vec2<f32>)->BsdfSample {
     var frame=basis(s.normal);
-    if s.anisotropy.x>0.0 {frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);}
+    if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);}
     let single=lobe<state.probability.x;
     let glossy=lobe<state.probability.x+state.probability.y;
     var wi:vec3<f32>;
@@ -221,7 +221,7 @@ fn sample_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffus
     }
     if single {
         var h:vec3<f32>;
-        if s.anisotropy.x>0.0 {h=frame*anisotropic_visible_normal(transpose(frame)*wo,anisotropic_axes(s.roughness,s.anisotropy.x),u);}
+        if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {h=frame*anisotropic_visible_normal(transpose(frame)*wo,anisotropic_axes(s.roughness,s.anisotropy.x),u);}
         else {h=frame*sample_visible_ggx(transpose(frame)*wo,max(s.roughness*s.roughness,0.001),u);}
         wi=reflect(-wo,h);
     }

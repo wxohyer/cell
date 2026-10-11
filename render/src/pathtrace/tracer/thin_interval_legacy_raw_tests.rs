@@ -76,9 +76,9 @@ fn old_source(abi: TraceAbi) -> &'static str {
 fn current_source(abi: TraceAbi) -> &'static str {
     let source = shader_sources_for_abi(abi)[0].1;
     let expected = if abi == TraceAbi::Compact4 {
-        "ca944e53e170e918e46faad306bed0a6838822be9f322b02e76c312fdefc4c3a"
+        "3b3ad74145f17c6f76a32a095c24dd3952e048d674c0461b57d900adcd32eb53"
     } else {
-        "3787aacda23a93822c9ff4c7acd257b9b885fd8820795f37f3284cb849f76c3e"
+        "d9c563d1bf5df67903fc8a77f87be092fda8555b9f6025a3df9fa93f0a7045b3"
     };
     assert_eq!(
         hash(source.as_bytes()),
@@ -509,6 +509,15 @@ fn legacy30_dispatch(
         }
         queue.submit([encoder.finish()]);
         wait(device)?;
+        // Preserve each actual sweep for locating arithmetic versus accumulation
+        // differences. This observes the frozen historical program unchanged.
+        let _ = raw(
+            device,
+            queue,
+            &output,
+            path,
+            &format!("{prefix}-after-wave-{index}"),
+        )?;
     }
     raw(device, queue, &output, path, prefix)
 }
@@ -923,6 +932,7 @@ fn compare_material30_with_current32(v7: bool) {
                         upload_budget().limits(),
                     )?;
                     let capture = Capture::begin();
+                    let mut first_sweep_saved = false;
                     let start = std::time::Instant::now();
                     while !job.is_complete() {
                         if start.elapsed() >= std::time::Duration::from_secs(30) {
@@ -931,6 +941,16 @@ fn compare_material30_with_current32(v7: bool) {
                         stage = "current32 Job retire";
                         wait(device)?;
                         job.retire_completed()?;
+                        if job.completed_spp() == 1 && !first_sweep_saved {
+                            let _ = raw(
+                                device,
+                                queue,
+                                &job.tracer.accumulation.buffer,
+                                &path,
+                                &format!("{prefix}-current-after-wave-0"),
+                            )?;
+                            first_sweep_saved = true;
+                        }
                         if !job.needs_encode() {
                             continue;
                         }
@@ -1273,6 +1293,15 @@ fn prototype_dispatch(
         }
         queue.submit([encoder.finish()]);
         wait(device)?;
+        // Preserve each actual sweep for locating arithmetic versus accumulation
+        // differences. This observes the frozen historical program unchanged.
+        let _ = raw(
+            device,
+            queue,
+            &output,
+            path,
+            &format!("{prefix}-after-wave-{index}"),
+        )?;
     }
     raw(device, queue, &output, path, prefix)
 }

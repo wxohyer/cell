@@ -53,9 +53,24 @@ IOR 限 `[1,4]`；非端点权重限 `[1/65536,1-1/65536]`，避免 f32 遗失�
 的介电边界，不能再次抽权重或乘权重。离散 u24 选择概率与真实作者权重之间使用比值校正。
 普通分支不会推入散射介质；反射分支也不会改变当前介质。
 
-首版 SSS 边界和体散射采用路径采样，无 NEE。它们之后命中光源／环境时不应用一个
-实际不存在的 NEE PDF，避免把能量错误减半。小面积光源下噪声较高。
-自由程、相函数、边界选择和 RR 使用互相独立的样本组；普通表面仍使用已有 NEE。
+SSS 体事件现在在碰撞权重更新后、HG 延续和 RR 前采样一次现有联合光源提案。贡献为
+`throughput * phase * Li * RGB_Tr / light_pdf`，没有表面余弦，也不重复乘 sigma_s 或 albedo。
+连接复制当前 owner／IOR／extinction 栈，沿真实闭几何逐段计算 RGB Beer；只跨越当前和目标
+IOR 完全相等的边界，不近似折射或 Fresnel shadow。进入其它 SSS 时乘一次完整 closure 的
+物理 weight，退出不再乘。opaque 表面及不匹配 IOR 阻挡该提案；后者继续已有随机游走。
+环境／方向端点必须成功退出全部 owner，有限光源可以合法位于介质内部。owner 损坏返回
+原故障诊断；有限深度截断是零贡献，不以放行几何掩盖错误。
+
+条件方向 MIS 在 NEE 与延续 endpoint 使用相同体事件 anchor 的 HG／light PDF，权重互补。
+跨匹配 IOR 透射仍保留 anchor、方向与 HG PDF，面积／mesh emitter 的距离 Jacobian 从
+anchor 起算；新体散射或真实界面／表面散射结束原 anchor。RGB no-collision、closure 与 RR
+概率继续在延续 throughput 中校正，不仅在一侧加入这些概率。该方法保持期望值，不声称
+是完整路径概率的最优 MIS。匹配边界仍消耗总／光泽深度；连接最多跨
+`min(max_bounces - current_depth - 2, remaining_glossy_bounces)` 个边界，与实际延续保持
+相同有限支持。没有免费透壳或无限深度连接。
+
+自由程、相函数、边界选择和 RR 使用互相独立的原样本组；体事件 NEE 使用此前空置的
+light 样本组，既有随机游走维度不移动。普通表面仍使用已有 NEE。
 正式 `max_bounces` 上限为 32。此前独立工作树验收矩阵设 D/G/总深度/RR 起点均为 32。
 有限 `max_bounces` 会损失尚未退出的路径能量，尤其高反照率、短自由程或强前向散射；
 白炉验收必须记录深度并检查收敛，不能把深度截断造成的变暗归因于材质吸收。
@@ -99,13 +114,17 @@ Cycles 是品质参照，本实现不声称与 Principled SSS 等价。
   `pathtrace_subsurface_shader` 的 GPU 捕获读同一输入，用固定容差比对。
 - `render/tests/pathtrace_subsurface_jobs.rs`：显式 GPU 两 ABI 的白炉、Beer 吸收、散射与权重矩阵，
   实际 Job 读回和诊断；16×16、256 SPP、6 个场景 × 两 ABI，`--ignored` 才执行。
+- `render/tests/pathtrace_subsurface_nee.rs`：16 场景 × 两 ABI 的 32×32／256 SPP 物理矩阵，
+  覆盖 HG、点／面积／mesh 光源、Beer、部分权重、遮挡、嵌套与有限深度边沿。
+  它是独立数学回归，不替代 Native 原 128×128／64 SPP 验收。
 
 CPU 编译、数学参考、GPU Job、GUI 和 Cycles 图像分别报告。尚未执行的项目不由本文授予通过。
 
 ## 2026-10-11 此前独立工作树实际验证
 
-以下结果来自 `codex/subsurface-scattering` 独立工作树。当前集成 GPU、混合场景
-与 Native/Web 项目仍待验证，见[当前集成验证状态](material-composition.md#当前集成验证状态)。
+以下结果来自 `codex/subsurface-scattering` 独立工作树。该批独立结果不自动授予集成 GPU、
+混合场景或 Native/Web 项目通过；后续各批次见
+[当前集成验证状态](material-composition.md#当前集成验证状态)。
 
 Apple M4 Metal已执行两ABI各1,944组数值probe、12个16×16/256SPP/32深度正式Job，
 均通过固定门；实际光栅回读1,352像素变化并恢复原字节。
@@ -114,3 +133,27 @@ Blender5.2.0 LTS CPU2线程、4096SPP的系数匹配均匀HG体积参考已执�
 具体节点映射、保守closure数量警告、初次Metal编译延迟、失败配方和未验范围见
 [实际验收证据](../../docs/development/evidence/subsurface-scattering-2026-10-11/README.md)。
 此结果不授予完整Principled SSS等价或Native/Web窗口验收。
+
+## 2026-10-11 小亮窗质量门后续
+
+以下数字已在 `3df964ac` 后最终高级表面能力裁剪构建的正式 CLI 重新渲染并复核。
+保留原 PR27 作者材质、相机、32×16 HDR 小亮窗、128×128、64 SPP、seed 0、
+深度 32 与关闭降噪。固定 7,676 像素 ROI 的 display RGB MSE 从 0.010081987064 降为
+0.000344128078，新／原比 0.03413296166，通过原图×0.25 门，误差降低约 96.59%。
+独立 linear ROI 均值最大差 0.000165949214，通过既有 0.015 门。
+
+独立参考为 Blender 5.2.0 LTS Cycles CPU 2 线程／4096 SPP，使用匹配 sigma_t／sigma_s 的
+Volume Scatter + Volume Absorption 与 IOR 1 的白色 Transparent 空接口，原 HDR 与
+Y-up 相机校准通过。最初 Glass IOR 1 参考对原、新 Cell 都有约 0.028 红通道偏差；仅改变
+参考的界面表示后，null 参考与独立 f64 完整 HG 随机游走、解析 Beer 及原 phase-only Cell
+能量均值一致。原失败完整保留，未放宽门或增加原验收 SPP；不声称已定位 Cycles 内核缺陷。
+
+准确来源、门限、校准、收敛、对比图及 32 次新物理 Job／12 次既有 Job 结果见
+[质量门关闭证据](../../docs/development/evidence/material-quality-closure-2026-10-11/README.md)。
+最终正式 CLI 的 PNG／linear 原始摘要与此前 NEE 批次完全一致，64/64、invalid=0、
+GPU 错误检查通过。最终 Native 应用请求保存既有配方后完成 64/64，正常退出并由同一
+签名二进制重开，再运行原配方完成 64/64；作者文件未变，仅 session／lease 文件变化。
+这是保存既有配方与重开检查，没有新增作者参数写入。实际 pipeline 为 Compact4／Solid，
+advanced_surface=false，日志、窗口与 AX 均保留。受影响配方相关 97、asset_preview 182
+回归通过；初次全应用 931 项套件被 SIGINT 中止，未授予全应用通过。全库格式检查的
+既有基线失败与受影响文件格式通过分别记录在证据中。本次实现与范围验收已完成；提交身份以包含本证据的 Git 记录为准。

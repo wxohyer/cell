@@ -890,7 +890,7 @@ mod static_profile_tests {
 
 /// Read-only compiled transport identity derived from the actual prepared source.
 /// This is not authoring state or permission to render an unqualified source.
-/// Its field is private: callers cannot supply a bare bool or arbitrary override.
+/// Its fields are private: callers cannot supply a bare bool or arbitrary override.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraceTransportSpecialization {
     thin: bool,
@@ -899,6 +899,7 @@ pub struct TraceTransportSpecialization {
     rough_lambert: bool,
     rough_pbr: bool,
     solid: bool,
+    advanced_surface: bool,
 }
 impl TraceTransportSpecialization {
     pub fn for_prepared(scene: &PreparedScene) -> Self {
@@ -909,6 +910,7 @@ impl TraceTransportSpecialization {
             rough_lambert: scene.has_rough_lambert(),
             rough_pbr: scene.has_rough_pbr(),
             solid: scene.has_solid(),
+            advanced_surface: scene.has_advanced_surface(),
         }
     }
     pub fn is_solid(self) -> bool {
@@ -926,7 +928,14 @@ impl TraceTransportSpecialization {
     pub fn is_rough_pbr(self) -> bool {
         self.rough_pbr
     }
+    /// Immutable closure capability selected from the checked prepared owner.
+    pub fn has_advanced_surface(self) -> bool {
+        self.advanced_surface
+    }
     pub(in crate::pathtrace) fn key_index(self, abi: TraceAbi) -> usize {
+        self.transport_key_index(abi) + if self.advanced_surface { 10 } else { 0 }
+    }
+    fn transport_key_index(self, abi: TraceAbi) -> usize {
         if self.solid {
             return if abi == TraceAbi::Compact4 { 8 } else { 9 };
         }
@@ -960,25 +969,67 @@ impl TraceTransportSpecialization {
         }
     }
     pub(in crate::pathtrace) fn constants(self) -> &'static [(&'static str, f64)] {
-        const OPAQUE: [(&str, f64); 2] =
-            [("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 0.0)];
-        const THIN: [(&str, f64); 2] = [("CELL_THIN_TRANSPORT", 1.0), ("CELL_COAT_TRANSPORT", 0.0)];
-        const COAT: [(&str, f64); 2] = [("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 1.0)];
-        const SOLID: [(&str, f64); 3] = [
-            ("CELL_THIN_TRANSPORT", 0.0),
-            ("CELL_COAT_TRANSPORT", 0.0),
-            ("CELL_SOLID_TRANSPORT", 1.0),
+        const OPAQUE: [[(&str, f64); 3]; 2] = [
+            [
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_ADVANCED_SURFACE", 0.0),
+            ],
+            [
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_ADVANCED_SURFACE", 1.0),
+            ],
         ];
+        const THIN: [[(&str, f64); 3]; 2] = [
+            [
+                ("CELL_THIN_TRANSPORT", 1.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_ADVANCED_SURFACE", 0.0),
+            ],
+            [
+                ("CELL_THIN_TRANSPORT", 1.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_ADVANCED_SURFACE", 1.0),
+            ],
+        ];
+        const COAT: [[(&str, f64); 3]; 2] = [
+            [
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 1.0),
+                ("CELL_ADVANCED_SURFACE", 0.0),
+            ],
+            [
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 1.0),
+                ("CELL_ADVANCED_SURFACE", 1.0),
+            ],
+        ];
+        const SOLID: [[(&str, f64); 4]; 2] = [
+            [
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_SOLID_TRANSPORT", 1.0),
+                ("CELL_ADVANCED_SURFACE", 0.0),
+            ],
+            [
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_SOLID_TRANSPORT", 1.0),
+                ("CELL_ADVANCED_SURFACE", 1.0),
+            ],
+        ];
+        let capability = usize::from(self.advanced_surface);
         if self.solid {
-            &SOLID
+            &SOLID[capability]
         } else if self.controlled_r1 {
-            &OPAQUE
+            &OPAQUE[capability]
         } else if self.coat {
-            &COAT
+            &COAT[capability]
         } else if self.thin {
-            &THIN
+            &THIN[capability]
         } else {
-            &OPAQUE
+            &OPAQUE[capability]
         }
     }
 }

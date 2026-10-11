@@ -265,6 +265,11 @@ impl PreparedScene {
     pub(in crate::pathtrace) fn has_clearcoat(&self) -> bool {
         self.has_coat
     }
+    /// Cached checked presence of Anisotropy or Sheen; no Host-supplied switch.
+    /// Pure subsurface uses the closed-medium path and does not enable surface lobes.
+    pub(in crate::pathtrace) fn has_advanced_surface(&self) -> bool {
+        self.material_model_mask & (MODEL_ANISOTROPY | MODEL_SHEEN) != 0
+    }
     pub(in crate::pathtrace) fn has_rough_lambert(&self) -> bool {
         self.controlled_r1.is_none()
             && self.materials.iter().any(|m| {

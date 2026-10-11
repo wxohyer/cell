@@ -5,6 +5,9 @@ override CELL_COAT_TRANSPORT:bool;
 // Default preserves old standalone opaque fixture producers; formal PipelineCache
 // always derives this specialization from checked PreparedSolidState.
 override CELL_SOLID_TRANSPORT:bool=false;
+// Frozen material capability, derived by CPU preparation and included in the
+// bounded pipeline key. Default true keeps standalone numerical probes complete.
+override CELL_ADVANCED_SURFACE:bool=true;
 const PI:f32=3.141592653589793;
 const FAR:f32=1e30;
 const NONE:u32=0xffffffffu;
@@ -390,7 +393,7 @@ fn surface(hit:Hit,ray:Ray)->Surface {
     // accepted color factor finite, even at a saturated texture sample.
     let dielectric_f0=specular_weight*clamp((ior_f0*m.specular_color.xyz)*color_texture,vec3<f32>(0.0),vec3<f32>(1.0));
     var anisotropy_tangent=vec4<f32>(0.0);var anisotropy=vec2<f32>(0.0);var energy_index=0u;
-    if m.emission.w>0.0 {
+    if CELL_ADVANCED_SURFACE && m.emission.w>0.0 {
         var local_tangent=triangle.tangents[0]*w.x+triangle.tangents[1]*w.y+triangle.tangents[2]*w.z;
         // Missing authored tangents use local +X, transported by the instance.
         // The frame helper handles its isolated normal-aligned singularity.
@@ -400,7 +403,7 @@ fn surface(hit:Hit,ray:Ray)->Surface {
         anisotropy=vec2<f32>(m.emission.w,bitcast<f32>(m.flags.w));
         energy_index=u32(m.coat_factors.w);
     }
-    let sheen=select(vec4<f32>(0.0),m.coat_tint,m.specular_color.w==-1.0);
+    let sheen=select(vec4<f32>(0.0),m.coat_tint,CELL_ADVANCED_SURFACE && m.specular_color.w==-1.0);
     var emission_scale=1.0;
     if any(sheen.xyz>vec3<f32>(0.0)) {
         emission_scale=sheen_base_scale(sheen.xyz,sheen_coefficients(dot(normal,-ray.direction),sheen.w));
@@ -480,7 +483,7 @@ fn sample_light(position:vec3<f32>,u:vec4<f32>)->LightSample {
         double_sided=m.flags.x!=0u;emission=m.emission.xyz*texture_sample(m.maps[3],tri,bary,TextureFootprint(vec2<f32>(0.0),vec2<f32>(0.0),false,false)).xyz;
         // Directional fiber attenuation must also affect sampled emission.
         // Reuse the same complete normal/texture evaluation as a BSDF hit.
-        if m.specular_color.w==-1.0 && any(emission>vec3<f32>(0.0)) {
+        if CELL_ADVANCED_SURFACE && m.specular_color.w==-1.0 && any(emission>vec3<f32>(0.0)) {
             let delta=light_position-position;let distance=length(delta);
             let emitter_ray=point_ray(position,delta/max(distance,1e-20),0u);
             let emitter_hit=Hit(distance,bary,light.header.z,light.header.y,NONE,1u);
@@ -575,7 +578,7 @@ fn integrate(initial:Ray,key:SampleKey)->PathSample {
         // A constant environment has no spatial light proposal advantage for a
         // pure Lambert surface. Use its cosine proposal when a continuation is
         // available; the endpoint must also know that no light strategy ran.
-        let environment_nee=!(all(s.sheen.xyz==vec3<f32>(0.0)) && p.env.y==1u && p.env.z==1u && p.misc.z==0u
+        let environment_nee=!((!CELL_ADVANCED_SURFACE || all(s.sheen.xyz==vec3<f32>(0.0))) && p.env.y==1u && p.env.z==1u && p.misc.z==0u
             && allow_diffuse && depth+1u<p.settings.y && depth+1u<p.misc.x
             && all(bsdf_state.f0==vec3<f32>(0.0)) && bsdf_state.f90==0.0
             && all(bsdf_state.ms==vec3<f32>(0.0))

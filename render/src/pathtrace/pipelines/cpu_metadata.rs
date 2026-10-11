@@ -26,7 +26,7 @@ pub(crate) struct StaticPipelineCpuMetadata {
     pub missing_lifetimes: PipelineMetadataMissingLifetimes,
 }
 impl PipelineCache {
-    /// Ten compiled trace keys and one display key bound the registered cache,
+    /// Twenty compiled trace keys and one display key bound the registered cache,
     /// not historical external Arc/Weak owners. No creation, callback or query.
     /// A later job plan must still supply lifetime bounds and other owners.
     pub(crate) fn static_cpu_metadata() -> Result<StaticPipelineCpuMetadata, ResourceBudgetError> {
@@ -150,7 +150,7 @@ mod tests {
         let cache = PipelineCache::new(DeviceBudget::new(127, DeviceBudgetLimits::default()));
         assert_eq!(cache.trace_keys.len(), TRACE_PIPELINE_KEY_COUNT);
         assert_eq!(DISPLAY_PIPELINE_KEY_COUNT, 1);
-        assert_eq!(TRACE_PIPELINE_KEY_COUNT, 10);
+        assert_eq!(TRACE_PIPELINE_KEY_COUNT, 20);
         for left in 0..TRACE_PIPELINE_KEY_COUNT {
             for right in left + 1..TRACE_PIPELINE_KEY_COUNT {
                 assert_ne!(cache.trace_keys[left], cache.trace_keys[right]);
@@ -159,12 +159,21 @@ mod tests {
         assert_eq!(cache.trace_keys[0].digest, cache.trace_keys[1].digest);
         assert_eq!(cache.trace_keys[3].digest, cache.trace_keys[4].digest);
         assert_ne!(cache.trace_keys[0].digest, cache.trace_keys[3].digest);
+        for base in 0..10 {
+            let ordinary = cache.trace_keys[base];
+            let advanced = cache.trace_keys[base + 10];
+            assert_eq!(ordinary.digest, advanced.digest);
+            assert_eq!(ordinary.representation[..30], advanced.representation[..30]);
+            assert_eq!(ordinary.representation[31], advanced.representation[31]);
+            assert_eq!(ordinary.representation[30], 0);
+            assert_eq!(advanced.representation[30], 1);
+        }
         assert!(!cache.trace_keys.contains(&cache.display_key));
         assert_eq!(cache.stats().trace.resources, 0);
         assert_eq!(cache.stats().display.resources, 0);
         assert_eq!(info().bytes, 0);
     }
-    fn prepared_source(mode: u8) -> super::super::super::prepare::PreparedScene {
+    fn source(mode: u8) -> super::super::super::input::TraceScene {
         use super::super::super::input::*;
         let geometry = cell_3d::asset::DecodedPrimitive {
             positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
@@ -176,7 +185,7 @@ mod tests {
             joints: None,
             weights: None,
         };
-        let scene = TraceScene {
+        TraceScene {
             meshes: vec![TraceMesh {
                 name: "derived transport".into(),
                 geometry,
@@ -199,23 +208,33 @@ mod tests {
                         factor: if mode == 1 { 1. } else { 0. },
                         ..Default::default()
                     },
+                    sheen: cell_3d::asset::PbrSheen {
+                        weight: if mode == 3 { 0.5 } else { 0. },
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 ..Default::default()
             }],
             ..Default::default()
-        };
-        super::super::super::prepare::prepare(&scene).unwrap()
+        }
+    }
+    fn prepared_source(mode: u8) -> super::super::super::prepare::PreparedScene {
+        super::super::super::prepare::prepare(&source(mode)).unwrap()
     }
     #[test]
-    fn actual_prepared_transport_selects_distinct_keys_and_two_static_constants() {
+    fn actual_prepared_transport_selects_distinct_keys_and_static_constants() {
         let opaque = TraceTransportSpecialization::for_prepared(&prepared_source(0));
         let thin = TraceTransportSpecialization::for_prepared(&prepared_source(1));
         let coat = TraceTransportSpecialization::for_prepared(&prepared_source(2));
         assert!(coat.is_coated() && !coat.is_thin());
         assert_eq!(
             coat.constants(),
-            &[("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 1.0)]
+            &[
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 1.0),
+                ("CELL_ADVANCED_SURFACE", 0.0)
+            ]
         );
         assert_eq!(
             [
@@ -228,11 +247,19 @@ mod tests {
         assert!(thin.is_thin());
         assert_eq!(
             opaque.constants(),
-            &[("CELL_THIN_TRANSPORT", 0.0), ("CELL_COAT_TRANSPORT", 0.0)]
+            &[
+                ("CELL_THIN_TRANSPORT", 0.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_ADVANCED_SURFACE", 0.0)
+            ]
         );
         assert_eq!(
             thin.constants(),
-            &[("CELL_THIN_TRANSPORT", 1.0), ("CELL_COAT_TRANSPORT", 0.0)]
+            &[
+                ("CELL_THIN_TRANSPORT", 1.0),
+                ("CELL_COAT_TRANSPORT", 0.0),
+                ("CELL_ADVANCED_SURFACE", 0.0)
+            ]
         );
         assert_eq!(
             [
@@ -250,6 +277,137 @@ mod tests {
             assert_eq!(o.digest, t.digest);
             assert_ne!(o.representation, t.representation);
         }
+    }
+    #[test]
+    fn prepared_surface_capability_changes_static_identity_without_changing_source_or_abi() {
+        let opaque = TraceTransportSpecialization::for_prepared(&prepared_source(0));
+        let sheen = TraceTransportSpecialization::for_prepared(&prepared_source(3));
+        assert!(!opaque.has_advanced_surface());
+        assert!(sheen.has_advanced_surface());
+        assert_ne!(opaque, sheen);
+        let cache = PipelineCache::new(DeviceBudget::new(127, DeviceBudgetLimits::default()));
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            assert_eq!(opaque.source(abi), sheen.source(abi));
+            assert_eq!(opaque.entry(), sheen.entry());
+            assert_eq!(sheen.key_index(abi), opaque.key_index(abi) + 10);
+            let base = cache.trace_keys[opaque.key_index(abi)];
+            let advanced = cache.trace_keys[sheen.key_index(abi)];
+            assert_eq!(base.digest, advanced.digest);
+            assert_eq!(base.representation[31], advanced.representation[31]);
+            assert_eq!(base.representation[30], 0);
+            assert_eq!(advanced.representation[30], 1);
+            assert_ne!(base, advanced);
+        }
+    }
+    #[test]
+    fn unused_active_material_conservatively_enables_checked_surface_capability() {
+        let mut input = source(0);
+        input.materials.push(source(3).materials.remove(0));
+        assert!(
+            input
+                .instances
+                .iter()
+                .all(|instance| instance.material == 0)
+        );
+        let prepared = super::super::super::prepare::prepare(&input).unwrap();
+        assert!(prepared.has_advanced_surface());
+        let capability = TraceTransportSpecialization::for_prepared(&prepared);
+        assert!(capability.has_advanced_surface());
+        assert_eq!(capability.key_index(TraceAbi::Compact4), 10);
+        assert_eq!(capability.key_index(TraceAbi::Extended8), 13);
+    }
+    #[test]
+    fn dormant_author_parameters_do_not_enable_surface_capability() {
+        let mut input = source(0);
+        input.materials[0].extensions.sheen.roughness = 0.75;
+        input.materials[0].extensions.sheen.tint = [0.2, 0.4, 0.6];
+        input.materials[0].extensions.anisotropy.rotation = 0.7;
+        let prepared = super::super::super::prepare::prepare(&input).unwrap();
+        assert!(!prepared.has_advanced_surface());
+        let capability = TraceTransportSpecialization::for_prepared(&prepared);
+        assert!(!capability.has_advanced_surface());
+        assert_eq!(capability.key_index(TraceAbi::Compact4), 0);
+        assert_eq!(capability.key_index(TraceAbi::Extended8), 3);
+    }
+    #[test]
+    fn empty_or_invalid_unused_material_cannot_publish_a_prepared_capability() {
+        use super::super::super::{input::TraceScene, prepare::prepare};
+        assert!(prepare(&TraceScene::default()).is_err());
+        let mut invalid_active = source(3);
+        invalid_active.materials[0].extensions.sheen.weight = f64::NAN;
+        assert!(prepare(&invalid_active).is_err());
+        let mut invalid_unused = source(0);
+        let mut material = source(3).materials.remove(0);
+        material.extensions.sheen.weight = f64::NAN;
+        invalid_unused.materials.push(material);
+        assert!(prepare(&invalid_unused).is_err());
+    }
+    #[test]
+    fn controlled_source_qualification_keeps_its_entry_and_disables_advanced_surface() {
+        use super::super::super::{controlled_rough, prepare::prepare_with_qualification};
+        let source = controlled_rough::tests::scene();
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            let owner = controlled_rough::R1SourceQualification::check(
+                &source,
+                controlled_rough::tests::camera(),
+                controlled_rough::tests::settings(),
+                (64, 64),
+                1,
+                abi,
+            )
+            .unwrap();
+            let prepared = prepare_with_qualification(&source, &|| false, Some(&owner)).unwrap();
+            let capability = TraceTransportSpecialization::for_prepared(&prepared);
+            assert!(!capability.has_advanced_surface());
+            assert_eq!(
+                capability.key_index(abi),
+                if abi == TraceAbi::Compact4 { 6 } else { 7 }
+            );
+            assert_eq!(capability.entry(), "controlled_r1_trace_main");
+            let module = wgpu::naga::front::wgsl::parse_str(capability.source(abi)).unwrap();
+            let info = wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap();
+            let constants = wgpu::naga::back::PipelineConstants::from_iter(
+                capability
+                    .constants()
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), *value)),
+            );
+            let (resolved, _) = wgpu::naga::back::pipeline_constants::process_overrides(
+                &module,
+                &info,
+                Some((wgpu::naga::ShaderStage::Compute, capability.entry())),
+                &constants,
+            )
+            .unwrap();
+            let advanced = resolved
+                .constants
+                .iter()
+                .find(|(_, c)| c.name.as_deref() == Some("CELL_ADVANCED_SURFACE"))
+                .unwrap()
+                .1;
+            assert!(matches!(
+                resolved.global_expressions[advanced.init],
+                wgpu::naga::Expression::Literal(wgpu::naga::Literal::Bool(false))
+            ));
+        }
+        let mut invalid = controlled_rough::tests::scene();
+        invalid.materials[0].extensions.sheen.weight = 0.5;
+        assert!(
+            controlled_rough::R1SourceQualification::check(
+                &invalid,
+                controlled_rough::tests::camera(),
+                controlled_rough::tests::settings(),
+                (64, 64),
+                1,
+                TraceAbi::Compact4,
+            )
+            .is_err()
+        );
     }
     #[test]
     fn registered_transport_keys_increase_known_reserve_without_clearing_missing_lifetimes() {
@@ -286,6 +444,7 @@ mod tests {
             TraceTransportSpecialization::for_prepared(&prepared_source(0)),
             TraceTransportSpecialization::for_prepared(&prepared_source(1)),
             TraceTransportSpecialization::for_prepared(&prepared_source(2)),
+            TraceTransportSpecialization::for_prepared(&prepared_source(3)),
         ];
         for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
             let text = super::super::super::shader_sources_for_abi(abi)[0].1;
@@ -327,6 +486,15 @@ mod tests {
                     .1;
                 assert!(
                     matches!(resolved.global_expressions[coat.init], wgpu::naga::Expression::Literal(wgpu::naga::Literal::Bool(v)) if v==profile.is_coated())
+                );
+                let advanced = resolved
+                    .constants
+                    .iter()
+                    .find(|(_, c)| c.name.as_deref() == Some("CELL_ADVANCED_SURFACE"))
+                    .unwrap()
+                    .1;
+                assert!(
+                    matches!(resolved.global_expressions[advanced.init], wgpu::naga::Expression::Literal(wgpu::naga::Literal::Bool(v)) if v==profile.has_advanced_surface())
                 );
                 assert!(
                     resolved.entry_points[0]

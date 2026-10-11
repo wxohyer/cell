@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 mod cpu_metadata;
 
-const TRACE_PIPELINE_KEY_COUNT: usize = 10;
+const TRACE_PIPELINE_KEY_COUNT: usize = 20;
 const DISPLAY_PIPELINE_KEY_COUNT: usize = 1;
 
 pub(super) struct TracePipeline {
@@ -44,6 +44,13 @@ fn key(family: u8, source: &str) -> PhysicalKey {
         representation,
     }
 }
+fn trace_key(family: u8, source: &str, advanced_surface: bool) -> PhysicalKey {
+    let mut value = key(family, source);
+    // The family retains the existing ABI/transport/entry identity. Capability
+    // has its own byte so the same source never aliases distinct static constants.
+    value.representation[30] = u8::from(advanced_surface);
+    value
+}
 fn info() -> ResourceInfo {
     // Unknown opaque backend storage, exactly as the static-renderer auxiliary pool.
     ResourceInfo {
@@ -53,23 +60,28 @@ fn info() -> ResourceInfo {
 }
 impl PipelineCache {
     // Retain the budget only, never DeviceResources or another service owner.
-    // These eleven compile-time keys bound cached resources without a second LRU.
+    // Twenty trace capabilities and one display key bound the cache without a second LRU.
     pub fn new(budget: DeviceBudget) -> Self {
         Self {
             trace: SharedGpuPool::new(budget.clone()),
             display: SharedGpuPool::new(budget),
-            trace_keys: [
-                key(0, super::INTEGRATOR_SOURCE),          // Compact4 Opaque
-                key(1, super::INTEGRATOR_SOURCE),          // Compact4 Thin
-                key(2, super::INTEGRATOR_SOURCE),          // Compact4 Coat
-                key(3, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Opaque
-                key(4, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Thin
-                key(5, super::EXTENDED_INTEGRATOR_SOURCE), // Extended8 Coat
-                key(7, super::CONTROLLED_R1_COMPACT_SOURCE),
-                key(8, super::CONTROLLED_R1_EXTENDED_SOURCE),
-                key(9, super::INTEGRATOR_SOURCE),
-                key(10, super::EXTENDED_INTEGRATOR_SOURCE),
-            ],
+            trace_keys: std::array::from_fn(|index| {
+                let advanced_surface = index >= 10;
+                let (family, source) = match index % 10 {
+                    0 => (0, super::INTEGRATOR_SOURCE),
+                    1 => (1, super::INTEGRATOR_SOURCE),
+                    2 => (2, super::INTEGRATOR_SOURCE),
+                    3 => (3, super::EXTENDED_INTEGRATOR_SOURCE),
+                    4 => (4, super::EXTENDED_INTEGRATOR_SOURCE),
+                    5 => (5, super::EXTENDED_INTEGRATOR_SOURCE),
+                    6 => (7, super::CONTROLLED_R1_COMPACT_SOURCE),
+                    7 => (8, super::CONTROLLED_R1_EXTENDED_SOURCE),
+                    8 => (9, super::INTEGRATOR_SOURCE),
+                    9 => (10, super::EXTENDED_INTEGRATOR_SOURCE),
+                    _ => unreachable!("fixed ten transport families"),
+                };
+                trace_key(family, source, advanced_surface)
+            }),
             display_key: key(6, super::RESOLVE_SOURCE),
         }
     }

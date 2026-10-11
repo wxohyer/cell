@@ -390,13 +390,26 @@ Extended8将相同canonical AoS／typedrecords／texels尾部BSDF表借片分为
 
 ## 设备域内流水线共享
 
-`PathTracer`通过既有`DeviceResources::shared`与`SharedGpuPool`复用不可变计算流水线：
-Compact4／Extended8分别一份完整trace绑定布局与pipeline，显示shader／绑定布局／pipeline
-布局共用一份。三种编译时key以实际shader SHA-256、用途及布局版本限定；场景、镜头、种子、
-尺寸与运行时设置不进入key。新DeviceResources使用新pool；服务只持DeviceBudget，不反向持设备域。
+`PathTracer`通过既有`DeviceResources::shared`与`SharedGpuPool`复用不可变计算流水线。
+trace 缓存固定登记20个key：原10个ABI／运输族key各有普通与高级表面能力两个编译版本；
+display shader／绑定布局／pipeline布局共用另一个key。普通key索引0..9保留，高级表面版本为
+相应索引加10。每个tracer仍只选择一份符合其冻结来源的trace绑定布局和pipeline，登记上限
+不表示创建时编译全部20份。
+
+`CELL_ADVANCED_SURFACE`由已校验的`PreparedScene`材质能力缓存派生：Anisotropy或Sheen
+存在即启用，纯SSS仍采用闭介质运输且不启用该表面能力。缓存覆盖全部已准备材质，因此合法
+但未被实例使用的高级材质也会保守启用；关闭参数保留作者值，但不会设置活动能力。空来源和
+非法材质在Prepared发布前拒绝。Host不能设置独立布尔开关，材质同体互斥与闭合几何等准入规则
+继续由原准备入口负责。Controlled R1的全来源资格要求这些扩展中性，仍选择原入口与普通能力。
+
+物理key由完整当前shader SHA-256、ABI／运输／入口族与能力常量共同限定，能力在表示键中
+有独立字节；同一源与运输族的不同能力不会共用编译结果。两种能力版本使用同一份当前shader，
+通过编译常量消除来源不具有的表面分派。场景本体、镜头、种子、尺寸和运行时设置不直接进入
+pipeline key；完整来源身份由Prepared摘要另行校验。新DeviceResources使用新pool；服务只持
+DeviceBudget，不反向持设备域。
 
 每tracer保留acquire返回的资源owner与consumer租约，trace及resolve提交分别pin对应租约。
-三个条目计入`PipelineAuxiliary`资源数量；driver字节不可查询，bytes0表示未知成本。
+实际创建的条目计入`PipelineAuxiliary`资源数量；driver字节不可查询，bytes0表示未知成本。
 `shared_pipeline_stats()`返回正式pool的已提交创建／命中计数；不是driver编译时间或RSS。
 成功创建后即使上层材质候选失败，空闲流水线可保留作warm cache；私有来源／图像资源与候选
 consumer仍返还，不能要求device物理资源条目总数完全回到候选前。
@@ -669,7 +682,7 @@ u24 bin。没有新增持久数组、LUT texel或读取；这些成本不是“�
 ## 固定 Pipeline CPU 布局
 
 `PipelineCache::static_cpu_metadata()` 在 GPU 创建前组合固定登记部分：Core 的一服务
-`PipelineCache` typed registry/domain 分项，加 trace 八个编译时 key、display 一个 key 的
+`PipelineCache` typed registry/domain 分项，加 trace 20个有界编译key、display 一个key的
 Pool resource/tree heap。Pool header 已在 `PipelineCache` 的 value Arc 中，只追加 heap，
 不重复加 Pool/T 内联；GPU physical bytes 和 ledger referent 由原 owner 单独负责。
 

@@ -1,0 +1,27 @@
+{
+  "roi_pixels": 7676,
+  "roi_index_sha256": "7c8c1ae39e73c38afe8bbf14dcbd3f3c4a30d5a6d54c75d3550919d3b064aa4a",
+  "roi_definition": "centre ray cube intersection eroded 2 Chebyshev pixels",
+  "reference_linear_roi_mean": [
+    0.26018797392108095,
+    0.18367548018437677,
+    0.12888690885767892
+  ],
+  "original_display_roi_mse": 0.010081987063721284,
+  "input_sha256": {
+    "reference": "01fa45113ce72218d1d039c316c13ee96c95ec0cb3eaa7ae0263c86141f25eab",
+    "original64_png": "b5f080c2230ebc53a9d6d2d456016a7da0b7f6ed75859a7f94a5e98f980514bd",
+    "new64_linear": "b16fc3efd65de8c38c2da6a97bcb07fe42578628bf4b1c8123ccf6a4fb2953df"
+  },
+  "gates": {
+    "new_display_rgb_roi_mse_divided_by_original_64_mse_max": 0.25,
+    "independent_linear_roi_mean_rgb_max_abs_difference": 0.015
+  },
+  "new_linear_roi_mean": [
+    0.2583398607361978,
+    0.18245243848655265,
+    0.12841752348851107
+  ],
+  "linear_roi_mean_abs_difference": 0.001848113184883149,
+  "linear_quality_pass": true
+}

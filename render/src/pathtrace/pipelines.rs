@@ -232,19 +232,19 @@ impl PipelineCache {
                 .trace
                 .reserve_staged(&consumer, self.trace_keys[index], info())
                 .map_err(|e| e.to_string())?;
-            let (state, waiting, ready, task) = match stage {
+            let (state, waiting, ready, task, stage_name) = match stage {
                 SharedGpuStage::Resident(ready) => {
                     let state = Arc::new(PipelinePreparationState::new());
                     state.register(&interest)?;
                     state.publish(PreparationStatus::Ready(ready.resource.clone()));
-                    (state, None, Some(ready), None)
+                    (state, None, Some(ready), None, "Resident")
                 }
                 SharedGpuStage::Waiting(waiting) => {
                     let state = pending[index]
                         .upgrade()
                         .ok_or("Trace pipeline producer is unavailable")?;
                     state.register(&interest)?;
-                    (state, Some(waiting), None, None)
+                    (state, Some(waiting), None, None, "WaitingJoin")
                 }
                 SharedGpuStage::Creation(creation) => {
                     let state = Arc::new(PipelinePreparationState::new());
@@ -266,7 +266,7 @@ impl PipelineCache {
                         abi,
                         specialization,
                     };
-                    (state, Some(waiting), None, Some(task))
+                    (state, Some(waiting), None, Some(task), "Creation")
                 }
             };
             drop(pending);
@@ -281,12 +281,34 @@ impl PipelineCache {
                 domain_generation: domain.budget().generation(),
                 _domain: domain.clone(),
             };
+            log::debug!(
+                target: "cell_pathtrace_pipeline",
+                "CELL_PATHTRACE_PIPELINE {{\"event\":\"Stage\",\"stage\":\"{stage_name}\",\"index\":{index},\"cache\":{},\"state\":{},\"interest\":{},\"domain\":{}}}",
+                Arc::as_ptr(self) as usize,
+                Arc::as_ptr(&owner.state) as usize,
+                Arc::as_ptr(&owner.interest) as usize,
+                owner.domain_generation,
+            );
             if let Some(task) = task {
-                let start = self
-                    .compile_queue
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(task);
+                let (start, active_before, head_before, len_before, head_after, len_after) = {
+                    let mut queue = self.compile_queue.lock().unwrap_or_else(|e| e.into_inner());
+                    let before = (queue.active, queue.head, queue.len);
+                    let start = queue.push(task);
+                    (start, before.0, before.1, before.2, queue.head, queue.len)
+                };
+                let result_name = match &start {
+                    Ok(Some(_)) => "Start",
+                    Ok(None) => "Queued",
+                    Err(_) => "Full",
+                };
+                log::debug!(
+                    target: "cell_pathtrace_pipeline",
+                    "CELL_PATHTRACE_PIPELINE {{\"event\":\"QueuePush\",\"result\":\"{result_name}\",\"index\":{index},\"cache\":{},\"state\":{},\"domain\":{},\"active_before\":{},\"head_before\":{head_before},\"len_before\":{len_before},\"head_after\":{head_after},\"len_after\":{len_after}}}",
+                    Arc::as_ptr(self) as usize,
+                    Arc::as_ptr(&owner.state) as usize,
+                    owner.domain_generation,
+                    u8::from(active_before),
+                );
                 match start {
                     Ok(Some(task)) => {
                         wasm_bindgen_futures::spawn_local(run_preparation_task(Some(task)))
@@ -542,6 +564,26 @@ impl TracePipelinePreparation {
                 .map_err(|e| e.to_string())?,
         );
         drop(self.waiting.take());
+        #[cfg(target_arch = "wasm32")]
+        if log::log_enabled!(target: "cell_pathtrace_pipeline", log::Level::Debug)
+            && let Some(ready) = &self.ready
+        {
+            let index = self
+                .cache
+                .trace_keys
+                .iter()
+                .position(|key| *key == ready.resource.key())
+                .map_or(-1, |index| index as isize);
+            log::debug!(
+                target: "cell_pathtrace_pipeline",
+                "CELL_PATHTRACE_PIPELINE {{\"event\":\"ReadyLease\",\"index\":{index},\"cache\":{},\"state\":{},\"interest\":{},\"domain\":{},\"resource\":{}}}",
+                Arc::as_ptr(&self.cache) as usize,
+                Arc::as_ptr(&self.state) as usize,
+                Arc::as_ptr(&self.interest) as usize,
+                self.domain_generation,
+                Arc::as_ptr(&ready.resource) as usize,
+            );
+        }
         Ok(true)
     }
     /// Cell-owned control/layout upper for one interest, conservatively charging
@@ -627,12 +669,34 @@ async fn run_preparation_task(input: Option<PreparationTask>) {
     loop {
         // Exactly one real compile per device domain. Queued tasks hold weak
         // domain/cache handles, never a registry ownership cycle.
+        let previous_state = Arc::as_ptr(&task.state) as usize;
+        let previous_index = task.specialization.key_index(task.abi);
         compile_preparation_task(task).await;
-        let next = cache
-            .compile_queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .finish();
+        let (next, head_before, len_before, head_after, len_after, active_after) = {
+            let mut queue = cache
+                .compile_queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let before = (queue.head, queue.len);
+            let next = queue.finish();
+            (
+                next,
+                before.0,
+                before.1,
+                queue.head,
+                queue.len,
+                queue.active,
+            )
+        };
+        log::debug!(
+            target: "cell_pathtrace_pipeline",
+            "CELL_PATHTRACE_PIPELINE {{\"event\":\"QueueFinish\",\"result\":\"{}\",\"cache\":{},\"previous_state\":{previous_state},\"previous_index\":{previous_index},\"next_state\":{},\"next_index\":{},\"head_before\":{head_before},\"len_before\":{len_before},\"head_after\":{head_after},\"len_after\":{len_after},\"active_after\":{}}}",
+            if next.is_some() { "Take" } else { "Idle" },
+            Arc::as_ptr(&cache) as usize,
+            next.as_ref().map_or(0, |task| Arc::as_ptr(&task.state) as usize),
+            next.as_ref().map_or(-1, |task| task.specialization.key_index(task.abi) as isize),
+            u8::from(active_after),
+        );
         match next {
             Some(value) => task = value,
             None => return,
@@ -697,6 +761,14 @@ async fn compile_preparation_task(input: PreparationTask) {
             label: Some("raytrace integrator"),
             source: wgpu::ShaderSource::Wgsl(specialization.source(abi).into()),
         });
+    log::debug!(
+        target: "cell_pathtrace_pipeline",
+        "CELL_PATHTRACE_PIPELINE {{\"event\":\"NativeCallBegin\",\"index\":{},\"cache\":{},\"state\":{},\"domain\":{}}}",
+        specialization.key_index(abi),
+        Arc::as_ptr(&cache) as usize,
+        Arc::as_ptr(&state) as usize,
+        domain.budget().generation(),
+    );
     let result = domain
         .device()
         .create_compute_pipeline_async(&wgpu::ComputePipelineDescriptor {
@@ -711,6 +783,15 @@ async fn compile_preparation_task(input: PreparationTask) {
             cache: None,
         })
         .await;
+    log::debug!(
+        target: "cell_pathtrace_pipeline",
+        "CELL_PATHTRACE_PIPELINE {{\"event\":\"NativeCallReturn\",\"result\":\"{}\",\"index\":{},\"cache\":{},\"state\":{},\"domain\":{}}}",
+        if result.is_ok() { "Ok" } else { "Err" },
+        specialization.key_index(abi),
+        Arc::as_ptr(&cache) as usize,
+        Arc::as_ptr(&state) as usize,
+        domain.budget().generation(),
+    );
     drop(shader);
     drop(pipeline_layout);
     match result {

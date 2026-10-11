@@ -114,7 +114,7 @@ pub fn run() -> anyhow::Result<()> {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[wasm_bindgen::prelude::wasm_bindgen(start)]
+#[cfg_attr(not(test), wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
     run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
@@ -122,3 +122,6 @@ pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod effect_performance_tests;
+
+#[cfg(all(test, target_arch = "wasm32", feature = "pathtrace"))]
+mod web_pipeline_lifecycle_tests;

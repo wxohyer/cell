@@ -1,0 +1,13 @@
+{
+  "path": "/Volumes/App/worktrees/ca75/Cell/app/cell_editor/src/web_pipeline_lifecycle_tests.rs",
+  "sha256": "9729530e8137c3b37de5a6319475a9db2ab6785890d4154667fa142840d7368c",
+  "compile01": "Root actual wasm libtest locked no-run succeeded 1m08s",
+  "new_assertions": [
+    "A actual index10 / C actual index8",
+    "Exact C creation.state/index => QueueFinish.Take next.state/index; depth1 =>0",
+    "C interest actual ReadyLease state/index and resource distinct from A",
+    "Actual A Adv1/Soliddefaultfalse and C Solid1/Adv0 native constants"
+  ],
+  "timing_or_recipe_changes": false,
+  "cargo_gpu_browser_run_by_this_agent": false
+}

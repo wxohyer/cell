@@ -81,6 +81,24 @@ Cell对象／预算顺序与driver物理内存分开。没有生产源码或lock
 旧Native／数学／质量结果保持其原stage，不伪装本轮重跑。范围仍限当前Chrome／M4／
 原Compact4配方；新profile不证明OSdriver缓存全清，没有新增作者参数写入或图片门。
 
+## 同Promise与单项FIFO的Browser集成（2026-10-12）
+
+当前App仍global single-active qualified Recipe，两个文档可见不等于两个wanted；不为
+制造GUI并发修改来源／作者架构。本轮真实Browser集成沿readonly Project Core／原factory、
+同正式DeviceResources／Pool／RenderJob，以一个正常resolved Promise微任务让worker
+开始后同步请求B／C，不延迟native Promise、不用callback制造请求，也不另建renderer。
+
+samekey实际Creation／WaitingJoin同state、不同interest、1个Native call、同Ready resource；
+distinctkey实际oneactive＋onequeued，len0→1，Take精确同C state、len1→0后才Native C。
+这是renderer Browser depth1范围，不授GUI并发或>2竞争FIFO。五份linearRGBA32le与前轮
+firstdecode exact，SSS原.25／.015门保持，不称本轮完整Pixel80历史门重跑。
+
+测试两freshprofile分别1passed／0failed／1filtered；正常production Trunk与single-active
+GUI原SSS128²64另验通过，无testReport／observer、默认DEBUGoff。正常console0error2条原
+warning，测试runnerfavicon404／deprecated init／unreachable保留，不宣称0console。
+细节见[真实共享／排队验收](../evidence/web-shared-promise-queue-2026-10-12/README.md)。
+旧三材质GUI切换没有直接same-Promise join的批次结论不回写成本轮renderer集成结果。
+
 ## 2026-09-14 启动故障
 
 服务和静态文件请求正常，失败发生在浏览器 WebGPU 着色器校验：UI fusion 分支内的 `fwidth` 不满足一致控制流约束，导致 UI 管线和后续命令缓冲无效。此前 CPU 提交成功就标记 ready，掩盖了异步 GPU 错误。

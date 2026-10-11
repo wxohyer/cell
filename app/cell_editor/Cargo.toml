@@ -105,3 +105,6 @@ js-sys = { workspace = true }
 asset_preview = { path = "../../frontend/asset_preview", features = ["gpu-acceptance"] }
 tempfile = { workspace = true }
 winit = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

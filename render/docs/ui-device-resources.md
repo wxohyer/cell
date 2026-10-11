@@ -78,6 +78,21 @@ SharedGpuPool 的 Creation／Waiting／Resident reservation 共享一个 produce
 state、实际 Rust future、单记录 ledger／cache 元数据和4KiB错误文本；opaque compiler／driver／JS executor
 及 HostWake capture 不在该上界内，不声明为完整显存或系统CPU内存覆盖。
 
+Web 可在启用 `cell_pathtrace_pipeline` target 的 Debug 日志时观察正式准备生命周期，
+默认关闭。每条消息以 `CELL_PATHTRACE_PIPELINE ` 开头，后接仅含数字与固定枚举的 JSON：
+`Stage`（Creation／WaitingJoin／Resident）、`QueuePush`、`QueueFinish`、
+`NativeCallBegin`／`NativeCallReturn` 及 reader 首次提交的 `ReadyLease`。
+记录含现有 key index、cache／state／interest 地址和设备 budget generation；没有新业务
+状态、公共诊断 getter、作者正文或日志缓冲。地址只在对应保留 span 内用于关联，不能作为
+跨生命周期持久身份。队列前后 head／len 快照在锁内取得，输出均在所有该入口锁释放后。
+Resident 已在 Stage 给出，重复 Pending poll 或 Ready 快速返回不刷日志。
+
+`NativeCallBegin` 是 Render 调用侧、紧邻正式 async API 的边界；`NativeCallReturn` 是
+真实 await 返回，仍须按原逻辑提交缓存。它们不宣称驱动物理编译开始／结束时刻。
+证明 native Promise 已开始期间的 same-key join 或 FIFO 入队，还须与真实 WebGPU API
+call／settle 观察对齐；queue.active 或 UI Preparing 单独不足以证明该区间。
+只有一个实际等待项时，日志证明 FIFO 入队与接手，不外推为多个等待项的排序验收。
+
 ## 验证入口
 
 - `external_image_composition`：原有 alpha、文字/图像 painter order、resize、跨设备回归；新增

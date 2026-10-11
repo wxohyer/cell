@@ -298,22 +298,37 @@ impl ProgramInvocation {
         Ok(invocation)
     }
 
-    pub fn set_debug_policy(&mut self, policy: crate::DebugPolicy) -> Result<(), String> {
+    pub fn validate_debug_policy(&self, policy: &crate::DebugPolicy) -> Result<(), String> {
+        self.debug_policy_growth(policy).map(|_| ())
+    }
+    pub fn debug_policy_growth(&self, policy: &crate::DebugPolicy) -> Result<usize, String> {
         if self.synchronous {
             return Err("synchronous lifecycle/function cannot acquire debug pause".into());
         }
-        if policy.breakpoints.len() > 4096 {
-            return Err("debug breakpoint budget exceeded".into());
+        self.program.validate_debug_policy(policy)?;
+        // Account for the declaration and hash table conservatively. Retain a
+        // high-water charge so toggling the same capacity does not spend it again.
+        let size = std::mem::size_of::<crate::debug::InvocationDebug>().saturating_add(
+            policy
+                .breakpoints
+                .len()
+                .saturating_mul(std::mem::size_of::<SourceLocation>() * 4 + 32),
+        );
+        let previous = self.debug.as_ref().map_or(0, |debug| debug.policy_charge);
+        let growth = size.saturating_sub(previous);
+        if growth > self.budget.remaining_bytes() {
+            return Err("debug policy exceeds invocation memory budget".into());
         }
-        for source in &policy.breakpoints {
-            if source.owner != self.program.owner
-                || !self.program.graphs.contains_key(&source.graph)
-            {
-                return Err("debug breakpoint has foreign code identity".into());
-            }
-        }
+        Ok(growth)
+    }
+    pub fn set_debug_policy(&mut self, policy: crate::DebugPolicy) -> Result<(), String> {
+        let growth = self.debug_policy_growth(&policy)?;
+        let bound = self.program.bind_debug_policy(&policy)?;
+        self.budget.retain(growth)?;
         if let Some(debug) = &mut self.debug {
             debug.policy = policy;
+            debug.bound = bound;
+            debug.policy_charge += growth;
             return Ok(());
         }
         let request = policy
@@ -324,6 +339,10 @@ impl ProgramInvocation {
             generation: 0,
             request,
             origin: None,
+            origin_cursor: None,
+            bound,
+            policy_charge: growth,
+            breakpoint_visits: Default::default(),
             skip: None,
             progress: false,
             candidate: None,
@@ -369,7 +388,9 @@ impl ProgramInvocation {
             debug.request = None;
             return Ok(());
         }
-        self.debug.as_mut().unwrap().request = Some(crate::DebugCommand::PauseNext);
+        let debug = self.debug.as_mut().unwrap();
+        debug.origin_cursor = None;
+        debug.request = Some(crate::DebugCommand::PauseNext);
         Ok(())
     }
     pub fn debug_pause(&self) -> Option<&crate::DebugPause> {
@@ -409,6 +430,7 @@ impl ProgramInvocation {
         debug.candidate = None;
         debug.progress = false;
         debug.origin = Some((cursor.frame, self.frames.len()));
+        debug.origin_cursor = Some(cursor.clone());
         debug.request = Some(command);
         debug.install = None;
         debug.pause = None;
@@ -573,25 +595,72 @@ impl ProgramInvocation {
             debug.skip = None;
             return Ok(false);
         }
+        let visit = cursor
+            .source
+            .node
+            .map(|node| (cursor.frame, cursor.source.graph, node));
         let breakpoint = cursor.phase == crate::DebugPhase::BeforeNode
-            && debug.policy.breakpoints.contains(&cursor.source);
-        let requested = match debug.request {
-            Some(crate::DebugCommand::PauseNext) => true,
-            Some(crate::DebugCommand::StepInto) => true,
-            Some(crate::DebugCommand::StepOver) => debug.origin.is_some_and(|(frame, target)| {
-                depth <= target
-                    && (cursor.frame != frame
-                        || after
-                        || cursor.phase == crate::DebugPhase::BeforeNode
-                            && self
-                                .frames
-                                .last()
-                                .is_some_and(|frame| frame.eval.is_empty()))
-            }),
-            Some(crate::DebugCommand::StepOut) => {
-                debug.origin.is_some_and(|(_, target)| depth < target)
+            && debug.bound.contains(&cursor.source)
+            && visit.is_some_and(|key| debug.breakpoint_visits.get(&key) != Some(&cursor.ordinal));
+        let same_visit = debug.origin_cursor.as_ref().is_some_and(|origin| {
+            origin.frame == cursor.frame
+                && origin.runtime_node == cursor.runtime_node
+                && origin.ordinal == cursor.ordinal
+        });
+        let origin_pending = debug.origin_cursor.as_ref().is_some_and(|origin| {
+            self.frames
+                .iter()
+                .find(|frame| frame.id == origin.frame)
+                .is_some_and(|frame| {
+                    frame.eval.iter().any(|eval| {
+                        eval.node.id == origin.runtime_node && eval.ordinal == origin.ordinal
+                    })
+                })
+        });
+        let node_boundary = !same_visit
+            && match cursor.phase {
+                crate::DebugPhase::BeforeNode
+                | crate::DebugPhase::BeforeEffect
+                | crate::DebugPhase::CallEnter
+                | crate::DebugPhase::CallReturn => true,
+                crate::DebugPhase::AfterEffect | crate::DebugPhase::AwaitInstall => false,
+            };
+        let requested = if debug.policy.granularity == crate::DebugGranularity::Node {
+            match debug.request {
+                Some(crate::DebugCommand::PauseNext | crate::DebugCommand::StepInto) => {
+                    node_boundary
+                }
+                Some(crate::DebugCommand::StepOver) => {
+                    node_boundary
+                        && !origin_pending
+                        && debug.origin.is_some_and(|(_, target)| depth <= target)
+                }
+                Some(crate::DebugCommand::StepOut) => {
+                    node_boundary && debug.origin.is_some_and(|(_, target)| depth < target)
+                }
+                _ => false,
             }
-            _ => false,
+        } else {
+            match debug.request {
+                Some(crate::DebugCommand::PauseNext) => true,
+                Some(crate::DebugCommand::StepInto) => true,
+                Some(crate::DebugCommand::StepOver) => {
+                    debug.origin.is_some_and(|(frame, target)| {
+                        depth <= target
+                            && (cursor.frame != frame
+                                || after
+                                || cursor.phase == crate::DebugPhase::BeforeNode
+                                    && self
+                                        .frames
+                                        .last()
+                                        .is_some_and(|frame| frame.eval.is_empty()))
+                    })
+                }
+                Some(crate::DebugCommand::StepOut) => {
+                    debug.origin.is_some_and(|(_, target)| depth < target)
+                }
+                _ => false,
+            }
         };
         let install_boundary = debug.install.is_some()
             && matches!(
@@ -605,6 +674,13 @@ impl ProgramInvocation {
             );
         if !breakpoint && !requested && !install_boundary {
             return Ok(false);
+        }
+        if breakpoint {
+            let key = visit.unwrap();
+            if !debug.breakpoint_visits.contains_key(&key) {
+                self.budget.retain(std::mem::size_of_val(&key) + 64)?;
+            }
+            debug.breakpoint_visits.insert(key, cursor.ordinal);
         }
         debug.generation = debug
             .generation
@@ -1916,6 +1992,11 @@ impl ProgramInvocation {
     }
     fn complete_frame(&mut self) -> Result<(), String> {
         let frame = self.frames.pop().ok_or("completed frame is missing")?;
+        if let Some(debug) = &mut self.debug {
+            debug
+                .breakpoint_visits
+                .retain(|(id, _, _), _| *id != frame.id);
+        }
         let mut output = NamedValues::new();
         let mut values = HostValues::new();
         for port in &frame.entry.outputs {

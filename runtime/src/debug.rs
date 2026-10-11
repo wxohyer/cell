@@ -118,6 +118,13 @@ impl RunSession {
                 "breakpoint must use the selected instance's exact frozen code source",
             ));
         }
+        record
+            .program
+            .validate_debug_policy(&policy)
+            .map_err(|message| RuntimeError::new(RuntimeErrorKind::InvalidHandle, message))?;
+        let generation = self.debug.generation.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
+        })?;
         let old = self
             .debug
             .policies
@@ -142,6 +149,30 @@ impl RunSession {
                 "debug policy registry exceeds run capacity",
             ));
         }
+        // Preflight every affected VM before changing the first one.
+        let mut vm_growth = 0usize;
+        for (id, task) in &self.scheduler.tasks {
+            if task.scope.instance == instance
+                && !self.public.requests.get(id).is_some_and(|request| {
+                    request.lease.kind() != blueprint_definition::InterfaceKind::Task
+                })
+            {
+                vm_growth = vm_growth.saturating_add(
+                    task.vm
+                        .debug_policy_growth(&policy)
+                        .map_err(|m| RuntimeError::new(RuntimeErrorKind::Protocol, m))?,
+                );
+            }
+        }
+        if self.live_bytes().saturating_add(vm_growth).saturating_add(
+            policy.breakpoints.len().saturating_sub(old) * std::mem::size_of::<SourceLocation>(),
+        ) > self.limits.live_bytes
+        {
+            return Err(RuntimeError::new(
+                RuntimeErrorKind::Budget,
+                "debug policy VM indexes exceed run capacity",
+            ));
+        }
         for (id, task) in &mut self.scheduler.tasks {
             if task.scope.instance == instance
                 && !self.public.requests.get(id).is_some_and(|request| {
@@ -154,9 +185,7 @@ impl RunSession {
             }
         }
         self.debug.policies.insert(instance, policy);
-        self.debug.generation = self.debug.generation.checked_add(1).ok_or_else(|| {
-            RuntimeError::new(RuntimeErrorKind::Budget, "debug generation exhausted")
-        })?;
+        self.debug.generation = generation;
         if let Some(selected) = &mut self.debug.selected {
             if let Some(task) = self.scheduler.tasks.get(&selected.scope.task) {
                 selected.core_pause = task.vm.debug_pause().map(|pause| pause.generation);

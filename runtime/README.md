@@ -187,3 +187,8 @@ cargo check --locked --offline -p cell_runtime --target wasm32-unknown-unknown
 
 FakeHost/FakeClock 无窗口验证 FIFO、实例隔离、Yielded、公平、广播、暂停、取消、票据及代际。
 编译通过不代表真实 UI/Scene 宿主已对接。
+
+单实例断点策略安装先校验作者节点目录、可选冻结来源版本、全部受影响 VM 和总容量，
+并预先检查 generation 增长；任何失败都不会先给前面的任务安装部分策略。
+VM 的策略索引增长计入 Run live-bytes 门禁。本能力仍是单实例原子更新，
+代码来源级未来实例继承与跨实例批量安装属于后续断点服务阶段。

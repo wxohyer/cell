@@ -136,6 +136,7 @@ impl CellEditor {
                         ::blueprint::DebugPolicy {
                             breakpoints: sources.into_iter().map(Into::into).collect(),
                             stop_on_entry,
+                            ..Default::default()
                         },
                     )
                     .map_err(rejected)?;

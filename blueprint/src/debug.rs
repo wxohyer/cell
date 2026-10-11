@@ -5,6 +5,7 @@ pub enum DebugSourceKind {
     Authored,
     GeneratedDefault,
     ImportedProjection,
+    ParameterBinding,
 }
 pub type DebuggerSourceKind = DebugSourceKind;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -47,10 +48,94 @@ pub enum DebugCommand {
     StepOut,
     Cancel,
 }
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DebugGranularity {
+    /// Preserve the low-level protocol used by effect/install diagnostics.
+    #[default]
+    Checkpoint,
+    /// Stop at visible author nodes rather than every internal effect phase.
+    Node,
+}
 #[derive(Clone, Debug, Default)]
 pub struct DebugPolicy {
     pub breakpoints: Vec<SourceLocation>,
     pub stop_on_entry: bool,
+    pub granularity: DebugGranularity,
+    pub source: Option<DefinitionSourceKey>,
+}
+
+/// One executable author location in an immutable compiled program.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugSite {
+    pub source: SourceLocation,
+    pub runtime_node: NodeId,
+    pub definition_source: Option<DefinitionSourceKey>,
+}
+
+impl CompiledProgram {
+    pub fn debug_sites(&self) -> Vec<DebugSite> {
+        let mut sites = self
+            .sources
+            .nodes
+            .iter()
+            .filter_map(|((graph, node), source)| {
+                let kind = self.sources.debug_sources.get(&(*graph, node.clone()));
+                (source.owner == self.owner
+                    && source.graph == *graph
+                    && source.node.is_some()
+                    && source.pin.is_none()
+                    && source.port.is_none()
+                    && kind.is_none_or(|kind| *kind == DebugSourceKind::Authored)
+                    && self
+                        .graphs
+                        .get(graph)
+                        .is_some_and(|g| g.nodes.contains_key(node)))
+                .then(|| DebugSite {
+                    source: source.clone(),
+                    runtime_node: node.clone(),
+                    definition_source: self.definition_source,
+                })
+            })
+            .collect::<Vec<_>>();
+        sites.sort_by(|a, b| {
+            (a.source.graph, &a.runtime_node).cmp(&(b.source.graph, &b.runtime_node))
+        });
+        sites
+    }
+
+    pub(crate) fn bind_debug_policy(
+        &self,
+        policy: &DebugPolicy,
+    ) -> Result<std::collections::HashSet<SourceLocation>, String> {
+        if policy.breakpoints.len() > 4096 {
+            return Err("debug breakpoint budget exceeded".into());
+        }
+        if policy.source.is_some() && policy.source != self.definition_source {
+            return Err("debug policy has a different frozen code version".into());
+        }
+        if policy.breakpoints.is_empty() {
+            return Ok(Default::default());
+        }
+        let sites = self
+            .debug_sites()
+            .into_iter()
+            .map(|site| site.source)
+            .collect::<std::collections::HashSet<_>>();
+        let mut bound = std::collections::HashSet::new();
+        for source in &policy.breakpoints {
+            if !sites.contains(source) {
+                return Err("breakpoint is not an executable author node in this program".into());
+            }
+            if !bound.insert(source.clone()) {
+                return Err("duplicate debug breakpoint".into());
+            }
+        }
+        Ok(bound)
+    }
+
+    pub fn validate_debug_policy(&self, policy: &DebugPolicy) -> Result<(), String> {
+        self.bind_debug_policy(policy).map(|_| ())
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct DebugSnapshotLimits {
@@ -118,6 +203,17 @@ pub(crate) struct InvocationDebug {
     pub generation: u64,
     pub request: Option<DebugCommand>,
     pub origin: Option<(FrameId, usize)>,
+    pub origin_cursor: Option<DebugCursor>,
+    pub bound: std::collections::HashSet<SourceLocation>,
+    pub policy_charge: usize,
+    pub breakpoint_visits: std::collections::HashMap<
+        (
+            FrameId,
+            blueprint_definition::GraphId,
+            blueprint_definition::NodeId,
+        ),
+        u64,
+    >,
     pub skip: Option<DebugCursor>,
     pub progress: bool,
     pub candidate: Option<DebugCursor>,

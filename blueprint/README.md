@@ -144,3 +144,18 @@ local_epoch、清本 Frame数据缓存；返回/取消回收局部map，累计�
 Core 不同步回调 GUI，也不把整 Run resume 作为一次单步。旧 Debugger 保留兼容语义。
 
 验证仍使用 locked/offline 的 blueprint 包测试与 wasm 检查；Core 编译/回归不能代替 GUI 验收。
+
+## 作者节点调试边界
+
+`CompiledProgram::debug_sites()` 从编译来源生成确定顺序的作者节点目录，并携带
+`definition_source`。`DebugPolicy.source` 可约束确切冻结代码版本；不存在的节点、
+辅助绑定、合成默认值、外来版本和重复断点在安装策略前拒绝。
+函数／事件入口展开出的参数 Input 标记为 `ParameterBinding`，仍保留 Pin 来源，
+但不作为独立可见停止位置。
+
+`DebugGranularity::Node` 以作者节点访问为单步单位，步过会跳过当前节点的依赖和调用内部，
+内部已有断点仍可中断；步入直接进入真实子帧，步出停在调用者返回位置。
+`Checkpoint` 保留底层效果阶段协议，仍为现有低层入口默认值；画布调试入口后续显式选用 Node。
+`AwaitInstall` 和真实等待不能被节点粒度跳过，继续仍服从原安装许可与票据协议。
+同帧、同节点、同 ordinal 的断点只命中一次，循环新访问和递归新 Frame 可再次命中。
+访问记录随帧退出清理；断点索引按容量高水位计入调用预算，反复启停不重复计费。

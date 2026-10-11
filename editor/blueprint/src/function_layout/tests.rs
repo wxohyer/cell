@@ -86,6 +86,22 @@ fn entry_parameters_compile_to_invocation_inputs() {
     assert_eq!(entry.graph, graph);
     assert_eq!(entry.inputs.len(), 1);
     assert_eq!(entry.outputs.len(), 1);
+    let author_entry = definition.graph(graph).unwrap().nodes[0].id;
+    assert_eq!(
+        program
+            .debug_sites()
+            .iter()
+            .filter(|site| site.source.node == Some(author_entry))
+            .count(),
+        1
+    );
+    assert!(
+        program
+            .sources
+            .debug_sources
+            .values()
+            .any(|kind| *kind == blueprint::DebugSourceKind::ParameterBinding)
+    );
     assert!(
         program.graphs[&graph]
             .nodes

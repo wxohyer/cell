@@ -929,12 +929,24 @@ fn engine(
             variable: None,
             event: None,
         });
-        let entry = node(
-            &mut def,
-            ids,
-            g,
-            NodeTemplate::BeginPlay,
-            NodeProperty::None,
+        let function_anchors = if name == "Phase" {
+            blueprint_editor::function_layout::initialize_function(&mut def, export).unwrap();
+            let data = def.graph(g).unwrap();
+            Some((data.nodes[0].id, data.nodes[1].id))
+        } else {
+            None
+        };
+        let entry = function_anchors.map_or_else(
+            || {
+                node(
+                    &mut def,
+                    ids,
+                    g,
+                    NodeTemplate::BeginPlay,
+                    NodeProperty::None,
+                )
+            },
+            |(entry, _)| entry,
         );
         let host = host_node(&mut def, ids, g, op);
         let target = node(
@@ -945,15 +957,19 @@ fn engine(
             NodeProperty::Binding(Some(binding)),
         );
         edge(&mut def, g, target, "out", host, "target");
-        let ret = node(
-            &mut def,
-            ids,
-            g,
-            NodeTemplate::Return,
-            NodeProperty::Export(Some(export)),
+        let ret = function_anchors.map_or_else(
+            || {
+                node(
+                    &mut def,
+                    ids,
+                    g,
+                    NodeTemplate::Return,
+                    NodeProperty::Export(Some(export)),
+                )
+            },
+            |(_, ret)| ret,
         );
         if op.kind() == blueprint::HostOperationKind::Query {
-            edge(&mut def, g, entry, "then", ret, "exec");
             edge(&mut def, g, host, "phase", ret, &output[0].id.to_string());
         } else {
             edge(&mut def, g, entry, "then", host, "exec");

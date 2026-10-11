@@ -3815,3 +3815,41 @@ fn closing_foreign_public_task_target_returns_failure_and_reclaims_waiting_calle
             .any(|diagnostic| diagnostic.message.contains("public target closed"))
     );
 }
+
+#[test]
+fn debug_policy_preflight_failure_does_not_arm_an_earlier_vm() {
+    let mut ids = SequenceIdGenerator::new(98_100_000);
+    let (program, var, _, key) = counter(&mut ids);
+    let mut session = RunSession::new(Default::default(), Default::default()).unwrap();
+    let mut host = NullHost;
+    let instance = instance(&mut session, &mut host, OwnerKind::Ui, program.clone());
+    session.start(instance, key, Default::default()).unwrap();
+    session.start(instance, key, Default::default()).unwrap();
+    let last = *session.scheduler.tasks.keys().last().unwrap();
+    let task = session.scheduler.tasks.get_mut(&last).unwrap();
+    task.vm = ProgramInvocation::new_synchronous(
+        program,
+        key,
+        task.scope,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let generation = session.debug.generation;
+    assert!(
+        session
+            .set_debug_policy(
+                instance,
+                DebugPolicy {
+                    stop_on_entry: true,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(session.debug.generation, generation);
+    assert!(session.debug.policies.is_empty());
+    drain(&mut session, &mut host);
+    assert_ne!(session.observe().state, RunState::Paused);
+    assert_eq!(session.variable(instance, var).unwrap(), Value::Int(2));
+}

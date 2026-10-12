@@ -16,6 +16,7 @@ pub mod environment_texture;
 pub mod input;
 pub mod input_layout;
 pub mod job;
+pub mod job_work;
 mod managed_plan;
 pub use managed_plan::{
     RendererManagedExclusion, RendererManagedInlineLayouts, RendererManagedKnownSubset,

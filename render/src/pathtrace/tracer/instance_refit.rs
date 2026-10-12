@@ -206,10 +206,12 @@ impl PathTracer {
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
+        work: &mut crate::pathtrace::job_work::EncodedJobWork,
     ) -> Result<(), String> {
+        work.unclassified_work_path = true;
         self.reject_static_recipe_operation()?;
         self.pin(pins)?;
-        if self.advance_upload(encoder, pins, budget)? {
+        if self.advance_upload(encoder, pins, budget, work)? {
             self.advance_instance_refit(encoder, pins, budget)?;
         }
         Ok(())

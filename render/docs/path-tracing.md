@@ -27,6 +27,16 @@ continuation且当前未进入RR。下一次miss同步取消该顶点已省略�
 实际GPU正例与末反弹/黑环境/非均匀环境/RR回归见
 [pathtrace_uniform_lambert](../tests/pathtrace_uniform_lambert.rs)；该测试需显式运行ignored。
 
+## 实际编码工作摘要
+
+`job::EncodedJobBatch::work_summary()` 以固定Copy值返回实际scene复制字节、sample tile、
+publication复制字节和readback ticket身份。不同工作可共存；encoding不授submission／map／image完成。
+原 `sampling_tile()` 从同一摘要读取，Core无新增clock／heap／调度／GPU ABI。
+Refit／patch／denoise的 `unclassified_work_path` 仅表示路径进入，不能当实际dispatch。
+原callback factory布局自动覆盖新CPU字段，Host须维持准入和生命周期合同。
+Arena复用原回调和retire观察；[当前双ABI／原payload证据](../../docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md)
+不授GPU纯执行时间、map-ready、屏幕首图或完整内存证明。
+
 ## 可选 CPU 准备观测
 
 `prepare::prepare_with_cancel_and_observer` 接受短借用的 `Option<&dyn Fn(PreparationEvent)>`；

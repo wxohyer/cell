@@ -12,7 +12,7 @@
 
 | 阶段 | 已有能力 | 最早剩余边界 |
 | --- | --- | --- |
-| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 raw归档断链；窗口捕获机制已补，CPU准备/BLAS/TLAS观测已补，完整比较矩阵及转换/上传/读回分段/峰值继续 |
+| RT0 | 严格配方、线性/guide/sample捕获、阶段报告、历史重复基线 | 原RT0 raw归档断链；窗口捕获机制已补，CPU准备/BLAS/TLAS观测已补，静态实际上传/读回/首CPU图观测已补；转换/峰值/归档与完整矩阵继续 |
 | RT1 | 正式核心、feature、4/8槽、Host pump、最小化、Web async共享/FIFO/取消恢复 | 独立Arena同版锁定入口已恢复；真实device loss与关闭/平台覆盖；不把RT9 bake前置为已完成 |
 | RT2 | 8灯/8展示、相机/HDR/EXR/catcher、三模式、严格GUI–CLI回放 | 全原复杂室内/材质案例与完整矩阵 |
 | RT3 | 实际guide/OIDN、primary mip、BSDF/PMF、Sobol、显示/线性、SSS质量 | secondary/shadow/emitter footprint、贴图运动细节、同尺寸/同耗时收敛矩阵 |
@@ -42,6 +42,8 @@
 
 - **V03a（2026-10-12）已验证：** 正式Core八类CPU阶段与精确BLAS/TLAS次数，固定Host计量及完整事件门；原三配方Metal与V02五payload逐字节一致，Cornell开关等价。[证据](evidence/pathtrace-rt0-cpu-stages-2026-10-12/README.md)。下一版补真实上传/读回/首完整图；RT0整体开放。
 
+- **V03b（2026-10-12）已验证：** 实际编码work摘要及原callback/retire计量，上传ready、ticket读回、首完整CPU图；三原配方+两ABI/开关payload严格等价，真实多chunk与17项Job/NoWake GPU门通过。[证据](evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md)。继续来源分段、峰值、归档与原矩阵，RT0整体开放。
+
 ## 条款与剩余清单
 
 以下实现/证据是本次只读盘点；所有开放项逐版推进后更新。首轮盘点生成物在
@@ -52,7 +54,7 @@
 | 编号 | 条款 | 当前状态 | 剩余工作／闭合依据 |
 | --- | --- | --- | --- |
 | RT0-01 | 固定模型、环境摘要、相机、光照、曝光、贴图准备profile、种子和设备信息 | 待补齐／验收 | 原RT0 raw symlink断链，旧portable hashes仍在；新shader不能直接replay旧profile |
-| RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 来源转换/解码、真实上传/首完整图/采样与finalreadback分离、GPU精确managed峰值与完整生命周期预算、原矩阵继续；本版CPU阶段不可冒充GPU时间或RSS |
+| RT0-02 | 分转换/解码、BVH、上传、首完整图、采样、降噪、readback/编码耗时与峰值内存 | 待补齐／验收 | 来源转换/解码、GPU精确managed峰值与完整生命周期预算、历史raw恢复和原矩阵继续；map-ready细分/屏幕首图/动态未分类工作保持未知 |
 | RT0-03 | 原光栅、Scene/UI编辑、缩略图/headless对照；小型数学场景 | 待补齐／验收 | 本次未重跑整组；数学fixtures很多但没有单一RT0 currentbaseline清单收齐 |
 | RT0-04 | 成功/不支持/失败均记录，不把本机模型全标可用 | 待补齐／验收 | 缺当前全部来源清单的集中结果，复杂室内资格不能从目录出现推定 |
 | RT0-A | 固定配方可重复；同SPP与同耗时都有线性与元数据；阈值从波动定 | 待补齐／验收 | 完整原矩阵/>=5冷热重复及波动量化未完成；机制重复不代替性能/质量门 |

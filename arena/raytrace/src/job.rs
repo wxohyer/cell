@@ -137,6 +137,8 @@ impl RenderJob {
             // Observe before potentially allocating/decoding the completed CPU image.
             diagnostics.observe_now();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let prior_snapshot = self.diagnostics.as_ref().map(|_| self.core.snapshot_serial);
         let changed = self.core.retire_completed_with_image_admission(
             |bytes| {
                 crate::cpu_budget::host_cpu_budget()
@@ -148,6 +150,17 @@ impl RenderJob {
             },
             |image, mut phase| crate::cpu_image::freeze(image, &mut phase),
         )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(diagnostics) = &self.diagnostics {
+            let now = std::time::Instant::now();
+            let (completed, total) = self.core.tracer.preparation_progress();
+            diagnostics.on_preparation_progress(completed, total, now);
+            if prior_snapshot.is_some_and(|serial| serial != self.core.snapshot_serial) {
+                if let Some(image) = &self.core.image {
+                    diagnostics.on_image_accepted(self.core.snapshot_serial, image, now);
+                }
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let stop_snapshot = comparison_before.and_then(|before| {
             if !self.core.paused
@@ -207,7 +220,12 @@ impl RenderJob {
             return Ok((changed, stop_snapshot));
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let sampling_tile = batch.sampling_tile();
+        let work = batch.work_summary();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(diagnostics) = &diagnostics {
+            let (completed, total) = self.core.tracer.preparation_progress();
+            diagnostics.on_preparation_progress(completed, total, std::time::Instant::now());
+        }
         let command = encoder.finish();
         #[cfg(not(target_arch = "wasm32"))]
         let encode_duration = encode_started.map(|started| started.elapsed());
@@ -222,8 +240,8 @@ impl RenderJob {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let diagnostic_sequence = diagnostics.as_ref().map(|diagnostics| {
-            diagnostics.on_submitted_at(
-                sampling_tile,
+            diagnostics.on_submitted_work_at(
+                work,
                 encode_duration.expect("enabled encode clock"),
                 submit_duration.expect("enabled submit clock"),
                 submit_started.expect("enabled submit clock"),

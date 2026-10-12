@@ -15,6 +15,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
 };
 
+pub use super::job_work::{EncodedJobWork, EncodedReadbackWork};
+
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 const ENCODED: u8 = 1;
@@ -27,14 +29,18 @@ pub struct EncodedJobBatch {
     ready: Arc<AtomicBool>,
     outcome: Arc<AtomicU8>,
     wake: Option<Wake>,
-    sampling_tile: Option<TraceTile>,
+    work: super::job_work::EncodedJobWork,
 }
 impl EncodedJobBatch {
     /// The actual frozen tile, only when this encoder contains a sample dispatch.
     /// None may still contain uploads, readback, publication or other work; Some
     /// does not imply GPU completion and a sampling batch can also publish a frame.
     pub fn sampling_tile(&self) -> Option<TraceTile> {
-        self.sampling_tile
+        self.work.sampling_tile
+    }
+    /// Fixed actual encoder facts; submission/completion must be observed separately.
+    pub fn work_summary(&self) -> super::job_work::EncodedJobWork {
+        self.work
     }
     pub fn into_completion(self) -> impl FnOnce() + Send + 'static {
         self.outcome.store(SUBMITTED, Ordering::Release);
@@ -79,11 +85,23 @@ mod static_callback_tests {
                 wake: Some(Arc::new(move || {
                     captured.fetch_add(1, Ordering::Relaxed);
                 })),
-                sampling_tile: Some(TraceTile { start: 0, count: 1 }),
+                work: EncodedJobWork {
+                    sampling_tile: Some(TraceTile { start: 0, count: 1 }),
+                    publication_copy_bytes: 80,
+                    ..Default::default()
+                },
             };
+            assert_eq!(batch.sampling_tile(), batch.work_summary().sampling_tile);
+            assert_eq!(batch.work_summary().publication_copy_bytes, 80);
             let callback = batch.into_completion();
             assert_eq!(
                 RenderJob::static_known_cpu_metadata(TraceAbi::Compact4)
+                    .unwrap()
+                    .batch_completion_callback_box_bytes,
+                std::mem::size_of_val(&callback) as u64
+            );
+            assert_eq!(
+                RenderJob::static_known_cpu_metadata(TraceAbi::Extended8)
                     .unwrap()
                     .batch_completion_callback_box_bytes,
                 std::mem::size_of_val(&callback) as u64
@@ -1059,24 +1077,28 @@ impl RenderJob {
             return Ok(None);
         }
         let mut commit = None;
-        let mut sampling_tile = None;
+        let mut work = super::job_work::EncodedJobWork::default();
         if self.tracer.instance_refit_pending() {
             if self.paused || self.cancelled {
                 return Ok(None);
             }
             self.tracer
-                .encode_instance_refit_preparation(encoder, pins, budget)?;
+                .encode_instance_refit_preparation(encoder, pins, budget, &mut work)?;
         } else if can_publish_raw {
             if self.tracer.encode_publish(encoder, pins)? {
+                work.publication_copy_bytes = self.tracer.accumulation_copy_bytes();
                 self.raw_publish_requested = false;
             }
         } else if self.tracer.has_pending_denoise() {
+            work.unclassified_work_path = true;
             self.tracer
                 .encode_denoised_image_with_admission(encoder, pins, budget, admit)?;
         } else if thin_readback
             || (!thin && self.snapshot_requested && !self.refit_snapshot_deferred)
         {
-            self.readback = Some(self.tracer.encode_readback(encoder, pins, budget)?);
+            let ticket = self.tracer.encode_readback(encoder, pins, budget)?;
+            work.readback = Some(ticket.encoded_identity());
+            self.readback = Some(ticket);
             self.snapshot_requested = false;
         } else {
             let count = self
@@ -1087,11 +1109,16 @@ impl RenderJob {
                 start: self.tile_start,
                 count,
             };
-            if self
-                .tracer
-                .encode_batch(encoder, pins, budget, self.camera, self.settings, tile)?
-            {
-                sampling_tile = Some(tile);
+            if self.tracer.encode_batch_with_work(
+                encoder,
+                pins,
+                budget,
+                self.camera,
+                self.settings,
+                tile,
+                &mut work,
+            )? {
+                work.sampling_tile = Some(tile);
                 let next = self.tile_start + count;
                 let complete = next == self.width * self.height;
                 if complete {
@@ -1100,7 +1127,9 @@ impl RenderJob {
                         && (self.completed_sweeps + 1 >= self.first_publication_spp
                             || self.completed_sweeps + 1 >= self.target_spp)
                     {
-                        self.tracer.encode_publish(encoder, pins)?;
+                        if self.tracer.encode_publish(encoder, pins)? {
+                            work.publication_copy_bytes = self.tracer.accumulation_copy_bytes();
+                        }
                     }
                     if thin {
                         self.tracer
@@ -1129,7 +1158,7 @@ impl RenderJob {
             ready: self.ready.clone(),
             outcome,
             wake: self.wake.clone(),
-            sampling_tile,
+            work,
         }))
     }
 
@@ -1252,5 +1281,167 @@ mod static_profile_tests {
         cancelled.drain(); // reset/cancel do not create a fresh snapshot or violation
         cancelled.violate();
         assert!(cancelled.draining());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod encoded_work_gpu_tests {
+    use super::*;
+    use crate::core::{device_profile, frame_resources::FrameResourceLimits};
+    use crate::pathtrace::{gpu_requirements, input::*, prepare};
+    use cell_3d::asset::DecodedPrimitive;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    #[ignore = "V03b actual GPU encoder work, both ABIs and publication modes"]
+    fn actual_work_tracks_chunk_copies_sample_publication_and_ticket_acceptance() {
+        let domain = pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            let profile = device_profile::for_adapter(&adapter, gpu_requirements(true)).unwrap();
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: profile.limits,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            eprintln!("V03b actual encoder adapter: {:?}", adapter.get_info());
+            DeviceResources::new(instance, device, queue, Default::default())
+        });
+        let source = TraceScene {
+            meshes: vec![TraceMesh {
+                name: "encoded work triangle".into(),
+                geometry: DecodedPrimitive {
+                    positions: vec![[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]],
+                    indices: vec![0, 1, 2],
+                    normals: None,
+                    tangents: None,
+                    texcoords: vec![],
+                    colors: None,
+                    joints: None,
+                    weights: None,
+                },
+            }],
+            instances: vec![TraceInstance {
+                mesh: 0,
+                material: 0,
+                world: IDENTITY,
+            }],
+            materials: vec![TraceMaterial::default()],
+            ..Default::default()
+        };
+        let prepared = Arc::new(prepare::prepare(&source).unwrap());
+        for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
+            for presentation in [false, true] {
+                let scope = domain
+                    .device()
+                    .push_error_scope(wgpu::ErrorFilter::Validation);
+                let mut job = RenderJob::new_with_abi(
+                    domain.clone(),
+                    prepared.clone(),
+                    prepared.default_camera(),
+                    16,
+                    16,
+                    2,
+                    abi,
+                )
+                .unwrap();
+                job.presentation_enabled = presentation;
+                job.tile_pixels = 128;
+                let expected_upload = job.tracer.preparation_progress().1;
+                let mut copied = 0;
+                let mut upload_batches = 0;
+                let mut sample_pixels = 0;
+                let mut publication_batches = 0;
+                let mut readbacks = 0;
+                let mut pending_ticket = None;
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !job.is_complete() {
+                    assert!(Instant::now() < deadline, "actual encoder test timed out");
+                    domain.device().poll(wgpu::PollType::Poll).unwrap();
+                    let serial = job.snapshot_serial;
+                    job.retire_completed().unwrap();
+                    if job.snapshot_serial != serial {
+                        assert_eq!(job.snapshot_serial, serial + 1);
+                        let ticket: EncodedReadbackWork = pending_ticket.take().unwrap();
+                        let image = job.image.as_ref().unwrap();
+                        assert_eq!(
+                            (ticket.epoch, ticket.width, ticket.height),
+                            (image.epoch, image.width, image.height)
+                        );
+                        assert!(image.min_spp() > 0);
+                    }
+                    if !job.needs_encode() || !domain.has_submission_capacity() {
+                        std::thread::yield_now();
+                        continue;
+                    }
+                    let mut encoder = domain.device().create_command_encoder(&Default::default());
+                    let mut pins = domain.new_frame().unwrap();
+                    // A real bounded frame allowance exercises several actual
+                    // upload chunks; it does not delay or replace any GPU receipt.
+                    let mut budget = FrameResourceBudget::new(FrameResourceLimits {
+                        cpu_prepare_bytes: 1024,
+                        upload_bytes: 1024,
+                    });
+                    if let Some(batch) = job
+                        .encode_next(&mut encoder, &mut pins, &mut budget)
+                        .unwrap()
+                    {
+                        let work = batch.work_summary();
+                        assert_eq!(batch.sampling_tile(), work.sampling_tile);
+                        assert!(!work.unclassified_work_path);
+                        copied += work.scene_upload_bytes;
+                        if work.scene_upload_bytes > 0 {
+                            upload_batches += 1;
+                            assert!(work.sampling_tile.is_none());
+                            assert!(work.scene_upload_bytes <= 1024);
+                        }
+                        if let Some(tile) = work.sampling_tile {
+                            sample_pixels += tile.count;
+                        }
+                        if work.publication_copy_bytes > 0 {
+                            assert!(presentation);
+                            assert!(work.sampling_tile.is_some());
+                            assert_eq!(work.publication_copy_bytes, 16 * 16 * 80);
+                            publication_batches += 1;
+                        }
+                        if let Some(ticket) = work.readback {
+                            assert!(pending_ticket.is_none());
+                            assert!(work.sampling_tile.is_none());
+                            assert_eq!(ticket.epoch, job.tracer.epoch());
+                            assert_eq!(
+                                (ticket.width, ticket.height, ticket.raw_bytes),
+                                (16, 16, 16 * 16 * 80)
+                            );
+                            assert!(!ticket.requires_verified_sweep);
+                            assert!(ticket.ticket_generation > 0);
+                            pending_ticket = Some(ticket);
+                            readbacks += 1;
+                        }
+                        domain.submit_tracked(encoder.finish(), pins).unwrap();
+                        domain
+                            .queue()
+                            .on_submitted_work_done(batch.into_completion());
+                    }
+                }
+                assert_eq!(copied, expected_upload);
+                assert!(upload_batches > 1);
+                assert_eq!(sample_pixels, 16 * 16 * 2);
+                assert_eq!(readbacks, 2);
+                assert!(pending_ticket.is_none());
+                assert_eq!(publication_batches > 0, presentation);
+                assert_eq!(
+                    job.tracer.preparation_progress(),
+                    (expected_upload, expected_upload)
+                );
+                assert!(pollster::block_on(scope.pop()).is_none());
+                eprintln!(
+                    "V03b abi={abi:?} presentation={presentation} upload_bytes={copied} chunks={upload_batches} sample_pixels={sample_pixels} readbacks={readbacks} publication_batches={publication_batches}"
+                );
+            }
+        }
     }
 }

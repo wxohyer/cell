@@ -157,11 +157,17 @@ CLI默认不降噪；`--denoise true`显式请求OIDN。
 [RT4a 基线](../../docs/development/evidence/pathtrace-rt4a-2026-10-07/README.md)。
 
 M43报告增加`batch_policy`和`host_batches`：请求tile受Background quantum131072与剩余像素
-限制，实际采样tile从Core编码回执捕获。仅在请求报告时启用固定Host计量owner（本机21,520B，
+限制，实际采样tile从Core编码回执捕获。仅在请求报告时启用固定Host计量owner（原M43本机21,520B，V03b增加固定work计量后由当前sizeof决定，
 按实际sizeof准入），
 区分采样与其它批次，统计编码／提交调用／提交至Queue回调／回调至Host观察／提交至观察。
 p50／p95／p99为固定直方图的分位上界，含CPU、队列和poll派发等待，不是GPU执行时间或GUI
 输入p95。诊断未排清、计数失配或实际像素工作量不符时拒绝发布成功报告。
+
+V03b 的 `host_batches.work` 从实际 Core 编码点记录 scene上传字节、sample、publication copy、真实ticket；
+上传ready沿原receipt退役，readback直到原Core接受CPU图／serial增加，首图不代表屏幕或target。
+固定WorkState共用原diagnostics owner／callback，默认关闭，无额外poll／snapshot／readback。
+Queue回调不作map-ready；未分类refit／patch／denoise路径只标记进入，不冒称实际工作。
+重叠区间不相加，来源/峰值/动态与原矩阵仍开放，见[本版原门](../../docs/development/evidence/pathtrace-rt0-encoded-work-2026-10-12/README.md)。
 
 ## 核心能力与资源适配
 

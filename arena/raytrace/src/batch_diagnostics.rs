@@ -2,7 +2,11 @@
 //! GPU timestamps. Callbacks retain only this CPU owner and a sequence number.
 use crate::cpu_budget::{CpuBudget, CpuOwned, host_cpu_budget};
 use crate::cpu_resources::ARC_HEADER;
-use render::pathtrace::tracer::TraceTile;
+use crate::work_diagnostics::{WorkDiagnosticsSnapshot, WorkState};
+use render::pathtrace::{
+    job::EncodedJobWork,
+    tracer::{TraceImage, TraceTile},
+};
 use serde::Serialize;
 use std::{
     fmt,
@@ -67,6 +71,7 @@ pub struct BatchDiagnosticsSnapshot {
     pub pending_count: u32,
     pub sampling: BatchClassSummary,
     pub non_sampling: BatchClassSummary,
+    pub work: WorkDiagnosticsSnapshot,
 }
 
 struct Histogram {
@@ -237,8 +242,10 @@ struct Pending {
     class: usize,
     submit_start: Instant,
     completed_at: Option<Instant>,
+    work: Option<EncodedJobWork>,
 }
 struct State {
+    work: WorkState,
     classes: [ClassState; 2],
     next_sequence: u64,
     pending: Option<Pending>,
@@ -251,6 +258,7 @@ struct State {
 impl State {
     fn new() -> Self {
         Self {
+            work: WorkState::default(),
             classes: std::array::from_fn(|_| ClassState::new()),
             next_sequence: 0,
             pending: None,
@@ -296,6 +304,9 @@ impl State {
         if !consistent {
             self.inconsistent();
         }
+        if let Some(work) = pending.work {
+            self.work.observed(work, pending.sequence, now);
+        }
         true
     }
     fn snapshot(&self) -> BatchDiagnosticsSnapshot {
@@ -304,7 +315,8 @@ impl State {
                 && self.inconsistent_events == 0
                 && self.submitted == self.completed
                 && self.completed == self.observed
-                && self.classes.iter().all(ClassState::matches),
+                && self.classes.iter().all(ClassState::matches)
+                && self.work.snapshot().valid,
             submitted: self.submitted,
             completed: self.completed,
             observed: self.observed,
@@ -315,6 +327,7 @@ impl State {
             pending_count: u32::from(self.pending.is_some()),
             sampling: self.classes[0].summary(),
             non_sampling: self.classes[1].summary(),
+            work: self.work.snapshot(),
         }
     }
 }
@@ -372,6 +385,43 @@ impl BatchDiagnostics {
         submit_start: Instant,
         observation_now: Instant,
     ) -> u64 {
+        self.on_submitted_inner(
+            meta,
+            None,
+            encode_duration,
+            submit_duration,
+            submit_start,
+            observation_now,
+        )
+    }
+    /// Copy actual Core work into the existing completion mailbox, without
+    /// adding another callback or retaining a Job/resource owner.
+    pub fn on_submitted_work_at(
+        &self,
+        work: EncodedJobWork,
+        encode_duration: Duration,
+        submit_duration: Duration,
+        submit_start: Instant,
+        observation_now: Instant,
+    ) -> u64 {
+        self.on_submitted_inner(
+            work.sampling_tile,
+            Some(work),
+            encode_duration,
+            submit_duration,
+            submit_start,
+            observation_now,
+        )
+    }
+    fn on_submitted_inner(
+        &self,
+        meta: Option<TraceTile>,
+        work: Option<EncodedJobWork>,
+        encode_duration: Duration,
+        submit_duration: Duration,
+        submit_start: Instant,
+        observation_now: Instant,
+    ) -> u64 {
         let mut state = self.state();
         if let Some(callback) = state.pending.and_then(|pending| pending.completed_at) {
             // Use at least the already-visible callback stamp when the supplied
@@ -411,7 +461,11 @@ impl BatchDiagnostics {
         if !consistent {
             state.inconsistent();
         }
+        if let Some(work) = work {
+            state.work.submitted(work, sequence, submit_start);
+        }
         state.pending = Some(Pending {
+            work,
             sequence,
             class: class_index,
             submit_start,
@@ -439,6 +493,9 @@ impl BatchDiagnostics {
         if !consistent {
             state.inconsistent();
         }
+        if let Some(work) = pending.work {
+            state.work.completed(work, sequence, now);
+        }
     }
     pub fn observe(&self, now: Instant) -> bool {
         self.state().observe(now)
@@ -448,6 +505,24 @@ impl BatchDiagnostics {
     pub fn observe_now(&self) -> bool {
         let mut state = self.state();
         state.observe(Instant::now())
+    }
+    pub fn on_preparation_progress(&self, completed: u64, total: u64, now: Instant) {
+        self.state()
+            .work
+            .preparation_progress(completed, total, now);
+    }
+    pub fn on_image_accepted(&self, serial: u64, image: &TraceImage, now: Instant) {
+        let min_spp = image.min_spp();
+        let max_spp = image.samples.iter().copied().max().unwrap_or(0);
+        self.state().work.image_accepted(
+            serial,
+            image.epoch,
+            image.width,
+            image.height,
+            min_spp,
+            max_spp,
+            now,
+        );
     }
     pub fn snapshot(&self) -> BatchDiagnosticsSnapshot {
         self.state().snapshot()

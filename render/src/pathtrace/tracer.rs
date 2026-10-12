@@ -468,6 +468,17 @@ pub struct ReadbackTicket {
     validation_origin: Option<ReadbackOrigin>,
 }
 impl ReadbackTicket {
+    /// Scalar identity of the real encoded copy. Mapping and acceptance are later events.
+    pub fn encoded_identity(&self) -> super::job_work::EncodedReadbackWork {
+        super::job_work::EncodedReadbackWork {
+            ticket_generation: self.generation,
+            epoch: self.epoch,
+            width: self.width,
+            height: self.height,
+            raw_bytes: self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64,
+            requires_verified_sweep: self.validation_origin.is_some(),
+        }
+    }
     pub fn signal(&self) -> Arc<GpuReadbackSignal> {
         self.signal.clone()
     }
@@ -1763,6 +1774,9 @@ impl PathTracer {
         self.epoch = self.epoch.checked_add(1).expect("raytrace epoch exhausted");
         self.configuration = None;
     }
+    pub(in crate::pathtrace) fn accumulation_copy_bytes(&self) -> u64 {
+        self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64
+    }
     pub fn preparation_progress(&self) -> (u64, u64) {
         (self.uploaded, self.upload_total)
     }
@@ -2210,6 +2224,7 @@ impl PathTracer {
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
+        work: &mut super::job_work::EncodedJobWork,
     ) -> Result<bool, String> {
         if let Some(receipt) = &self.pending_upload {
             match receipt.state.load(Ordering::Acquire) {
@@ -2266,6 +2281,7 @@ impl PathTracer {
                     local,
                     count,
                 );
+                work.scene_upload_bytes += count;
                 offset += count;
                 allowed -= count;
                 // A later span can fail admission. Already encoded copies must
@@ -2289,6 +2305,27 @@ impl PathTracer {
         camera: TraceCamera,
         settings: TraceSettings,
         tile: TraceTile,
+    ) -> Result<bool, String> {
+        self.encode_batch_with_work(
+            encoder,
+            pins,
+            budget,
+            camera,
+            settings,
+            tile,
+            &mut Default::default(),
+        )
+    }
+
+    pub(in crate::pathtrace) fn encode_batch_with_work(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        camera: TraceCamera,
+        settings: TraceSettings,
+        tile: TraceTile,
+        work: &mut super::job_work::EncodedJobWork,
     ) -> Result<bool, String> {
         self.check_static_recipe_frame(budget)?;
         if let Some(p) = &self.static_profile {
@@ -2328,12 +2365,15 @@ impl PathTracer {
             return Err("Environment rotation sum is non-finite".into());
         }
         self.pin(pins)?;
-        if !self.advance_upload(encoder, pins, budget)? {
+        if !self.advance_upload(encoder, pins, budget, work)? {
             return Ok(false);
         }
+        work.unclassified_work_path |= self.instance_refit_pending();
         if !self.advance_instance_refit(encoder, pins, budget)? {
             return Ok(false);
         }
+        work.unclassified_work_path |=
+            !self.pending_material_patches.is_empty() || self.material_patch_receipt.is_some();
         if !self.encode_material_patches(encoder, pins, budget)? {
             return Ok(false);
         }

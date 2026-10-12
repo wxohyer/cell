@@ -32,6 +32,8 @@ pub mod preparation_diagnostics;
 mod raster;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod raster_source;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod work_diagnostics;
 // Procedural choices belong to the Native Host; portable core tests also use
 // these read-only fixtures, but a browser Host has not adopted them.
 #[cfg(any(not(target_arch = "wasm32"), test))]

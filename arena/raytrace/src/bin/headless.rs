@@ -723,6 +723,22 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
             diagnostics.completed,
             diagnostics.observed,
         );
+        anyhow::ensure!(
+            diagnostics.work.enabled
+                && diagnostics.work.valid
+                && diagnostics
+                    .work
+                    .upload_first_submit_to_ready_observed_seconds
+                    .is_some()
+                && diagnostics.work.expected_scene_upload_bytes
+                    == Some(diagnostics.work.upload_bytes.observed_units)
+                && diagnostics.work.accepted_readbacks > 0
+                && diagnostics
+                    .work
+                    .last_cpu_image
+                    .is_some_and(|v| v.snapshot_serial == job.snapshot_serial),
+            "Incomplete actual upload/readback/image work observations",
+        );
         let expected_pixels = if comparison_snapshot.is_some() {
             job.image
                 .as_ref()
@@ -979,6 +995,17 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "percentiles": "Inclusive upper ceilings from fixed 256-bin log2 nanoseconds / four subdivisions per exponent; final bucket capped by Duration::MAX; not exact sorted percentiles",
                 "storage": "Two fixed classes, five histograms per class and one pending scalar mailbox; CPU owner remains alive with callback clones; no per-batch growing Vec",
             },
+            "encoded_work_scope": {
+                "source": "Copy scalar facts from actual Core encoder copy/dispatch/ticket branches; work can overlap in a batch; None sampling is not inferred as upload",
+                "units": "upload/readback/publication counters are actual encoded copy bytes; sampling counters are dispatched pixel-samples; submitted/completed/observed follow the original callback mailbox",
+                "upload": "First actual scene-copy submit to last copy Queue callback, callback observed, and original upload receipt retired ready; queue spans include CPU/poll/other producer work",
+                "readback": "Actual ticket generation/epoch/dimensions copied at encoding; submit to original Core accepted CPU image and snapshot_serial; Queue callback is not map-ready",
+                "first_cpu_image": "First accepted current ticket at original readback schedule; not first screen presentation or target completion; no extra snapshot",
+                "final_readback": "Last accepted ticket at normal target or comparison drain; its submit-to-CPU-image span, not total minus sampling",
+                "mapping_ready_separate_seconds": null,
+                "unclassified_work_path": "Counts entered refit/material patch/denoise branches without claiming their actual dispatch/copy; upload/readback/sample/publication facts remain separately recorded",
+                "overlap": "Parent spans and mixed work must not be summed as disjoint costs; fixed collector owner shares existing callback and admits actual sizeof",
+            },
             "geometry": performance_geometry,
             "actual_output": {
                 "width": image.width, "height": image.height,
@@ -1015,7 +1042,9 @@ With --recipe, only --out, --timeout, --capture-npy, --capture-filtered-npy, --w
                 "png_encode_and_publish": png_wall_seconds,
                 "run_entry_to_png_publication": run_to_png_wall_seconds,
                 "other_setup_and_bookkeeping": (run_to_png_wall_seconds - accounted_wall_seconds).max(0.),
-                "final_readback_separate": null,
+                "first_complete_cpu_image_from_run_entry": host_batch_diagnostics.as_ref().and_then(|v| v.work.first_cpu_image_accepted_at).and_then(|at| at.checked_duration_since(performance_started)).map(|v| v.as_secs_f64()),
+                "first_complete_cpu_image_from_sampling_entry": host_batch_diagnostics.as_ref().and_then(|v| v.work.first_cpu_image_accepted_at).and_then(|at| at.checked_duration_since(sampling_started)).map(|v| v.as_secs_f64()),
+                "final_readback_separate": host_batch_diagnostics.as_ref().and_then(|v| v.work.last_cpu_image).map(|v| v.submit_to_accepted_cpu_image_seconds),
             },
             "stage_scope": {
                 "source_load_and_prepare": "Whole loader::load or strict recipe.load: source IO/import/conversion, composition, CPU BVH/texture/light preparation and replay validation; not pure BVH build time",

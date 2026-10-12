@@ -680,6 +680,9 @@ Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
 
 本轮作者编辑、Native / Web 及实际 MCP 验收见[编辑能力与 AI 接入验收](../../docs/development/editor-authoring-ai-access-acceptance-2026-09-28.md)。
 运行中应用的默认只读端点、写委派、CLI / stdio MCP、预览操作及客户端配置见[自动化接口](docs/automation.md)。
+Native 和 Web 共用工具层、现有入口走查与 WebMCP 的待审阅范围见
+[共用工具与 WebMCP 实施方案](../../docs/development/native-web-tools-webmcp-plan-2026-10-12.md)；
+方案不表示作品级 WebMCP 已接通。
 
 ## UI 逻辑与独立应用运行
 
